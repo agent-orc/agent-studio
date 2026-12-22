@@ -26,6 +26,7 @@ internal sealed class DistributionRoundInputs(TaskScannerService scanner, CardMo
         var ready = scanner.ScanAllAutomationJobs().Where(card => card.State == TaskStates.Ready && !card.Fixture).ToArray();
         var facts = new List<DistributionCard>();
         var projects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in ready)
         {
             var key = card.Key ?? card.TaskKey;
@@ -33,6 +34,7 @@ internal sealed class DistributionRoundInputs(TaskScannerService scanner, CardMo
             {
                 facts.Add(cards.RoundCard(card));
                 projects[key] = card.ProjectName;
+                titles[key] = card.Title;
             }
             catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException)
             {
@@ -68,7 +70,7 @@ internal sealed class DistributionRoundInputs(TaskScannerService scanner, CardMo
         var feedProject = ready.Select(card => card.ProjectName).FirstOrDefault()
             ?? scanner.GetWatchPaths().Select(path => path.Name).FirstOrDefault();
         return new(new(Outlook(now, withMedians: true), facts, steps, Active(now), new(CardMoveService.MaxMoves), now),
-            projects, feedProject);
+            projects, feedProject, titles);
     }
 
     private IReadOnlyList<QuotaOutlookWindow> Outlook(DateTime now, bool withMedians)

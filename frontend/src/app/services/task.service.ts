@@ -3388,6 +3388,19 @@ export class TaskService {
       `${this.baseUrl}/runner/orchestrator-chat/model-allow-list`);
   }
 
+  /** AGT-5166: the model one conversation was switched to, or null when it follows the member. */
+  getOrchestratorChatModelOverride(contextKey: string) {
+    return this.http.get<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { params: { contextKey } });
+  }
+
+  /** Store the conversation's model switch; null clears it, so the member's chat model applies again. */
+  setOrchestratorChatModelOverride(contextKey: string,
+    route: import('../features/orchestrator').ChatModelRoute | null) {
+    return this.http.post<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { contextKey, ...(route ?? {}) });
+  }
+
   sendOrchestratorChatByContext(
     contextKey: string,
     body: {

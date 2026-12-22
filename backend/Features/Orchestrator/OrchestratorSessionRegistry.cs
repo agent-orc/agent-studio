@@ -24,7 +24,8 @@ public sealed record OrchestratorSessionRecord(
     int Calls,
     DateTime? LastUsedAt,
     string? LastError,
-    string? WorkbenchKey = null);
+    string? WorkbenchKey = null,
+    ChatModelRoute? ChatModelOverride = null);
 
 public sealed record OrchestratorSessionHistoryEntry(
     DateTime Ts,
@@ -161,6 +162,23 @@ public sealed class OrchestratorSessionRegistry
             return next;
         }
     }
+
+    /// <summary>
+    /// The model the person switched this conversation to (AGT-5166), or null
+    /// when the conversation follows the member's chat model. Reading never
+    /// creates a session.
+    /// </summary>
+    public ChatModelRoute? ReadChatModelOverride(string rawContextKey)
+    {
+        if (SessionsRoot == null || !OrchestratorContextKey.TryParse(rawContextKey, out var key))
+            return null;
+        lock (_gate)
+            return ReadRecord(SessionFilePath(key))?.ChatModelOverride;
+    }
+
+    /// <summary>Store or, with null, clear the conversation's model switch.</summary>
+    public OrchestratorSessionRecord SetChatModelOverride(string rawContextKey, ChatModelRoute? route)
+        => Update(rawContextKey, record => record with { ChatModelOverride = route });
 
     public void AppendHistory(string rawContextKey, OrchestratorSessionHistoryEntry entry)
     {

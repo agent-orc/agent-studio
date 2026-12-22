@@ -6,6 +6,32 @@ public sealed record ChatModelRoute(string CliType, string Model, string? Thinki
 /// <summary>An allowed <see cref="Route"/>, or the <see cref="Refusal"/> the person sees.</summary>
 public sealed record ChatModelDecision(ChatModelRoute? Route, string? Refusal);
 
+/// <summary>A CLI, model and effort as someone asked for it; any part may be blank.</summary>
+public sealed record ChatModelChoice(string? CliType, string? Model, string? ThinkingLevel)
+{
+    public bool IsEmpty => string.IsNullOrWhiteSpace(CliType) && string.IsNullOrWhiteSpace(Model)
+        && string.IsNullOrWhiteSpace(ThinkingLevel);
+}
+
+/// <summary>Where the route of a chat turn came from (AGT-5166).</summary>
+public static class ChatModelSources
+{
+    /// <summary>The person switched the model for this conversation.</summary>
+    public const string Conversation = "conversation";
+    /// <summary>The chat model of the addressed team member.</summary>
+    public const string Member = "member";
+    /// <summary>The allow-list default.</summary>
+    public const string Default = "default";
+}
+
+/// <summary>
+/// The route a conversation turn runs with and its <see cref="Source"/>, or the
+/// <see cref="Refusal"/> of the person's choice. <see cref="MemberRefusal"/> says
+/// why a member's chat model was passed over for the default.
+/// </summary>
+public sealed record ChatModelResolution(ChatModelRoute? Route, string Source, string? Refusal,
+    string? MemberRefusal = null);
+
 /// <summary>
 /// Decides whether a requested chat route is on the allow-list (CH-10,
 /// decision CH-D4). The composer picker and the backend read the same list,
@@ -62,6 +88,32 @@ public static class ChatModelPolicy
         return entry.ThinkingLevels.Contains(thinking)
             ? Allow(entry.CliType, requestedModel, thinking)
             : Refuse($"The chat model allow-list does not include effort '{thinking}' for the {entry.CliType} CLI.");
+    }
+
+    /// <summary>
+    /// The route of a conversation turn (AGT-5166, owner decision E2): the
+    /// conversation's switch first, then the member's chat model, then the
+    /// allow-list default. A switch the list refuses is refused, because the
+    /// person chose it. A member chat model the list no longer allows falls
+    /// back to the default, so a configuration change never blocks a member.
+    /// </summary>
+    public static ChatModelResolution ResolveConversation(
+        ChatModelAllowList list, ChatModelChoice? conversation, ChatModelChoice? member)
+    {
+        if (conversation is { IsEmpty: false })
+        {
+            var chosen = Resolve(list, conversation.CliType, conversation.Model, conversation.ThinkingLevel);
+            return new(chosen.Route, ChatModelSources.Conversation, chosen.Refusal);
+        }
+        string? memberRefusal = null;
+        if (member is { IsEmpty: false })
+        {
+            var configured = Resolve(list, member.CliType, member.Model, member.ThinkingLevel);
+            if (configured.Route is not null) return new(configured.Route, ChatModelSources.Member, null);
+            memberRefusal = configured.Refusal;
+        }
+        var fallback = Resolve(list, null, null, null);
+        return new(fallback.Route, ChatModelSources.Default, fallback.Refusal, memberRefusal);
     }
 
     private static bool Matches(ChatModelAllowListEntry entry, string model)

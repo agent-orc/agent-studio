@@ -222,6 +222,105 @@ public sealed class GateFailureTriagePolicyTests
         Assert.Equal(GateEnvironmentKinds.RunBudget, triage.Kind);
     }
 
+    // AGT-5307 on 22 December 2026: the full check used up its 25 minute budget
+    // with two suites not started, and a diagnosis baseline that ran into the
+    // same budget recorded baseline=red. The card was replayed as inconclusive.
+    private const string RunBudgetStopLog = """
+        verdict=Fail exit=-1 durationMs=1500536 failureKind=Environment
+        expectedSha=ce2f43d5a1b2c3d4e5f60718293a4b5c6d7e8f90 testedSha=ce2f43d5a1b2c3d4e5f60718293a4b5c6d7e8f90
+        reason=`dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build` violated gate-run budget (limit=1500000ms, consumed=1500536ms, phase=verification); diagnosis=environment confidence=0.50; baseline=red; clean-repeat=unavailable; baseline-sha=abc123
+        suites-ran=backend,runner; suites-selected-but-not-started=task-server,orchestrator-engine; suites-omitted=none; selection-reason=package-version;
+        budget=gate-run limitMs=1500000 consumedMs=1500536 phase=verification
+        --- test-selection.json ---
+        {
+          "Level": "full",
+          "SelectedSuites": ["backend", "runner", "task-server", "orchestrator-engine"],
+          "AttemptedSuites": ["backend", "runner"],
+          "SuiteCommands": {
+            "backend": "dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build",
+            "runner": "dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build"
+          }
+        }
+        --- resource-evidence.json ---
+        [
+          { "Command": "dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build", "Stage": { "DurationMs": 312000 } },
+          { "Command": "dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build", "Stage": { "DurationMs": 1100000 } }
+        ]
+        --- last-300-lines ---
+        > dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build
+        [stdout] Starting test execution, please wait...
+        """;
+
+    [Fact]
+    public void RunBudgetUsedUpWithoutARedTest_IsItsOwnEnvironmentOutcome_NamingLimitAndSuites()
+    {
+        var triage = GateFailureTriagePolicy.Classify(RunBudgetStopLog);
+
+        // Not undecidable/missing-items: the red baseline ran into the same budget.
+        Assert.Equal(GateFailureClasses.Environment, triage.Class);
+        Assert.Equal(GateEnvironmentKinds.RunBudget, triage.Kind);
+        Assert.False(triage.CanReplayEvidence);
+        Assert.Equal([GateFailureTriagePolicy.RunBudgetMarker], triage.Markers);
+        var evidence = Assert.IsType<GateRunBudgetEvidence>(triage.RunBudget);
+        Assert.Equal(1500000, evidence.LimitMs);
+        Assert.Equal(1500536, evidence.ConsumedMs);
+        Assert.Equal([new GateRunBudgetSuite("backend", 1100000), new GateRunBudgetSuite("runner", 312000)],
+            evidence.SuitesRan);
+        Assert.Equal(["task-server", "orchestrator-engine"], evidence.SuitesNotStarted);
+        Assert.Equal(
+            "The merge gate used up its gate-run budget of 25 min without a red test after 25 min in the "
+            + "verification phase. Suites that ran: backend (18 min 20 s), runner (5 min 12 s). "
+            + "Selected but not started: task-server, orchestrator-engine.",
+            triage.ReasonLine);
+        Assert.True(GateFailureTriagePolicy.NamesRunBudgetStop(triage.ReasonLine));
+    }
+
+    [Fact]
+    public void RunBudgetStop_FromAnOlderLogWithoutSuiteEvidence_StillNamesTheLimit()
+    {
+        var triage = GateFailureTriagePolicy.Classify(Fixture("environment-run-budget.AGT-2839.log"));
+
+        Assert.NotNull(triage.RunBudget);
+        Assert.StartsWith("The merge gate used up its gate-run budget of 30 min without a red test", triage.ReasonLine);
+        Assert.EndsWith("The gate log does not record which suites ran.", triage.ReasonLine);
+    }
+
+    [Fact]
+    public void RunBudgetStop_ParksWithoutReplay_UntilItsSubjectChanged()
+    {
+        var triage = GateFailureTriagePolicy.Classify(RunBudgetStopLog);
+        var facts = new GateFailureRoutingFacts(ReplayBudgetLeft: true, null, 0, AutomaticRoundsEnabled: true);
+
+        var unchanged = GateFailureRoutingPolicy.Decide(triage, facts);
+        Assert.Equal(GateFailureRouteAction.ParkExhausted, unchanged.Action);
+        Assert.Equal(GateFailureParkCategories.RunBudget, unchanged.Category);
+        var park = GateFailureRoutingPolicy.ParkReason(triage, unchanged);
+        Assert.StartsWith("[gate-run-budget] ", park);
+        Assert.Contains("Selected but not started: task-server, orchestrator-engine.", park);
+        Assert.Contains("is not replayed", park);
+        Assert.Contains("use Retry integration for one operator attempt", park);
+
+        Assert.Equal(GateFailureRouteAction.ReplayGate,
+            GateFailureRoutingPolicy.Decide(triage, facts with { RunBudgetSubjectChanged = true }).Action);
+        Assert.Equal(GateFailureRouteAction.ParkExhausted, GateFailureRoutingPolicy.Decide(triage,
+            facts with { RunBudgetSubjectChanged = true, ReplayBudgetLeft = false }).Action);
+    }
+
+    [Fact]
+    public void UnreachableGateHost_KeepsItsTransportRoute()
+    {
+        var triage = GateFailureTriagePolicy.Classify(Fixture("environment-transport.derived.log"));
+        Assert.Null(triage.RunBudget);
+        var since = new DateTimeOffset(2026, 12, 22, 7, 51, 42, TimeSpan.Zero);
+        var facts = new GateFailureRoutingFacts(true, null, 0, true, RunBudgetSubjectChanged: true);
+
+        Assert.Equal(GateFailureRouteAction.WaitForGateHost,
+            GateFailureRoutingPolicy.Decide(triage, facts with { GateHostOutageSinceUtc = since }).Action);
+        var spent = GateFailureRoutingPolicy.Decide(triage, facts);
+        Assert.Equal("transport-gate-retry-spent", spent.Reason);
+        Assert.Equal(GateFailureParkCategories.EnvironmentExhausted, spent.Category);
+    }
+
     [Fact]
     public void SameFailingItemOnTwoCards_IsOneFingerprint()
     {

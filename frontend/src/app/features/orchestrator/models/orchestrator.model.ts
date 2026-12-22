@@ -238,6 +238,8 @@ export interface ChatRecipientMember {
   handle: string;
   name: string;
   role: string;
+  /** AGT-5166: the route a chat with this member runs on unless the conversation is switched. */
+  chatModel?: ChatModelRoute | null;
 }
 
 /**
@@ -440,10 +442,27 @@ export interface ChatModelAllowListEntry {
   thinkingLevels: string[];
 }
 
+/** A chat CLI, model and effort (backend `ChatModelRoute`). */
+export interface ChatModelRoute {
+  cliType: string;
+  model: string;
+  thinkingLevel: string | null;
+}
+
 /** Answer of `GET /api/runner/orchestrator-chat/model-allow-list` (backend `ChatModelAllowList`). */
 export interface ChatModelAllowList {
   entries: ChatModelAllowListEntry[];
-  default: { cliType: string; model: string; thinkingLevel: string | null };
+  default: ChatModelRoute;
+}
+
+/**
+ * Answer of `GET` and `POST /api/orchestrator/sessions/chat-model` (AGT-5166):
+ * the model the person switched one conversation to, or null when the
+ * conversation follows the member's chat model.
+ */
+export interface OrchestratorChatModelOverride {
+  contextKey: string;
+  override?: ChatModelRoute | null;
 }
 
 export interface StudioChatTurnMetadata {

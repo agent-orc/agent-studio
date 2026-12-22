@@ -8,6 +8,7 @@ using AgentStudio.Projects;
 using AgentStudio.Registry;
 using AgentStudio.StudioData;
 using AgentStudio.Tasks;
+using AgentStudio.TeamMembers;
 using AgentStudio.AdHoc;
 using AgentStudio.Prompts;
 using AgentStudio.Tokens;
@@ -563,6 +564,8 @@ public class OrchestratorChatService
     private readonly ChatMemberGrounds? _memberGrounds;
     private readonly ChatMemberProposals? _memberProposals;
     private readonly ChatArtifactStore? _artifacts;
+    /// <summary>Holds each conversation's model switch (AGT-5166).</summary>
+    private readonly OrchestratorSessionRegistry? _sessions;
 
     public OrchestratorChatService(ITokenPricing pricing,
         OrchestratorChat chat,
@@ -596,9 +599,11 @@ public class OrchestratorChatService
         ChatMemberGrounds? memberGrounds = null,
         ChatSessionRuntime? chatSessions = null,
         ChatMemberProposals? memberProposals = null,
-        ChatArtifactStore? artifacts = null)
+        ChatArtifactStore? artifacts = null,
+        OrchestratorSessionRegistry? sessions = null)
     {
         _pricing = pricing;
+        _sessions = sessions;
         _artifacts = artifacts;
         _actions = actions;
         _recipients = recipients;
@@ -639,11 +644,61 @@ public class OrchestratorChatService
     /// <summary>The chat model allow-list, read on every call so a configuration reload applies (CH-10).</summary>
     public ChatModelAllowList ChatModels() => ChatModelAllowList.FromConfiguration(_config);
 
-    private ChatModelRoute ResolveChatModel(SendOrchestratorChatRequest req)
+    /// <summary>Refuse a send whose own CLI, model or effort the allow-list does not include.</summary>
+    private void ValidateRequestedChatModel(SendOrchestratorChatRequest req)
     {
-        var decision = ChatModelPolicy.Resolve(ChatModels(), req.CliType, req.Model, req.ThinkingLevel);
-        return decision.Route
-            ?? throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", decision.Refusal!);
+        var requested = new ChatModelChoice(req.CliType, req.Model, req.ThinkingLevel);
+        if (!requested.IsEmpty && ChatModelPolicy.Resolve(ChatModels(), req.CliType, req.Model, req.ThinkingLevel)
+                .Refusal is { } refusal)
+            throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", refusal);
+    }
+
+    /// <summary>
+    /// The route of a turn (AGT-5166): the model in the send body or the
+    /// conversation's stored switch, then the addressed member's chat model,
+    /// then the allow-list default.
+    /// </summary>
+    private ChatModelResolution ResolveChatModel(SendOrchestratorChatRequest req, OrchestratorContextKey? context,
+        ChatRecipientContext? recipientContext, TeamMemberActivationV1? member)
+    {
+        var list = ChatModels();
+        var conversation = new ChatModelChoice(req.CliType, req.Model, req.ThinkingLevel);
+        if (conversation.IsEmpty && context is not null && _sessions?.ReadChatModelOverride(context.Value) is { } stored)
+        {
+            // Only the person's own send is refused. A stored switch the list no longer
+            // allows is passed over, as the composer does, so the conversation keeps working.
+            if (ChatModelPolicy.Resolve(list, stored.CliType, stored.Model, stored.ThinkingLevel).Refusal is { } staleSwitch)
+                _logger.LogWarning("[orchestrator-chat] stored model switch of {Context} not allowed, passed over: {Refusal}",
+                    context.Value, staleSwitch);
+            else
+                conversation = new(stored.CliType, stored.Model, stored.ThinkingLevel);
+        }
+        var memberModel = member is null || recipientContext is null ? null
+            : _recipients?.MemberChatModel(recipientContext, member.InstanceId ?? member.TeamMemberId);
+        var resolution = ChatModelPolicy.ResolveConversation(list, conversation, memberModel);
+        if (resolution.MemberRefusal is { } memberRefusal)
+            _logger.LogWarning("[orchestrator-chat] member chat model of {Member} not allowed, default applies: {Refusal}",
+                member!.Handle, memberRefusal);
+        return resolution.Route is not null ? resolution
+            : throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", resolution.Refusal!);
+    }
+
+    /// <summary>Each member of the preview with the route a chat with it runs on unless switched.</summary>
+    private ChatRecipientResponse WithChatModels(ChatRecipientResponse response, ChatRecipientContext? context)
+    {
+        if (context is null || _recipients is null) return response;
+        var list = ChatModels();
+        ChatRecipient? Decorate(ChatRecipient? member) => member is null ? null : member with
+        {
+            ChatModel = ChatModelPolicy.ResolveConversation(list, null,
+                _recipients.MemberChatModel(context, member.InstanceId)).Route,
+        };
+        return response with
+        {
+            Recipient = Decorate(response.Recipient),
+            Candidates = response.Candidates.Select(member => Decorate(member)!).ToArray(),
+            Successor = Decorate(response.Successor),
+        };
     }
 
     /// <summary>Read the transcript for a specific navigation context (MC-2).</summary>
@@ -718,7 +773,7 @@ public class OrchestratorChatService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Chat);
         if (ChatQuestionParser.NormalizeAnswer(req.Answer).Error is { } answerError)
             throw new OrchestratorContextEnvelopeException("chat-question-answer-invalid", answerError);
-        _ = ResolveChatModel(req);
+        ValidateRequestedChatModel(req);
         // The full resolver repeats this snapshot under the execution gate and
         // also validates repository paths before the user turn is persisted.
         _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
@@ -744,7 +799,7 @@ public class OrchestratorChatService
         ValidateSend(projectName, new SendOrchestratorChatRequest(text, Attachments: null), context, DateTime.UtcNow);
         var priorTurns = await ReadAsync(projectName, watchPath, context, 12, ct).ConfigureAwait(false);
         var facts = _recipients?.ReadContext(projectName, watchPath, context);
-        return ResolveRecipient(text, facts, priorTurns).Response;
+        return WithChatModels(ResolveRecipient(text, facts, priorTurns).Response, facts);
     }
 
     private ChatRecipientSelection ResolveRecipient(string text, ChatRecipientContext? context,
@@ -804,7 +859,7 @@ public class OrchestratorChatService
             if (recipient.Refusal is { } refusal)
                 throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
 
-            var route = ResolveChatModel(req);
+            var route = ResolveChatModel(req, context, recipientContext, recipient.Member).Route!;
             var requestedCli = route.CliType;
             var requestedModel = route.Model;
             var thinkingLevel = route.ThinkingLevel;

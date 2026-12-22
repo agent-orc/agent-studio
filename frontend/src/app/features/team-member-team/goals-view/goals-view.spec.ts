@@ -51,6 +51,7 @@ describe('GoalsViewComponent', () => {
     for (const request of http.match(req => req.url.endsWith('/focus-graph'))) {
       request.flush({ focus: request.request.params.get('focus'), nodes: [], edges: [] });
     }
+    for (const request of http.match(req => req.url.endsWith('/decisions'))) request.flush([]);
   }
 
   beforeEach(() => open.mockReset());
@@ -71,6 +72,35 @@ describe('GoalsViewComponent', () => {
     const openGoal = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="goal-AGT-G1"] button')].find(button => button.textContent?.includes('Open goal'))!;
     openGoal.click();
     expect(open).toHaveBeenLastCalledWith({ kind: 'goal', projectName: 'PROJ-002', goalKey: 'AGT-G1' });
+  });
+
+  it('shows the open hard-limit escalation of the selected goal in the selection panel (AGT-5289)', async () => {
+    const { fixture, http, host } = setup('PROJ-002');
+    http.expectOne('/api/projects/PROJ-002/goals').flush(list);
+    await fixture.whenStable();
+    http.expectOne('/api/projects/PROJ-002/goals/AGT-G1/decisions').flush([
+      { id: 'DEC-AGT-3', question: 'Ship without the audit?', status: 'decided', choice: 'No', decidedByKind: 'owner', atUtc: '2026-12-20T09:00:00Z' },
+      { id: 'DEC-AGT-4', question: 'Skip the security review to meet the date?', status: 'open', choice: 'Hold the hard limit',
+        decidedByKind: 'team-member', atUtc: '2026-12-21T09:00:00Z' },
+    ]);
+    await fixture.whenStable();
+    flushLinks(http);
+    const panel = host.querySelector('#goal-detail')!;
+    const escalations = panel.querySelector('[data-testid="goal-escalations"]')!;
+    expect(panel.firstElementChild?.contains(escalations)).toBe(true);
+    expect(escalations.querySelectorAll('[data-testid^="goal-escalation-DEC"]')).toHaveLength(1);
+    expect(escalations.textContent).toContain('Skip the security review to meet the date?');
+    expect(escalations.textContent).toContain('Recommended: Hold the hard limit.');
+    expect(escalations.querySelector('a')?.getAttribute('href')).toBe('#/decisions/DEC-AGT-4');
+
+    [...host.querySelectorAll<HTMLButtonElement>('table button')].find(button => button.textContent?.includes('Work flows'))!.click();
+    await fixture.whenStable();
+    const next = http.match(req => req.url.endsWith('/decisions'));
+    expect(next).toHaveLength(1);
+    next[0].flush([]);
+    await fixture.whenStable();
+    expect(host.querySelector('#goal-detail [data-testid="goal-escalations"]')).toBeNull();
+    http.verify();
   });
 
   it('renders Guardrails by rank beside Outcomes with markers and documents', async () => {

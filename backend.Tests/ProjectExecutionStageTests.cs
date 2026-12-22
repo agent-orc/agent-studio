@@ -51,7 +51,8 @@ public sealed class ProjectExecutionStageTests : IDisposable
         Assert.Equal("stage", process.ViolatedBudget?.Name);
         Assert.Equal(GateStageOutcome.ExecutionTimedOut, process.Stage?.Outcome);
         Assert.Equal(1000, process.Stage?.ExecutionBudgetMs);
-        Assert.Equal(20000, process.Stage?.RunBudgetMs);
+        // AGT-5317: the run budget of verification is what the run deadline has left.
+        Assert.InRange(process.Stage?.RunBudgetMs ?? 0, 10_000, 20_000);
     }
 
     [Fact]

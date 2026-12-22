@@ -21,6 +21,9 @@ public sealed record ReserveSetting(int Points);
 /// <summary>Body for <c>PUT /api/model-selection/policy/quota-distribution</c> (AGT-5246).</summary>
 public sealed record QuotaDistributionModeRequest(string? Mode);
 
+/// <summary>Response of <c>GET /api/model-selection/policy/quota-distribution</c> (AGT-5248).</summary>
+public sealed record QuotaDistributionModeResponse(string Mode, bool CanChange);
+
 /// <summary>Body for <c>PUT /api/model-selection/policy/provider-preference</c> (AGT-4746).</summary>
 public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset? Until = null, int? UntilUsedPercent = null,
     IReadOnlyList<string>? Keep = null);
@@ -69,7 +72,12 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
-        // AGT-5246: off, shadow, rules or team; the Owner switches it, only the backend reads it.
+        // AGT-5248: the mode for the Distribution view, and whether this session may switch it.
+        app.MapGet(QuotaDistributionModePath, (ModelSelectionPolicyStore policy, HttpContext context) =>
+            Results.Ok(new QuotaDistributionModeResponse(QuotaDistributionSetting.Of(policy.Get()),
+                context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.Allows(IamPermissions.WorkspaceSettingsWrite, PermissionTarget.WorkspaceWide))));
+        // AGT-5246: off, shadow, rules or team; the Owner switches it.
         app.MapPut(QuotaDistributionModePath, (QuotaDistributionModeRequest request, ModelSelectionPolicyStore policy,
             HttpContext context, ControlPlaneAuditLog audit) =>
         {

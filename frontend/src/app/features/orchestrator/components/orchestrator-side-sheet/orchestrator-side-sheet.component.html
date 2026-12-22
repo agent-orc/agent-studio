@@ -241,6 +241,7 @@
             (modelCatalogRequested)="composerModel.requestCatalog($event)"
             (modelRefreshRequested)="composerModel.requestCatalog($event, true)">
           </cac-chat>
+          <app-orchestrator-chat-model-source />
         </section>
       } @else {
         <div class="sheet__no-project">No watched projects yet.</div>
