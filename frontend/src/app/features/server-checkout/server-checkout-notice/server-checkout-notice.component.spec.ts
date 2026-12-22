@@ -40,6 +40,20 @@ describe('ServerCheckoutNoticeComponent (AGT-3809)', () => {
     expect(outerClick).not.toHaveBeenCalled();
   });
 
+  it('keeps the checkout button in place and disabled during cloning', () => {
+    const { statusSignal } = setup([urlProject()]);
+    const fixture = TestBed.createComponent(ServerCheckoutNoticeComponent);
+    fixture.componentRef.setInput('projectId', 'PROJ-2');
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('[data-testid="server-checkout-create"]') as HTMLButtonElement;
+    statusSignal.set({ projectId: 'PROJ-2', state: 'running', step: 'clone',
+      repositoryUrl: null, repositoryPath: null, branch: null, error: null });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="server-checkout-create"]')).toBe(button);
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+  });
+
   it('shows the resulting path in full and hides a finished checkout on a Ready card', () => {
     const { statusSignal } = setup([urlProject()], { projectId: 'PROJ-2', state: 'ready', step: 'register',
       repositoryUrl: null, repositoryPath: '/srv/checkouts/PROJ-2', branch: 'develop', error: null });

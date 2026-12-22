@@ -54,6 +54,22 @@ describe('ProjectRepositoryCardComponent', () => {
     http.verify();
   });
 
+  it('shows the branch validation message and retains the saved branch', async () => {
+    const { fixture, http, root } = await render({ integrationBranch: 'main' });
+    const input = root.querySelector('[data-testid="project-integration-branch-input"]') as HTMLInputElement;
+    input.value = 'https://example.test/repo.git';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (root.querySelector('[data-testid="project-integration-branch-save"]') as HTMLButtonElement).click();
+    http.expectOne('/api/projects/Demo/integration-branch').flush(
+      { error: 'Enter a valid Git branch name, such as main or develop.' },
+      { status: 400, statusText: 'Bad Request' });
+    fixture.detectChanges();
+    expect(input.value).toBe('main');
+    expect(root.textContent).toContain('Enter a valid Git branch name');
+    http.verify();
+  });
+
   it('shows the recorded co-author and saves or clears it through the owner route', async () => {
     const { fixture, http, root } = await render({
       commitCoAuthor: { name: 'Robin Owner', email: '4242+robin@users.noreply.github.com' },
