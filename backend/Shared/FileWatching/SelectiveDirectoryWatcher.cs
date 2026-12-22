@@ -64,6 +64,7 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
     private int _fd = -1;
     private int _limitReported;
     private volatile bool _disposed;
+    private volatile bool _faulted;
 
     public SelectiveDirectoryWatcher(
         string owner,
@@ -110,7 +111,14 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
             _fallback.Created += (_, e) => RaiseFallback(WatcherChangeTypes.Created, e.FullPath, null);
             _fallback.Deleted += (_, e) => RaiseFallback(WatcherChangeTypes.Deleted, e.FullPath, null);
             _fallback.Renamed += (_, e) => RaiseFallback(WatcherChangeTypes.Renamed, e.FullPath, e.OldFullPath);
-            _fallback.Error += (_, e) => RaiseError(e.GetException());
+            // An overflow only drops events; any other error can stop the
+            // recursive watcher, so the owner has to start a new one.
+            _fallback.Error += (_, e) =>
+            {
+                var error = e.GetException();
+                if (error is InternalBufferOverflowException) RaiseError(error);
+                else RaiseFatal(error);
+            };
             _fallback.EnableRaisingEvents = true;
         }
         _census = FileWatchCensus.Register(owner, () => WatchedDirectoryCount, () => ExcludedSubtreeCount);
@@ -121,6 +129,12 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
 
     /// <summary><see cref="InotifyMode"/> or <see cref="RecursiveMode"/>.</summary>
     public string Mode { get; }
+
+    /// <summary>
+    /// True once the watch stopped delivering events after an error. The
+    /// owner disposes a faulted watcher and starts a new one (AGT-5341).
+    /// </summary>
+    public bool IsFaulted => _faulted;
 
     /// <summary>
     /// Directories covered: inotify watches in <see cref="InotifyMode"/>, the
@@ -326,7 +340,7 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
                 {
                     var errno = Marshal.GetLastPInvokeError();
                     if (errno == ErrorInterrupted) continue;
-                    RaiseError(new IOException($"poll failed for the watch of '{Root}' (errno {errno})."));
+                    RaiseFatal(new IOException($"poll failed for the watch of '{Root}' (errno {errno})."));
                     return;
                 }
                 if (_disposed || descriptors[1].ReturnedEvents != 0) return;
@@ -348,7 +362,7 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
                         var errno = Marshal.GetLastPInvokeError();
                         if (errno == ErrorInterrupted) continue;
                         if (errno == ErrorTryAgain) break;
-                        RaiseError(new IOException($"read failed for the watch of '{Root}' (errno {errno})."));
+                        RaiseFatal(new IOException($"read failed for the watch of '{Root}' (errno {errno})."));
                         return;
                     }
                     if (read == 0) break;
@@ -358,7 +372,7 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
         }
         catch (Exception ex)
         {
-            RaiseError(ex);
+            RaiseFatal(ex);
         }
         finally
         {
@@ -653,6 +667,29 @@ internal sealed class SelectiveDirectoryWatcher : IDisposable
         {
             _logger?.LogWarning(ex, "selective-watch-subscriber-failed owner={Owner} path={Path}", Owner, change.FullPath);
         }
+    }
+
+    /// <summary>
+    /// Test seam: reports an error the way a kernel queue overflow does, or,
+    /// with <paramref name="stopsDelivery"/>, ends delivery the way a failed
+    /// poll or read does, without breaking a kernel descriptor.
+    /// </summary>
+    internal void ReportErrorForTest(Exception error, bool stopsDelivery)
+    {
+        if (!stopsDelivery)
+        {
+            RaiseError(error);
+            return;
+        }
+        if (_fallback is not null) _fallback.EnableRaisingEvents = false;
+        else Wake();
+        RaiseFatal(error);
+    }
+
+    private void RaiseFatal(Exception? error)
+    {
+        _faulted = true;
+        RaiseError(error);
     }
 
     private void RaiseError(Exception? error)

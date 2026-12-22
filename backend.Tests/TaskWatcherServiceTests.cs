@@ -178,6 +178,64 @@ public sealed class TaskWatcherServiceTests : IDisposable
         Assert.Equal(page, observed.Path);
     }
 
+    /// <summary>AGT-5341: a kernel queue overflow lost events, so the index has to rescan.</summary>
+    [Fact]
+    public void WatcherOverflow_RequestsARescan_AndKeepsTheWatcher()
+    {
+        var rescans = 0;
+        _watcher.OnWatchError += () => Interlocked.Increment(ref rescans);
+        Assert.True(_watcher.EnsureWatching(WatchEntry()));
+        var watching = _watcher.FindWatcher(_watchPath)!;
+
+        watching.ReportErrorForTest(new InternalBufferOverflowException("overflow"), stopsDelivery: false);
+
+        Assert.Equal(1, Volatile.Read(ref rescans));
+        Assert.Same(watching, _watcher.FindWatcher(_watchPath));
+        Assert.False(watching.IsFaulted);
+    }
+
+    /// <summary>
+    /// AGT-5341: a watcher whose reader stopped is replaced, so file events
+    /// resume without a process restart, and the index rescans for the
+    /// changes made while no watcher ran.
+    /// </summary>
+    [Fact]
+    public async Task StoppedWatcher_RequestsARescan_AndRunsAgain()
+    {
+        // The first request follows the error, the second the restart.
+        var rescans = 0;
+        var restartRescan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _watcher.OnWatchError += () =>
+        {
+            if (Interlocked.Increment(ref rescans) == 2) restartRescan.TrySetResult();
+        };
+        var taskJson = WriteTaskJson("before the stop", DateTime.UnixEpoch);
+        Assert.True(_watcher.EnsureWatching(WatchEntry()));
+        var stopped = _watcher.FindWatcher(_watchPath)!;
+
+        stopped.ReportErrorForTest(new IOException("read failed"), stopsDelivery: true);
+
+        Assert.True(stopped.IsFaulted);
+        await restartRescan.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var restarted = _watcher.FindWatcher(_watchPath);
+        Assert.NotNull(restarted);
+        Assert.NotSame(stopped, restarted);
+        Assert.False(restarted.IsFaulted);
+        Assert.Equal(1, _watcher.GetHealthSnapshot().ActiveWatcherCount);
+
+        var dispatched = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _watcher.OnJobChanged += path => dispatched.TrySetResult(path);
+        WriteTaskJson("changed after the restart", DateTime.UnixEpoch);
+        Assert.Equal(Path.GetDirectoryName(taskJson), await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    private WatchPathEntry WatchEntry() => new()
+    {
+        Name = "watcher-test",
+        Path = _watchPath,
+        RootPath = _watchPath,
+    };
+
     [Fact]
     public async Task Dispose_CancelsPendingDispatch()
     {

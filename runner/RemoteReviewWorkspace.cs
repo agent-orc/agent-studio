@@ -402,7 +402,12 @@ public sealed partial class RemoteReviewWorkspace
         var verdicts = resume?.Verdicts?.ToList()
                        ?? _subject.Plan.CarriedVerdicts?.ToList()
                        ?? [];
-        IReadOnlyList<ReviewCommandDto> plannedCommands = _subject.Plan.Commands;
+        // AGT-5334: a resumed attempt keeps the scoped plan its first worker
+        // derived, so carried aspects stay carried and finding aspects keep
+        // their previous-finding prompt.
+        IReadOnlyList<ReviewCommandDto> plannedCommands = resume?.ScopedCommands
+            ?? (resume is null ? _subject.Plan.Commands : WithoutCarriedAspects(_subject.Plan.Commands, verdicts));
+        var scopedCommands = resume?.ScopedCommands;
         var artifacts = resume?.Artifacts?.ToList() ?? [];
         DependencyCacheSession? candidateCache = null;
         var candidateScopes = (_subject.Plan.Preparation ?? [])
@@ -448,6 +453,7 @@ public sealed partial class RemoteReviewWorkspace
             {
                 var scoped = await PlanScopedReviewAsync(_subject.Plan.ScopedReview, plannedCommands, ct);
                 plannedCommands = scoped.Commands;
+                scopedCommands = scoped.Commands;
                 verdicts.AddRange(scoped.CarriedVerdicts);
             }
 
@@ -473,6 +479,11 @@ public sealed partial class RemoteReviewWorkspace
             if (ReviewVerifyReceiptReuse.MaySkipPreparation(pendingTools, reusableVerify.Keys.ToArray()))
                 _log($"review preparation skipped: every pending tool step ({pendingTools.Length}) is reused from a receipt");
             else
+            {
+                // AGT-5334: preparation runs again on a resumed attempt; its
+                // new evidence replaces the checkpointed one instead of
+                // reporting the step twice.
+                if (resume is not null) RemoveCandidatePreparationEvidence(commands, artifacts);
                 candidateCache = await ExecutePreparationAsync(
                     RepositoryPath,
                     "candidate",
@@ -481,6 +492,7 @@ public sealed partial class RemoteReviewWorkspace
                     commands,
                     artifacts,
                     ct, runProjectPrepare: pendingTools.Length > 0);
+            }
 
             // AGT-3424 (AGT-3400 PK7, option X-B): tool commands run first.
             // Whatever stops the attempt here stops it before any agent aspect
@@ -1774,7 +1786,8 @@ public sealed partial class RemoteReviewWorkspace
                     verdicts.ToArray(),
                     containedDeliveryPaths,
                     reviewedTargetPaths,
-                    reviewedTargetMergeBaseSha),
+                    reviewedTargetMergeBaseSha,
+                    scopedCommands),
                 ct);
         }
 
@@ -2017,6 +2030,50 @@ public sealed partial class RemoteReviewWorkspace
             .ToArray();
         for (var index = 0; index < positions.Length; index++)
             ledger[positions[index]] = ordered[index];
+    }
+
+    /// <summary>
+    /// AGT-5334: a checkpoint written before the scoped plan was persisted
+    /// still holds the carried verdicts; their aspects are not run again.
+    /// </summary>
+    private IReadOnlyList<ReviewCommandDto> WithoutCarriedAspects(
+        IReadOnlyList<ReviewCommandDto> commands,
+        IReadOnlyList<ReviewVerdictDto> verdicts)
+    {
+        if (_subject.Plan.ScopedReview is null || (_subject.Plan.CarriedVerdicts?.Count ?? 0) > 0) return commands;
+        var carried = verdicts
+            .Where(verdict => verdict.CarriedOverFrom is not null)
+            .Select(verdict => verdict.Aspect)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return carried.Count == 0
+            ? commands
+            : commands.Where(command => !ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                                        || !carried.Contains(command.Aspect)).ToArray();
+    }
+
+    /// <summary>
+    /// AGT-5334: drops the candidate preparation evidence and its output
+    /// artifacts that a checkpoint carried over, before preparation runs again.
+    /// </summary>
+    private static void RemoveCandidatePreparationEvidence(
+        List<ReviewCommandEvidenceDto> commands,
+        List<ReviewArtifactEvidenceDto> artifacts)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var timingPrefixes = new List<string>();
+        foreach (var item in commands.Where(IsCandidatePreparation))
+        {
+            names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stdout"));
+            names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stderr"));
+            timingPrefixes.Add($"{SafeSegment(item.WorkspaceRole)}.{SafeSegment(item.StepId)}.timing.");
+        }
+        if (names.Count == 0) return;
+        commands.RemoveAll(IsCandidatePreparation);
+        artifacts.RemoveAll(artifact => names.Contains(artifact.Name)
+            || timingPrefixes.Any(prefix => artifact.Name.StartsWith(prefix, StringComparison.Ordinal)));
+
+        static bool IsCandidatePreparation(ReviewCommandEvidenceDto item)
+            => item.Phase == "preparation" && item.WorkspaceRole == "candidate";
     }
 
     private static bool CanResumeCommand(
@@ -3048,6 +3105,29 @@ public sealed partial class RemoteReviewWorkspace
         return candidate;
     }
 
+    /// <summary>
+    /// AGT-5334: the baseline path depends only on the command, so a worker
+    /// that died while measuring it left the worktree that a relaunched worker
+    /// would add again. The prune also clears a registration whose folder is
+    /// already gone, as after the AGT-5326 restart sweep.
+    /// </summary>
+    private async Task RemoveLeftoverBaselineWorktreeAsync(string baselinePath, CancellationToken ct)
+    {
+        if (Directory.Exists(baselinePath))
+        {
+            _log($"review baseline worktree left by an earlier worker, removing path={baselinePath}");
+            var removed = await ProcessRunner.RunAsync(
+                "git", ["worktree", "remove", "--force", baselinePath], RepositoryPath,
+                environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            if (!removed.Success && !ResilientDirectory.TryDelete(baselinePath))
+                _log($"review baseline worktree removal failed path={baselinePath}: {removed.StdErr.Trim()}");
+        }
+        var pruned = await ProcessRunner.RunAsync(
+            "git", ["worktree", "prune"], RepositoryPath,
+            environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+        if (!pruned.Success) _log($"review baseline worktree prune failed: {pruned.StdErr.Trim()}");
+    }
+
     private async Task<(BaselineComparison? Comparison, ReviewInfrastructureException? MissingReport)> CompareToBaselineAsync(
         ReviewCommandDto command,
         ProcessResult subjectResult,
@@ -3083,6 +3163,7 @@ public sealed partial class RemoteReviewWorkspace
             return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct), null);
 
         var baselinePath = Path.Combine(AttemptRoot, $"baseline-{commandHash[..12]}");
+        await RemoveLeftoverBaselineWorktreeAsync(baselinePath, ct);
         try
         {
             var worktree = await ProcessRunner.RunAsync(
@@ -5446,7 +5527,8 @@ internal sealed record ReviewExecutionCheckpoint(
     IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
     IReadOnlyList<string>? ContainedDeliveryPaths = null,
     IReadOnlyList<string>? ReviewedTargetPaths = null,
-    string? ReviewedTargetMergeBaseSha = null);
+    string? ReviewedTargetMergeBaseSha = null,
+    IReadOnlyList<ReviewCommandDto>? ScopedCommands = null);
 
 internal sealed record CommandExecution(
     ProcessResult Process,

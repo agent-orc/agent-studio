@@ -137,15 +137,17 @@ public static class HostAdmissionPolicy
 
     /// <summary>
     /// A coding host that would admit holds its slots for a due post-merge window
-    /// and reports the reservation as a claim hold with its own code.
+    /// and reports the reservation as a claim hold with its own code. The reason
+    /// names what the window waits for, with value and limit (AGT-5344).
     /// </summary>
+    /// <param name="reservation">The window's waiting condition, null when nothing is reserved.</param>
     internal static HostResourceAdmissionDecision ReservePostMergeCapacity(
-        HostResourceAdmissionDecision decision, bool reserved)
-        => reserved && decision.Admitted
+        HostResourceAdmissionDecision decision, string? reservation)
+        => reservation is not null && decision.Admitted
             ? decision with
             {
                 AvailableSlots = 0,
-                Reason = "Due post-merge window has reserved coding capacity.",
+                Reason = $"Due post-merge window has reserved coding capacity, waiting for: {reservation}.",
                 HoldCode = PostMergeReservationHoldCode,
             }
             : decision;
