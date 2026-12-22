@@ -147,7 +147,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Integration conflict history, record version 1, rates and selection evidence (AGT-3969) | [contract](../system/contracts/integration-conflicts.md) |
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |
 | Orchestration decision library, action vocabulary and architecture guard | [contracts/orchestration-decisions.md](../system/contracts/orchestration-decisions.md) |
-| Agent role skill declarations and skill package sidecar validation | [contracts/role-skills.md](../system/contracts/role-skills.md) |
+| Agent role skill declarations, skill package sidecar validation, and the skill export archive with its manifest (AGT-5268) | [contracts/role-skills.md](../system/contracts/role-skills.md) |
 | Skill package sidecar schema with `requires` and `conflictsWith` relations (AGT-5254) | [schemas/skill-sidecar.schema.json](../app/schemas/skill-sidecar.schema.json) |
 | Skill library view on the Team page: installed skill packages with kind, version, owner role, roles and triggers, invalid sidecars as error rows, and the cards whose runs used each skill (AGT-5076); review findings per skill version and the revision card proposal for the owner role (AGT-5267) | [contracts/role-skills.md#skill-library](../system/contracts/role-skills.md#skill-library) |
 | Monolith hosted services: decide / apply-recover inventory, the per-transition switch that selects who decides, AI Operator deciders and the monolith decision guard (AGT-3060) | [architecture/monolith-hosted-services.md](../system/architecture/monolith-hosted-services.md) |

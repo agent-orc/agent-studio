@@ -1,5 +1,9 @@
+using System.Text.Json;
+using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.TeamMembers;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -160,6 +164,86 @@ public sealed class TeamDefinitionValidatorTests
         Assert.Contains("'lead'", issue.Message);
         Assert.Equal("relation-target-team", Assert.Single(TeamDefinitionValidator.CheckStructure(Scope.Workspace, team)).Code);
     }
+
+    [Fact]
+    public void A_team_file_without_member_settings_still_parses_and_a_member_chat_model_round_trips()
+    {
+        const string existing = """{"schemaVersion":1,"members":["cost"],"relations":[],"rights":[]}""";
+        Assert.Null(TeamDefinition.Parse(existing).MemberSettings);
+        Assert.DoesNotContain("memberSettings", JsonSerializer.Serialize(TeamDefinition.Parse(existing), TeamDefinition.Json));
+
+        var team = WithChat("cost", new("claude", ModelIds.ClaudeSonnet55, "medium"));
+        var parsed = TeamDefinition.Parse(JsonSerializer.Serialize(team, TeamDefinition.Json));
+        Assert.Equal(new TeamMemberChatSetting("claude", ModelIds.ClaudeSonnet55, "medium"), parsed.MemberSettings!["cost"].Chat);
+        Assert.Empty(TeamDefinitionValidator.CheckStructure(Scope, parsed));
+    }
+
+    [Fact]
+    public void A_member_chat_model_needs_a_cli_and_a_model_and_no_unknown_fields()
+    {
+        var issue = Assert.Single(TeamDefinitionValidator.CheckStructure(Scope, WithChat("cost", new(" ", ModelIds.ClaudeSonnet55))));
+        Assert.Equal(("error", "member-chat-model"), (issue.Severity, issue.Code));
+        Assert.Contains("'cost' needs a CLI and a model", issue.Message);
+
+        Assert.Throws<JsonException>(() => TeamDefinition.Parse(
+            """{"schemaVersion":1,"members":["cost"],"relations":[],"rights":[],"memberSettings":{"cost":{"chat":{"model":"x"}}}}"""));
+        Assert.Throws<JsonException>(() => TeamDefinition.Parse(
+            """{"schemaVersion":1,"members":["cost"],"relations":[],"rights":[],"memberSettings":{"cost":{"chat":{"cli":"claude","model":"x","speed":1}}}}"""));
+    }
+
+    [Theory]
+    [InlineData("claude", "claude-opus-5-5", "low", null)]
+    [InlineData("claude", "claude-fable-5-2", null, null)]
+    [InlineData("codex", "gpt-6-luna", "high", null)]
+    [InlineData("agy", "gemini-4-neon-low", null, null)]
+    [InlineData("claude", "claude-opus-4-8", "low", "does not include 'claude-opus-4-8' for the claude CLI")]
+    [InlineData("codex", "gpt-6.2-sol", "xhigh", "does not include effort 'xhigh' for the codex CLI")]
+    [InlineData("copilot", "gpt-6.2-sol", null, "does not include the copilot CLI")]
+    public void A_member_chat_model_is_checked_against_the_chat_model_allow_list(
+        string cli, string model, string? effort, string? refusal)
+    {
+        var issues = TeamDefinitionValidator.CheckChatModels(WithChat("cost", new(cli, model, effort)), null,
+            ChatModelAllowList.Builtin);
+
+        if (refusal is null)
+        {
+            Assert.Empty(issues);
+            return;
+        }
+        var issue = Assert.Single(issues);
+        Assert.Equal(("error", "member-chat-model"), (issue.Severity, issue.Code));
+        Assert.Contains("'cost' is not allowed", issue.Message);
+        Assert.Contains(refusal, issue.Message);
+    }
+
+    [Fact]
+    public void A_commit_that_sets_a_refused_chat_model_is_rejected_but_an_unchanged_one_stays()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [$"{ChatModelAllowList.SectionKey}:codex:Models:0"] = "gpt-*",
+        }).Build();
+        using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider();
+        var validator = new TeamDefinitionValidator(services);
+        var claude = Serialize(WithChat("cost", new("claude", ModelIds.ClaudeOpus55, "low")));
+
+        var error = validator.CandidateError(new Dictionary<string, string>(),
+            new Dictionary<string, string> { [Scope.Path] = claude });
+        Assert.Equal(Scope.Path, error!.Path);
+        Assert.Contains("does not include the claude CLI", error.Message);
+
+        // The list shrank after the file was published: the file still loads, and the stale entry
+        // does not block other edits of the team.
+        Assert.Null(validator.Error(Scope.Path, claude));
+        var before = TeamDefinition.Parse(claude);
+        Assert.Empty(TeamDefinitionValidator.CheckChatModels(before with { WeeklyBudgetUsd = 10 }, before,
+            ChatModelAllowList.FromConfiguration(config)));
+    }
+
+    private static TeamDefinition WithChat(string member, TeamMemberChatSetting chat) =>
+        Team with { MemberSettings = new Dictionary<string, TeamMemberSettings> { [member] = new(chat) } };
+
+    private static string Serialize(TeamDefinition team) => JsonSerializer.Serialize(team, TeamDefinition.Json);
 
     private static TeamDefinition WithRight(string kind, string right, string holder) => Team with
     {

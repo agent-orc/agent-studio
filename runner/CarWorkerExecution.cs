@@ -203,7 +203,8 @@ internal static class CarWorkerExecution
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
                 capture is null ? null : start => capture.Register(
-                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation, spec.CompilationId),
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation, spec.CompilationId,
+                codexCleanContext: CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType == CliSelection.GeminiCli ? "agy" : cliType);
@@ -567,33 +568,37 @@ internal static class CarWorkerExecution
         bool codexWebEnabled = false,
         StatusCommandGuard? statusGuard = null,
         Action<ProcessStartInfo>? beforeSpawn = null,
-        FederatedProviderLaunch? providerFederation = null, string? compilationId = null) : ICliProcessSpawner
+        FederatedProviderLaunch? providerFederation = null, string? compilationId = null,
+        bool codexCleanContext = false) : ICliProcessSpawner
     {
+        internal static readonly IReadOnlyList<string> CodexCleanContextOverrides =
+            ["features.plugins=false", "features.apps=false"];
+
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
+            // Codex accepts global config overrides before exec, including exec resume.
+            var nextOverride = 0;
+            void Override(string setting)
+            {
+                startInfo.ArgumentList.Insert(nextOverride++, "-c");
+                startInfo.ArgumentList.Insert(nextOverride++, setting);
+            }
             if (unattendedCoding && cliType == CliSelection.CodexCli)
             {
-                // Codex accepts global config overrides before exec, including exec resume.
-                startInfo.ArgumentList.Insert(0, "-c");
-                startInfo.ArgumentList.Insert(1, $"developer_instructions=\"{CodexUnattendedInstructions}\"");
-                startInfo.ArgumentList.Insert(2, "-c");
-                startInfo.ArgumentList.Insert(3, "background_terminal_max_timeout=300000");
+                Override($"developer_instructions=\"{CodexUnattendedInstructions}\"");
+                Override("background_terminal_max_timeout=300000");
                 // codex-cli 0.174 stopped forcing `never` in exec and 0.176 routes
                 // approvals to a human by default; nobody answers an unattended run.
-                startInfo.ArgumentList.Insert(4, "-c");
-                startInfo.ArgumentList.Insert(5, "approval_policy=\"never\"");
+                Override("approval_policy=\"never\"");
                 // These gates apply before Codex builds the Code Mode host schema.
-                var nextOverride = 6;
-                if (!codexImageEnabled)
-                {
-                    startInfo.ArgumentList.Insert(nextOverride++, "-c");
-                    startInfo.ArgumentList.Insert(nextOverride++, "features.image_generation=false");
-                }
-                if (!codexWebEnabled)
-                {
-                    startInfo.ArgumentList.Insert(nextOverride, "-c");
-                    startInfo.ArgumentList.Insert(nextOverride + 1, "web_search=\"disabled\"");
-                }
+                if (!codexImageEnabled) Override("features.image_generation=false");
+                if (!codexWebEnabled) Override("web_search=\"disabled\"");
+            }
+            if (codexCleanContext && cliType == CliSelection.CodexCli)
+            {
+                // Each clean home would otherwise download its own plugin catalog
+                // and apps tool cache, about 250 MB per task home (AGT-5327).
+                foreach (var setting in CodexCleanContextOverrides) Override(setting);
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType, unattendedCoding,
                 federated: providerFederation is not null, compilationId: compilationId);

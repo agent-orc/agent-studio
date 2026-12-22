@@ -1,0 +1,85 @@
+<section class="problems" aria-labelledby="goal-problems-title" data-testid="goal-problems">
+  <header class="problems__head">
+    <h2 id="goal-problems-title">Problems and decisions</h2>
+    @if (summary()) { <p class="problems__meta" data-testid="goal-problems-summary">{{ summary() }}</p> }
+  </header>
+
+  @if (decisions(); as decisions) {
+    <app-goal-escalations class="problems__sub" [decisions]="decisions" [showEmpty]="true" headingId="goal-page-escalations-title" />
+  }
+
+  <section class="problems__sub" aria-labelledby="goal-problems-list-title">
+    <h3 class="studio-label" id="goal-problems-list-title">Problems</h3>
+    @if (problems(); as problems) {
+      <ul class="problems__items">
+        @for (problem of problems; track problem.kind + ':' + problem.ref) {
+          @let state = problemState(problem.kind);
+          @let href = problemHref(problem);
+          @let age = elapsedLabel(problem.since, now());
+          <li class="problems__item" [attr.data-testid]="'goal-problem-' + problem.kind + '-' + problem.ref">
+            <div class="problems__line">
+              <app-status-indicator [tone]="state.tone" [label]="state.label" [compact]="true" />
+              @if (href) {
+                <a class="problems__ref" [href]="href">{{ problem.ref }}</a>
+              } @else {
+                <span class="problems__ref">{{ problem.ref }}</span>
+              }
+              <span class="problems__title">{{ problem.title }}</span>
+            </div>
+            <p class="problems__fine">
+              Since {{ problem.since | date: 'EEE d MMM, HH:mm' }}@if (age) { ({{ age }})} · on it: {{ onItLabel(problem.onIt) }}
+            </p>
+          </li>
+        } @empty {
+          <li class="problems__fine" data-testid="goal-problems-none">No problems.</li>
+        }
+      </ul>
+    } @else if (problemsFailed()) {
+      <p class="problems__fine" role="status" data-testid="goal-problems-error">The problems could not be loaded.</p>
+    } @else {
+      <p class="problems__fine" role="status">Loading problems…</p>
+    }
+  </section>
+
+  <section class="problems__sub" aria-labelledby="goal-decisions-title">
+    <h3 class="studio-label" id="goal-decisions-title">Decisions</h3>
+    @if (decisions()) {
+      <ul class="problems__items">
+        @for (decision of split().open; track decision.id) {
+          <ng-container *ngTemplateOutlet="row; context: { $implicit: decision }" />
+        }
+        @for (decision of split().recent; track decision.id) {
+          <ng-container *ngTemplateOutlet="row; context: { $implicit: decision }" />
+        }
+        @if (!split().open.length && !split().recent.length) {
+          <li class="problems__fine" data-testid="goal-decisions-none">No other decision names this goal.</li>
+        }
+      </ul>
+    } @else if (decisionsFailed()) {
+      <div class="problems__fine problems__error" role="status" data-testid="goal-decisions-error">
+        <p>The decisions could not be loaded.</p>
+        <div><button type="button" class="studio-button studio-button--secondary" (click)="reloadDecisions.emit()">Reload decisions</button></div>
+      </div>
+    } @else {
+      <p class="problems__fine" role="status">Loading decisions…</p>
+    }
+  </section>
+</section>
+
+<ng-template #row let-decision>
+  @let state = decisionState(decision.status);
+  <li class="problems__item" [attr.data-testid]="'goal-decision-' + decision.id">
+    <div class="problems__line">
+      <app-status-indicator [tone]="state.tone" [label]="state.label" [compact]="true" />
+      <a class="problems__ref" [href]="'#/decisions/' + decision.id">{{ decision.id }}</a>
+      <span class="problems__title">{{ decision.question }}</span>
+    </div>
+    <p class="problems__fine">
+      @if (decision.status === 'open') {
+        Open since {{ decision.atUtc | date: 'EEE d MMM' }}@if (decision.choice) { · recommended: {{ decision.choice }}}
+      } @else {
+        {{ deciderLabel(decision.decidedByKind) }}, {{ decision.atUtc | date: 'EEE d MMM' }}@if (decision.choice) { · chose {{ decision.choice }}}
+      }
+    </p>
+  </li>
+</ng-template>

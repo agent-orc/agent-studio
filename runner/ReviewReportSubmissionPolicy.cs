@@ -51,6 +51,41 @@ public static class ReviewReportSubmissionPolicy
         _ => "ReportRejected",
     };
 
+    /// <summary>
+    /// AGT-5336: a report the server refused for good, or one whose delivery is
+    /// exhausted, still leaves the attempt leased. A short ReviewInfra report
+    /// settles it under the host-failure budget instead of the lease timer. A
+    /// missing task or a superseded attempt has nothing left to settle.
+    /// </summary>
+    public const int MaxSettlementAttempts = 3;
+
+    /// <summary>Short on purpose: the settlement holds the authority gate, which pauses lease renewal.</summary>
+    public static readonly TimeSpan SettlementRetryDelay = TimeSpan.FromSeconds(2);
+
+    public static bool SettlesWithInfrastructureReport(ReviewReportSubmissionAction action)
+        => action is ReviewReportSubmissionAction.TerminalRejected
+            or ReviewReportSubmissionAction.TerminalDeliveryExhausted;
+
+    /// <summary>The readable reason of that settlement report: class, status, code and the server's first message.</summary>
+    public static string SettlementSummary(
+        ReviewReportSubmissionAction action,
+        int? statusCode,
+        string? errorCode,
+        string? serverMessage)
+    {
+        var firstMessage = (serverMessage ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+        var reason = action == ReviewReportSubmissionAction.TerminalDeliveryExhausted
+            ? $"The review report could not be delivered after {MaxReducedReportTransientFailures} failed reduced resends"
+            : "The server refused the review report for good";
+        return $"{reason} (status={statusCode?.ToString() ?? "transport"}, code={errorCode ?? "none"}): "
+               + (string.IsNullOrEmpty(firstMessage)
+                   ? "no server message."
+                   : ReviewFailureText.Shorten(firstMessage, 500))
+               + " The finished review was not recorded; the host-failure budget decides the retry.";
+    }
+
     public static ReviewReportSubmissionAction DecideReduced(
         int? statusCode,
         string? errorCode,

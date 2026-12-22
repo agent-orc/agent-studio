@@ -34,10 +34,14 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     return TestBed.createComponent(OrchestratorSideSheetComponent);
   }
 
-  // CH-10: the composer model service reads the chat model allow-list once.
+  // CH-10: the composer model service reads the chat model allow-list once,
+  // and AGT-5166: the model switch of each conversation it opens.
   function flushChatModelAllowList(http: HttpTestingController) {
     for (const request of http.match('/api/runner/orchestrator-chat/model-allow-list')) {
       request.flush({ entries: [], default: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' } });
+    }
+    for (const request of http.match(request => request.url === '/api/orchestrator/sessions/chat-model')) {
+      request.flush({ contextKey: request.request.params.get('contextKey'), override: null });
     }
   }
 

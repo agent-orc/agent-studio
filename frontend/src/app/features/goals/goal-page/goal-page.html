@@ -14,55 +14,61 @@
       <div><button type="button" class="studio-button studio-button--secondary" (click)="load()">Reload goal</button></div>
     </div>
   } @else if (goal(); as goal) {
-    <section class="goal-page__panel goal-page__header" aria-label="Goal header" data-testid="goal-page-header">
-      <div class="goal-page__title">
-        <h1 id="goal-page-title" data-testid="goal-page-title">{{ goal.title }}</h1>
-        <span class="goal-page__key">{{ goal.key }}</span>
-        <app-status-indicator tone="neutral" [label]="lifecycle()" [compact]="true" detail="Lifecycle state" testId="goal-page-lifecycle" />
-        @if (computedState(); as state) {
-          <app-status-indicator [tone]="state.tone" [label]="state.label" detail="Computed state" testId="goal-page-state" />
-        }
-      </div>
-      @if (isOwner()) {
-        <app-goal-pause class="goal-page__actions" [projectId]="projectId()" [goal]="goal" (moved)="onMoved($event)" />
-      }
-
-      @if (status()?.continuesWhen; as continuesWhen) {
-        <div class="goal-page__continues">
-          <span class="studio-label">Continues when</span>
-          <p data-testid="goal-page-continues">{{ continuesWhen }}</p>
+    <div class="goal-page__grid" [class.goal-page__grid--no-u2]="goal.type !== 'outcome'">
+      <section class="goal-page__panel goal-page__header" aria-label="Goal header" data-testid="goal-page-header">
+        <div class="goal-page__title">
+          <h1 id="goal-page-title" data-testid="goal-page-title">{{ goal.title }}</h1>
+          <span class="goal-page__key">{{ goal.key }}</span>
+          <app-status-indicator tone="neutral" [label]="lifecycle()" [compact]="true" detail="Lifecycle state" testId="goal-page-lifecycle" />
+          @if (computedState(); as state) {
+            <app-status-indicator [tone]="state.tone" [label]="state.label" detail="Computed state" testId="goal-page-state" />
+          }
         </div>
-      } @else if (statusFailed()) {
-        <p class="goal-page__quiet goal-page__wide" role="status" data-testid="goal-page-status-error">The computed state could not be loaded.</p>
+        @if (isOwner()) {
+          <app-goal-pause class="goal-page__actions" [projectId]="projectId()" [goal]="goal" (moved)="onMoved($event)" />
+        }
+
+        @if (status()?.continuesWhen; as continuesWhen) {
+          <div class="goal-page__continues">
+            <span class="studio-label">Continues when</span>
+            <p data-testid="goal-page-continues">{{ continuesWhen }}</p>
+          </div>
+        } @else if (statusFailed()) {
+          <p class="goal-page__quiet goal-page__wide" role="status" data-testid="goal-page-status-error">The computed state could not be loaded.</p>
+        }
+
+        <dl class="goal-page__facts">
+          @if (goal.measure) {
+            <div><dt class="studio-label">Measure</dt><dd data-testid="goal-page-measure">{{ goal.measure }}
+              @if (goal.targetDate) { <span class="goal-page__fine">Target date {{ goal.targetDate | date: 'd MMM y' }}</span> }
+            </dd></div>
+          }
+          @if (next(); as milestone) {
+            <div><dt class="studio-label">Next milestone</dt><dd data-testid="goal-page-next">{{ milestone.id }} due {{ milestone.due | date: 'EEE d MMM' }}
+              <span class="goal-page__fine">{{ criteriaDone(milestone) }} of {{ milestone.criteria.length }} criteria done</span>
+            </dd></div>
+          }
+          <div><dt class="studio-label">Owner</dt><dd data-testid="goal-page-owner">{{ owner() }}</dd></div>
+          @if (goal.type === 'outcome') {
+            <div><dt class="studio-label">Team lead</dt><dd data-testid="goal-page-team-lead">{{ teamLead() }}
+              @if (goal.team) { <span class="goal-page__fine">{{ goal.team === 'workspace' ? 'Workspace team' : 'Project team' }}</span> }
+            </dd></div>
+          }
+          @if (goal.state === 'paused') {
+            <div><dt class="studio-label">Paused until</dt><dd data-testid="goal-page-paused-until">
+              @if (goal.pausedUntil) { {{ goal.pausedUntil | date: 'd MMM y' }} } @else { Until the Owner resumes it }
+            </dd></div>
+          }
+        </dl>
+      </section>
+
+      @if (goal.type === 'outcome') {
+        <app-goal-milestones class="goal-page__u2" [milestones]="goal.milestones ?? []" [forecast]="status()?.forecast ?? null" [goalKey]="goal.key" />
       }
 
-      <dl class="goal-page__facts">
-        @if (goal.measure) {
-          <div><dt class="studio-label">Measure</dt><dd data-testid="goal-page-measure">{{ goal.measure }}
-            @if (goal.targetDate) { <span class="goal-page__fine">Target date {{ goal.targetDate | date: 'd MMM y' }}</span> }
-          </dd></div>
-        }
-        @if (next(); as milestone) {
-          <div><dt class="studio-label">Next milestone</dt><dd data-testid="goal-page-next">{{ milestone.id }} due {{ milestone.due | date: 'EEE d MMM' }}
-            <span class="goal-page__fine">{{ criteriaDone(milestone) }} of {{ milestone.criteria.length }} criteria done</span>
-          </dd></div>
-        }
-        <div><dt class="studio-label">Owner</dt><dd data-testid="goal-page-owner">{{ owner() }}</dd></div>
-        @if (goal.type === 'outcome') {
-          <div><dt class="studio-label">Team lead</dt><dd data-testid="goal-page-team-lead">{{ teamLead() }}
-            @if (goal.team) { <span class="goal-page__fine">{{ goal.team === 'workspace' ? 'Workspace team' : 'Project team' }}</span> }
-          </dd></div>
-        }
-        @if (goal.state === 'paused') {
-          <div><dt class="studio-label">Paused until</dt><dd data-testid="goal-page-paused-until">
-            @if (goal.pausedUntil) { {{ goal.pausedUntil | date: 'd MMM y' }} } @else { Until the Owner resumes it }
-          </dd></div>
-        }
-      </dl>
-    </section>
-
-    @if (goal.type === 'outcome') {
-      <app-goal-milestones [milestones]="goal.milestones ?? []" [forecast]="status()?.forecast ?? null" [goalKey]="goal.key" />
-    }
+      <app-goal-cards class="goal-page__u3" [cards]="cards()" [failed]="cardsFailed()" [milestones]="goal.milestones ?? []" (reload)="reloadCards()" />
+      <app-goal-problems class="goal-page__u4" [projectId]="projectId()" [problems]="problems()" [problemsFailed]="statusFailed()"
+        [decisions]="decisions()" [decisionsFailed]="decisionsFailed()" (reloadDecisions)="reloadDecisions()" />
+    </div>
   }
 </article>

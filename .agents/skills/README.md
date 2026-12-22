@@ -12,7 +12,13 @@ add `scripts/`, `references/`, and `tests/` siblings.
 
 | Skill | When to invoke | Folder |
 |-------|----------------|--------|
-| **Operator** | Operate a Studio installation with the `studio-op` CLI: watch, triage, continue, accept, routing, preflight, and the four runbooks (server-first deploy, base-verdict quarantine, stuck batch flight, lost pending push). | [`operator/`](operator/SKILL.md) |
+| **Operator** | Operate a Studio installation with the `studio-op` CLI. Core: when to invoke, the package and command overview, and the watch loop. Start here; it names the `operator-*` package for each command and runbook. | [`operator/`](operator/SKILL.md) |
+| **Operator guardrails** | Every operator session, before the first write: setup check, confirmation levels, guardrails, what stays with the Owner, reporting to the Owner, anti-patterns. | [`operator-guardrails/`](operator-guardrails/SKILL.md) |
+| **Operator card work** | Archive cards, prepare cards and follow-up rounds, Owner-confirmed override batches, triage and throughput. | [`operator-cards/`](operator-cards/SKILL.md) |
+| **Operator routine operations** | Workspace roles and the other routine `studio-op` commands (continue, move, park, brief, goals, hosts, backups, security, routes, review step models). | [`operator-routine/`](operator-routine/SKILL.md) |
+| **Operator runbooks: deploy** | Runbooks server-first deploy and develop stop from an environment fault. | [`operator-deploy/`](operator-deploy/SKILL.md) |
+| **Operator runbooks: batch gate** | Runbooks base-verdict quarantine, stuck batch flight, lost pending push and unreadable batch record. | [`operator-batch-gate/`](operator-batch-gate/SKILL.md) |
+| **Operator runbooks: Ready queue** | Runbooks stalled Ready queue and switch the fleet to one provider and back. | [`operator-ready-queue/`](operator-ready-queue/SKILL.md) |
 | **Task API** | Create / move / triage tasks via HTTP. Required reading for any CLI work that touches the task queue. | [`task-api/`](task-api/SKILL.md) |
 | **Regenerate README** | Rewrite `README.md` from current product reality (after a load-bearing change). | [`regenerate-readme/`](regenerate-readme/SKILL.md) |
 | **Runtime log analysis** | Inspect backend / runner / CLI logs after an incident. | [`runtime-log-analysis/`](runtime-log-analysis/SKILL.md) |
@@ -25,6 +31,9 @@ add `scripts/`, `references/`, and `tests/` siblings.
 | **Work app** (`studio/work-app`) | Write or update a work app or report for the owner: one HTML file with a JSON data block, tabs, stable reference ids and decisions the owner copies into the chat. Validate with `--work-app validate`. | [`work-app/`](work-app/SKILL.md) |
 
 The Studio and design-direction packages use the [role skills sidecar contract](../../docs/system/contracts/role-skills.md#package-sidecar).
+The operator skill is one core package (`studio/operator`, at most 1,800
+estimated tokens) and six `operator-*` packages of kind `task-procedure` (at
+most 5,000 estimated tokens each) that require the core (AGT-5255, SL-D6).
 After an approved edit to the machine-readable design rules, run
 `node frontend/scripts/generate-design-skill.mjs` from the repository root.
 The design rule tests in frontend lint check the generated section. Run

@@ -60,9 +60,12 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
     private readonly StudioDecisionStore records;
     private readonly TeamDefinitionReader teams;
     private readonly TimeProvider clock;
+    private readonly Func<AgentStudio.Cli.DistributionRoundService>? rounds;
 
-    internal TeamDecisionCoordinator(StudioDecisionStore records, TeamDefinitionReader teams, TimeProvider clock) =>
-        (this.records, this.teams, this.clock) = (records, teams, clock);
+    /// <param name="rounds">The distribution rounds a <c>distribution.plan</c> applies to (AGT-5247).</param>
+    internal TeamDecisionCoordinator(StudioDecisionStore records, TeamDefinitionReader teams, TimeProvider clock,
+        Func<AgentStudio.Cli.DistributionRoundService>? rounds = null) =>
+        (this.records, this.teams, this.clock, this.rounds) = (records, teams, clock, rounds);
 
     internal const string Start = "start";
     internal const string First = "first";

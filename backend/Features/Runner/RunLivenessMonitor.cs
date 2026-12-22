@@ -550,15 +550,23 @@ public sealed class RunLivenessMonitor : IAiOperatorEffect
     /// (AGT-3075). Every identity the card can be leased under is checked.
     /// </summary>
     private bool HasRemoteLeaseHistory(TaskInfo? job, string folder, string slug, bool hasJobJson)
+        => _leases is not null
+           && LeaseKeys(job, folder, slug, hasJobJson).Any(key => _leases.Inspect(key).Lease is not null);
+
+    /// <summary>
+    /// Every identity a progress card can be leased under. Shared with
+    /// <see cref="StaleProgressArchiver"/> so both recovery sweeps look up the
+    /// same lease (AGT-5332).
+    /// </summary>
+    internal static IEnumerable<string> LeaseKeys(TaskInfo? job, string folder, string slug, bool hasJobJson)
     {
-        if (_leases is null) return false;
         var claimKey = !string.IsNullOrWhiteSpace(job?.Key) ? job.Key
             : !string.IsNullOrWhiteSpace(job?.TaskKey) ? job.TaskKey
             : job?.Id;
         return new[] { claimKey, hasJobJson ? TryReadTaskKey(folder) : null, slug }
             .Where(key => !string.IsNullOrWhiteSpace(key))
-            .Distinct(StringComparer.Ordinal)
-            .Any(key => _leases.Inspect(key!).Lease is not null);
+            .Select(key => key!)
+            .Distinct(StringComparer.Ordinal);
     }
 
     private static string? TryReadTaskKey(string jobFolder)

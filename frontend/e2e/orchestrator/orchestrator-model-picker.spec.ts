@@ -155,7 +155,7 @@ async function choose(page: Page, model: string, reasoning: string) {
   await expect(trigger).toContainText(reasoning);
 }
 
-test('a configured GPT-only allow-list picker persists across Board and Task contexts', async ({ page }, testInfo) => {
+test('a configured GPT-only allow-list picker keeps a switch within its conversation only', async ({ page }, testInfo) => {
   await stubWorkspace(page);
   await page.addInitScript(({ project }) => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
     v: 1,
@@ -238,6 +238,9 @@ test('a configured GPT-only allow-list picker persists across Board and Task con
   await page.getByTestId('orch-open-chats-panel').click();
   await page.getByTestId(`chat-session-row-task:${PROJECT}/${TASK_KEY}`)
     .getByTestId('chat-session-open').click();
+  // AGT-5166: the switch belongs to the project conversation; the card's conversation starts on the default.
+  await expect(page.getByTestId('cac-model-selector-trigger'))
+    .toHaveAttribute('aria-label', /gpt-5\.6-sol.*ultra/);
 
   await choose(page, 'gpt-5.4-mini', 'low');
   await choose(page, 'gpt-5.3-codex-spark', 'high');
