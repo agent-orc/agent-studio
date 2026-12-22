@@ -3291,6 +3291,18 @@ comparison before Quality Studio's verdict contract can decide a review.
   unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
   lane-change reason, incident interval and current delivery containment to
   restore earlier acceptances with a recovery history entry.
+  For the 2026-12-22 incident, deploy the updated Studio backend and allow
+  the acceptance backstop to run (at startup and every
+  `Integration:BackstopIntervalMinutes`, 15 minutes by default). It checks
+  Human Review cards in Coding Agent Runner whose last lane change was a
+  system acceptance-integration failure between 12:15Z and 12:36Z, naming
+  the divergence and `a645c0e`. It requires an earlier Completed lane entry
+  and verifies that the current delivery is contained in the published
+  integration branch. It restores Completed with the earlier acceptance
+  actor and time and appends the lane-change qualifier
+  `server-checkout-damage-repair-2026-12-22`. Verify those fields in the card
+  history after the sweep. Cards with a later delivery, later lane change,
+  or unavailable containment remain in Human Review for inspection.
   Repository identity (default
   line, delivery attribution) is still read from the registered checkout,
   because a detached worktree cannot answer it. See

@@ -244,11 +244,9 @@ public class TaskStateMachine
         var checkoutIncidentRepair = checkoutIncidentAcceptance is not null
             && targetState == TaskStates.Completed && cause == TimelineActors.System
             && _timeline is not null && _mutations is not null
-            && AgentStudio.Integration.AcceptedIntegrationBackstopHostedService.CheckoutIncidentAcceptance(recheck, _timeline) is not null
-            && ReviewSubjectStore.IsValidResultSha(checkoutIncidentAcceptance.ResultSha)
-            && string.Equals(checkoutIncidentAcceptance.ResultSha,
-                AgentStudio.Integration.AcceptedIntegrationBackstopHostedService.CheckoutIncidentDeliverySha(recheck),
-                StringComparison.OrdinalIgnoreCase);
+            && checkoutIncidentAcceptance.IntegrationBranch is { Length: > 0 } checkoutBranch
+            && AgentStudio.Integration.CheckoutIncidentAcceptanceRecovery.ReadClaim(recheck, _timeline, checkoutBranch)
+                == checkoutIncidentAcceptance;
         if (checkoutIncidentAcceptance is not null && !checkoutIncidentRepair)
             return new MoveJobOutcome(MoveJobStatus.Failure, "Checkout incident acceptance repair no longer matches the card.");
 
@@ -298,10 +296,10 @@ public class TaskStateMachine
 
         // The admission guard has accepted the move. Keep the result write
         // inside the lane lock so a failed write leaves the source lane intact.
-        if (checkoutIncidentRepair && !_mutations!.SetCompletionClaimOnFolder(recheck.FolderPath, checkoutIncidentAcceptance))
-            return new MoveJobOutcome(MoveJobStatus.Failure, "The earlier acceptance could not be recorded.");
         if (beforeMove?.Invoke(recheck) is { } resultFailure)
             return resultFailure;
+        if (checkoutIncidentRepair && !_mutations!.SetCompletionClaimOnFolder(recheck.FolderPath, checkoutIncidentAcceptance))
+            return new MoveJobOutcome(MoveJobStatus.Failure, "The earlier acceptance could not be recorded.");
 
         // BP-03: Ready opens a reissue generation and Progress opens an
         // execution generation. A folder-scoped remote review subject belongs

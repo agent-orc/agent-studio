@@ -26,7 +26,7 @@ public sealed class TransitionDecisionBoundaryTests
         // AGT-3060 (I18): background deciders moved out of the monolith.
         "AiOperatorDecisionPolicy", "OperatorAdmissionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
         "GateEnvironmentRetryPolicy", "GateEnvironmentContinuationPolicy",
-        "DeliveryChainPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
+        "DeliveryChainPolicy", "CheckoutIncidentRecoveryPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
         // AGT-4727: routing of a brief check verdict.
         "BriefCheckRoutingPolicy",
         // AGT-3207: interventions on operational stall events.

@@ -28,7 +28,8 @@ public partial class GitService
                     .Where(file => Path.GetFileName(file) is { Length: 38 or 62 } suffix
                         && suffix.All(Uri.IsHexDigit) && new FileInfo(file).Length == 0)
                     .ToArray();
-                var (output, error, code) = RunGitArgs(root, "fsck", "--connectivity-only", "--no-dangling");
+                var (output, error, code) = RunGitArgs(root, ct, "fsck", "--connectivity-only", "--no-dangling");
+                ct.ThrowIfCancellationRequested();
                 if (code == 0 && empty.Length == 0) return null;
                 detail += $": {output.Trim()} {error.Trim()}";
                 if (empty.Length > 0)
@@ -39,6 +40,7 @@ public partial class GitService
                 var quarantine = Path.Combine(common, "studio-damaged-objects");
                 foreach (var file in empty)
                 {
+                    ct.ThrowIfCancellationRequested();
                     if (new FileInfo(file).Length != 0) continue;
                     Directory.CreateDirectory(quarantine);
                     var sha = Path.GetFileName(Path.GetDirectoryName(file)) + Path.GetFileName(file);
@@ -49,7 +51,8 @@ public partial class GitService
                 // or updating any tracking or local branch refs.
                 if (HasRemote(root, "origin"))
                 {
-                    var (refs, listError, listCode) = RunGitArgs(root, "ls-remote", "--refs", "origin");
+                    var (refs, listError, listCode) = RunGitArgs(root, ct, "ls-remote", "--refs", "origin");
+                    ct.ThrowIfCancellationRequested();
                     if (listCode != 0)
                         detail += " Recovery ref listing: " + listError.Trim();
                     else
@@ -68,7 +71,8 @@ public partial class GitService
                     }
                 }
 
-                var (remaining, remainingError, verified) = RunGitArgs(root, "fsck", "--connectivity-only", "--no-dangling");
+                var (remaining, remainingError, verified) = RunGitArgs(root, ct, "fsck", "--connectivity-only", "--no-dangling");
+                ct.ThrowIfCancellationRequested();
                 if (verified == 0)
                 {
                     _logger.LogWarning("{Damage}; repaired from origin", detail);

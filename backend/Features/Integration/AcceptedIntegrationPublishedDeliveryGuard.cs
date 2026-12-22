@@ -75,14 +75,14 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
             && IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch));
     }
 
-    internal static string? CurrentDeliverySha(TaskInfo job)
+    internal static string? CurrentDeliverySha(TaskInfo job, bool includeCompletionClaim = true)
     {
         var resolved = DeliveryRefResolver.Resolve(job.Id, job.FolderPath).ExpectedResultSha;
         if (ReviewSubjectStore.IsValidResultSha(resolved)) return resolved;
         var subject = ReviewSubjectStore.Read(job.FolderPath)?.ResultSha;
         return ReviewSubjectStore.IsValidResultSha(subject)
             ? subject
-            : job.CompletionClaim?.ResultSha;
+            : includeCompletionClaim ? job.CompletionClaim?.ResultSha : null;
     }
 
     /// <summary>

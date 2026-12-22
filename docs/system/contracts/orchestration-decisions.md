@@ -150,6 +150,15 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For the 2026-12-22 server checkout incident (AGT-5349), the acceptance
+backstop applies an earlier acceptance after the checkout is repaired. The
+`CheckoutIncidentRecoveryPolicy` validates the recorded lane history and
+review timestamp through `MonolithTransitionAdapter`. The host verifies the
+current delivery's published containment and the state machine rechecks the
+acceptance claim and source-card fences before applying the recovery. This is
+an application-recovery operation for an existing acceptance, so it uses the
+backstop's existing recovery authority.
+
 For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
 optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
 subject identity. False holds an integrating Auto Review card, and true
