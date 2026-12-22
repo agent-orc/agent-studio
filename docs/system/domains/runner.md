@@ -270,6 +270,17 @@ Provider auth and model probes reuse their provider's dedicated home. Each
 invocation releases its lease when it finishes, allowing later sweeps to reclaim
 expired task homes that share its lock stripe.
 
+Codex launches in a clean context pass `-c features.plugins=false` and
+`-c features.apps=false`. Otherwise each home downloads its own remote plugin
+catalog, plugin cache and apps tool cache, about 250 MB per home, which filled
+runner disks (AGT-5327). The storage sweep also removes the regenerable `cache`
+and `plugins` folders of idle Codex homes. It runs once in the background after
+daemon start and again on each five-minute tick, each pass limited to two minutes.
+It skips homes of reserved slots, homes whose lock stripe a worker or probe
+holds, and homes bound to a live process. It never touches `sessions`,
+`auth.json`, `config.toml` or the state databases, so a continued session
+resumes in the same home.
+
 The same sweep checks the M1 pilot preparation cache in the user data directory.
 It reclaims unbound per-run copies after the existing 24-hour orphan window and
 includes their bytes in the preparation-copy footprint. Published entries and
