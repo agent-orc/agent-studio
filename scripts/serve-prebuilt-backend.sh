@@ -100,11 +100,11 @@ case "${PW_E2E_PROFILE:-standard}" in
   # bootstraps its Owner and API token without sharing first-run state.
   # networked-checkout: a networked monolith whose project is URL-registered,
   # so the first card must get its server checkout from the UI (AGT-3673).
-  networked-monolith|operator-cli|networked-checkout)
+  networked-monolith|operator-cli|networked-checkout|networked-checkout-later)
     export Security__Profile=networked
     export Security__TrustedProxyAddresses=127.0.0.1
     export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
-    if [[ "${PW_E2E_PROFILE}" == networked-checkout ]]; then
+    if [[ "${PW_E2E_PROFILE}" == networked-checkout || "${PW_E2E_PROFILE}" == networked-checkout-later ]]; then
       source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
       e2e_networked_https_key_prepare
       source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"

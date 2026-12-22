@@ -198,7 +198,7 @@ export class ProjectBasicsCardComponent {
   private loadCheckout(project: RegistryProjectSummary): void {
     this.checkout.set(null);
     const version = ++this.checkoutRequestVersion;
-    if (serverCheckoutMissing(project)) return;
+    if (serverCheckoutMissing(project) || (!project.repositoryPath?.trim() && !project.rootPath?.trim())) return;
     this.http.get<CheckoutStatus>(`/api/projects/${encodeURIComponent(project.displayName)}/checkout/status`).subscribe({
       next: (status) => {
         if (version === this.checkoutRequestVersion) this.checkout.set(status);
@@ -237,6 +237,7 @@ export class ProjectBasicsCardComponent {
       next: (updated) => {
         this.saving.set(false);
         this.seed(updated);
+        this.serverCheckout.load(updated.id);
         this.savedMessage.set(renamed || pathsChanged
           ? 'Saved. Restart the backend before local auto-pickup uses identity or path changes.'
           : 'Project basics saved.');
