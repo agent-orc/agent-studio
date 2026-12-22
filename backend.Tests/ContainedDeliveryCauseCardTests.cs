@@ -160,6 +160,82 @@ public sealed class ContainedDeliveryCauseCardTests : IDisposable
         Assert.False(verification?.GateFailed);
     }
 
+    /// <summary>
+    /// AGT-5338 - a gate that stops without a verdict (a held test hits its
+    /// timeout) spends the lane's one run on that branch tip. Recovery used to
+    /// ask for it again on every 15-minute backstop sweep without end. Read
+    /// from the lane's durable record, as the board projection reads it, the
+    /// same tip now waits, also after a restart, and a new tip gets one run.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task TimedOutVerificationGate_RunsOncePerBranchTip()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["WatchPaths:0:Name"] = Project,
+            ["WatchPaths:0:Path"] = _store,
+            ["WatchPaths:0:RootPath"] = _repo,
+            ["WatchPaths:0:RepositoryPath"] = _repo,
+        }).Build();
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        registry.EnsureProjectForStorage(_store, Project, DefaultWorkspace.Id);
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var mutations = new TaskMutationService(scanner,
+            new ClientIdentityStore(config, NullLogger<ClientIdentityStore>.Instance), registry,
+            new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
+            NullLogger<TaskMutationService>.Instance,
+            timeline);
+        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
+        var gate = new TimedOutGate();
+        var runner = new MergeIntoDevelopRunner(
+            new GitService(NullLogger<GitService>.Instance, scanner, config),
+            pipeline,
+            NullLogger<MergeIntoDevelopRunner>.Instance,
+            projectSettings: settings,
+            preDevelopBuildGate: new PreDevelopBuildGate(gate),
+            preDevelopTimeout: TimeSpan.FromSeconds(30),
+            taskScanner: scanner,
+            timeline: timeline);
+        var lane = GitService.IntegrationLaneRef("develop");
+        AcceptedIntegrationRecoveryAction Recovery(TaskInfo card)
+            => TaskIntegrationStatusService.ResolveMergedRecovery(
+                card,
+                IntegrationVerificationProjection.Resolve(
+                    IntegrationVerificationStore.Read(card.FolderPath),
+                    null,
+                    [],
+                    LaneTip(lane),
+                    "develop"),
+                null).Action;
+
+        var card = CreateCardMergedWithoutGate(mutations, scanner, pipeline, "held.txt");
+        var first = await runner.RunAsync(Project, card.Id, card.FolderPath, _store, "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, first.Outcome);
+        Assert.Equal(1, gate.Invocations);
+        var recorded = IntegrationVerificationStore.Read(card.FolderPath)!;
+        Assert.Equal(LaneTip(lane), recorded.Sha);
+        Assert.Equal(IntegrationVerificationEvidence.GateRun, recorded.Evidence);
+        Assert.False(recorded.GateFailed);
+        Assert.Equal(AcceptedIntegrationRecoveryAction.AwaitBranchChange, Recovery(card));
+
+        // Another card moves the lane tip: a new branch state gets one new run.
+        CreateCardMergedWithoutGate(mutations, scanner, pipeline, "next.txt");
+        Assert.Equal(AcceptedIntegrationRecoveryAction.Retry, Recovery(card));
+        var second = await runner.RunAsync(Project, card.Id, card.FolderPath, _store, "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, second.Outcome);
+        Assert.Equal(2, gate.Invocations);
+        Assert.NotEqual(recorded.Sha, IntegrationVerificationStore.Read(card.FolderPath)?.Sha);
+        Assert.Equal(AcceptedIntegrationRecoveryAction.AwaitBranchChange, Recovery(card));
+    }
+
     private TaskInfo CreateCardMergedWithoutGate(
         TaskMutationService mutations,
         TaskScannerService scanner,
@@ -223,6 +299,36 @@ public sealed class ContainedDeliveryCauseCardTests : IDisposable
         var stdout = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         return (process.ExitCode, stdout, stderr.GetAwaiter().GetResult());
+    }
+
+    /// <summary>A held test: the gate reaches its timeout without a verdict about the tree.</summary>
+    private sealed class TimedOutGate : IBuildTestGateRunner
+    {
+        public int Invocations { get; private set; }
+
+        public Task<BuildTestGateResult> RunAsync(
+            BuildTestGateRequest request,
+            IReadOnlyList<string>? changedFiles,
+            BuildProfile? profile,
+            PostStepMode mode,
+            TimeSpan timeout,
+            CancellationToken ct)
+        {
+            Invocations++;
+            return Task.FromResult(new BuildTestGateResult(
+                BuildTestGateVerdict.Fail,
+                124,
+                10,
+                "test host held past its budget",
+                "The gate timed out before the tests finished",
+                true,
+                true)
+            {
+                ExpectedSha = request.ExpectedSha,
+                TestedSha = request.ExpectedSha,
+                FailureKind = BuildTestGateFailureKind.Timeout,
+            });
+        }
     }
 
     private sealed class RedGate : IBuildTestGateRunner

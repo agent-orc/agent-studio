@@ -1,4 +1,4 @@
-import type { GoalDecision, GoalStatus, GoalView } from '../../../models/project-goals.model';
+import type { GoalCostAccount, GoalDecision, GoalJournalEntry, GoalStatus, GoalView } from '../../../models/project-goals.model';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 
 const created = { at: '2026-12-21T09:00:00Z', actor: 'Operator', reason: 'Owner decision E9.', from: null, to: 'proposed' };
@@ -68,4 +68,32 @@ export function exampleDecisions(): GoalDecision[] {
     exampleDecision(),
     exampleDecision({ id: 'DEC-MEMO-8', question: 'Skip the restore drill to meet M2?', choice: 'Hold the hard limit', atUtc: '2027-01-17T09:00:00Z' }),
   ];
+}
+
+const JOURNAL_KINDS = ['team-lead-report', 'decision', 'milestone', 'state', 'operator'] as const;
+
+/** `count` journal entries, newest first, one hour apart from `start` backwards (AGT-5290). */
+export function exampleJournal(count: number, start = '2027-01-20T08:00:00Z', offset = 0): GoalJournalEntry[] {
+  return Array.from({ length: count }, (_, index) => {
+    const number = offset + index;
+    const kind = JOURNAL_KINDS[number % JOURNAL_KINDS.length];
+    const at = new Date(Date.parse(start) - number * 3_600_000).toISOString();
+    return {
+      id: `${kind}:${number}`, at, kind,
+      author: kind === 'team-lead-report' ? 'hosting-lead' : kind === 'decision' ? 'Ada Owner' : 'Studio',
+      authorKind: kind === 'team-lead-report' ? 'team-member' : kind === 'decision' ? 'human' : 'studio',
+      text: kind === 'team-lead-report' ? `Daily report ${number}: stage backup restore still open, MEMO-42 in review.`
+        : kind === 'decision' ? `Move M2 to 22 January: approved` : kind === 'milestone' ? `M2 moved: Stage runs with verified backup`
+          : kind === 'state' ? 'proposed -> active' : 'Hosting window confirmed with the provider.',
+      refs: kind === 'decision' ? ['DR-17'] : kind === 'milestone' ? ['M2'] : [],
+    };
+  });
+}
+
+export function exampleCostAccount(overrides: Partial<GoalCostAccount> = {}): GoalCostAccount {
+  return {
+    goalKey: 'MEMO-G10', cards: [{ cardKey: 'MEMO-42', pricedUsd: 31.2 }, { cardKey: 'MEMO-44', pricedUsd: 11.15 }],
+    totalPricedUsd: 42.35, unpricedEntryCount: 3,
+    freshness: { status: 'complete', asOf: '2027-01-20T07:55:00Z', warning: null }, ...overrides,
+  };
 }

@@ -46,6 +46,7 @@ public sealed class DecisionCardApplyTests : IDisposable
                     new ConceptImplementationTask
                     {
                         Title = "Release identity without lock file",
+                        Summary = "People summary: the release name comes from the manifest.",
                         PromptMarkdown = "Derive the release identity from the manifest instead of the lock file.",
                     },
                     new ConceptImplementationTask
@@ -363,6 +364,8 @@ public sealed class DecisionCardApplyTests : IDisposable
         });
         Assert.Contains("Derive the release identity",
             File.ReadAllText(Path.Combine(created[0].FolderPath, "prompt.md")));
+        Assert.Equal("People summary: the release name comes from the manifest.", created[0].Summary);
+        Assert.Null(created[1].Summary);
         var ledger = AgentStudio.Pipeline.SpawnedTaskLedger.Read(
             h.Scanner.FindJob(decisionId, _watchPath)!.FolderPath);
         Assert.Equal(2, ledger.Count);

@@ -33,6 +33,9 @@ canonical layout:
       PROJ-023.json
     workspace-skills/
       <workspaceId>/<namespace>/<name>/<version>/
+    move-follow-ups/
+      <sequence>-<id>.json
+      failed/
   projects/
     PROJ-023/
       tasks/
@@ -156,6 +159,18 @@ derive their best run, commit distance, direction, and diff containment from
 Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
+
+`<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
+after the move answers (AGT-5318): the provenance anchor of the move and the
+branch reclaim of an archive move. The move request writes one JSON file per
+follow-up, named by a 19-digit sequence, by an atomic rename without a disk
+flush. `TaskMoveFollowUpWorker` runs the files in name order, so the
+follow-ups of one card keep the order of its moves, and deletes a file only
+after its work succeeded; a process restart runs what is left. A follow-up
+that fails eight times, or a file that is unreadable or names an unknown kind,
+moves to `failed/` for diagnosis. The files are runtime
+state: workspace commits exclude the directory. Without a configured
+`TaskRepository` the move runs this work in the request, as before.
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round

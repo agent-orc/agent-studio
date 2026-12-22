@@ -389,7 +389,13 @@ batch verification is re-enabled, and its gate is retried.
     lane". Per-task fallbacks still never start while a batch is formed or
     running; the new rule holds the other gate kinds (merge, review and other
     projects' gates). Claimed batch gates run at the Task Server and are not
-    counted.
+    counted. AGT-5337: a held request with a queue limit
+    (`QueueWaitTimeout`, set on every integration check that holds the
+    project reservation or the merge lock, 2 minutes) waits at most that
+    long. It then returns a `machine-gate-queue` overrun in phase `queue`
+    whose reason starts with "No free gate slot", the same result as a full
+    machine slot queue, and the gate never starts. The admission wait counts
+    against that limit, so admission and slot together stay within it.
   - A per-card green suite is not started for a card a batch gates anyway
     (`BatchGateLookAheadPlanner.PerTaskSuiteRefusal`). The check runs right
     before a per-task fallback gate starts, after its slot and batch waits,

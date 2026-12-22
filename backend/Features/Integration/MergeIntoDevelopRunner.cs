@@ -2023,19 +2023,11 @@ public sealed partial class MergeIntoDevelopRunner
                     return flight;
                 }) : null;
             var runningGate = _preDevelopBuildGate.RunAsync(
-                new BuildTestGateRequest(repoRoot, gatedSha, "merge-into-develop-build-gate")
+                IntegrationGateRequest(repoRoot, gatedSha, "merge-into-develop-build-gate", project, jobId,
+                    jobFolderPath, integrationBranch, preDevelopTimeoutSource) with
                 {
-                    Project = project,
-                    JobId = jobId,
-                    Lane = TaskStates.Completed,
                     TestExecution = TestExecutionFor(project),
-                    JobFolderPath = jobFolderPath,
-                    SubjectRef = integrationBranch,
                     DiffBaseSha = preMergeTip,
-                    TimeoutBudgetSource = preDevelopTimeoutSource,
-                    QueueWaitTimeout = _holdsBatchReservation.Value
-                        ? BatchIntegrationReservationService.IntegrationGateQueueCap : null,
-                    InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                     CoveredRequirements = reuse.Reused ? reuse.CoveredRequirements : [],
                     IntegrationHandoff = handoff,
                     BackendGuardTree = guardTree,
@@ -2427,6 +2419,30 @@ public sealed partial class MergeIntoDevelopRunner
     private TimeSpan ResolveGateInfrastructureTimeout() => TimeSpan.FromSeconds(Math.Max(1,
         _configuration?.GetValue<int?>(GateInfrastructureTimeoutConfigKey) ?? 120));
 
+    /// <summary>
+    /// AGT-5337: the one place every integration check request is built. A
+    /// check that holds the project reservation (or, with
+    /// <paramref name="holdsLane"/>, the merge lock alone) waits at most
+    /// <see cref="BatchIntegrationReservationService.IntegrationGateQueueCap"/>
+    /// for a gate slot and for the batch lane admission; the queue overrun
+    /// then reads as "no free slot", not as a verdict on the code.
+    /// </summary>
+    private BuildTestGateRequest IntegrationGateRequest(string repoRoot, string sha, string executor,
+        string project, string jobId, string? jobFolderPath, string? subjectRef, string? timeoutSource,
+        bool? holdsLane = null)
+        => new(repoRoot, sha, executor)
+        {
+            Project = project,
+            JobId = jobId,
+            Lane = TaskStates.Completed,
+            JobFolderPath = jobFolderPath,
+            SubjectRef = subjectRef,
+            TimeoutBudgetSource = timeoutSource,
+            QueueWaitTimeout = holdsLane ?? _holdsBatchReservation.Value
+                ? BatchIntegrationReservationService.IntegrationGateQueueCap : null,
+            InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
+        };
+
     private int? ProjectGateTimeoutOverrideSecondsFor(string project)
     {
         if (_projectSettings == null) return null;
@@ -2513,18 +2529,10 @@ public sealed partial class MergeIntoDevelopRunner
             var settings = _projectSettings.Get(project);
             var (preMainTimeout, preMainTimeoutSource) = ResolveGateTimeout(project, _preMainTimeout);
             gate = await _preMainTestGate.RunAsync(
-                new BuildTestGateRequest(repoRoot, sourceSha, "merge-into-main")
+                IntegrationGateRequest(repoRoot, sourceSha, "merge-into-main", project, jobId,
+                    jobFolderPath, workBranch, preMainTimeoutSource) with
                 {
-                    Project = project,
-                    JobId = jobId,
-                    Lane = TaskStates.Completed,
                     TestExecution = settings.TestExecution,
-                    JobFolderPath = jobFolderPath,
-                    SubjectRef = workBranch,
-                    TimeoutBudgetSource = preMainTimeoutSource,
-                    QueueWaitTimeout = _holdsBatchReservation.Value
-                        ? BatchIntegrationReservationService.IntegrationGateQueueCap : null,
-                    InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 },
                 settings.BuildProfile,
                 preMainTimeout,
@@ -2682,18 +2690,10 @@ public sealed partial class MergeIntoDevelopRunner
         var settings = _projectSettings.Get(project);
         var (preMainTimeout, preMainTimeoutSource) = ResolveGateTimeout(project, _preMainTimeout);
         var gate = await _preMainTestGate.RunAsync(
-            new BuildTestGateRequest(repoRoot, sourceSha, "merge-into-main")
+            IntegrationGateRequest(repoRoot, sourceSha, "merge-into-main", project, jobId,
+                jobFolderPath, taskBranch, preMainTimeoutSource) with
             {
-                Project = project,
-                JobId = jobId,
-                Lane = TaskStates.Completed,
                 TestExecution = settings.TestExecution,
-                JobFolderPath = jobFolderPath,
-                SubjectRef = taskBranch,
-                TimeoutBudgetSource = preMainTimeoutSource,
-                QueueWaitTimeout = _holdsBatchReservation.Value
-                    ? BatchIntegrationReservationService.IntegrationGateQueueCap : null,
-                InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
             },
             settings.BuildProfile,
             preMainTimeout,

@@ -1078,6 +1078,17 @@ public sealed partial class RemoteReviewWorkspace
                 retryPerformed = true;
                 await EnsureRetryDependenciesAsync(
                     RepositoryPath, "candidate", command.StepId, commands, artifacts, ct);
+                if (ReviewHostFailurePolicy.Classify(command, execution.Process, execution.AgentUsage is not null) is not null)
+                {
+                    commands.Add(await AddCommandEvidenceAsync(
+                        command.StepId, command.Aspect, command.FileName, command.Arguments,
+                        headBefore, treeBefore, execution.Process, execution.StartedAt,
+                        execution.FinishedAt, execution.Signal, command.TimeoutSeconds,
+                        "verification", "candidate", null, null, true, false, null,
+                        artifacts, ct, command, envelope: execution.Envelope));
+                    await ThrowIfHostFailureAsync(
+                        "Review report retry", command, execution, candidateCache, commands, artifacts, ct);
+                }
                 if (execution.Signal is null
                     && ReviewTestReportPolicy.Missing(command, execution.Process, setupChangeReason is not null))
                 {
@@ -2554,6 +2565,43 @@ public sealed partial class RemoteReviewWorkspace
         return cache;
     }
 
+    private async Task ThrowIfHostFailureAsync(
+        string run,
+        ReviewCommandDto command,
+        CommandExecution execution,
+        DependencyCacheSession? cache,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        CancellationToken ct)
+    {
+        // AGT-5335: every execution passes the same host checks before its
+        // result may grade the delivery or enter the baseline store.
+        var classification = ReviewHostFailurePolicy.Classify(
+            command, execution.Process, execution.AgentUsage is not null);
+        if (classification is null) return;
+        var budget = BudgetSummary(command.TimeoutSeconds, execution, command.Model);
+        if (classification == ReviewHostFailurePolicy.ToolUnavailableClassification)
+        {
+            var quarantined = QuarantineRestoredCache(cache, command.StepId, execution.Process);
+            throw await InfrastructureFailureAsync(
+                classification,
+                $"{run} '{command.StepId}' could not use its declared toolchain: " +
+                $"{CommandLine(command)}; exit={execution.Process.ExitCode}; budget={budget}." +
+                (quarantined is null ? "" : $" quarantinedCacheEntry={quarantined}."),
+                commands, artifacts, ct);
+        }
+        throw await InfrastructureFailureAsync(
+            classification,
+            classification == ReviewInfraAttributionPolicy.TmpMountTornDownClassification
+                ? $"{run} '{command.StepId}' failed with a torn-down-/tmp signature " +
+                  "(MSB1025, SocketException (99), or a NuGet mkdtemp ENOENT), not a product failure: " +
+                  $"{CommandLine(command)}; exit={execution.Process.ExitCode}; budget={budget}."
+                : $"{run} '{command.StepId}' was refused by its CLI before grading: " +
+                  $"{CommandLine(command)}; exit={execution.Process.ExitCode}; cause={classification}; " +
+                  $"detail={FailureDetail(execution.Process)}; budget={budget}.",
+            commands, artifacts, ct);
+    }
+
     /// <summary>
     /// AGT-3748: quarantines the entry this workspace restored when a review
     /// command then misses a declared tool or module. Returns the quarantine
@@ -2683,8 +2731,8 @@ public sealed partial class RemoteReviewWorkspace
             repeatObservation,
             ParsedTestFailures(process).Concat(comparison?.NewFailures ?? []).Concat(comparison?.PreExistingFailures ?? [])
                 .Concat(comparison?.InitialFailures ?? []).Distinct(StringComparer.Ordinal)
-                .ToDictionary(test => test, test => ReviewCommandExitDiagnosis.OutputTail(
-                    TestFailureMessages.FirstError(process.StdOut + "\n" + process.StdErr, test), "").Stdout,
+                .ToDictionary(test => test, test => ReviewCommandExitDiagnosis.FailureMessage(
+                    TestFailureMessages.FirstError(process.StdOut + "\n" + process.StdErr, test)),
                     StringComparer.Ordinal),
             plannedCommand?.CliType,
             plannedCommand?.ModelSelection)
@@ -2827,11 +2875,7 @@ public sealed partial class RemoteReviewWorkspace
     }
 
     private static bool MissingToolchain(ProcessResult process)
-        => process.ExitCode == 127
-           || (process.ExitCode != 0
-               && (process.StdOut + "\n" + process.StdErr).Contains(
-                   "node_modules/@angular/cli/bin/ng.js",
-                   StringComparison.OrdinalIgnoreCase));
+        => ReviewHostFailurePolicy.MissingToolchain(process);
 
     /// <summary>
     /// AGT-2750: a <c>PrivateTmp=true</c> unit restart deletes the detached
@@ -2848,10 +2892,9 @@ public sealed partial class RemoteReviewWorkspace
     /// process-level evidence only (AGT-2857).
     /// </summary>
     private static bool TmpMountTornDownDuringBuild(ProcessResult process)
-        => ReviewInfraAttributionPolicy.Attribute(process)
-           == ReviewInfraAttribution.TmpMountTornDown;
+        => ReviewHostFailurePolicy.TmpMountTornDown(process);
 
-    private static string FailureDetail(ProcessResult process)
+    internal static string FailureDetail(ProcessResult process)
     {
         var source = !string.IsNullOrWhiteSpace(process.StdErr)
             ? process.StdErr
@@ -2863,8 +2906,7 @@ public sealed partial class RemoteReviewWorkspace
                 "Dependency preparation directory is missing:",
                 StringComparison.Ordinal))
             return detail;
-        const int maximumLength = 1_000;
-        return detail.Length <= maximumLength ? detail : detail[..maximumLength];
+        return ReviewFailureText.Shorten(detail, 1_000);
     }
 
     /// <summary>
@@ -3143,22 +3185,11 @@ public sealed partial class RemoteReviewWorkspace
                 dependencyCache: null,
                 artifacts,
                 ct, envelope: execution.Envelope));
+            await ThrowIfHostFailureAsync(
+                "Baseline review command", command, execution, baselineCache, commands, artifacts, ct);
             if (MissingRequiredTests(command, execution) is { } missingRequired)
                 throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
                     $"Merge base {baselineSha}, {command.StepId}: {missingRequired}", commands, artifacts, ct);
-            if (MissingToolchain(execution.Process))
-            {
-                var quarantined = QuarantineRestoredCache(baselineCache, command.StepId, execution.Process);
-                throw await InfrastructureFailureAsync(
-                    "ToolUnavailable",
-                    $"Baseline review command '{command.StepId}' could not use its declared toolchain: " +
-                    $"{CommandLine(command)}; exit={execution.Process.ExitCode}; " +
-                    $"budget={BudgetSummary(command.TimeoutSeconds, execution, command.Model)}." +
-                    (quarantined is null ? "" : $" quarantinedCacheEntry={quarantined}."),
-                    commands,
-                    artifacts,
-                    ct);
-            }
             if (StalledWithoutCpuProgress(execution))
             {
                 throw await InfrastructureFailureAsync(
@@ -3199,6 +3230,8 @@ public sealed partial class RemoteReviewWorkspace
                     artifacts, ct, envelope: execution.Envelope));
                 await EnsureRetryDependenciesAsync(
                     baselinePath, "baseline", command.StepId, commands, artifacts, ct);
+                await ThrowIfHostFailureAsync(
+                    "Baseline report retry", command, execution, baselineCache, commands, artifacts, ct);
             }
         }
         finally

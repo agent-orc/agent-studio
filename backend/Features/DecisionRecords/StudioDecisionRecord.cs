@@ -118,6 +118,10 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.Cli.DistributionRound? DistributionRound { get; init; }
 
+    /// <summary>A fit table change the fit outcomes support, open for the Owner (AGT-5249, QD-D5 option B).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.OrchestrationDecisions.FitOutcomeProposal? FitProposal { get; init; }
+
     // The department's expectation and verdict describe a change; they never change its status (AGT-4980).
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
         or StudioChangeWatch.ExpectedEffectKind or StudioChangeWatch.VerdictKind
