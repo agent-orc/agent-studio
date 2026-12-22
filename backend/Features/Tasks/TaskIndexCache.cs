@@ -1729,6 +1729,24 @@ public sealed class TaskIndexCache : IDisposable
             paths = _pendingFolderPaths.ToArray();
             _pendingFolderPaths.Clear();
         }
+        try { return ApplyQueuedFolders(enumerate, paths); }
+        catch
+        {
+            // The taken paths and the enumeration flag are the only record of
+            // the disk changes this scan was meant to apply. Put them back, so
+            // the next refresh applies them instead of waiting for the
+            // periodic reconciliation (AGT-5341).
+            lock (_lock)
+            {
+                _enumerateFolders |= enumerate;
+                _pendingFolderPaths.UnionWith(paths);
+            }
+            throw;
+        }
+    }
+
+    private List<TaskInfo> ApplyQueuedFolders(bool enumerate, string[] paths)
+    {
         var entries = _scanner.GetWatchPaths();
         var candidates = new Dictionary<string, (WatchPathEntry Entry, string State)>(PathComparer);
         var forced = new HashSet<string>(PathComparer);
@@ -1828,8 +1846,19 @@ public sealed class TaskIndexCache : IDisposable
                 baseFact = _coreFactsByFolder.GetValueOrDefault(folder) ?? _folderFacts[folder];
             // Archive facts have no volatile live markers and retain their
             // slim-hydrated instance across unchanged refreshes.
-            _folderFacts[folder] = baseFact.State == TaskStates.Archive
-                ? baseFact : _scanner.ApplyVolatileMarkers(baseFact, folder);
+            if (baseFact.State == TaskStates.Archive)
+            {
+                _folderFacts[folder] = baseFact;
+                return;
+            }
+            // One unreadable marker must not fail the refresh of every card.
+            // Keep the last known fact; the next refresh reads it again.
+            try { _folderFacts[folder] = _scanner.ApplyVolatileMarkers(baseFact, folder); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "task-index-volatile-marker-read-failed folder={Folder}", folder);
+                _folderFacts[folder] = baseFact;
+            }
         }
 
         static bool IsWithin(string root, string path)
@@ -1865,6 +1894,8 @@ public sealed class TaskIndexCache : IDisposable
     {
         lock (_lock)
         {
+            // A watcher error can arrive while the host stops (AGT-5341).
+            if (_disposed) return Task.CompletedTask;
             _enumerateFolders = true;
             _invalidationGen++;
             _dirty = true;
