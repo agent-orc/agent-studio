@@ -23,6 +23,7 @@
     "GET /api/model-selection/plan -> runner.service",
     "GET /api/model-selection/policy -> workspace.read",
     "GET /api/model-selection/policy/provider-preference -> workspace.read",
+    "GET /api/model-selection/policy/quota-distribution -> workspace.read",
     "POST /api/cli/quota/refresh -> workspace.operate",
     "POST /api/cli/quota/refresh/{cliType} -> workspace.operate",
     "POST /api/model-selection/events -> runner.service",
