@@ -10,8 +10,11 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
-    internal static string? SkillContextAdmission(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
-        => RunSkillPolicy.AdmissionFailure(selection, candidates);
+    internal static RunSkillAdmissionFailure? SkillContextAdmission(RunSkillSelection selection,
+        IEnumerable<RunSkillCandidate> candidates) => RunSkillPolicy.Admit(selection, candidates);
+
+    internal static IReadOnlyList<RunSkillCandidate> RequireSkills(RunSkillSelection selection)
+        => RunSkillPolicy.ApplyRequirements(selection);
 
     internal static bool MatchesSkill(RunSkillPackage package, string mode, IEnumerable<string> paths)
         => RunSkillPolicy.Matches(package, mode, paths);
@@ -235,8 +238,20 @@ public static class MonolithTransitionAdapter
     public static DistributionRoundPlan DistributionRound(string? mode, DistributionDecision decision)
         => QuotaDistributionRoundPolicy.Plan(mode, decision);
 
-    public static bool DistributionRoundDue(DateTime? lastRoundAt, DateTime now, bool signalled)
-        => QuotaDistributionRoundPolicy.Due(lastRoundAt, now, signalled);
+    public static bool DistributionRoundDue(DateTime? lastRoundAt, DateTime now, bool signalled, bool awaitingMember = false)
+        => QuotaDistributionRoundPolicy.Due(lastRoundAt, now, signalled, awaitingMember);
+
+    public static DistributionMemberPlanCheck DistributionMemberPlan(string roundId, IReadOnlyList<DistributionAction> allowed,
+        string? proposedRoundId, IReadOnlyList<DistributionPlanMove?>? moves)
+        => QuotaDistributionRoundPolicy.CheckMemberPlan(roundId, allowed, proposedRoundId, moves);
+
+    public static string DistributionMoveId(int index) => QuotaDistributionRoundPolicy.MoveId(index);
+
+    public static string? DistributionMoveId(IReadOnlyList<DistributionAction> allowed, DistributionAction action)
+        => QuotaDistributionRoundPolicy.MoveId(allowed, action);
+
+    public static bool DistributionMemberTimedOut(DateTime? deadline, DateTime now)
+        => QuotaDistributionRoundPolicy.MemberTimedOut(deadline, now);
 
     public static IReadOnlyList<DistributionWindowSignal> DistributionSignals(IReadOnlyList<DistributionWindow> windows,
         IReadOnlyList<DistributionWindowSignal> previous, DateTime now)

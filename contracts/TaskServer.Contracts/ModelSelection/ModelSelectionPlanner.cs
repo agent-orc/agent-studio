@@ -58,7 +58,8 @@ public static class ModelSelectionPlanner
             request = request with { Pins = pins };
         if (continuation is not null)
             facts = facts with { ShortStepReservePoints = 0, OperatorSwitch = null, ActiveSwitch = null };
-        var result = ApplyCostGuard(facts, ApplyFloor(request, facts, PlanQuota(request, pins, facts)));
+        var result = ApplyCostGuard(facts, ApplyFloor(request, facts,
+            (continuation is null ? OlderReleaseFallback(request, pins, facts) : null) ?? PlanQuota(request, pins, facts)));
         if (pins.Mode == SelectionPinMode.Hard)
             result = HoldPinnedRoute(result, "hard pin");
         else if (continuation is not null && request.AccountBindings is not null)
@@ -67,6 +68,44 @@ public static class ModelSelectionPlanner
             result = result with { Outcome = SelectionOutcome.Wait, Rule = SelectionRules.AccountQuota,
                 Route = result.Primary, Reason = accountWait, RetryAt = null, Fallback = null, Equivalence = null };
         return result;
+    }
+
+    /// <summary>
+    /// A claiming host whose CLI predates the requested model runs a non-hard
+    /// route on the declared sibling its release already offers, at the same
+    /// thinking level (Claude Opus/Sonnet 5.6 on Claude Code below 2.1.354 run
+    /// as 5.5). Null when the host accepts the model, no such sibling is
+    /// declared or accepted, or the sibling cannot launch as primary; the
+    /// ordinary planning then decides.
+    /// </summary>
+    private static SelectionResult? OlderReleaseFallback(SelectionRequest request, SelectionPins pins, SelectionFacts facts)
+    {
+        if (pins.Mode == SelectionPinMode.Hard || facts.HostAccepts is not { } accepts
+            || facts.OlderReleaseSibling is not { } siblingFor || string.IsNullOrWhiteSpace(pins.Model))
+            return null;
+        var cli = string.IsNullOrWhiteSpace(pins.CliType) ? Claude : pins.CliType.Trim().ToLowerInvariant();
+        if (accepts(cli, pins.Model) || siblingFor(cli, pins.Model) is not { Length: > 0 } sibling
+            || !(facts.HostAcceptsFallback ?? accepts)(cli, sibling))
+            return null;
+        var siblingPins = pins with { CliType = cli, Model = sibling };
+        var onSibling = PlanQuota(request with { Pins = siblingPins }, siblingPins, facts);
+        if (onSibling.Outcome != SelectionOutcome.Primary) return null;
+        var primary = new SelectionRoute(cli, pins.Model, pins.ThinkingLevel);
+        return onSibling with
+        {
+            Outcome = SelectionOutcome.Fallback,
+            Primary = primary,
+            Rule = SelectionRules.HostCapability,
+            Reason = $"{cli}/{pins.Model} is not offered by the CLI release on {request.Host?.HostId ?? "the claiming host"}; "
+                + $"switching to the declared sibling {cli}/{sibling} at {pins.ThinkingLevel ?? "default"} thinking",
+            Equivalence = new SelectionEquivalence(null, null, null, "policy"),
+            Fallback = new ModelFallbackInfo(
+                RouteLabel(pins.Model, pins.ThinkingLevel),
+                RouteLabel(sibling, pins.ThinkingLevel),
+                "host-cli-release",
+                cli,
+                pins.ThinkingLevel),
+        };
     }
 
     /// <summary>
@@ -770,8 +809,9 @@ public static class ModelSelectionPlanner
     /// <summary>Older generations count as their current family for the floor check.</summary>
     public static string NormalizeModelForFloor(string? value) => value switch
     {
-        "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => ClaudeCliRelease.Opus55,
-        "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet55,
+        ClaudeCliRelease.Opus55 or "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6"
+            or "claude-opus-4-5" => ClaudeCliRelease.Opus56,
+        ClaudeCliRelease.Sonnet55 or "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet56,
         "claude-haiku-4-5" => ClaudeCliRelease.Haiku55,
         "gpt-5.6-sol" or "gpt-6-sol" or "gpt-6.1-sol" => CodexRoutingPolicy.StandardModel,
         "gpt-5.6-luna" => "gpt-6-luna",

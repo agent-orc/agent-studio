@@ -53,6 +53,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   [TIMELINE_KIND.continuationBaseRecorded]: 'Run base recorded',
   [TIMELINE_KIND.briefChanged]: 'Brief changed',
   [TIMELINE_KIND.routeChanged]: 'Route changed',
+  [TIMELINE_KIND.distributionMove]: 'Distribution move',
   [TIMELINE_KIND.completionContentRefused]: 'Acceptance refused',
   [TIMELINE_KIND.completionContentOverridden]: 'Accepted with a reason',
   [TIMELINE_KIND.contentReviewRequested]: 'Content review requested',
@@ -89,13 +90,27 @@ const HIDDEN_BY_KIND: Readonly<Record<string, ReadonlySet<string>>> = {
   // The title names the origin and the summary the mode; `source` is the entry point.
   [TIMELINE_KIND.continuationBaseRecorded]: new Set(['source', 'base', 'mode']),
   [TIMELINE_KIND.completionContentRefused]: new Set(['text']),
+  // The title names the operation and both providers; the record is a link of its own.
+  [TIMELINE_KIND.distributionMove]: new Set(['operation', 'decisionRecordId']),
 };
 
 /** Details shown even when the prose already carries them: the fact the row exists for. */
 const ALWAYS_SHOWN_BY_KIND: Readonly<Record<string, ReadonlySet<string>>> = {
   // A fenced result ref embeds the SHA, but the run base SHA is what the operator checks.
   [TIMELINE_KIND.continuationBaseRecorded]: new Set(['sha']),
+  // The title names the providers only; the full routes are the fact.
+  [TIMELINE_KIND.distributionMove]: new Set(['from', 'to']),
 };
+
+/** Title verb of a distribution move by its `operation` detail (AGT-5243). */
+const DISTRIBUTION_OPERATIONS: Readonly<Record<string, string>> = {
+  apply: 'Distribution move applied',
+  undo: 'Distribution move undone',
+  end: 'Distribution move ended',
+};
+
+/** Decision record ids the Decisions route opens (`#/decisions/<id>`). */
+const DECISION_RECORD_ID = /^DEC-[A-Z0-9]+-[0-9]+$/i;
 
 const BRIEF_CHECK_DETAIL_LABELS: Readonly<Record<string, string>> = {
   model: 'Model', cost: 'Cost', guideVersion: 'Guide version', durationMs: 'Duration (ms)',
@@ -120,6 +135,7 @@ const DETAIL_LABELS_BY_KIND: Readonly<Record<string, Readonly<Record<string, str
     deliveryBriefVersion: 'Delivery brief',
     reviewBriefVersion: 'Reviewed brief',
   },
+  [TIMELINE_KIND.distributionMove]: { from: 'From', to: 'To', moveId: 'Move' },
   [TIMELINE_KIND.continuationBaseRecorded]: {
     ref: 'Base ref',
     sha: 'Base SHA',
@@ -238,6 +254,13 @@ export function timelineEventTitle(event: TaskTimelineEvent): string {
     return 'Follow-up superseded by completion';
   }
 
+  if (event.kind === TIMELINE_KIND.distributionMove) {
+    const title = DISTRIBUTION_OPERATIONS[clean(event.details?.['operation']) ?? ''] ?? 'Distribution move';
+    const from = providerOf(event.details?.['from']);
+    const to = providerOf(event.details?.['to']);
+    return from && to ? `${title} · ${from} to ${to}` : title;
+  }
+
   if (event.kind === TIMELINE_KIND.continuationBaseRecorded) {
     const origin = RUN_BASE_ORIGINS[clean(event.details?.['base']) ?? '']
       ?? RUN_BASE_ORIGINS[clean(event.details?.['reason']) ?? ''];
@@ -257,7 +280,8 @@ export function timelineEventSummary(event: TaskTimelineEvent): string | null {
     || event.kind === TIMELINE_KIND.externalCompletion
     || event.kind === TIMELINE_KIND.followUpConsumed
     || event.kind === TIMELINE_KIND.followUpSuperseded
-    || event.kind === TIMELINE_KIND.postAcceptanceReviewReportRecorded) {
+    || event.kind === TIMELINE_KIND.postAcceptanceReviewReportRecorded
+    || event.kind === TIMELINE_KIND.distributionMove) {
     return null;
   }
   if (event.kind === TIMELINE_KIND.agentRunStarted
@@ -295,6 +319,16 @@ export function timelineEventReason(event: TaskTimelineEvent): string | null {
   if (!reason || DEFAULT_VALUES.has(reason.toLowerCase())) return null;
   const story = normalize(`${timelineEventTitle(event)} ${timelineEventSummary(event) ?? ''}`);
   return story.includes(normalize(reason)) ? null : reason;
+}
+
+/**
+ * The decision record a distribution move links (AGT-5248, QD-D6 option B):
+ * its id and the Decisions route that opens it, or null for other kinds.
+ */
+export function timelineDecisionRecordLink(event: TaskTimelineEvent): { id: string; href: string } | null {
+  if (event.kind !== TIMELINE_KIND.distributionMove) return null;
+  const id = clean(event.details?.['decisionRecordId']);
+  return id && DECISION_RECORD_ID.test(id) ? { id, href: `#/decisions/${id.toUpperCase()}` } : null;
 }
 
 export function timelineDetailEntries(event: TaskTimelineEvent): TimelineDetailEntry[] {
@@ -406,6 +440,12 @@ function parseSources(raw: string | undefined): CliContextSource[] {
   } catch {
     return [];
   }
+}
+
+/** The provider of a `cli/model/thinking` route detail. */
+function providerOf(route: string | undefined): string | null {
+  const cli = clean(route)?.split('/')[0];
+  return cli ? titleCase(cli) : null;
 }
 
 function clean(value: string | null | undefined): string | null {

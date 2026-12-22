@@ -46,7 +46,7 @@ internal static class TeamMemberSessionSkills
 
     internal static bool Delivers(RunSkillSelection? selection, string skillId) =>
         selection?.Receipt.Candidates.Any(candidate => candidate.SkillId == skillId
-            && candidate.Reason == RunSkillSelection.Included) == true;
+            && RunSkillSelection.IsDelivered(candidate.Reason)) == true;
 
     internal static string Preface(RunSkillSelection? selection) =>
         RunSkillSelection.Preface(null, selection?.PromptText, Heading);

@@ -61,6 +61,31 @@ public sealed partial class TeamMemberOccurrenceTests
         Assert.Equal(reason == RunSkillSelection.Included, TeamMemberSessionSkills.Delivers(selection, "studio/design"));
     }
 
+    [Theory]
+    [InlineData("product-manager", TeamMemberSessionSkills.Report, null, RunSkillSelection.Included)]
+    [InlineData("chief-of-staff", TeamMemberSessionSkills.Report, null, RunSkillSelection.Included)]
+    [InlineData("product-manager", TeamMemberSessionSkills.Report, "artifacts/deploy/v2/index.html", RunSkillSelection.Included)]
+    [InlineData("product-manager", TeamMemberSessionSkills.Report, "backend/Features/Tasks/Y.cs", "excluded-trigger")]
+    [InlineData("product-manager", TeamMemberSessionSkills.CardPlanning, null, "excluded-mode")]
+    public void Report_writing_roles_receive_the_work_app_skill(string role, string kind, string? path, string reason)
+    {
+        // AGT-5177: the work-app format reaches the team members that write reports for the owner.
+        var descriptor = new TeamMemberCatalogue().Find(role)!.Descriptor;
+        var activation = Warden() with
+        {
+            TeamMemberId = descriptor.Id, RoleId = descriptor.Id, Descriptor = descriptor,
+            DescriptorRevision = descriptor.Revision, Scope = descriptor.Scope,
+        };
+        var selection = Assert.IsType<RunSkillSelection>(TeamMemberSessionSkills.Select(activation, kind, "run-1",
+            path is null ? null : [path]));
+
+        var candidate = Assert.Single(selection.Receipt.Candidates);
+        Assert.Equal(("studio/work-app", reason), (candidate.SkillId, candidate.Reason));
+        Assert.Equal(reason == RunSkillSelection.Included, TeamMemberSessionSkills.Delivers(selection, "studio/work-app"));
+        if (reason == RunSkillSelection.Included)
+            Assert.Contains("--work-app validate", TeamMemberSessionSkills.Preface(selection));
+    }
+
     [Fact]
     public void Roles_without_skill_declarations_keep_their_session_prompt_unchanged()
     {

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Dispatch;
+using AgentStudio.TeamMembers;
+using AgentStudio.Runner;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
@@ -242,6 +244,130 @@ public sealed class RunSkillSelectorTests : IDisposable
         Assert.Equal(RunSkillSelection.OmittedBudget, Assert.Single(candidates).Reason);
         Assert.Equal(RunSkillSelection.Overflow, RunSkillPolicy.AdmissionFailure(selection, candidates));
     }
+
+    [Fact]
+    public void Required_dependency_is_delivered_with_reason_required_by_inside_the_allowance()
+    {
+        var catalogue = new[]
+        {
+            Skill("studio/dotnet", 3000, requires: [new("fixture/core", "^1.0.0")]),
+            Skill("fixture/core", 2500),
+            Skill("studio/angular", 100, requires: [new("fixture/ui", "~1.0")], paths: ["frontend/**"]),
+            Skill("fixture/ui", 200),
+        };
+
+        var selection = RunSkillSelector.Select("T-1", "coding", null, ["backend/Features/Tasks/Y.cs"], catalogue);
+
+        var reasons = selection.Receipt.Candidates.ToDictionary(entry => entry.SkillId, entry => entry.Reason);
+        Assert.Equal(RunSkillSelection.Included, reasons["studio/dotnet"]);
+        Assert.Equal(RunSkillSelection.RequiredBy, reasons["fixture/core"]);
+        Assert.Equal("excluded-trigger", reasons["studio/angular"]);
+        Assert.Equal(RunSkillSelection.ExcludedDependency, reasons["fixture/ui"]);
+        Assert.Equal(2500, selection.Receipt.Candidates.Single(entry => entry.SkillId == "fixture/core").TokenCount);
+        Assert.Contains(Text("fixture/core", 2500), selection.PromptText);
+        Assert.DoesNotContain(Text("fixture/ui", 200), selection.PromptText);
+        Assert.Null(AiOperatorDecisionGateway.AdmitSkills(selection, selection.Receipt.Candidates));
+
+        // The requirement counts against the same allowance as the skill that needs it.
+        catalogue[0] = Skill("studio/dotnet", 3600, requires: [new("fixture/core", "^1.0.0")]);
+        var overflow = RunSkillSelector.Select("T-1", "coding", null, ["backend/Features/Tasks/Y.cs"], catalogue);
+        var failure = AiOperatorDecisionGateway.AdmitSkills(overflow, overflow.Receipt.Candidates);
+        Assert.Equal(RunSkillSelection.Overflow, failure?.Code);
+        Assert.Equal("studio/dotnet", Assert.Single(failure!.Skills).SkillId);
+
+        // An extension brings the requirement of the extended skill along.
+        var extension = RunSkillPolicy.Delivery(selection, ["frontend/src/app/x.component.ts"]);
+        Assert.Equal(new[] { ("fixture/ui", RunSkillSelection.Extension), ("studio/angular", RunSkillSelection.Extension) },
+            extension.Select(entry => (entry.SkillId, entry.Reason)).Order());
+        Assert.Null(RunSkillPolicy.Admit(selection, extension));
+    }
+
+    [Fact]
+    public void Two_conflicting_matched_skills_fail_admission_naming_both_ids()
+    {
+        var catalogue = new[]
+        {
+            Skill("studio/angular", 100, paths: ["frontend/**"], conflictsWith: ["studio/design"]),
+            Skill("studio/design", 100, paths: ["frontend/**"]),
+            Skill("studio/dotnet", 100),
+        };
+
+        var selection = RunSkillSelector.Select("T-1", "coding", null, ["frontend/src/app/x.component.scss"], catalogue);
+
+        Assert.Equal(["studio/angular"], selection.Packages.Single(package => package.SkillId == "studio/design").ConflictsWith);
+        var failure = AiOperatorDecisionGateway.AdmitSkills(selection, selection.Receipt.Candidates);
+        Assert.Equal(RunSkillSelection.Conflict, failure?.Code);
+        Assert.Equal(new[] { "studio/angular", "studio/design" }, failure!.Skills.Select(entry => entry.SkillId));
+        Assert.Contains("studio/angular and studio/design", failure.Detail);
+        Assert.Equal(RunSkillSelection.Conflict, AiOperatorDecisionGateway.AdmitSkillContext(selection, selection.Receipt.Candidates));
+
+        var task = Card();
+        RunSkillSelector.Bind(task, selection, "attempt-1", failure);
+        Assert.Null(RunSkillSelector.ReadPin(task));
+        var evidence = Directory.GetFiles(TaskPaths.ResultsDir(_folder), "skill-delivery-*-failed.json")
+            .Select(file => JsonSerializer.Deserialize<RunSkillDeliveryEvidence>(File.ReadAllText(file),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!).ToArray();
+        Assert.Equal(new[] { "studio/angular", "studio/design" },
+            evidence.Select(entry => Assert.Single(entry.Receipt.Candidates).SkillId).Order());
+        Assert.All(evidence, entry => Assert.Equal(RunSkillSelection.Conflict, entry.Reason));
+
+        // Only one of the two matched: admission passes, and an extension that adds the other fails.
+        var single = RunSkillSelector.Select("T-1", "coding", null, ["frontend/src/app/x.component.scss"],
+            [catalogue[0], catalogue[1] with { Sidecar = catalogue[1].Sidecar! with
+                { Triggers = new([new(["docs/quality/design/**"])], ["coding", "concept"]) } }]);
+        Assert.Null(AiOperatorDecisionGateway.AdmitSkills(single, single.Receipt.Candidates));
+        var entries = RunSkillPolicy.Delivery(single, ["docs/quality/design/rules.md"]);
+        Assert.Equal(RunSkillSelection.Conflict, RunSkillPolicy.Admit(single, entries)?.Code);
+    }
+
+    [Fact]
+    public void Delivered_skill_whose_requirement_cannot_be_delivered_fails_admission()
+    {
+        var selection = Selection(("dependent", "area-best-practice", 100), ("required", "area-best-practice", 100));
+        selection = selection with
+        {
+            Receipt = selection.Receipt with
+            {
+                Candidates = [selection.Receipt.Candidates[0],
+                    selection.Receipt.Candidates[1] with { Reason = RunSkillSelection.SourceMissing }],
+            },
+            Packages = [selection.Packages[0] with { Requires = ["required"] }, selection.Packages[1]],
+        };
+
+        var candidates = RunSkillPolicy.ApplyRequirements(selection);
+        Assert.Equal(RunSkillSelection.SourceMissing, candidates[1].Reason);
+        var failure = RunSkillPolicy.Admit(selection, candidates);
+        Assert.Equal(RunSkillSelection.DependencyMissing, failure?.Code);
+        Assert.Equal("dependent", Assert.Single(failure!.Skills).SkillId);
+    }
+
+    [Fact]
+    public void Required_by_overrides_the_optional_kind_of_the_requirement()
+    {
+        var selection = Selection(("procedure", "task-procedure", 5001), ("dependent", "area-best-practice", 100));
+        selection = selection with
+        {
+            Receipt = selection.Receipt with
+            {
+                Candidates = [selection.Receipt.Candidates[0] with { Reason = "excluded-trigger" },
+                    selection.Receipt.Candidates[1]],
+            },
+            Packages = [selection.Packages[0], selection.Packages[1] with { Requires = ["procedure"] }],
+        };
+        selection = selection with { Receipt = selection.Receipt with { Candidates = RunSkillPolicy.ApplyRequirements(selection) } };
+
+        var candidates = RunSkillPolicy.ApplyBudget(selection);
+        Assert.Equal(new[] { ("dependent", RunSkillSelection.Included), ("procedure", RunSkillSelection.RequiredBy) },
+            candidates.Select(entry => (entry.SkillId, entry.Reason)));
+        Assert.Null(RunSkillPolicy.Admit(selection, candidates));
+    }
+
+    private static string Text(string id, int tokens) => (id + " ").PadRight(tokens * 4, 'x');
+
+    private static InstalledSkillPackage Skill(string id, int tokens, IReadOnlyList<SkillRequirementV1>? requires = null,
+        IReadOnlyList<string>? conflictsWith = null, IReadOnlyList<string>? paths = null) =>
+        SkillCatalogueRelationTests.Package(id, requires: requires, conflictsWith: conflictsWith,
+            text: Text(id, tokens), paths: paths);
 
     private static RunSkillSelection Selection(params (string Id, string Kind, int Tokens)[] skills) =>
         new(new("selection", "task", "attempt", "coding", "developer", "revision", null, null, null, 1,

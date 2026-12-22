@@ -662,7 +662,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>Watchdog:WarmUpGraceSeconds</code> | <code>d.WarmUpGraceSeconds</code> | Default | Default | Default | [TaskRunnerService.cs](../../backend/Features/Runner/TaskRunnerService.cs) |
 | <code>WatchedPaths</code> | section | Default | Default | Default | [TokenAggregationService.cs](../../backend/Features/Tokens/TokenAggregationService.cs) |
 | <code>Watcher:AnalysisCli</code> | <code>claude</code> | Default | Default | Default | [WatcherAnalysisService.cs](../../backend/Features/Watcher/WatcherAnalysisService.cs), [appsettings.json](../../backend/appsettings.json) |
-| <code>Watcher:AnalysisModel</code> | <code>claude-sonnet-5-5</code> | Default | Default | Default | [WatcherAnalysisService.cs](../../backend/Features/Watcher/WatcherAnalysisService.cs), [appsettings.json](../../backend/appsettings.json) |
+| <code>Watcher:AnalysisModel</code> | <code>claude-sonnet-5-6</code> | Default | Default | Default | [WatcherAnalysisService.cs](../../backend/Features/Watcher/WatcherAnalysisService.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Watcher:AnalysisThinkingLevel</code> | <code>medium</code> | Default | Default | Default | [WatcherAnalysisService.cs](../../backend/Features/Watcher/WatcherAnalysisService.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Watcher:Contingent:DailyModelCallBudget</code> | <code>20</code> | Default | Default | Default | [WatcherOptions.cs](../../backend/Features/Watcher/WatcherOptions.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Watcher:Contingent:DailyProposalBudget</code> | <code>10</code> | Default | Default | Default | [WatcherOptions.cs](../../backend/Features/Watcher/WatcherOptions.cs), [appsettings.json](../../backend/appsettings.json) |
@@ -934,7 +934,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskServer:BootstrapReviewRunnerAuthTokenFile</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>TaskServer:BootstrapRunnerAuthToken</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>TaskServer:BootstrapRunnerAuthTokenFile</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
-| <code>TaskServer:ClaudeCliTargetVersion</code> | <code>2.1.332</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
+| <code>TaskServer:ClaudeCliTargetVersion</code> | <code>2.1.354</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
 | <code>TaskServer:CodexCliTargetVersion</code> | <code>0.177.4</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
 | <code>TaskServer:ContentInlineLimitBytes</code> | <code>1024 * 1024</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:ContentObjectStorePath</code> | <code>unset</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |

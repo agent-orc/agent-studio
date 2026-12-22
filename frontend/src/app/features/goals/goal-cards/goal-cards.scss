@@ -1,0 +1,69 @@
+@use '../../../../styles/work-panel' as work;
+@use '../../../../styles/lane-tone' as lane-tone;
+
+// U3 cards by milestone (AGT-5289): a flat panel with one group per
+// milestone; a lane reads as its tone dot and name (DR-6).
+:host { display: block; min-width: 0; }
+
+.cards { @include work.panel; }
+.cards__head { @include work.panel-head; flex-wrap: wrap; align-items: baseline; }
+.cards__head h2 { @include work.panel-title; }
+.cards__meta { @include work.panel-sub; }
+
+.cards__quiet { display: flex; flex-direction: column; gap: var(--studio-spacing-2); margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+.cards__quiet p { margin: 0; }
+
+.cards__group { display: flex; flex-direction: column; gap: var(--studio-spacing-1); padding-top: var(--studio-spacing-3); border-top: 1px solid var(--studio-border-muted); }
+.cards__group:first-of-type { padding-top: 0; border-top: 0; }
+
+.cards__group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-2); }
+
+.cards__group-head h3 {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.cards__key { color: var(--studio-fg-muted); font-family: var(--font-mono); font-size: var(--studio-font-size-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.cards__rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+
+.cards__row {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  min-height: var(--studio-target-coarse-min);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border-radius: var(--studio-compat-radius-3);
+  color: inherit;
+  text-decoration: none;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+
+.cards__title { min-width: 0; color: var(--studio-fg-strong); font-weight: 500; overflow-wrap: anywhere; }
+
+.cards__lane { display: inline-flex; align-items: center; justify-self: end; gap: var(--studio-spacing-1); color: var(--studio-fg); font-size: var(--studio-font-size-sm); white-space: nowrap; }
+
+.cards__dot {
+  @include lane-tone.vars;
+
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--studio-compat-radius-4);
+  background: var(--lane-tone-fg);
+}
+
+.cards__age { color: var(--studio-fg-muted); font-variant-numeric: tabular-nums; }
+
+.cards__empty { margin: 0; padding: 0 var(--studio-spacing-2); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+@media (width < 720px) {
+  .cards__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cards__title { grid-column: 1 / -1; grid-row: 2; }
+}

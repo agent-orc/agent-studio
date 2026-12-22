@@ -161,6 +161,10 @@ public static class TeamMemberAutonomy
         if (descriptor.Id == ReleaseManagerRole.Id)
             return descriptor.Operations.Where(op => allowed.Contains(op)
                 || (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord) && autonomy != Observe).ToList();
+        // AGT-5247: the Quota steward applies a round's allowed moves from A1 on; the T2 escalation stays with the Owner.
+        if (descriptor.Id == QuotaStewardRole.Id)
+            return descriptor.Operations.Where(op => allowed.Contains(op)
+                || op == QuotaStewardRole.Apply && autonomy != Observe).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -272,6 +276,7 @@ public static partial class TeamMemberDescriptorValidator
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
                   || (d.Id == ReleaseManagerRole.Id && (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord))
+                  || (d.Id == QuotaStewardRole.Id && QuotaStewardRole.Operations.Contains(op))
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");
         Check(d.Id == ReleaseManagerRole.Id || d.Operations?.Any(ReleaseManagerRole.DeployStartOperations.Contains) != true,
             "only the Release manager starts deploy runs.");

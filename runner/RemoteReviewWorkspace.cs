@@ -34,6 +34,8 @@ public sealed partial class RemoteReviewWorkspace
     private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _treeDeclarations = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Sha, string Step), ReviewBaselineCacheKey> _baselineKeys = new();
 
+    private IReadOnlyDictionary<string, string> _candidatePreparationEnvironment = TestEnvelope.EmptyEnvironment;
+
     private string? _baselineSha;
     private string? _deliveryBaseSha;
     private string? _integrationHeadSha;
@@ -52,6 +54,14 @@ public sealed partial class RemoteReviewWorkspace
         : Dictionary<string, string?>(variables, StringComparer.OrdinalIgnoreCase)
     {
         public IReadOnlyDictionary<string, string> Declared { get; } = declared;
+        private IReadOnlyDictionary<string, string> _preparation = TestEnvelope.EmptyEnvironment;
+        public bool HasPreparationBindings => _preparation.Count > 0;
+
+        public void ApplyPreparation(IReadOnlyDictionary<string, string> bindings)
+        {
+            _preparation = bindings;
+            foreach (var entry in bindings) this[entry.Key] = entry.Value;
+        }
 
         /// <summary>
         /// AGT-4990: this environment with a stage's declared variables layered
@@ -60,15 +70,23 @@ public sealed partial class RemoteReviewWorkspace
         /// fence) still wins over both declarations.
         /// </summary>
         public CommandEnvironment WithStage(IReadOnlyDictionary<string, string>? stage)
-            => stage is { Count: > 0 } ? rebuild(ProjectExecutionStagePolicy.MergeEnvironment(Declared, stage)) : this;
+        {
+            if (stage is not { Count: > 0 }) return this;
+            var result = rebuild(ProjectExecutionStagePolicy.MergeEnvironment(Declared, stage));
+            result.ApplyPreparation(_preparation);
+            return result;
+        }
 
         /// <summary>The same environment with <paramref name="name"/> set on top, kept when a stage rebuilds it.</summary>
         public CommandEnvironment With(string name, string value)
-            => new(Declared, this, merged =>
+        {
+            var result = new CommandEnvironment(Declared, this, merged => rebuild(merged).With(name, value))
             {
-                var rebuilt = rebuild(merged);
-                return rebuilt.With(name, value);
-            }) { [name] = value };
+                [name] = value,
+            };
+            result.ApplyPreparation(_preparation);
+            return result;
+        }
     }
 
     // AGT-4990: one budget per attempt, shared by its tool steps.
@@ -166,9 +184,13 @@ public sealed partial class RemoteReviewWorkspace
     public IReadOnlyDictionary<string, string?> ProcessEnvironment() => CandidateProcessEnvironment();
 
     private CommandEnvironment CandidateProcessEnvironment()
-        => ProcessEnvironment(_candidateDeclaration
+    {
+        var environment = ProcessEnvironment(_candidateDeclaration
             ?? ProjectDefinitionReader.ReadWorkspace(RepositoryPath).Definition?.Environment
             ?? TestEnvelope.EmptyEnvironment);
+        environment.ApplyPreparation(_candidatePreparationEnvironment);
+        return environment;
+    }
 
     private CommandEnvironment ProcessEnvironment(IReadOnlyDictionary<string, string> declared)
     {
@@ -457,7 +479,7 @@ public sealed partial class RemoteReviewWorkspace
                     CandidateProcessEnvironment(),
                     commands,
                     artifacts,
-                    ct);
+                    ct, runProjectPrepare: pendingTools.Length > 0);
 
             // AGT-3424 (AGT-3400 PK7, option X-B): tool commands run first.
             // Whatever stops the attempt here stops it before any agent aspect
@@ -683,7 +705,7 @@ public sealed partial class RemoteReviewWorkspace
             try
             {
                 await ExecutePreparationAsync(RepositoryPath, "candidate", null,
-                    CandidateProcessEnvironment(), commands, artifacts, ct, restoreCache: false);
+                    CandidateProcessEnvironment(), commands, artifacts, ct, restoreCache: false, runProjectPrepare: false);
             }
             catch (ReviewInfrastructureException exception)
             {
@@ -2305,6 +2327,46 @@ public sealed partial class RemoteReviewWorkspace
                $"{commandLine}; detector=no-cpu-progress; signal={StalledSignal}; elapsed={elapsed:F0}s.";
     }
 
+    private async Task ExecuteProjectPreparationAsync(
+        string workspacePath,
+        string workspaceRole,
+        CommandEnvironment environment,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        bool restoreCache,
+        CancellationToken ct)
+    {
+        var definition = ProjectDefinitionReader.ReadWorkspace(workspacePath);
+        var command = definition.Parsed?.Commands.Prepare;
+        if (string.IsNullOrWhiteSpace(command)) return;
+
+        var head = await GitValueAtAsync(workspacePath, ["rev-parse", "HEAD"], environment, ct);
+        var name = $"{workspaceRole}-project-prepare-{Guid.NewGuid():N}.json";
+        var manifestPath = Path.Combine(ArtifactPath, name);
+        var preparationCache = Path.Combine(CachePath, "project-preparation",
+            restoreCache ? "shared" : name);
+        var result = await ProjectPreparationExecutor.RunCodingCheckoutAsync(
+            workspacePath, preparationCache, manifestPath, head, _log, ct,
+            environmentOverrides: environment);
+        ct.ThrowIfCancellationRequested();
+
+        if (File.Exists(manifestPath))
+            artifacts.Add(await WriteArtifactAsync(name, await File.ReadAllTextAsync(manifestPath, ct), true, ct));
+
+        if (!result.Succeeded)
+        {
+            var exitCode = result.ExitCode?.ToString() ??
+                (result.FailureKind == PreparationFailureKind.Timeout ? "124 (timeout)" : "unavailable");
+            throw await InfrastructureFailureAsync("ProjectPreparationFailed",
+                $"Project prepare in workspace '{workspaceRole}' failed: command={command}; exit={exitCode}; " +
+                $"detail={result.FailureReason}; output={result.Manifest?.FailureOutputTail ?? result.Output}",
+                commands, artifacts, ct);
+        }
+
+        environment.ApplyPreparation(result.Environment);
+        if (workspaceRole == "candidate") _candidatePreparationEnvironment = result.Environment;
+    }
+
     private async Task<DependencyCacheSession?> ExecutePreparationAsync(
         string workspacePath,
         string workspaceRole,
@@ -2313,11 +2375,18 @@ public sealed partial class RemoteReviewWorkspace
         ICollection<ReviewCommandEvidenceDto> commands,
         ICollection<ReviewArtifactEvidenceDto> artifacts,
         CancellationToken ct,
-        bool restoreCache = true)
+        bool restoreCache = true,
+        bool runProjectPrepare = true)
     {
+        if (runProjectPrepare)
+            await ExecuteProjectPreparationAsync(workspacePath, workspaceRole, environment, commands, artifacts, restoreCache, ct);
+
         var preparation = _subject.Plan.Preparation ?? [];
         if (preparation.Count == 0) return null;
 
+        // Cached restore output can refer to the private package paths of an
+        // earlier preparation. Keep those dependency entries in this attempt.
+        restoreCache &= !environment.HasPreparationBindings;
         var scopes = preparation
             .SelectMany(command => command.DependencyScopes ?? [])
             .GroupBy(scope => scope.WorkingSubdir, StringComparer.OrdinalIgnoreCase)
@@ -3389,7 +3458,7 @@ public sealed partial class RemoteReviewWorkspace
                                 reason = "base exact-test control unavailable, failed, or did not observe the selected test passing";
                         }
                     }
-                    catch (ReviewInfrastructureException exception)
+                    catch (ReviewInfrastructureException exception) when (exception.Classification != "ProjectPreparationFailed")
                     {
                         reason = $"exact-test control unavailable: {exception.Classification}: {exception.Message}";
                     }
@@ -4979,6 +5048,7 @@ public sealed partial class RemoteReviewWorkspace
     {
         var text = new StringBuilder(command.FileName);
         // Both baseline and candidate caches are bound to the shared resource shape.
+        text.Append("\0project-prepare=v1");
         text.Append("\0test-envelope=").Append(ReviewBaselineResultCache.EnvironmentContractVersion)
             .Append(':').Append(TestEnvelope.ProcessorCount)
             .Append("\0declared=").Append(TestEnvelope.DeclaredDigest(

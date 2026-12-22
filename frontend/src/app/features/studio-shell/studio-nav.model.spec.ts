@@ -72,10 +72,10 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     const views = (id: Parameters<typeof studioNavItem>[0]) => studioNavItem(id).views.map(view => view.label);
     expect(views('development')).toEqual(['Overview', 'Completed', 'Hosts & slots', 'Usage', 'Security', 'Integration', 'Git', 'Project URLs']);
     expect(views('delivery')).toEqual(['Environments', 'Deploy flow', 'Deploy history', 'Runbooks', 'Releases', 'Deployment matrix', 'Project deploy']);
-    expect(views('operations')).toEqual(['Overview', 'Topology', 'Infrastructure', 'Monitoring', 'Security', 'Incidents', 'Recovery', 'Remote hosts', 'Project operations', 'Environment']);
+    expect(views('operations')).toEqual(['Overview', 'Topology', 'Infrastructure', 'Monitoring', 'Security', 'Incidents', 'Recovery', 'Distribution', 'Remote hosts', 'Project operations', 'Environment']);
     expect(resolveStudioNav({ kind: 'welcome', page: 'operations', view: 'backups' }, 'overview')).toEqual({ item: 'operations', view: 'recovery' });
     expect(studioNavItem('operations').views[1].target).toEqual({ kind: 'structure' });
-    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'recovery']] as const) {
+    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'recovery'], ['operations', 'distribution']] as const) {
       expect(resolveStudioNav({ kind: 'welcome', page, view } as never, 'overview')).toEqual({ item: page, view });
     }
   });

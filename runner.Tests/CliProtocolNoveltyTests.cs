@@ -63,6 +63,14 @@ public sealed class CliProtocolNoveltyTests
     }
 
     [Fact]
+    public void Claude_2_1_333_keep_alive_line_is_known()
+    {
+        var tracker = new CliProtocolNoveltyTracker("claude");
+
+        Assert.False(tracker.TryObserveFrame("{\"type\":\"keep_alive\"}", out _));
+    }
+
+    [Fact]
     public void CodexTodoListLifecycleIsPartOfTheKnownVersionedVocabulary()
     {
         var tracker = new CliProtocolNoveltyTracker("codex");

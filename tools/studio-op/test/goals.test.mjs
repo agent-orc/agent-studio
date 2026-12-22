@@ -256,3 +256,26 @@ test('milestone commands forward route, body and current revision', async t => {
     assert.deepEqual(request.body, { ...body, expectedRevision: `rev-${index + 1}` });
   }
 });
+
+test('goal journal add posts an operator entry; Studio sets time and author', async t => {
+  const { run, studio } = await fixture(t);
+  const added = await run(['goal', 'journal', 'add', 'DEMO-G3', '--text', ' Paused the deploy cards. ', '--ref', 'DEMO-12', '--ref', 'M1']);
+  assert.equal(added.code, 0, added.stderr);
+  const request = studio.requests.at(-1);
+  assert.equal(`${request.method} ${request.path}`, 'POST /api/projects/DEMO/goals/DEMO-G3/journal');
+  assert.deepEqual(request.body, { kind: 'operator', text: 'Paused the deploy cards.', refs: ['DEMO-12', 'M1'] });
+  assert.equal(added.data.command, 'goal journal add');
+  assert.equal(added.data.entry.id, 'entry:000000000001');
+  assert.equal(added.data.activityLogged, true);
+
+  const text = (await run(['goal', 'journal', 'add', 'DEMO-G3', '--text', 'Second note.'], { json: false })).stdout;
+  assert.match(text, /^Added entry:000000000002 to the journal of DEMO-G3 at 2026-12-08T09:00:00Z\.$/m);
+
+  const before = studio.requests.length;
+  for (const args of [['DEMO-G3'], ['DEMO-G3', '--text', ' '], ['DEMO-G3', '--text', 'x'.repeat(4001)],
+    ['DEMO-G3', '--text', 'Note', ...Array.from({ length: 21 }, (_, index) => ['--ref', `DEMO-${index + 1}`]).flat()]]) {
+    const refused = await run(['goal', 'journal', 'add', ...args]);
+    assert.equal(refused.code, 2, `${args.join(' ')}: ${refused.stderr}`);
+  }
+  assert.equal(studio.requests.length, before, 'a usage error sends no request');
+});

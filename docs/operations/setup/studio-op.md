@@ -635,6 +635,7 @@ The existing advanced operator commands remain available:
 | `goal milestone move KEY M1 --to-due DATE --reason TEXT` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/move` | Records a date move. |
 | `goal milestone reach KEY M1` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/reach` | Reaches a milestone with all criteria done. |
 | `goal milestone miss KEY M1 --reason TEXT` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/miss` | Records a missed milestone. |
+| `goal journal add <key> --text <text> [--ref <ref>]... [--project <p>]` | `POST /api/projects/{p}/goals/{key}/journal` | Writes an `operator` entry in the [goal journal](../goals.md#journal). The text is 1 to 4000 characters, at most 20 refs (card keys, decision ids, milestone ids or `MS-` ids). Studio sets the time and the author and copies the entry to the operator log. Needs the operator role and `project.cards.write`. |
 | `goal continue <key> --check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--title <t>] [--review-date <d>] --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/continue-as-guardrail` | Owner only. Continues an achieved Outcome as a new Guardrail and prints both keys. |
 | `doc set <dossier> [--project <p>] (--goal <key>... \| --clear-goals)` | `GET /api/projects/{p}/workbenches`, `PUT /api/projects/{p}/workbenches/{id}/goals` | Replaces the goals a Dossier serves. `<dossier>` is the folder id or the key (`AGT-W12`); a key is looked up in the Dossier list and also names the project. Without `--goal` or `--clear-goals`, `doc set` changes the Dossier fields (row above); goal flags and field flags in one call exit 2 (`invalid-option`). |
 
@@ -1361,7 +1362,11 @@ and thresholds: [Goals](../goals.md).
 - The writes send `actor: Operator`; `--actor <name>` changes it.
 - With `--json`, `goal list` prints `{ project, count, goals, invalid }`,
   `goal show` and the writes print `goal`, `goal continue` prints `outcome`
-  and `guardrail`, and `doc set` prints `dossier`, `key` and `goals`.
+  and `guardrail`, `goal journal add` prints `entry` and `activityLogged`,
+  and `doc set` prints `dossier`, `key` and `goals`.
+- `goal journal add` sends no revision: a journal entry adds to the goal
+  journal and leaves the goal file unchanged. An empty or too long `--text`
+  or more than 20 `--ref` values exit 2 before any request.
 
 ### Routing
 

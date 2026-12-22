@@ -62,8 +62,8 @@ function commandName(argv) {
   const [first, second, third] = argv;
   if (!first || first.startsWith('--')) return { name: null, rest: argv };
   if (GROUPS[first]) {
-    if (first === 'goal' && second === 'milestone' && third)
-      return { name: `goal milestone ${third}`, rest: argv.slice(3) };
+    if (first === 'goal' && (second === 'milestone' || second === 'journal') && third)
+      return { name: `goal ${second} ${third}`, rest: argv.slice(3) };
     if (first === 'member' && second === 'memory' && ['forget', 'promote'].includes(third))
       return { name: `member memory ${third}`, rest: argv.slice(3) };
     if (GROUPS[first].includes(second)) return { name: `${first} ${second}`, rest: argv.slice(2) };
