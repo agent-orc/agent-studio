@@ -1,5 +1,6 @@
 using AgentStudio.Docs;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Operator;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 
@@ -59,6 +60,47 @@ public static class GoalEndpoints
                     ? Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." })
                     : Results.Ok(page);
             }).RequirePermission(IamPermissions.ProjectRead);
+
+        // AGT-5285: operators write journal entries. A team-lead report comes only
+        // from the platform's team member publication path until AGT-5286 (GS-15).
+        app.MapPost("/api/projects/{projectName}/goals/{key}/journal",
+            async (string projectName, string key, AddGoalJournalEntryRequest body, GoalJournal journal,
+                OperatorCoordinationStore log, ProjectRegistry projects, TimeProvider clock, ILogger<GoalJournal> logger,
+                HttpContext context, CancellationToken ct) =>
+            {
+                var kind = body.Kind?.Trim();
+                if (kind == GoalJournalKinds.TeamLeadReport)
+                    return Results.Json(new { errorCode = "team-lead-report-platform-only",
+                        error = "Team-lead reports come from the team member publication path." },
+                        statusCode: StatusCodes.Status403Forbidden);
+                if (kind != GoalJournalKinds.Operator)
+                    return Results.BadRequest(new { errorCode = "validation",
+                        error = $"kind must be {GoalJournalKinds.Operator} or {GoalJournalKinds.TeamLeadReport}." });
+                if (GoalJournalEntryPolicy.Validate(body.Text, body.Refs) is { } invalid)
+                    return Results.BadRequest(new { errorCode = "validation", error = invalid });
+                if (!IsOperatorWriter(context, projectName, projects))
+                    return Results.Json(new { errorCode = "role-denied", error = "An operator entry needs the operator role and project.cards.write." },
+                        statusCode: StatusCodes.Status403Forbidden);
+
+                var author = OperatorEndpoints.Actor(context);
+                if (journal.AppendOperator(projectName, key, author, clock.GetUtcNow().UtcDateTime, body.Text!, body.Refs) is not { } entry)
+                    return Results.NotFound(new { errorCode = "not-found", error = $"Goal {key} was not found." });
+
+                // The journal entry is stored; the Activity copy in the operator log follows it.
+                var logged = true;
+                try
+                {
+                    await log.AppendAsync(author, new OperatorLogRequest(projectName, "observed",
+                        $"{entry.Text} (goal {key})", entry.Refs.Where(IsCardKey).ToArray(), null), ct);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or ArgumentException)
+                {
+                    logged = false;
+                    logger.LogWarning(error, "The journal entry {Entry} of goal {Goal} was stored but not copied to the operator log.",
+                        entry.Id, key);
+                }
+                return Results.Ok(new GoalJournalWriteResponse(entry, logged));
+            }).RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
 
         app.MapPost("/api/projects/{projectName}/goals",
             (string projectName, CreateGoalRequest body, GoalService goals, ProjectDocsService docs,
@@ -174,6 +216,21 @@ public static class GoalEndpoints
             return Results.Json(new { error = "role-denied" }, statusCode: 403);
         return Written(write(user), projectName, docs);
     }
+
+    /// <summary>
+    /// The route requires the operator role; an operator entry also needs
+    /// <c>project.cards.write</c> on this project. Team member accounts are
+    /// refused as on the milestone writes: their reports take the publication path.
+    /// </summary>
+    private static bool IsOperatorWriter(HttpContext context, string projectName, ProjectRegistry projects) =>
+        (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] as ServiceAccountPrincipal)?.Origin
+            != ServiceAccountOrigins.TeamMember
+        && ProjectAccessAuthorization.AllowsTasks(context, [projectName], IamPermissions.ProjectCardsWrite, projects);
+
+    /// <summary>Card keys of a journal entry's refs; decision and milestone ids stay in the journal.</summary>
+    private static bool IsCardKey(string reference) =>
+        !reference.StartsWith("DEC-", StringComparison.Ordinal) && !reference.StartsWith("MS-", StringComparison.Ordinal)
+        && reference.Contains('-');
 
     /// <summary>The signed-in person, whose name a goal write commits under (AGT-4983); null for an API token.</summary>
     private static StudioUser? Person(HttpContext context, AccessSecurityStore security) =>

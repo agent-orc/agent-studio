@@ -42,6 +42,12 @@ export interface GoalMilestoneForecast {
   forecastDate: string | null; late: boolean;
 }
 
+/** Kinds of goal problem (AGT-5283); an unknown kind still renders with its raw name. */
+type GoalProblemKind = 'escalated' | 'parked' | 'red-gate' | 'quota-stop' | 'guardrail-breached' | 'milestone-overdue';
+
+/** One problem of a goal: `ref` is a card key, a Guardrail key or a milestone id; `onIt` is null when nobody is named. */
+export interface GoalProblem { kind: GoalProblemKind | string; ref: string; title: string; since: string; onIt: string | null }
+
 /** `GET /api/projects/{p}/goals/{key}/status`; `state` is null for a goal that is not an active or paused Outcome. */
 export interface GoalStatus {
   key: string;
@@ -50,6 +56,22 @@ export interface GoalStatus {
   forecast: GoalMilestoneForecast | null;
   continuesWhen: string | null;
   evaluatedAtUtc: string;
+  /** Sorted by `since`; absent from servers before AGT-5283. */
+  problems?: GoalProblem[];
+}
+
+/**
+ * One entry of `GET /api/projects/{p}/goals/{key}/decisions` (AGT-5276), newest first.
+ * `choice` of an open record is the recommended option; `decidedByKind` is the kind of
+ * the last decider of the effective step (`owner`, `operator`, `team-member`, ...).
+ */
+export interface GoalDecision {
+  id: string;
+  question: string;
+  status: 'open' | 'decided' | 'overridden' | string;
+  choice: string | null;
+  decidedByKind: string | null;
+  atUtc: string;
 }
 
 /** Result of a goal write such as the move route. */

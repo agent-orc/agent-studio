@@ -1,4 +1,5 @@
 import { FocusGraphComponent, FocusGraphService } from '../../focus-graph';
+import { GoalEscalationsComponent } from '../../goals';
 import { OfflineBannerComponent } from '../../../components/offline-banner/offline-banner.component';
 import { type GraphOptions } from '../../../core/navigation/graph-route-options';
 import { goalHref } from '../../../core/navigation/studio-route';
@@ -10,6 +11,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import type { GoalDecision } from '../../../models/project-goals.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
@@ -25,7 +27,7 @@ import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-im
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [FocusGraphComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet,
+@Component({ selector: 'app-goals-view', standalone: true, imports: [FocusGraphComponent, GoalCardComponent, GoalEscalationsComponent, LoadingSurfaceComponent, NgTemplateOutlet,
     OfflineBannerComponent, PaneTabsComponent, StatusIndicatorComponent, VersionHistoryComponent, ChangePreviewComponent],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
@@ -79,6 +81,10 @@ export class GoalsViewComponent {
   ].map(lane => ({ ...lane, states: groupGoalStates(lane.goals) })));
   readonly selectedKey = signal<string | null>(null);
   readonly selectedGoal = computed(() => this.goals().find(goal => goal.key === this.selectedKey()) ?? this.goals()[0]);
+  private readonly shownKey = computed(() => this.selectedGoal()?.key ?? null);
+  /** AGT-5289: the selected goal's decisions, read for its open hard-limit escalations; null while loading or failed. */
+  readonly selectedDecisions = signal<GoalDecision[] | null>(null);
+  readonly selectedDecisionsFailed = signal(false);
   private readonly linkRetry = signal(0);
   readonly invalid = computed(() => this.list()?.invalid ?? []);
   private request = 0;
@@ -112,6 +118,18 @@ export class GoalsViewComponent {
         }, true).pipe(map(graph => ({ key: goal.key, links: goalRelations(graph) })),
           catchError(() => of({ key: goal.key, links: null }))), 4),
       ).subscribe(({ key, links }) => this.links.update(current => new Map(current).set(key, links)));
+      onCleanup(() => sub.unsubscribe());
+    });
+    effect(onCleanup => {
+      const project = this.projectId();
+      const key = this.shownKey();
+      this.selectedDecisions.set(null);
+      this.selectedDecisionsFailed.set(false);
+      if (!key) return;
+      const sub = this.projectGoals.decisions(project, key).subscribe({
+        next: decisions => this.selectedDecisions.set(decisions),
+        error: () => this.selectedDecisionsFailed.set(true),
+      });
       onCleanup(() => sub.unsubscribe());
     });
     afterRenderEffect(() => {

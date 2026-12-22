@@ -896,6 +896,7 @@ AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.Peop
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
 AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
 AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
+AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds
 AgentStudio.TeamMembers.SkillLibraryService | Singleton | AgentStudio.TeamMembers.SkillLibraryService
 AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
 AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger

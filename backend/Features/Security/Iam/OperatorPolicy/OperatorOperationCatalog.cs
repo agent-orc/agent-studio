@@ -58,6 +58,8 @@ public static class OperatorOperationIds
     public const string StepRouteSet = "project.step-route.set";
     /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
     public const string DistributionApply = "routing.distribution.apply";
+    /// <summary>AGT-5247: the Quota steward refers a distribution move outside the round's allowed set to the Owner.</summary>
+    public const string DistributionEscalate = "routing.distribution.escalate";
     public const string ProviderPreferenceSet = "routing.provider-preference";
     /// <summary>
     /// AGT-4768: create a goal, set its fields, move its state, continue an
@@ -216,7 +218,8 @@ public static class OperatorOperationCatalog
     /// <summary>Scoped team member operations with no generic operator route.</summary>
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
         [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.GoalPursue, OperatorOperationIds.CardPlan,
-            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance];
+            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance,
+            OperatorOperationIds.DistributionEscalate];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
@@ -250,6 +253,8 @@ public static class OperatorOperationCatalog
             "Set or undo the model of review steps"),
         new(OperatorOperationIds.DistributionApply, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Apply or undo a temporary card distribution move or a whole distribution round"),
+        new(OperatorOperationIds.DistributionEscalate, OperatorTier.T2, OperatorScopeKinds.Workspace,
+            "Refer a distribution move outside the round's allowed set to the Owner"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.CardPlan, OperatorTier.T1, OperatorScopeKinds.Project,
@@ -402,6 +407,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.TeamMemberReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
+        // AGT-5285: an operator entry in a goal journal is an operator note on the goal.
+        new("POST", "/api/projects/{}/goals/{}/journal", OperatorOperationIds.OperatorLogAppend),
         // AGT-4761: Dossier authoring from the terminal.
         new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
         // CH-8: deleting a Draft Dossier is a delete like DELETE /api/tasks/{}; the route refuses a published one.

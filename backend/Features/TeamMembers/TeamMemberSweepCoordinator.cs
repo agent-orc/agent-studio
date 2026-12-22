@@ -36,6 +36,7 @@ public sealed class TeamMemberSweepCoordinator
     private readonly TeamMemberGoals? _goals;
     private readonly DepartmentSources _departments;
     private readonly TeamMemberCardPlanning? _planning;
+    private readonly QuotaStewardRounds? _steward;
 
     public TeamMemberSweepCoordinator(TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -45,7 +46,8 @@ public sealed class TeamMemberSweepCoordinator
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
         ILogger<TeamMemberSweepCoordinator> logger, DepartmentSources departments,
-        FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null, TeamMemberCardPlanning? planning = null)
+        FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null, TeamMemberCardPlanning? planning = null,
+        QuotaStewardRounds? steward = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -68,6 +70,7 @@ public sealed class TeamMemberSweepCoordinator
         _goals = goals;
         _departments = departments;
         _planning = planning;
+        _steward = steward;
     }
 
     /// <summary>
@@ -165,6 +168,10 @@ public sealed class TeamMemberSweepCoordinator
                             AgentStudio.Watcher.WatcherFingerprint.Compute(o), Project: o.Project, IsObservation: true)));
                 if (!planningReceipts.Any(receipt => a.OwnsRecord(receipt.TeamMemberId, receipt.InstanceId))
                     && _planning?.InitialTrigger(a, now) is { } initial) rows.Add(initial);
+                // AGT-5247: a team distribution round waiting for the Quota steward runs it once.
+                if (_steward?.Trigger(a) is { } round && !_scheduling.Receipts(workspace.Id).Any(receipt =>
+                        a.OwnsRecord(receipt.TeamMemberId, receipt.InstanceId) && receipt.TriggerRefs.Contains(round.Ref, StringComparer.Ordinal)))
+                    rows.Add(round);
                 if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<TeamMemberTrigger>)rows;
             }, StringComparer.Ordinal);
