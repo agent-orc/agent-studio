@@ -9,9 +9,12 @@ namespace AgentStudio.TeamMembers;
 /// AGT-5076: one row of the Skill library. A valid sidecar fills every field and leaves
 /// <c>Error</c> null; an invalid package keeps the package name and carries the
 /// validator message in <c>Error</c>, so it shows as an error row instead of disappearing.
+/// <c>Scope</c> is <c>product</c> or <c>workspace</c>; <c>Replaces</c> is the product skill id a
+/// workspace package is delivered instead of (AGT-5259).
 /// </summary>
 public sealed record SkillLibraryEntry(string Package, string? Id, string? Kind, string? Version, string? OwnerRoleId,
-    IReadOnlyList<string> Roles, IReadOnlyList<string> Paths, IReadOnlyList<string> Modes, string? Error);
+    IReadOnlyList<string> Roles, IReadOnlyList<string> Paths, IReadOnlyList<string> Modes, string? Error,
+    string Scope = SkillCatalogue.ProductScope, string? Replaces = null);
 
 /// <summary>A card whose runs recorded the skill in their version set (AGT-5052).</summary>
 public sealed record SkillUsageCard(string ProjectId, string ProjectName, string CardKey, string? Title, string? State,
@@ -50,11 +53,11 @@ internal static class SkillLibrary
     internal static SkillLibraryEntry Entry(InstalledSkillPackage package)
     {
         if (package.Error is { } error)
-            return new(package.Package, null, null, null, null, [], [], [], error);
+            return new(package.Package, null, null, null, null, [], [], [], error, package.Scope);
         var sidecar = package.Sidecar!;
         return new(package.Package, sidecar.Id, sidecar.Kind, sidecar.Version, sidecar.OwnerRoleId, sidecar.Roles,
             sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).Distinct(StringComparer.Ordinal).ToArray(),
-            sidecar.Triggers.Modes, null);
+            sidecar.Triggers.Modes, null, package.Scope, package.Replacing);
     }
 
     /// <summary>Findings grouped by the skill version the review received, newest version activity first.</summary>

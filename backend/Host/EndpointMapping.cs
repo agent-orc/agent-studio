@@ -144,6 +144,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.TeamDefinitionEditorEndpoints.MapTeamDefinitionEditorEndpoints(app);
         AgentStudio.TeamMembers.TeamTemplateEndpoints.MapTeamTemplateEndpoints(app);
         AgentStudio.TeamMembers.SkillLibraryEndpoints.MapSkillLibraryEndpoints(app);
+        AgentStudio.TeamMembers.SkillLibraryEndpoints.MapWorkspaceSkillEndpoints(app);
         AgentStudio.TeamMembers.InstallationModelWatchEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationDutyEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);

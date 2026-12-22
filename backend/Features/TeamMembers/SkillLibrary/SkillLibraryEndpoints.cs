@@ -5,9 +5,10 @@ using AgentStudio.Security;
 namespace AgentStudio.TeamMembers;
 
 /// <summary>
-/// AGT-5076: read-only Skill library routes of a workspace. The list answers every skill
-/// package the installation delivers; the detail adds the cards whose runs recorded the
+/// AGT-5076: Skill library routes of a workspace. The list answers every skill package runs
+/// in the workspace can receive, product and workspace packages (AGT-5259); the detail adds the cards whose runs recorded the
 /// skill and the review findings that name it (AGT-5267). A skill id has the form <c>namespace/name</c>, so the detail route takes both parts.
+/// Workspace administrators add immutable workspace package versions and retire them (AGT-5259).
 /// </summary>
 internal static class SkillLibraryEndpoints
 {
@@ -17,7 +18,7 @@ internal static class SkillLibraryEndpoints
         group.MapGet("", (string workspaceId, WorkspaceRegistry workspaces, SkillLibraryService library) =>
             AccessSecurityEndpoints.Execute(() => workspaces.Find(workspaceId) is null
                 ? UnknownWorkspace()
-                : Results.Ok(library.List())));
+                : Results.Ok(library.List(workspaceId))));
         group.MapGet("/{skillNamespace}/{skillName}/deliveries", (string workspaceId, string skillNamespace,
             string skillName, string? projectId, string? version, string? mode, DateTimeOffset? from,
             DateTimeOffset? to, int? page, int? pageSize, HttpContext context, WorkspaceRegistry workspaces,
@@ -78,6 +79,53 @@ internal static class SkillLibraryEndpoints
                     : Results.Ok(detail);
             }));
     }
+
+    internal static void MapWorkspaceSkillEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/workspaces/{workspaceId}/skills").RequirePermission(IamPermissions.WorkspaceAdminister);
+        group.MapPost("", async (string workspaceId, HttpContext context, WorkspaceRegistry workspaces,
+            WorkspaceSkillStore store) =>
+        {
+            if (workspaces.Find(workspaceId) is null) return UnknownWorkspace();
+            var body = await ReadBoundedAsync(context.Request, WorkspaceSkillUpload.MaxBytes, context.RequestAborted);
+            var (request, invalid) = body is null
+                ? (null, new WorkspaceSkillRefusal(400, WorkspaceSkillUpload.TooLarge,
+                    $"A skill package holds at most {WorkspaceSkillUpload.MaxBytes / 1024} KB."))
+                : WorkspaceSkillUpload.Parse(body);
+            if (request is null) return Refuse(invalid!);
+            var (stored, refusal) = store.Add(workspaceId, request, AgentStudio.Quota.WorkspaceQuotaEndpoints.Actor(context));
+            return stored is null ? Refuse(refusal!)
+                : stored.Created ? Results.Created($"/api/workspaces/{workspaceId}/skills/{stored.Skill.Id}", stored)
+                : Results.Ok(stored);
+        });
+        group.MapDelete("/{skillNamespace}/{skillName}/{version}", (string workspaceId, string skillNamespace,
+            string skillName, string version, HttpContext context, WorkspaceRegistry workspaces, WorkspaceSkillStore store) =>
+        {
+            if (workspaces.Find(workspaceId) is null) return UnknownWorkspace();
+            return store.Retire(workspaceId, skillNamespace + "/" + skillName, version,
+                AgentStudio.Quota.WorkspaceQuotaEndpoints.Actor(context))
+                ? Results.NoContent()
+                : Results.NotFound(new { error = "unknown-skill", message = "This workspace stores no skill with that id and version." });
+        });
+    }
+
+    /// <summary>The body bytes, or null when they exceed <paramref name="limit"/>.</summary>
+    private static async Task<byte[]?> ReadBoundedAsync(HttpRequest request, int limit, CancellationToken cancellation)
+    {
+        if (request.ContentLength > limit) return null;
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, cancellation)) > 0)
+        {
+            if (buffer.Length + read > limit) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    private static IResult Refuse(WorkspaceSkillRefusal refusal) =>
+        Results.Json(new { error = refusal.Error, message = refusal.Message }, statusCode: refusal.Status);
 
     private static IResult UnknownWorkspace() =>
         Results.NotFound(new { error = "unknown-workspace", message = "The workspace does not exist." });
