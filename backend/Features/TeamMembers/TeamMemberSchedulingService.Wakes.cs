@@ -121,6 +121,8 @@ public sealed partial class TeamMemberSchedulingService
         {
             var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, at, activation.DescriptorRevision);
             if (cause == AlarmWake) key += "|alarm|" + reference;
+            // AGT-5291: one goal per team-lead run; the daily and an event run of the same window share it.
+            if (cause == GoalRunTrigger) key += "|goal|" + TeamMemberGoalRunPolicy.Goal(reference);
             wakes.Add(new(at, cause, [reference], key));
         }
         var cadence = activation.Descriptor.Cadence;
@@ -151,6 +153,8 @@ public sealed partial class TeamMemberSchedulingService
         {
             if (trigger.Type == ManualRunTrigger)
                 Add(trigger.At, ManualRunTrigger, trigger.Ref);
+            else if (trigger.Type == GoalRunTrigger && TeamMemberGoalRunPolicy.Goal(trigger.Ref) is not null)
+                Add(trigger.At, GoalRunTrigger, trigger.Ref);
             else if (activation.Descriptor.Alarms?.Contains(trigger.Type, StringComparer.Ordinal) == true &&
                      !priorAlarmRefs.Contains(trigger.Ref))
                 Add(trigger.At, AlarmWake, trigger.Ref);

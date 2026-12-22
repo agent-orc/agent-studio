@@ -200,6 +200,41 @@ public sealed class GoalEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task The_status_route_takes_the_last_team_lead_run_from_the_newest_team_lead_report()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Stage serves MemoWikis", owner = "product-manager",
+        });
+        var key = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal").GetProperty("key").GetString()!;
+        using var activated = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/move",
+            new { to = "active", reason = "Work starts." });
+        activated.EnsureSuccessStatusCode();
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var projectId = factory.Services.GetRequiredService<ProjectRegistry>().FindByIdOrDisplayName("Project")!.Id;
+        var store = factory.Services.GetRequiredService<GoalJournalStore>();
+        var status = $"/api/projects/Project/goals/{key}/status";
+        Assert.Equal(JsonValueKind.Null, (await client.GetFromJsonAsync<JsonElement>(status)).GetProperty("lastTeamLeadRunAtUtc").ValueKind);
+
+        // An old run leaves the goal stalled, and the policy names it.
+        var old = store.Append(projectId, key, now.AddHours(-30), "@lead-agt", "team-member", GoalJournalKinds.TeamLeadReport, "Old run.");
+        var stalled = await client.GetFromJsonAsync<JsonElement>(status);
+        Assert.Equal(("stalled", old.At), (stalled.GetProperty("state").GetString(), stalled.GetProperty("lastTeamLeadRunAtUtc").GetDateTime()));
+        Assert.Contains(stalled.GetProperty("reasons")[0].GetProperty("facts").EnumerateArray(),
+            fact => fact.GetString()!.StartsWith("Last team-lead run at ", StringComparison.Ordinal));
+
+        // The newest team-lead report counts; an operator entry is no run.
+        var newest = store.Append(projectId, key, now.AddHours(-2), "@lead-agt", "team-member", GoalJournalKinds.TeamLeadReport, "Latest run.");
+        store.Append(projectId, key, now.AddHours(-1), "human:owner", "operator", GoalJournalKinds.Operator, "An operator note.");
+        var running = await client.GetFromJsonAsync<JsonElement>(status);
+        Assert.Equal(("running", newest.At), (running.GetProperty("state").GetString(), running.GetProperty("lastTeamLeadRunAtUtc").GetDateTime()));
+        var list = await client.GetFromJsonAsync<JsonElement>("/api/projects/Project/goals");
+        Assert.Equal("running", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("computedState").GetString());
+    }
+
+    [Fact]
     public async Task The_status_route_lists_a_breached_guardrail_as_a_problem_and_the_goal_list_counts_it()
     {
         using var factory = Factory();

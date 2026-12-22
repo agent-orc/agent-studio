@@ -95,6 +95,12 @@ public sealed partial class TeamMemberSchedulingService
     /// <summary>Owner "Run now" trigger; it needs no descriptor opt-in and its window ends at the request.</summary>
     public const string ManualRunTrigger = "manual.run";
 
+    /// <summary>
+    /// AGT-5291: a team-lead run of one goal. Like run now it needs no descriptor opt-in; its
+    /// receipt key names the goal, so it never merges with another run of the team member.
+    /// </summary>
+    public const string GoalRunTrigger = "goal.run";
+
     private sealed record State(long? PoolOverride, int MaxOpenPerWorkspace,
         IReadOnlyList<TeamMemberOccurrenceReceipt> Receipts,
         IReadOnlyDictionary<string, TeamMemberReportPublication>? PendingReports = null)
@@ -354,7 +360,8 @@ public sealed partial class TeamMemberSchedulingService
                 foreach (var (windowEnd, cause, refs, key) in due)
                 {
                     var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.DescriptorRevision);
-                    var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && r.Key == legacyKey);
+                    var existing = receipts.FindIndex(r => r.Key == key
+                        || cause is not (AlarmWake or GoalRunTrigger) && r.Key == legacyKey);
                     if (existing >= 0 && receipts[existing].State != TeamMemberOccurrenceStates.Waiting) continue;
                     var floors = instanceTriggers
                         .Where(t => refs.Contains(t.Ref) && t.Floor >= 70)

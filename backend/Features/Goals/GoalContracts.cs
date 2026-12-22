@@ -5,6 +5,17 @@ using System.Text.RegularExpressions;
 namespace AgentStudio.Goals;
 
 /// <summary>
+/// The team lead's mode of an Outcome (owner decision E6, 21 December 2026): a goal starts
+/// in <see cref="Shadow"/>, where a team-lead run only writes its report to the journal. A
+/// goal file without <c>mode</c> is in shadow.
+/// </summary>
+public static class GoalModes
+{
+    public const string Shadow = "shadow";
+    public const string Active = "active";
+}
+
+/// <summary>
 /// Goal objects (AGT-4768, Owner decision 07.12.2026, concept "Dokumente und
 /// Ziele" E3 to E6). An Outcome is achieved, a Guardrail is held. Every goal
 /// has exactly one owner team member; further team members contribute. Guardrails
@@ -186,7 +197,23 @@ public static partial class GoalContracts
             if (type != Outcome) throw new InvalidDataException("Only Outcomes may have milestones.");
             ValidateMilestones(goal["milestones"]);
         }
+        // AGT-5291 reads the team lead's mode; a later card writes it (owner decision E6).
+        if (goal.ContainsKey("mode") || goal.ContainsKey("shadowSince"))
+        {
+            if (type != Outcome) throw new InvalidDataException("Only Outcomes have a mode.");
+            if (goal.ContainsKey("mode") && Text(goal["mode"]) is not (GoalModes.Shadow or GoalModes.Active))
+                throw new InvalidDataException("mode must be shadow or active.");
+            if (goal.ContainsKey("shadowSince") && UtcTime(Text(goal["shadowSince"])) is null)
+                throw new InvalidDataException("shadowSince must be an ISO 8601 UTC time.");
+        }
     }
+
+    /// <summary>An ISO 8601 time with <c>Z</c> or <c>+00:00</c> as UTC; null for any other text.</summary>
+    internal static DateTime? UtcTime(string? value) =>
+        value is { } text && text.Contains('T') && (text.EndsWith('Z') || text.EndsWith("+00:00", StringComparison.Ordinal))
+        && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+            ? at.UtcDateTime : null;
 
     private static void ValidateActionList(JsonObject limits, string field)
     {
@@ -398,6 +425,15 @@ public sealed record GoalView
     public bool HardLimit { get; init; }
     public string? ContinuesOutcome { get; init; }
     public GoalLimits? Limits { get; init; }
+    /// <summary>
+    /// AGT-5291: the team lead's mode of an Outcome, <see cref="GoalModes.Shadow"/> when the file
+    /// names none; null for a Guardrail.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Mode { get; init; }
+    /// <summary>AGT-5291: when the Outcome entered shadow (UTC), when the file records it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? ShadowSince { get; init; }
     public GoalMilestone[] Milestones { get; init; } = [];
     public GoalHistoryEntry[] History { get; init; } = [];
     public GoalHistoryEntry? LastStateChange { get; init; }

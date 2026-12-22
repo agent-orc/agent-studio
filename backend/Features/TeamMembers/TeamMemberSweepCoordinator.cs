@@ -37,6 +37,7 @@ public sealed class TeamMemberSweepCoordinator
     private readonly DepartmentSources _departments;
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
+    private readonly TeamMemberGoalRuns? _goalRuns;
 
     public TeamMemberSweepCoordinator(TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -47,7 +48,7 @@ public sealed class TeamMemberSweepCoordinator
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
         ILogger<TeamMemberSweepCoordinator> logger, DepartmentSources departments,
         FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null)
+        QuotaStewardRounds? steward = null, TeamMemberGoalRuns? goalRuns = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -71,6 +72,7 @@ public sealed class TeamMemberSweepCoordinator
         _departments = departments;
         _planning = planning;
         _steward = steward;
+        _goalRuns = goalRuns;
     }
 
     /// <summary>
@@ -128,6 +130,9 @@ public sealed class TeamMemberSweepCoordinator
             }
             var planningReceipts = _scheduling.Receipts(workspace.Id).Where(receipt => receipt.TriggerRefs
                 .Any(reference => reference.StartsWith("card.plan:", StringComparison.Ordinal))).ToArray();
+            var zone = TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id);
+            // AGT-5291: the team-lead runs of the active Outcomes each resolved lead leads.
+            var goalRuns = _goalRuns?.Triggers(activations, projects, _scheduling.Receipts(workspace.Id), now, zone);
             var triggers = activations.ToDictionary(a => a.InstanceId ?? a.TeamMemberId, a =>
             {
                 var key = workspace.Id + ":" + (a.InstanceId ?? a.TeamMemberId);
@@ -172,12 +177,12 @@ public sealed class TeamMemberSweepCoordinator
                 if (_steward?.Trigger(a) is { } round && !_scheduling.Receipts(workspace.Id).Any(receipt =>
                         a.OwnsRecord(receipt.TeamMemberId, receipt.InstanceId) && receipt.TriggerRefs.Contains(round.Ref, StringComparer.Ordinal)))
                     rows.Add(round);
+                if (goalRuns?.TryGetValue(a.InstanceId ?? a.TeamMemberId, out var led) == true) rows.AddRange(led);
                 if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<TeamMemberTrigger>)rows;
             }, StringComparer.Ordinal);
             result.AddRange(Schedule(workspace.Id, now, activations, projects, triggers, hosts, clients,
-                client => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2),
-                TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id)));
+                client => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2), zone));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + (activation.InstanceId ?? activation.TeamMemberId), out _);
         }

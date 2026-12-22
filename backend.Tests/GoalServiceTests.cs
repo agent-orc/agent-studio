@@ -170,6 +170,52 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
     }
 
+    [Theory]
+    [InlineData(null, null, "shadow")]
+    [InlineData("shadow", "2026-12-21T08:00:00Z", "shadow")]
+    [InlineData("active", "2026-12-21T08:00:00+00:00", "active")]
+    public void An_outcome_without_mode_reads_as_shadow_and_a_recorded_mode_reads_as_stored(string? mode, string? since, string expected)
+    {
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var file = OutcomeFile(key);
+        if (mode is not null) file["mode"] = mode;
+        if (since is not null) file["shadowSince"] = since;
+        Assert.Null(GoalContracts.FileError(file.ToJsonString(), key));
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"), file.ToJsonString());
+
+        var goal = goals.Get("Project", key)!;
+        Assert.Equal(expected, goal.Mode);
+        Assert.Equal(since is null ? null : new DateTime(2026, 12, 21, 8, 0, 0, DateTimeKind.Utc), goal.ShadowSince);
+        Assert.Equal(DateTimeKind.Utc, goal.ShadowSince?.Kind ?? DateTimeKind.Utc);
+    }
+
+    [Theory]
+    [InlineData("mode", "\"live\"")]
+    [InlineData("mode", "null")]
+    [InlineData("mode", "1")]
+    [InlineData("shadowSince", "\"2026-12-21\"")]
+    [InlineData("shadowSince", "\"2026-12-21T09:00:00+01:00\"")]
+    [InlineData("shadowSince", "\"2026-12-21T08:00:00\"")]
+    [InlineData("shadowSince", "null")]
+    public void Invalid_mode_or_shadow_since_is_refused(string field, string json)
+    {
+        var goal = OutcomeFile();
+        goal[field] = JsonNode.Parse(json);
+        Assert.Contains(field, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Guardrails_have_no_mode()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.Null(GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        goal["mode"] = "shadow";
+        Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
     [Fact]
     public void Milestones_read_in_due_order_with_derived_display_states()
     {

@@ -80,6 +80,9 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     /// <summary>AGT-5247: the team distribution round waiting for the Quota steward's choice.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public QuotaStewardRoundGround? DistributionRound { get; init; }
+    /// <summary>AGT-5291: the goal a team-lead run reads; set only on a goal occurrence, which reads nothing else.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberGoalRunGround? GoalRun { get; init; }
 }
 
 /// <summary>
@@ -131,6 +134,9 @@ public sealed record TeamMemberOccurrenceResponseV1(IReadOnlyList<TeamMemberItem
     public IReadOnlyList<string>? ShadowNotes { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DesignWalkFinding>? DesignWalkFindings { get; init; }
+    /// <summary>AGT-5291: the team lead's assessment and intended actions; only a goal occurrence answers it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberGoalRunReport? GoalRun { get; init; }
 }
 public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string WorkspaceId,
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
@@ -336,6 +342,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly WorkspaceSettingsService? _workspaceSettings;
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
+    private readonly TeamMemberGoalRuns? _goalRuns;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -353,7 +360,7 @@ public sealed partial class TeamMemberOccurrenceService
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null)
+        QuotaStewardRounds? steward = null, TeamMemberGoalRuns? goalRuns = null)
     {
         _versions = versions;
         _managers = managers;
@@ -381,6 +388,7 @@ public sealed partial class TeamMemberOccurrenceService
         _workspaceSettings = workspaceSettings;
         _planning = planning;
         _steward = steward;
+        _goalRuns = goalRuns;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -537,8 +545,10 @@ public sealed partial class TeamMemberOccurrenceService
                 if (!selection.Result.ShouldLaunch || route.Model is not { } model) continue;
                 var scopedNames = scopedProjects.SelectMany(p => new[] { p.Id, p.DisplayName })
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
-                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
+                // A goal occurrence reads its goal only; unread events stay for the member's next run.
+                var goalRun = TeamMemberGoalRunPolicy.IsGoalRun(receipt.TriggerRefs);
+                var input = goalRun ? receipt : _scheduling.WithUnreadEvents(receipt, scopedNames);
+                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow && !goalRun);
                 if (grounds.CardPlanning is not null && (!request.CardPlanningSupported
                     || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now))) continue;
                 if (fleet && grounds.Sources.Count == 0)
@@ -617,7 +627,7 @@ public sealed partial class TeamMemberOccurrenceService
                     TeamMemberSessionSkills.Kind(fleet, false, grounds.CardPlanning is not null, investigation), runId);
                 var skillPreface = TeamMemberSessionSkills.Preface(skills);
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
-                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null || goalRun
                     ? ("", []) : CardGuide(workspace, activation);
                 var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
                 {
@@ -627,7 +637,7 @@ public sealed partial class TeamMemberOccurrenceService
                 var effort = route.ThinkingLevel ?? activation.Descriptor.Model.Thinking;
                 var sourceProjects = grounds.AllowedProjects;
                 var claimed = _scheduling.Claim(workspace, receipt.Key, host.RunnerId, now, digest, model,
-                    grounds.CardPlanning?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
+                    grounds.CardPlanning?.Project ?? grounds.GoalRun?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
                     route.CliType, effort, selection.TeamMemberRouting,
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
@@ -636,6 +646,13 @@ public sealed partial class TeamMemberOccurrenceService
                         .Distinct().ToArray(), executionHostId: host.HostId, groundsReceipt: input,
                     readSources: evidence.DecisionReadSources, omittedSources: grounds.OmittedSources, cardPlanning: grounds.CardPlanning is not null);
                 if (claimed is null) continue;
+                if (goalRun && grounds.GoalRun is null)
+                {
+                    // The member no longer leads an active Outcome of that goal: close the run without a model call.
+                    _scheduling.Finish(workspace, receipt.Key, host.RunnerId, claimed.ClaimToken!, false,
+                        "goal-run-unavailable", 0, 0, null, finishedAt: now);
+                    continue;
+                }
                 string sessionId;
                 try
                 {
@@ -701,6 +718,18 @@ public sealed partial class TeamMemberOccurrenceService
                         investigation, sessionId, [], EvidenceOnly: true, DescriptorRevision: receipt.DescriptorRevision,
                         Project: sourceProjects.Count == 1 ? sourceProjects[0] : null,
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType);
+                }
+                if (grounds.GoalRun is { } led)
+                {
+                    var leadPrompt = skillPreface + TeamMemberGoalRunPolicy.Prompt(activation.DisplayName ?? activation.TeamMemberId,
+                        activation.RoleId ?? activation.Descriptor.Id, activation.Descriptor.Charter);
+                    StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, leadPrompt,
+                        grounds, evidence.DecisionReadSources, now, skills: skills);
+                    return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
+                        activation.RoleId ?? activation.Descriptor.Id, leadPrompt + json, model, effort, 300, 12_000, 2_500,
+                        SessionId: sessionId, DescriptorRevision: receipt.DescriptorRevision,
+                        ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live",
+                        Host: host.HostId, CliType: route.CliType, Project: led.Project);
                 }
                 if (walkMaterial is { } walkRun)
                 {
@@ -934,6 +963,16 @@ public sealed partial class TeamMemberOccurrenceService
         try { response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
         if (response is null) return Fail("response-schema-invalid");
+        if (grounds.GoalRun is not null || response.GoalRun is not null)
+        {
+            // AGT-5291: a goal occurrence publishes its report to the goal journal and nothing else.
+            if (TeamMemberGoalRunPolicy.Validate(response, grounds.GoalRun) is { } goalRunError) return Fail(goalRunError);
+            var goalPublication = new TeamMemberReportPublication(activation, response);
+            var goalFinished = _scheduling.FinishWithPublication(completion, grounds.GoalRun!.Project, goalPublication, now);
+            if (goalFinished is null) return (false, "stale-team-member-lease");
+            await PublishCompletedAsync(goalFinished, goalPublication, ct);
+            return (true, null);
+        }
         var existing = _items.List(completion.WorkspaceId);
         var watcherProposals = _proposals.All(_root);
         var cards = _cards.GetResidentIdentityFacts();
@@ -1133,6 +1172,9 @@ public sealed partial class TeamMemberOccurrenceService
             _steward.Propose(activation, receipt.WorkspaceId, distribution, receipt.WindowEndUtc <= activation.ShadowUntil);
         if (publication.Response.GoalDraft is { } goalDraft)
             memoryWrites.Add(_goals!.PublishDraft(activation, receipt.WorkspaceId, receipt.Key, goalDraft));
+        // AGT-5291: in shadow a team-lead run executes nothing; its report is one journal entry.
+        var journalEntry = grounds.GoalRun is { } goalRun && publication.Response.GoalRun is { } goalReport
+            ? _goalRuns!.Publish(activation, goalRun, goalReport, now) : null;
         IReadOnlySet<string> breached = new HashSet<string>(StringComparer.Ordinal);
         if (_goals is not null && receipt.WindowEndUtc > activation.ShadowUntil &&
             activation.State == TeamMemberStates.Active)
@@ -1155,14 +1197,17 @@ public sealed partial class TeamMemberOccurrenceService
             await PublishAsync(item, receipt.Key, ct, receipt.SessionId, replayable: true);
         }
         var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
+        // A goal occurrence's report holds none of the member's items; its answer lives in the goal journal.
         var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
-            _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
-            completionItems, now, goalReports, publication.Response);
+            grounds.GoalRun is not null ? []
+                : _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
+            completionItems, now, goalReports, grounds.GoalRun is null ? publication.Response : null);
         // A resumed publication repeats this with the same time; the journal keeps one entry per report.
         _goals?.JournalTeamLeadReports(activation, goalReports, now);
         await PublishReportAsync(report, ct, receipt.SessionId);
         await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
-        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
+        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId),
+            .. journalEntry is null ? [] : new[] { journalEntry.Id }], memoryWrites, planResult);
     }
 
     public async Task PublishRefusalsAsync(IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
@@ -1173,7 +1218,9 @@ public sealed partial class TeamMemberOccurrenceService
         try
         {
             await ReconcileFleetReportsAsync(now, ct);
+            // A refused goal occurrence is no member report: the team-lead schedule asks for it again (AGT-5291).
             foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId &&
+                         !TeamMemberGoalRunPolicy.IsGoalRun(r.TriggerRefs) &&
                          (r.State == TeamMemberOccurrenceStates.Waiting || r.NoCalls.Count > 0)))
             {
                 var activation = _activations.FindByRecordKey(receipt.WorkspaceId, receipt.TeamMemberId);
@@ -1337,11 +1384,30 @@ public sealed partial class TeamMemberOccurrenceService
     internal TeamMemberGroundsV1 BuildGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
         bool historySupported = false)
     {
+        if (TeamMemberGoalRunPolicy.IsGoalRun(receipt.TriggerRefs)) return GoalRunGrounds(receipt, activation);
         var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
         return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with
         {
             CardPlanning = _planning?.Grounds(activation),
             DistributionRound = _steward?.Grounds(activation, receipt.TriggerRefs),
+        };
+    }
+
+    /// <summary>
+    /// AGT-5291: a goal occurrence reads its goal and cites no other source. Without a goal
+    /// the member still leads, <see cref="TeamMemberGroundsV1.GoalRun"/> is null and no model is called.
+    /// </summary>
+    private TeamMemberGroundsV1 GoalRunGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation)
+    {
+        var run = _goalRuns?.Grounds(activation, receipt.WorkspaceId, receipt.TriggerRefs, StrictJson);
+        return new(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId, receipt.DescriptorRevision,
+            activation.DescriptorDigest, [], receipt.TriggerRefs.Take(50).ToArray())
+        {
+            ActivationRevision = activation.ActivationRevision,
+            AllowedProjects = run is null ? [] : [run.Project],
+            AllowedAreas = activation.Scope.Areas,
+            ReportTemplate = TeamMemberGoalRunPolicy.ReportTemplate,
+            GoalRun = run,
         };
     }
 

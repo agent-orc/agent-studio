@@ -58,7 +58,9 @@ internal static class DocsRegistration
         registrations.AddSingleton(sp => new AgentStudio.Goals.GoalStateService(sp.GetRequiredService<AgentStudio.Goals.GoalService>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<ProjectRegistry>(),
             sp.GetRequiredService<TimelineLog>(), sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
-            sp.GetService<TimeProvider>(), sp.GetService<AgentStudio.Gates.BatchGateStore>()));
+            sp.GetService<TimeProvider>(), sp.GetService<AgentStudio.Gates.BatchGateStore>(),
+            // AGT-5291: the last team-lead run is the newest team-lead report of the journal.
+            sp.GetService<AgentStudio.Goals.GoalJournalStore>()));
         // AGT-5281: the paused-goal facts of the pickup paths.
         registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
         // AGT-5284: the goal journal over derived records and the stored authored entries.

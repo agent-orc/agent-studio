@@ -19,10 +19,12 @@ public sealed record GoalStatusResponse(string Key, string? State, string? Rule,
 /// the open decision records that name the goal or hold one of its cards, and the project's
 /// recently accepted cards for the forecast median. It also collects the problems of
 /// <see cref="GoalProblems"/> from the goal cards, the red pre-checks of the batch gate and
-/// the project's Guardrails. Reads only; nothing is written.
+/// the project's Guardrails. The last team-lead run is the newest <c>team-lead-report</c> of the
+/// goal journal (AGT-5291). Reads only; nothing is written.
 /// </summary>
 public sealed class GoalStateService(GoalService goals, TaskScannerService scanner, ProjectRegistry registry,
-    TimelineLog timeline, StudioDecisionStore decisions, TimeProvider? clock = null, IBatchGateStateRecords? gates = null)
+    TimelineLog timeline, StudioDecisionStore decisions, TimeProvider? clock = null, IBatchGateStateRecords? gates = null,
+    GoalJournalStore? journal = null)
 {
     /// <summary>The project sample reads at most this many accepted cards' timelines.</summary>
     private const int ProjectSampleReads = 4 * GoalStateOptions.LeadTimeSample;
@@ -30,7 +32,13 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     /// <summary>The computed state of one goal; null for an unknown project or goal.</summary>
-    public GoalStatusResponse? Status(string projectName, string key)
+    public GoalStatusResponse? Status(string projectName, string key) => RunFacts(projectName, key)?.Status;
+
+    /// <summary>
+    /// AGT-5291: what a team-lead run reads besides the goal: its status with problems and
+    /// the cards whose goal link names it. Null for an unknown project or goal.
+    /// </summary>
+    public (GoalStatusResponse Status, IReadOnlyList<TaskInfo> Cards)? RunFacts(string projectName, string key)
     {
         if (goals.Get(projectName, key) is not { } goal) return null;
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -38,11 +46,22 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
         var facts = Facts(goal, context, now);
         var result = GoalStatePolicy.Evaluate(facts);
         var guardrails = goals.List(projectName)?.Items.Where(item => item.Type == GoalContracts.Guardrail).ToArray() ?? [];
-        return new(goal.Key, result.State, result.Rule, result.Reasons, result.Forecast, result.ContinuesWhen,
+        return (new(goal.Key, result.State, result.Rule, result.Reasons, result.Forecast, result.ContinuesWhen,
             facts.LastTeamLeadRunAtUtc, facts.SpendShare, now)
         {
             Problems = Problems(goal, context, guardrails, now),
-        };
+        }, context.GoalTasks[goal.Key].ToArray());
+    }
+
+    /// <summary>
+    /// AGT-5291: the problems of goals already read, for the team-lead schedule. It reads no
+    /// card timelines, so a sweep can ask for every led goal.
+    /// </summary>
+    public IReadOnlyList<GoalProblem> Problems(string projectName, GoalView goal, IReadOnlyList<GoalView> guardrails)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var context = Context(projectName, [goal], new HashSet<string>(StringComparer.Ordinal));
+        return Problems(goal, context, guardrails, now);
     }
 
     /// <summary>The goal list with each active or paused Outcome's computed state and each goal's problem count.</summary>
@@ -129,8 +148,14 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
             .ToArray();
         // AGT-5014 T5 and T6 (goal cost account and budget) are not built yet: the spend share is unknown.
         return new(goal.Type, goal.State, goal.PausedUntil, cards, context.ProjectCards, open, goal.Milestones,
-            LastTeamLeadRunAtUtc: null, SpendShare: null, now);
+            LastTeamLeadRunAtUtc: LastTeamLeadRun(context.ProjectId, goal.Key), SpendShare: null, now);
     }
+
+    /// <summary>AGT-5291: a run's time is the <c>at</c> of its team-lead report; the store lists newest first.</summary>
+    private DateTime? LastTeamLeadRun(string? projectId, string key) =>
+        journal is { Available: true } && projectId is not null
+            ? journal.List(projectId, key).FirstOrDefault(entry => entry.Kind == GoalJournalKinds.TeamLeadReport)?.At
+            : null;
 
     private static GoalOpenDecisionFacts Decision(StudioDecisionRecord record, bool namesGoal, IReadOnlySet<string> cardKeys) =>
         new(record.Id, record.Question, namesGoal, record.Places.CardKeys.Where(cardKeys.Contains).ToArray());

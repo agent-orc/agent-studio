@@ -76,6 +76,8 @@ internal static partial class TeamMembersRegistration
         // AGT-5247: the Quota steward's side of a team distribution round.
         registrations.AddSingleton(sp => new QuotaStewardRounds(sp.GetRequiredService<Func<AgentStudio.Cli.DistributionRoundService>>(),
             sp.GetRequiredService<TeamDecisionCoordinator>(), sp.GetRequiredService<AccessSecurityStore>()));
+        // AGT-5291: the team-lead run of each active Outcome, in shadow.
+        registrations.AddSingleton<TeamMemberGoalRuns>();
         registrations.AddSingleton<TeamMemberOccurrenceService>();
         registrations.AddSingleton<DesignWalkHistory>();
         if (!publicDemoExecutionProfile)

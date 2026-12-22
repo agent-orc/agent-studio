@@ -84,7 +84,7 @@ public sealed record GoalOpenDecisionFacts(string Id, string Question, bool Name
 /// <summary>
 /// Everything the goal state reads. <see cref="SpendShare"/> is the goal spend divided by
 /// the goal budget; null means unknown and never raises Q4. <see cref="LastTeamLeadRunAtUtc"/>
-/// stays null until team-lead runs are recorded (AGT-5291).
+/// is the time of the goal's newest team-lead report (AGT-5291); null when none is recorded.
 /// </summary>
 public sealed record GoalStateFacts(
     string GoalType,

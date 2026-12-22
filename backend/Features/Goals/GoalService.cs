@@ -934,6 +934,8 @@ public sealed partial class GoalService
                 ? new GoalLimits(Strings(limits["ownerOnly"]).OfType<string>().ToArray(),
                     Strings(limits["forbidden"]).OfType<string>().ToArray())
                 : null,
+            Mode = goal["type"]!.GetValue<string>() == GoalContracts.Outcome ? Text(goal["mode"]) ?? GoalModes.Shadow : null,
+            ShadowSince = GoalContracts.UtcTime(Text(goal["shadowSince"])),
             Milestones = milestones.OrderBy(milestone => milestone.Due, StringComparer.Ordinal)
                 .ToArray(),
             History = history,

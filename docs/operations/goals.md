@@ -46,6 +46,15 @@ handle. If no instance resolves, Studio retains the existing owner reference
 and returns `teamLeadInstance: null`. A create without a resolved lead still
 requires an owner.
 
+Owner decision E6 (21 December 2026) starts every goal with one week in
+shadow. Outcome files may carry `mode` (`shadow` or `active`) and
+`shadowSince` (an ISO 8601 UTC time ending in `Z` or `+00:00`). Guardrail
+files must omit both; any other value makes the file invalid. Goal reads
+return `mode` on every Outcome, `shadow` when the file names none, and
+`shadowSince` when the file records it. Studio reads these fields since
+AGT-5291 and writes neither yet; a later card writes them once every host
+reads them. See [Team-lead runs](#team-lead-runs).
+
 ## Team member drafts and Owner decisions
 
 The Owner sets goals. An active Team member with the scoped `goal.draft` operation
@@ -308,8 +317,10 @@ milestone is at risk only once its due date has passed.
 
 **Unknown facts.** The goal spend share (`spendShare`) stays null until the
 goal cost account and budget of AGT-5014 T5 and T6 exist; a null spend share
-never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) stays null
-until AGT-5291 records it, so Q3 reads card progress only.
+never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) is the `at`
+of the goal's newest `team-lead-report` journal entry (AGT-5291), and null
+until one is stored. Q3 holds only when neither a goal card progressed nor
+the team lead ran in the last 24 hours.
 
 ### Problems
 
@@ -389,9 +400,11 @@ and `author`; values for them in the body are ignored.
   report is published, each `goalReports` entry for a goal whose resolved
   team lead (`teamLeadInstance`) is that team member becomes a
   `team-lead-report` entry, author the member handle, `authorKind`
-  `team-member`, at the report's publication time. A resumed publication
-  adds no second entry. AGT-5286 (GS-15) lets the goal's team lead
-  (operation `goal.pursue`) write through the route.
+  `team-member`, at the report's publication time. A
+  [team-lead run](#team-lead-runs) writes its assessment and intended
+  actions the same way. A resumed publication adds no second entry.
+  AGT-5286 (GS-15) lets the goal's team lead (operation `goal.pursue`)
+  write through the route.
 
 The answer is 200 `{ entry, activityLogged }`. `activityLogged` is false
 when the operator log could not take the copy; the journal entry is stored
@@ -514,6 +527,67 @@ The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
 Goal context travels with existing team member occurrences. Cadences and
 allowances stay as configured.
 
+## Team-lead runs
+
+AGT-5291 (GS-20) gives each active Outcome with a resolved team-lead
+instance (`teamLeadInstance`) a run of its own: the lead reads the goal,
+assesses it by Guardrail rank and Outcome need, and says what it would do.
+Owner decision E6 starts every goal in shadow, and in this version every run
+is a shadow run whatever the goal's `mode`: Studio executes none of the
+intended actions and writes the answer as one `team-lead-report` journal
+entry. Executing actions and leaving shadow follow in AGT-5293 (GS-22).
+
+**When a goal runs.** The team member sweep asks for a run of each led goal:
+
+- daily at 08:00 in the workspace time zone (the workspace usage time zone,
+  UTC when none is set), unless a run of the goal read it in the hour before;
+- on goal events: a state change in the goal history, a new problem (an
+  overdue milestone is one, see [Problems](#problems)) and a decision record
+  that names the goal and is decided or overridden. Events after the last run ask for one
+  run at the latest event, but no earlier than one hour after that run read
+  the goal, so a burst of events gives at most one run of the goal per hour.
+
+A run is a team member occurrence with the trigger `goal.run` and the
+trigger ref `goal.run:<project id>/<goal key>@daily` or `@event`. Its
+occurrence key names the goal, so it never merges with another run of the
+team member. It needs no descriptor opt-in and uses the team member's
+admission, budget, model route and grants. A refused run is asked for again
+on each sweep for up to seven days and the goal gets no new run beside it;
+the refusal publishes no stub report of the team member. A goal whose
+team-lead instance no longer resolves, that is no longer an active Outcome
+or whose project left the member's scope closes its run without a model call
+(reason `goal-run-unavailable`). A goal without a resolved team lead gets no
+run.
+
+**Grounds.** The run reads one goal and nothing else: `goalRun` holds the
+goal (key, title, `mode`, measure, target date), its
+[computed state](#computed-state) with problems, its open milestones with the
+open criteria, the 20 newest journal entries, the goal cards, the project's
+Guardrails by rank and the goal's [limits](#outcome-action-limits). Studio
+shortens the journal, then the card list, then the problems until the grounds
+fit 12,000 bytes, so the prompt stays inside the runner's lease cap. A goal
+whose grounds still do not fit closes its run as `goal-run-unavailable`.
+
+**Answer.** The model returns `{ "items": [], "goalRun": { "key",
+"assessment", "intendedActions": [{ "kind", "target", "reason" }] } }`:
+`assessment` holds up to 1,200 characters; `intendedActions` holds up to 8
+actions of kind `create-card`, `order-ready`, `follow-up-round`,
+`request-owner-decision`, `move-milestone` or `none`; `target` is one line of
+up to 120 characters (the card key, milestone id, decision id or the title of
+a new card; empty for `none`); `reason` is one line of up to 200 characters.
+Any other output (items, notes, goal reports, drafts, a wake request) fails
+the run with `goal-run-output-invalid`; a missing or malformed answer fails it
+with `goal-run-report-missing` or `goal-run-report-invalid`.
+
+**Journal entry.** Studio writes one `team-lead-report` entry at the
+publication time, author the lead's handle. `text` is the assessment, then
+one line per intended action as `kind target: reason` (`kind: reason`
+without a target); `refs` are the card keys, milestone ids and decision ids
+the targets name, at most 20. The run changes no goal file, card, decision
+or team member item. Its team member report has the template
+`team-lead-run-v1` and no items. The entry's time becomes the goal's
+`lastTeamLeadRunAtUtc`.
+
 ## Seeded Guardrails
 
 The project starts with eight Guardrails, all in state `defined` with a
@@ -573,7 +647,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. Every goal carries `problemCount`, the number of its [problems](#problems). |
-| GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. An Outcome carries `mode` and, when recorded, `shadowSince` (see [Owner and contributors](#owner-and-contributors)). |
 | GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | GET | `/api/projects/{p}/goals/{key}/journal` | The goal journal, newest first, paged with `before` and `limit`. See [Journal](#journal). |
