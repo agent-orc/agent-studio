@@ -1327,9 +1327,15 @@ and never extends its expiry.
 
 A refusal names the quarantine id, test, folder and repair. Remote publication
 keeps `blocked-failing-area` and its existing retry-budget exemption. The local
-merge records a pending `BlockedFailingArea` result. Its delivery coordinator
-requeues it after thirty seconds without completing the delivery or starting a
-repair round, so unrelated deliveries and repairs can pass. The runner state
+delivery coordinator checks the same hold scope before dequeue,
+train planning and speculative integration. Held deliveries remain pending outside
+the runnable lane, with the blocking test and repair card shown in their queue
+position. When only held deliveries wait, the lane has no runnable delivery and
+rechecks admission on queue changes or the thirty-second hold interval. A repair
+named by an active held quarantine receives the repair tier regardless of develop
+state. Conflict-recovery ordering is unchanged. The local merge retains its
+`BlockedFailingArea` check as a final admission check and requeues a delivery
+if a hold was introduced after admission. The runner state
 route exposes typed `holds` with paths, expiry and exemptions. DS-6 has not landed
 in this checkout, so dispatcher admission is unchanged; those facts are its
 future pick-gate input.
