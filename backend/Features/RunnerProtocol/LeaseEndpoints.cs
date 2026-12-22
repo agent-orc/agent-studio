@@ -1039,13 +1039,26 @@ public static partial class LeaseEndpoints
                     var inspection = leases.Inspect(interruptedKey);
                     var lastAuthorityActivity = inspection.Lease?.LastHeartbeatAt
                                                 ?? interrupted.EnteredLaneAt;
+                    // AGT-5332: a class placement makes every runner of the
+                    // class "assigned", so this poll's active set says nothing
+                    // about a lease another runner holds. Its owner's last
+                    // contact with the server decides when it counts as gone.
+                    var leaseOwner = RemoteRunRequeuePolicy.LeaseOwner(
+                        inspection.Lease,
+                        req.RunnerId,
+                        string.IsNullOrWhiteSpace(inspection.Lease?.ClientId)
+                            ? null
+                            : clients.Find(inspection.Lease.ClientId)?.LastSeenAt,
+                        now);
                     var requeueDecision = RemoteRunRequeuePolicy.Decide(
                         new RemoteRunRequeueFacts(
                             Math.Max(0, (now - lastAuthorityActivity.ToUniversalTime()).TotalSeconds),
                             requeueGraceSeconds,
                             RunnerRespondedWithActiveSet: activeTaskKeys is not null,
                             RunnerReportsTaskActive: activeTaskKeys?.Contains(interruptedKey) == true,
-                            CompletionPending: leases.IsCompletionPending(interruptedKey)));
+                            CompletionPending: leases.IsCompletionPending(interruptedKey),
+                            LeaseHeldByOtherRunner: leaseOwner.HeldByOtherRunner,
+                            SecondsSinceLeaseOwnerSeen: leaseOwner.SecondsSinceOwnerSeen));
                     if (requeueDecision.Action != RemoteRunRequeueAction.Requeue)
                     {
                         if (DeferredLeaseLogs.ShouldLog(interruptedKey, inspection.Lease?.LeaseId)) logger.LogInformation(
@@ -1053,6 +1066,9 @@ public static partial class LeaseEndpoints
                             interruptedKey, req.RunnerName, requeueDecision.ReasonCode, requeueDecision.Detail);
                         continue;
                     }
+                    // The same lease check as the stale-progress sweep, again
+                    // right before the move: the owner may have re-acquired.
+                    if (leases.HoldsRun([interruptedKey])) continue;
                     var recoveryWrite = leases.CurrentWriteReference(
                         interruptedKey,
                         $"lane-recovery:{interruptedKey}:{req.RunnerId.Trim()}");
@@ -1779,19 +1795,18 @@ public static partial class LeaseEndpoints
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
-                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
+                        && AiOperatorDecisionGateway.AdmitSkills(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
                     {
                         RunSkillSelector.Bind(candidate, preparedSkills,
-                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
-                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
+                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure.Code, taskKey,
+                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), skillFailure);
                         context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
-                        RecordRejection(candidate, skillFailure, "The required Developer skills exceed 6,000 estimated tokens.");
+                        RecordRejection(candidate, skillFailure.Code, skillFailure.Detail);
                         await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
-                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
-                            expectedSourceState: candidate.State);
+                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked,
+                            $"{skillFailure.Code}: {skillFailure.Detail}", ct, expectedSourceState: candidate.State);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                            Message: "The required Developer skills exceed 6,000 estimated tokens.",
-                            AdmissionReason: skillFailure)));
+                            Message: skillFailure.Detail, AdmissionReason: skillFailure.Code)));
                     }
                     runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
                     preparationHolds.PrepareForClaim(candidate);

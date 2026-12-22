@@ -1,0 +1,81 @@
+<section class="milestones" aria-labelledby="goal-milestones-title" data-testid="goal-milestones">
+  <header class="milestones__head">
+    <h2 id="goal-milestones-title">Milestones</h2>
+    @if (ordered().length) {
+      <p class="milestones__meta" data-testid="goal-milestones-summary">
+        {{ ordered().length }} {{ ordered().length === 1 ? 'milestone' : 'milestones' }}, {{ reached() }} reached. Open one to see its criteria and moves.
+      </p>
+    }
+  </header>
+
+  @if (ordered().length) {
+    <ol class="milestones__track" aria-label="Milestones by due date">
+      @for (milestone of ordered(); track milestone.id) {
+        @let presentation = state(milestone.displayState);
+        @let open = expandedId() === milestone.id;
+        <li class="milestones__item" [attr.data-testid]="'goal-milestone-' + milestone.id">
+          <span class="milestones__node" aria-hidden="true"></span>
+          <button type="button" class="milestones__toggle" [attr.aria-expanded]="open" [attr.aria-controls]="detailId(milestone.id)"
+            [attr.data-testid]="'goal-milestone-toggle-' + milestone.id" (click)="toggle(milestone.id)">
+            <app-disclosure-marker [open]="open" />
+            <span class="milestones__id">{{ milestone.id }}</span>
+            <span class="milestones__title">{{ milestone.title }}</span>
+          </button>
+          <time class="milestones__due" [attr.datetime]="milestone.due">Due {{ milestone.due | date: 'EEE d MMM y' }}</time>
+          <app-status-indicator [tone]="presentation.tone" [label]="presentation.label" [compact]="true"
+            [testId]="'goal-milestone-state-' + milestone.id" />
+          <span class="milestones__fact" [attr.data-testid]="'goal-milestone-criteria-' + milestone.id">
+            {{ criteriaDone(milestone) }} of {{ milestone.criteria.length }} criteria done
+          </span>
+          @if (milestone.moves.length) {
+            <span class="milestones__fact">Moved {{ milestone.moves.length === 1 ? 'once' : milestone.moves.length + ' times' }}</span>
+          }
+          @if (forecastFor(milestone); as forecast) {
+            <span class="milestones__fact" [class.milestones__fact--late]="forecast.late" [attr.data-testid]="'goal-milestone-forecast-' + milestone.id">
+              Forecast {{ forecast.forecastDate | date: 'd MMM' }}{{ forecast.late ? ', after its due date' : '' }}
+            </span>
+          }
+        </li>
+      }
+    </ol>
+
+    @if (expanded(); as milestone) {
+      <div class="milestones__detail" [id]="detailId(milestone.id)" role="region"
+        [attr.aria-label]="milestone.id + ' criteria and moves'" [attr.data-testid]="'goal-milestone-detail-' + milestone.id">
+        <div>
+          <h3 class="studio-label">Criteria</h3>
+          <ol class="milestones__list">
+            @for (criterion of milestone.criteria; track criterion.id) {
+              <li class="milestones__criterion">
+                <app-status-indicator [tone]="criterion.done ? 'success' : 'neutral'" [label]="criterion.done ? 'Done' : 'Open'" [compact]="true" />
+                <span>{{ criterion.text }}</span>
+                @if (criterion.evidenceRef) { <span class="milestones__ref">{{ criterion.evidenceRef }}</span> }
+              </li>
+            } @empty {
+              <li class="milestones__quiet">No criteria yet.</li>
+            }
+          </ol>
+        </div>
+        <div>
+          <h3 class="studio-label">Moves</h3>
+          <ol class="milestones__list" [attr.data-testid]="'goal-milestone-moves-' + milestone.id">
+            @for (move of milestone.moves; track $index) {
+              <li class="milestones__move">
+                <span>
+                  <span class="milestones__num">{{ move.fromDue | date: 'd MMM y' }}</span> to
+                  <span class="milestones__num">{{ move.toDue | date: 'd MMM y' }}</span>,
+                  moved {{ move.at | date: 'd MMM y, HH:mm' }} by {{ move.actor }}
+                </span>
+                <span class="milestones__quiet">Reason: {{ move.reason }}</span>
+              </li>
+            } @empty {
+              <li class="milestones__quiet">Never moved.</li>
+            }
+          </ol>
+        </div>
+      </div>
+    }
+  } @else {
+    <p class="milestones__quiet" data-testid="goal-milestones-empty">This goal has no milestones yet.</p>
+  }
+</section>

@@ -199,6 +199,14 @@ public sealed class RunLeaseService
     }
 
     /// <summary>
+    /// AGT-5332: a recovery sweep may move a progress card only after its run
+    /// has let go of it. A live lease or a completion the current attempt still
+    /// owns under any of the keys keeps the card with its host.
+    /// </summary>
+    public bool HoldsRun(IEnumerable<string> taskKeys)
+        => taskKeys.Any(key => Peek(key).Outcome == "Held" || IsCompletionPending(key));
+
+    /// <summary>
     /// Read-side inspection that retains the most recent expired or released
     /// owner for health and historical attribution. It never grants authority:
     /// only <see cref="Peek"/> and <see cref="IsCurrent"/> describe a live lease.

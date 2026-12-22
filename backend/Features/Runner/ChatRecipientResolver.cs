@@ -13,6 +13,13 @@ namespace AgentStudio.Runner;
 
 public sealed record ChatRecipient(string InstanceId, string Handle, string Name, string Role)
 {
+    /// <summary>
+    /// The route a chat with this member runs on unless the conversation is
+    /// switched (AGT-5166): the member's chat model, or the allow-list default.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChatModelRoute? ChatModel { get; init; }
+
     internal static ChatRecipient FromMember(TeamMemberActivationV1 member) =>
         new(member.InstanceId ?? member.TeamMemberId, member.Handle!,
             member.Name ?? member.DisplayName ?? member.Descriptor.Title, member.Descriptor.Title);
@@ -24,7 +31,22 @@ public sealed record ChatRecipientResponse(
     IReadOnlyList<ChatRecipient> Candidates,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatRecipient? Retired = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatRecipient? Successor = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AliasOf = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AliasOf = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ChatRecipientUnavailable>? Unavailable = null);
+
+/// <summary>
+/// A member of the project's team that cannot answer in this context. <see cref="Reason"/> is
+/// <c>paused</c>, <c>retired</c>, <c>inactive</c>, <c>out-of-scope</c> (not this project) or
+/// <c>not-covering</c> (Active in the project, but its scope does not cover the card or Dossier).
+/// </summary>
+public sealed record ChatRecipientUnavailable(ChatRecipient Member, string Reason);
+
+/// <summary>
+/// The recipient the person chose in the composer for one message. A null
+/// <see cref="InstanceId"/> addresses the Studio chat.
+/// </summary>
+public sealed record ChatRecipientChoice(string? InstanceId);
 
 public sealed record PreviewChatRecipientRequest(string? Text);
 
@@ -54,8 +76,12 @@ internal sealed record ChatRecipientSelection(
 }
 
 public sealed partial class ChatRecipientResolver(ProjectRegistry projects, TeamMemberActivationStore team,
-    TaskScannerService cards, WorkbenchCatalogueService dossiers, GoalService goals)
+    TaskScannerService cards, WorkbenchCatalogueService dossiers, GoalService goals, ITeamMemberChatModels chatModels)
 {
+    /// <summary>The chat model the project or workspace team file sets for the member, if any (AGT-5166).</summary>
+    internal ChatModelChoice? MemberChatModel(ChatRecipientContext context, string instanceId)
+        => chatModels.Find(context.Project.WorkspaceId, context.Project.Id, instanceId);
+
     internal ChatRecipientContext? ReadContext(string projectName, string watchPath, OrchestratorContextKey? key)
     {
         var project = projects.FindByStorageLocation(watchPath) ?? projects.FindByIdOrDisplayName(projectName);
@@ -81,12 +107,13 @@ public sealed partial class ChatRecipientResolver(ProjectRegistry projects, Team
         return new(project, kind, areas, linkedGoals);
     }
 
-    internal ChatRecipientSelection Resolve(string text, ChatRecipientContext? context, string? previousMemberId) =>
+    internal ChatRecipientSelection Resolve(string text, ChatRecipientContext? context, string? previousMemberId,
+        ChatRecipientChoice? choice = null) =>
         context is null ? ChatRecipientSelection.Studio :
-            Resolve(text, context, team.List(context.Project.WorkspaceId).Instances, previousMemberId);
+            Resolve(text, context, team.List(context.Project.WorkspaceId).Instances, previousMemberId, choice);
 
     internal static ChatRecipientSelection Resolve(string text, ChatRecipientContext context,
-        IReadOnlyList<TeamMemberActivationV1> members, string? previousMemberId)
+        IReadOnlyList<TeamMemberActivationV1> members, string? previousMemberId, ChatRecipientChoice? choice = null)
     {
         var project = context.Project;
         var active = members.Where(member => member.State == TeamMemberStates.Active && member.Handle is not null &&
@@ -98,6 +125,26 @@ public sealed partial class ChatRecipientResolver(ProjectRegistry projects, Team
                 goal.OwnerInstanceId is not null && goal.OwnerInstanceId == member.InstanceId))
             .OrderBy(member => member.Handle, StringComparer.Ordinal).ToArray();
         var candidates = covering.Select(ChatRecipient.FromMember).ToArray();
+        var unavailable = members
+            .Where(member => member.Handle is not null && !covering.Contains(member) &&
+                (member.Place is not { Kind: TeamMemberPlaces.Project } place || place.Id == project.Id))
+            .OrderBy(member => member.Handle, StringComparer.Ordinal)
+            .Select(member => new ChatRecipientUnavailable(ChatRecipient.FromMember(member),
+                active.Contains(member) ? "not-covering" : Unavailable(member).Reason))
+            .ToArray();
+
+        // A choice in the composer is the person's latest explicit act: it wins over handles in the text.
+        if (choice is not null)
+        {
+            if (string.IsNullOrWhiteSpace(choice.InstanceId))
+                return new(new(null, "chosen", candidates, Unavailable: unavailable));
+            var chosen = members.FirstOrDefault(member => (member.InstanceId ?? member.TeamMemberId) == choice.InstanceId);
+            if (chosen is not null && active.Contains(chosen)) return Select(chosen, "chosen");
+            var (reason, message) = chosen is null
+                ? ("inactive", "The chosen team member is not available.")
+                : Unavailable(chosen);
+            return new(new(null, reason, candidates, Unavailable: unavailable), Refusal: message);
+        }
 
         foreach (Match match in HandleMention().Matches(text))
         {
@@ -115,17 +162,12 @@ public sealed partial class ChatRecipientResolver(ProjectRegistry projects, Team
                 var retired = date is null ? $"{handle} is retired" : $"{handle} is retired since {date}";
                 var line = $"{retired}; I took over its role.";
                 return new(new(recipient, successor is null ? "retired" : "retired-successor",
-                    candidates, ChatRecipient.FromMember(named), recipient, aliasOf), successor, OpeningLine: line);
+                    candidates, ChatRecipient.FromMember(named), recipient, aliasOf, unavailable), successor, OpeningLine: line);
             }
             if (!active.Contains(named))
             {
-                var (reason, message) = named.State switch
-                {
-                    TeamMemberStates.Paused => ("paused", $"{handle} is paused."),
-                    TeamMemberStates.Active => ("out-of-scope", $"{handle} does not cover this project."),
-                    _ => ("inactive", $"{handle} is not active."),
-                };
-                return new(new(null, reason, candidates, AliasOf: aliasOf), Refusal: message);
+                var (reason, message) = Unavailable(named, handle);
+                return new(new(null, reason, candidates, AliasOf: aliasOf, Unavailable: unavailable), Refusal: message);
             }
             return Select(named, aliasOf is null ? "handle" : "alias", aliasOf);
         }
@@ -134,10 +176,23 @@ public sealed partial class ChatRecipientResolver(ProjectRegistry projects, Team
                 (member.InstanceId ?? member.TeamMemberId) == previousMemberId) is { } previous)
             return Select(previous, "conversation");
         return covering.Length == 1 ? Select(covering[0], "coverage")
-            : new(new(null, covering.Length == 0 ? "studio" : "multiple", candidates));
+            : new(new(null, covering.Length == 0 ? "studio" : "multiple", candidates, Unavailable: unavailable));
 
         ChatRecipientSelection Select(TeamMemberActivationV1 member, string reason, string? aliasOf = null) =>
-            new(new(ChatRecipient.FromMember(member), reason, [], AliasOf: aliasOf), member);
+            new(new(ChatRecipient.FromMember(member), reason, candidates, AliasOf: aliasOf, Unavailable: unavailable), member);
+    }
+
+    /// <summary>Why a member that is not Active in this project cannot answer, and the refusal shown on send.</summary>
+    private static (string Reason, string Message) Unavailable(TeamMemberActivationV1 member, string? handle = null)
+    {
+        handle ??= member.Handle;
+        return member.State switch
+        {
+            TeamMemberStates.Paused => ("paused", $"{handle} is paused."),
+            TeamMemberStates.Retired => ("retired", $"{handle} is retired."),
+            TeamMemberStates.Active => ("out-of-scope", $"{handle} does not cover this project."),
+            _ => ("inactive", $"{handle} is not active."),
+        };
     }
 
     [GeneratedRegex(@"(?<![\w@])@[a-zA-Z0-9][a-zA-Z0-9-]*(?![\w-])", RegexOptions.CultureInvariant)]

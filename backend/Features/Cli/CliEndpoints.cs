@@ -18,6 +18,12 @@ internal sealed class ModelSelectionServiceEndpoint
 /// </summary>
 public sealed record ReserveSetting(int Points);
 
+/// <summary>Body for <c>PUT /api/model-selection/policy/quota-distribution</c> (AGT-5246).</summary>
+public sealed record QuotaDistributionModeRequest(string? Mode);
+
+/// <summary>Response of <c>GET /api/model-selection/policy/quota-distribution</c> (AGT-5248).</summary>
+public sealed record QuotaDistributionModeResponse(string Mode, bool CanChange);
+
 /// <summary>Body for <c>PUT /api/model-selection/policy/provider-preference</c> (AGT-4746).</summary>
 public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset? Until = null, int? UntilUsedPercent = null,
     IReadOnlyList<string>? Keep = null);
@@ -25,6 +31,7 @@ public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset?
 public static class CliEndpoints
 {
     public const string ProviderPreferencePath = "/api/model-selection/policy/provider-preference";
+    public const string QuotaDistributionModePath = "/api/model-selection/policy/quota-distribution";
 
     /// <summary>The provider preference with whether it applies now and why it ended.</summary>
     private static object ProviderPreferenceState(ModelSelectionPolicy policy, QuotaService quota, TimeProvider clock)
@@ -65,6 +72,26 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
+        // AGT-5248: the mode for the Distribution view, and whether this session may switch it.
+        app.MapGet(QuotaDistributionModePath, (ModelSelectionPolicyStore policy, HttpContext context) =>
+            Results.Ok(new QuotaDistributionModeResponse(QuotaDistributionSetting.Of(policy.Get()),
+                context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.Allows(IamPermissions.WorkspaceSettingsWrite, PermissionTarget.WorkspaceWide))));
+        // AGT-5246: off, shadow, rules or team; the Owner switches it.
+        app.MapPut(QuotaDistributionModePath, (QuotaDistributionModeRequest request, ModelSelectionPolicyStore policy,
+            HttpContext context, ControlPlaneAuditLog audit) =>
+        {
+            var mode = request.Mode?.Trim().ToLowerInvariant();
+            if (!AgentStudio.OrchestrationDecisions.QuotaDistributionModes.IsValid(mode))
+                return Results.BadRequest(new { error = "invalid-quota-distribution-mode",
+                    message = "Choose off, shadow, rules or team." });
+            var previous = QuotaDistributionSetting.Of(policy.Get());
+            var updated = policy.SetQuotaDistributionMode(mode!);
+            audit.Append(new(ControlPlaneAuditStreams.Operator, OperatorEndpoints.Actor(context),
+                "quota-distribution-mode-set", "applied", "quotaDistribution.mode",
+                Details: new { previous, mode }));
+            return Results.Ok(updated.QuotaDistribution);
+        });
         app.MapGet(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context) =>
             context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem)
                 ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden))
@@ -524,7 +551,9 @@ public static class CliEndpoints
                         networked: false);
                     await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
                     // For Claude/Codex confirm trust prompt first.
-                    if (cliType is "claude" or "codex")
+                    if (cliType == "claude")
+                        await pty.AcceptClaudeFolderTrustAsync(ct);
+                    else if (cliType == "codex")
                     {
                         await pty.SendKeysAsync("1<Enter>", ct);
                         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);

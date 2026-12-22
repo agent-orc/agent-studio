@@ -23,6 +23,7 @@
     "GET /api/model-selection/plan -> runner.service",
     "GET /api/model-selection/policy -> workspace.read",
     "GET /api/model-selection/policy/provider-preference -> workspace.read",
+    "GET /api/model-selection/policy/quota-distribution -> workspace.read",
     "POST /api/cli/quota/refresh -> workspace.operate",
     "POST /api/cli/quota/refresh/{cliType} -> workspace.operate",
     "POST /api/model-selection/events -> runner.service",
@@ -35,6 +36,7 @@
     "PUT /api/cli/quota/wait-policy -> workspace.settings.write",
     "PUT /api/model-selection/policy/consumers/{consumer} -> workspace.settings.write",
     "PUT /api/model-selection/policy/provider-preference -> workspace.operate",
+    "PUT /api/model-selection/policy/quota-distribution -> workspace.settings.write",
     "PUT /api/model-selection/policy/reserve -> workspace.settings.write"
   ],
   "DossierAuthoringEndpoints": [
@@ -49,8 +51,10 @@
   ],
   "OrchestratorSessionEndpoints": [
     "GET /api/orchestrator/sessions/ -> project.read",
+    "GET /api/orchestrator/sessions/chat-model -> project.read",
     "GET /api/orchestrator/sessions/{**contextKey} -> project.read",
     "POST /api/orchestrator/sessions/archive -> project.chat.write",
+    "POST /api/orchestrator/sessions/chat-model -> project.chat.write",
     "POST /api/orchestrator/sessions/global/park -> project.chat.write",
     "POST /api/orchestrator/sessions/global/turns -> project.chat.write",
     "POST /api/orchestrator/sessions/project:{projectId}/park -> project.chat.write",

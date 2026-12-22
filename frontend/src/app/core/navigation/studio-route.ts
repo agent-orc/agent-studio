@@ -1,7 +1,7 @@
 import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } from './graph-route-options';
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
-import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
+import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type GoalTab, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
 import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
@@ -38,7 +38,9 @@ export type StudioRoute =
   | { kind: 'progress'; projectSlug?: string }
   /** AGT-5023: the Run pages `#/development`, `#/delivery`, `#/operations`, each tab at `#/<area>/<view>`. */
   | RunPageTab
-  | TeamTab;
+  | TeamTab
+  /** AGT-5288: the page of one goal, `#/goals/<project>/<goalKey>`. */
+  | GoalTab;
 
 /**
  * Parse the single canonical Studio route from the shared hash segment model.
@@ -112,6 +114,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     const goalKey = teamMemberId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
     const skillId = teamMemberId === 'skills' ? nonBlank(query.get('skill')) : null;
     return { kind: 'team', teamMemberId, ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
+  }
+  if (segments.length === 3 && segments[0] === 'goals' && segments[1] && segments[2]) {
+    return { kind: 'goal', projectName: segments[1], goalKey: segments[2] };
   }
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
@@ -228,6 +233,8 @@ export function studioRouteForTab(
       return '/workspace/deployments';
     case 'team':
       return teamPath(tab);
+    case 'goal':
+      return goalPath(tab);
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     case 'welcome':
@@ -247,6 +254,15 @@ export function magazineHref(location: MagazineLocation, currentHash = ''): stri
 
 /** Team route id of the Goals page for one project (display name, registry id or short code). */
 export function goalsRoute(project: string): string { return `goals:${project}`; }
+
+/** A Studio link to the page of one goal (AGT-5288). */
+export function goalHref(tab: Omit<GoalTab, 'kind'>, currentHash = ''): string {
+  return withRouteSegment(currentHash, goalPath(tab));
+}
+
+function goalPath({ projectName, goalKey }: Omit<GoalTab, 'kind'>): string {
+  return `/goals/${encodeURIComponent(projectName)}/${encodeURIComponent(goalKey)}`;
+}
 
 export function teamHref(tab: TeamTab, currentHash = ''): string {
   return withRouteSegment(currentHash, teamPath(tab));

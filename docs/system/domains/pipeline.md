@@ -2679,6 +2679,39 @@ after gate and source-repository cleanup; otherwise the directory is retained
 with a cancellation marker for diagnosis. The remote machine lock continues
 to serialize gates, including a worker still completing bounded cleanup.
 
+### One run deadline (AGT-5317)
+
+A gate run has one deadline: the run limit, starting when the run holds its
+machine slot. Checkout, project preparation, verification, the diagnosis
+baseline run and the diagnosis clean repeat all spend it; a stage never gets
+more than the deadline has left. The one measured contention extension of
+verification moves the deadline with it; a diagnosis side never extends it.
+A diagnosis side that cannot start or finish before the deadline is skipped
+or cut, its processes end, and the run's own verdict stands with the reason
+suffix `diagnosis <baseline|clean-repeat> <skipped: run deadline reached|cut
+at run deadline>` and no diagnosis. Thirty seconds after the deadline a
+backstop cancels whatever no stage budget bounds and returns a `Timeout`
+failure with budget `gate-run-deadline`. A run that used up its deadline
+carries `runDeadline` in its result: limit, elapsed time, the phase and stage
+that were running, and the finished stages with their times and outcomes.
+
+Each stage process carries `AGENTSTUDIO_GATE_STAGE_MARK`. When a stage is
+killed, or its output pipes stay open ten seconds after it ended, the runner
+also ends marked processes that left the process tree (on Linux, found
+through `/proc`). A reparented child can therefore no longer hold a run past
+its deadline.
+
+The worker writes `REMOTE_GATE_PHASE <runId> <phase> <workerElapsedMs>` on
+each phase change (`source`, `queue`, `checkout`, `preparation`,
+`verification`, `diagnosis-baseline`, `diagnosis-clean-repeat`, `finishing`,
+`cleanup`, `result-written`); the transport logs it as
+`remote_gate_worker_phase`. The worker ends itself at its own deadline
+(`overallTimeoutSeconds`: source budget, queue wait and run limit) and writes
+`response.json`. The outer `timeout --signal=TERM --kill-after=20s` is that
+deadline plus two minutes, so it never races the worker's own end. If the
+outer limit or SSH still ends the worker after it wrote `response.json`, the
+transport reads that result (`remote_gate_worker_exit_after_result`).
+
 ## Full gate parallel phases (AGT-5192)
 
 An explicitly declared `parallelGroup` allows adjacent independent commands
@@ -4796,7 +4829,7 @@ operator changes cause the step to fail before its writer runs.
   renders `summary-protocol.md` with typed slots. CLI, model and thinking level
   resolve like any model-backed step: step override, then the project
   orchestrator model, then the catalogue default `claude` /
-  `claude-opus-5-5` / `low`. The Haiku fallback and the shared
+  `claude-opus-5-6` / `low` (Opus 5.5 until 21 December 2026). The Haiku fallback and the shared
   `ClaudeCli:SummaryModel` key no longer apply to it. An inherited model the
   chosen CLI cannot run falls back to the catalogue default.
   The prompt receives the run evidence and an evidence bundle

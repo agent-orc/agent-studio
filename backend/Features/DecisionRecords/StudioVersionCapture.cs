@@ -91,15 +91,15 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(new(role, selection.RoleContent));
         foreach (var candidate in receipt.Candidates)
         {
-            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)
-                && !(includeExtensionCandidates && candidate.Reason == "excluded-trigger")) continue;
+            if (!watched && !RunSkillSelection.IsDelivered(candidate.Reason)
+                && !(includeExtensionCandidates && candidate.Reason is "excluded-trigger" or RunSkillSelection.ExcludedDependency)) continue;
             var package = selection.Packages.Single(item => item.SkillId == candidate.SkillId);
             if (package.Text is null || candidate.Version is null) continue;
             var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(package.Text)));
             var entry = new StudioDecisionVersion(StudioVersionKinds.Skill, candidate.SkillId, digest)
                 { Number = candidate.Version };
             entries.Add(new(entry, package.Text));
-            if (!watched && candidate.Reason == "excluded-trigger") continue;
+            if (!watched && candidate.Reason is "excluded-trigger" or RunSkillSelection.ExcludedDependency) continue;
             // Earlier selection pins did not carry provenance. Recover it only
             // when the pinned design skill is identical to the shipped bundle.
             var rulePackage = package;
@@ -366,7 +366,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
     internal IReadOnlyList<StudioDecisionVersion> TeamMemberRun(string workspace, TeamMemberActivationV1 activation,
         string? provider, string model, string? thinking, string instructions,
         IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at,
-        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null)
+        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null,
+        RunSkillSelection? skills = null)
     {
         var instance = activation.InstanceId ?? activation.TeamMemberId;
         var role = activation.RoleId ?? activation.Descriptor.Id;
@@ -393,6 +394,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(StudioVersionIdentity.Model(provider, model, thinking));
         if (Platform() is { } platform) entries.Add(platform);
         entries.AddRange(reads.Select(StudioVersionIdentity.FromSource).OfType<StudioDecisionVersion>());
+        // AGT-5256: each delivered role skill as kind skill, its digest as version (and its rule source).
+        entries.AddRange(DeliveredSkills(skills, at));
         return StudioVersionIdentity.Union(entries);
     }
 

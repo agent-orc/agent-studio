@@ -1,6 +1,6 @@
 # Studio data repository
 
-AGT-4961 implements the owner's decisions E49 to E51 of 10 December 2026. One private Git repository per installation holds configuration and curated knowledge. The runtime moves team member notes first. AGT-4962 adds project and workspace team definitions. AGT-4964 adds the installation-wide team template catalog. AGT-4983 moves goals and rules for agents per project; glossaries, Wiki page rules and learnings follow in a later card.
+AGT-4961 implements the owner's decisions E49 to E51 of 10 December 2026. One private Git repository per installation holds configuration and curated knowledge. The runtime moves team member notes first. AGT-4962 adds project and workspace team definitions. AGT-4964 adds the installation-wide team template catalog. AGT-4983 moves goals and rules for agents per project; glossaries, Wiki page rules and learnings follow in a later card. AGT-5165 stores chat artifacts per project (owner decisions E3 to E5 of 19 December 2026).
 
 ## Installation and layout
 
@@ -22,6 +22,8 @@ workspaces/<workspace>/
     members/<handle>/notes.md
     goals/<KEY>.json
     rules/<id>.md
+    artifacts/<name>/v<N>/index.html
+    artifacts/<name>/v<N>/meta.json
 ```
 
 Workspace and project directories use stable registry IDs. Handles retain the leading `@`. Git materializes directories when they contain files.
@@ -68,6 +70,42 @@ The worker uses the project checkout's path-scoped managed mutation to remove th
 Goals and rules migrate the same way. Until a project's goals and rules receipt exists, readers add the legacy `docs/goals/<KEY>.json` and `.agent-studio/prompt-rules/<id>.md` files of the project repository for names the data repository does not hold. The data worker copies the committed legacy files into one data commit with the receipt, which maps each copied legacy path to its Git object ID. A project with nothing to copy gets an empty receipt. A goal write or rule edit runs the same copy first, so Studio writes no goal or rule file into a project repository. The worker then removes the copied files through the project's path-scoped managed mutation. A legacy file that changed after the copy, or that failed validation and was not copied, is kept in the project and raises one installation Activity item per file and Git object.
 
 Encrypted Studio backups capture the Git repository under the workspace source, including the branch, last valid ref and local notes queues. Isolated restore verification checks Git connectivity for the recovered repository. The archive is also required for an installation using a remote because that remote carries the shared branch. Local queue and validation refs travel in the backup.
+
+## Chat artifacts
+
+A chat turn may create or update an artifact: a prototype, a small app or a report as one self-contained HTML file (AGT-5165, decisions E3 to E5). The chat writes only artifacts; product code changes go through cards (E4).
+
+**Scratch folder.** A project chat turn on Claude or Codex gets a fresh, empty scratch folder outside every product checkout: `<WorkDir>/chat-artifacts/<workId>/` on a Runner, `<temp>/agent-studio-chat-artifacts/<turnId>/` for a local turn. The chat instructions name the folder and the rules below. It is the only writable place of the turn:
+
+- Claude keeps the checkout as its working directory. Studio replaces the read-only `--permission-mode plan` on a Runner, and `--dangerously-skip-permissions` of the local one-shot, with `--permission-mode default --add-dir <scratch> --allowedTools "Edit(/<scratch>/**)"`. In print mode every other write or shell command needs a permission nobody can grant.
+- Codex runs with the scratch folder as its working directory in `--sandbox workspace-write`, with `sandbox_workspace_write.network_access=false`, `exclude_slash_tmp=true` and `exclude_tmpdir_env_var=true`. It reads the checkout at the path the instructions name.
+- The rewrite (`ChatArtifactSandbox.Narrow`) fails closed: it refuses a launch that does not carry exactly the expected read-only or skip-permissions flag. A Runner also checks the checkout after the turn, restores it, and fails the turn when it changed.
+- Other CLIs (agy) and the opt-in Codex session runtime keep their read-only posture and are not offered the scratch folder. Older Runners ignore the `artifacts` flag of the claimed work item.
+
+The scratch folder is deleted after the turn. A failed or stopped turn stores nothing.
+
+**Validation.** After a successful turn the host collects each first-level folder (`ChatArtifactRules.Collect`): the folder name is lowercase letters, digits and hyphens (at most 63 characters), and the folder holds exactly one regular `index.html`. Links, loose files, extra files, more than four artifacts and more than 12 MB of artifacts per turn are refused before any content is read; the turn cap keeps a Runner's completion within the API request limit. `index.html` is UTF-8 HTML with an `<html>` element, at most 5 MB, and carries no `src`, `href`, `srcset` or similar attribute, CSS `url()` or `@import` to `http:`, `https:` or a protocol-relative address. The API validates the content again before it commits. Each outcome is appended to the reply text, so every transcript store keeps it: `Wrote pomodoro/v2.` for a stored version, or a sentence for the person, for example `big was not saved: index.html is 6.1 MB and the limit is 5 MB.`
+
+**Versions.** The API commits all stored artifacts of a turn in one data commit under the Studio identity; each becomes the next version `v<N>` (the highest existing version plus one) with `index.html` and `meta.json`:
+
+```json
+{ "name": "pomodoro", "version": 2, "kind": "prototype", "ownerMember": "@designer", "turnId": "9b62e8e3e5d3",
+  "createdAt": "2026-12-21T16:54:26Z", "sha256": "<hex of index.html>", "bytes": 168 }
+```
+
+`kind` is `prototype` (default), `app` or `report`, declared in the HTML with `<meta name="studio-artifact-kind" content="report">`. `ownerMember` is the team member handle of a member chat, or null for the orchestrator. A commit that changes a stored `meta.json` is rejected; a hand commit may still remove a version. Studio serves a version only when its `index.html` matches the `sha256` of its `meta.json`; a mismatch raises one installation Activity item. A version is announced only after its commit: the turn stream emits `artifact.version` with the label `wrote <name>/v<N>`, and the reply turn of the send response and the project transcript carries `artifacts` with each outcome (`name`, `version`, `kind`, or `rejection`). A failed data commit becomes a rejection of the affected artifacts.
+
+**Routes.** The routes sit under the project route, so the project read access applies as for the project's documents. They read the published snapshot and a content-addressed HTML cache at `<TaskRepository>/.security/studio-data-cache/artifacts/<sha256>.html`, so a request starts no Git. The data worker fills the cache within a minute for versions that arrived by hand or from the remote.
+
+| Route | Response |
+|---|---|
+| `GET /api/projects/{projectName}/artifacts` | `project`, `folder`, `items[]` with `name`, `kind`, `latestVersion`, `versionCount`, `updatedAt`, `ownerMember`; newest first |
+| `GET /api/projects/{projectName}/artifacts/{name}/versions` | `project`, `name`, `items[]` with `name`, `version`, `kind`, `ownerMember`, `turnId`, `createdAt`, `bytes`, `sha256`, `path`; newest first. 404 `artifact-not-found` |
+| `GET /api/projects/{projectName}/artifacts/{name}/versions/{version}` | The HTML as `text/html; charset=utf-8` with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; ...`, `X-Content-Type-Options: nosniff` and the `sha256` as ETag. 404 `artifact-not-found`, 503 `artifact-not-ready` while the cache lacks it |
+
+**Wiki.** The project Wiki lists the artifacts under the tree node "Artifacts" (AGT-5178, owner decision E16 of 7 December 2026: the Wiki is the read view over everything). The list reads the first route and shows kind, owner (`ownerMember`, or Orchestrator when it is null), latest version and date, with filters by kind and owner and a search by name. Opening an artifact reads its versions and shows the chosen version's HTML in the Wiki's sandboxed frame (`buildIsolatedHtmlSrcdoc`), naming `<path>/index.html` as the work-app path, so a work app's selection bar hands its references to the chat composer as on a Wiki page. The Wiki never edits an artifact. "Take into docs" shows a card proposal with the artifact path, the version and a target folder suggestion (`docs/prototypes/`, `docs/work-apps/` or `docs/reports/` by kind, editable, kept inside `docs/`); only Create card sends it as `card.create` into `0-backlog` through the chat directive route `POST /api/runner/project:<project>/orchestrator-chat/actions` ([chat actions](../../concepts/orchestrator-chat.md#chat-actions-ch-7)), and the result names the created card.
+
+The Studio panel next to the chat and dev server previews for apps with a build follow in their own cards.
 
 ## Project repository write inventory
 

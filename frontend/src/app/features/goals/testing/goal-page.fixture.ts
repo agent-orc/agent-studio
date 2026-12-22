@@ -1,0 +1,71 @@
+import type { GoalDecision, GoalStatus, GoalView } from '../../../models/project-goals.model';
+import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
+
+const created = { at: '2026-12-21T09:00:00Z', actor: 'Operator', reason: 'Owner decision E9.', from: null, to: 'proposed' };
+
+/** The MemoWikis migration of the goal-page mockup (prototypes/goal-page/v1), shortened to what U1 and U2 read. */
+export function exampleGoal(overrides: Partial<GoalView> = {}): GoalView {
+  return {
+    key: 'MEMO-G10', type: 'outcome', title: 'MemoWikis migration', state: 'active', owner: 'deployment-and-hosting',
+    ownerName: 'Deployment and hosting', contributors: [], measure: 'MemoWikis serves from the hosting cluster',
+    targetDate: '2027-02-19', health: null, heldAs: null, check: null, threshold: null, consequence: null, reviewDate: null,
+    rank: null, hardLimit: false, continuesOutcome: null, history: [created], lastStateChange: created, documents: [],
+    humanOwner: 'Ada Owner', team: 'project', teamLeadRole: 'deployment-and-hosting', teamLeadInstance: 'hosting-lead',
+    milestones: [
+      { id: 'M3', title: 'Production switch-over', due: '2027-02-05', state: 'planned', displayState: 'planned', moves: [],
+        criteria: [{ id: 'C1', text: 'Switch-over runbook reviewed', done: false }] },
+      { id: 'M1', title: 'Server joins the cluster', due: '2027-01-12', state: 'reached', displayState: 'reached', moves: [],
+        reachedAt: '2027-01-12T11:00:00Z', criteria: [{ id: 'C1', text: 'Node is Ready', done: true, evidenceRef: 'MEMO-36' }] },
+      { id: 'M2', title: 'Stage runs with verified backup', due: '2027-01-22', state: 'planned', displayState: 'moved',
+        moves: [{ at: '2027-01-16T09:30:00Z', actor: 'hosting-lead', fromDue: '2027-01-15', toDue: '2027-01-22', reason: 'Backup target not reachable.' }],
+        criteria: [
+          { id: 'C1', text: 'Stage runs the release commit', done: true },
+          { id: 'C2', text: 'A backup restore is verified', done: false },
+          { id: 'C3', text: 'Restore drill report names the time', done: false },
+        ] },
+    ],
+    path: 'docs/goals/MEMO-G10.json', revision: 'r7', ...overrides,
+  };
+}
+
+export function exampleStatus(overrides: Partial<GoalStatus> = {}): GoalStatus {
+  return {
+    key: 'MEMO-G10', state: 'at-risk', rule: 'at-risk',
+    forecast: { milestoneId: 'M2', title: 'Stage runs with verified backup', due: '2027-01-22', openCards: 2, forecastDate: '2027-01-27', late: true },
+    continuesWhen: 'M2 is moved, or MEMO-42 and MEMO-44 are accepted.', evaluatedAtUtc: '2027-01-20T08:00:00Z', ...overrides,
+  };
+}
+
+/** A board card with a direct goal link (AGT-5274); only the fields U3 reads. */
+export function exampleCard(key: string, state: string, enteredLaneAt: string, goal: { key: string; milestone?: string | null } | null,
+  title = `Card ${key}`): TaskInfo {
+  return { id: key.toLowerCase(), taskKey: `/w/${key}::${key.toLowerCase()}`, key, title, state, enteredLaneAt, goal,
+    watchPath: '/w', projectName: 'MemoWikis' } as unknown as TaskInfo;
+}
+
+/** The goal's cards of the mockup: two on M2, one on M1, one without milestone, one of another goal. */
+export function exampleBoard(): GroupedJobs {
+  const goal = (milestone?: string) => ({ key: 'MEMO-G10', milestone: milestone ?? null });
+  const lanes = { backlog: [] as TaskInfo[], preparation: [], orchestratorPrep: [], ready: [] as TaskInfo[], progress: [], failedPickup: [],
+    codeNotComplete: [], autoReview: [], humanReview: [], escalated: [] as TaskInfo[], review: [], completed: [] as TaskInfo[], archive: [] };
+  lanes.escalated.push(exampleCard('MEMO-42', '5e-escalated', '2027-01-19T06:00:00Z', goal('M2'), 'Verify the backup restore on Stage'));
+  lanes.ready.push(exampleCard('MEMO-44', '2-ready', '2027-01-20T05:00:00Z', goal('M2'), 'Restore drill report'));
+  lanes.completed.push(exampleCard('MEMO-36', '6-completed', '2027-01-11T10:00:00Z', goal('M1'), 'Join the rebuilt server to the cluster'));
+  lanes.backlog.push(exampleCard('MEMO-39', '0-backlog', '2027-01-13T08:00:00Z', goal(), 'Inventory the MemoWikis cron jobs'));
+  lanes.backlog.push(exampleCard('MEMO-50', '0-backlog', '2027-01-13T08:00:00Z', { key: 'MEMO-G11' }, 'Another goal'));
+  return lanes as GroupedJobs;
+}
+
+export function exampleDecision(overrides: Partial<GoalDecision> = {}): GoalDecision {
+  return { id: 'DEC-MEMO-7', question: 'Approve the switch-over window', status: 'open', choice: 'Approve Friday night',
+    decidedByKind: 'team-member', atUtc: '2027-01-18T09:00:00Z', ...overrides };
+}
+
+/** Newest first, as the decisions route answers: a decided record, an open one, then a hard-limit escalation. */
+export function exampleDecisions(): GoalDecision[] {
+  return [
+    exampleDecision({ id: 'DEC-MEMO-9', question: 'Keep the old host until M4', status: 'decided', choice: 'Keep it', decidedByKind: 'owner', atUtc: '2027-01-19T10:00:00Z' }),
+    exampleDecision(),
+    exampleDecision({ id: 'DEC-MEMO-8', question: 'Skip the restore drill to meet M2?', choice: 'Hold the hard limit', atUtc: '2027-01-17T09:00:00Z' }),
+  ];
+}

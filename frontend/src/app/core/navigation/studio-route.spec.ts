@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StudioTab } from './studio-tab';
 import {
+  goalHref,
   magazineHref,
   parseStudioRoute,
   navigateStudioRoute,
@@ -32,6 +33,15 @@ describe('team member team routes', () => {
     expect(parseStudioRoute(`#${focused}`)).toEqual(tab);
     expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'team', teamMemberId: 'goals:PROJ-002' });
     expect(parseStudioRoute(`#${path}?focus=%20`)).toEqual(parseStudioRoute(`#${path}`));
+  });
+
+  it('round-trips the page of one goal (AGT-5288)', () => {
+    const tab = { kind: 'goal', projectName: 'Demo Project', goalKey: 'AGT-G1' } as const;
+    expect(studioRouteForTab(tab)).toBe('/goals/Demo%20Project/AGT-G1');
+    expect(goalHref(tab)).toBe('#/goals/Demo%20Project/AGT-G1');
+    expect(parseStudioRoute(goalHref(tab))).toEqual(tab);
+    expect(parseStudioRoute('#/goals/PROJ-002')).toBeNull();
+    expect(parseStudioRoute('#/goals/PROJ-002/AGT-G1/extra')).toBeNull();
   });
 
   it('round-trips the skill a card opens in the Skill library', () => {
@@ -125,6 +135,7 @@ describe('Studio route contract', () => {
       [{ kind: 'welcome', page: 'operations', view: 'security' }, '/operations/security'],
       [{ kind: 'welcome', page: 'operations', view: 'incidents' }, '/operations/incidents'],
       [{ kind: 'welcome', page: 'operations', view: 'recovery' }, '/operations/recovery'],
+      [{ kind: 'welcome', page: 'operations', view: 'distribution' }, '/operations/distribution'],
       [{ kind: 'welcome', page: 'operations', view: 'overview' }, '/operations'],
       [{ kind: 'welcome', page: 'operations', view: 'monitoring' }, '/operations/monitoring'],
       [{ kind: 'welcome', page: 'operations', view: 'backups' }, '/operations/backups'],

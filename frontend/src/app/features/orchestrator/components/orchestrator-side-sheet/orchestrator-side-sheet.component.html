@@ -211,6 +211,8 @@
             class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
             [appChatAttachments]="effectiveProject()" #chatAttachments="chatAttachments"
             [attachmentCli]="composerModel.effectiveSelection().cliType" [attachmentExecution]="executionContext()?.executionKind"
+            [appChatRecipient]="open() ? contextKey() : null" #chatRecipient="chatRecipient" [recipientContextKind]="contextKind()" [recipientTranscript]="turns().length"
+            [mentionCandidates]="chatRecipient.candidates()" [recipient]="chatRecipient.recipient()" [recipientReason]="chatRecipient.reason()"
             variant="embedded"
             emptyState=""
             [pending]="sending()"
@@ -239,6 +241,7 @@
             (modelCatalogRequested)="composerModel.requestCatalog($event)"
             (modelRefreshRequested)="composerModel.requestCatalog($event, true)">
           </cac-chat>
+          <app-orchestrator-chat-model-source />
         </section>
       } @else {
         <div class="sheet__no-project">No watched projects yet.</div>

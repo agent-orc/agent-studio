@@ -73,6 +73,7 @@ import type {
   OrchestratorChatFollowUpList,
   OrchestratorChatFollowUpQueued,
   OrchestratorChatSendNowAccepted,
+  ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -3387,6 +3388,19 @@ export class TaskService {
       `${this.baseUrl}/runner/orchestrator-chat/model-allow-list`);
   }
 
+  /** AGT-5166: the model one conversation was switched to, or null when it follows the member. */
+  getOrchestratorChatModelOverride(contextKey: string) {
+    return this.http.get<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { params: { contextKey } });
+  }
+
+  /** Store the conversation's model switch; null clears it, so the member's chat model applies again. */
+  setOrchestratorChatModelOverride(contextKey: string,
+    route: import('../features/orchestrator').ChatModelRoute | null) {
+    return this.http.post<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { contextKey, ...(route ?? {}) });
+  }
+
   sendOrchestratorChatByContext(
     contextKey: string,
     body: {
@@ -3406,11 +3420,21 @@ export class TaskService {
       selectionSource?: 'explicit' | 'inherited';
       /** CH-9: the structured answer to an earlier question this message carries. */
       answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
+      /** AGT-5099: the recipient chosen in the composer; a null `instanceId` is the Studio chat. */
+      recipient?: { instanceId: string | null };
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
+    );
+  }
+
+  /** AGT-5098: who would answer this draft in the context, without sending it. */
+  previewOrchestratorChatRecipient(contextKey: string, text: string) {
+    return this.http.post<ChatRecipientResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/recipient`,
+      { text },
     );
   }
 

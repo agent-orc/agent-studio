@@ -1,18 +1,26 @@
 import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
+import type { Subscription } from 'rxjs';
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { laneName } from '../../../models/lane-presentation';
+import { TaskState } from '../../../models/task.model';
+import { TaskService } from '../../../services/task.service';
 import { editorMemberMessage } from '../team-editor.model';
 import { SkillOutcomesComponent } from './skill-outcomes/skill-outcomes';
-import { skillDetailPath, skillKindLabel, skillLibraryPath, skillUsageCardHref, type SkillLibraryDetail, type SkillLibraryEntry } from './skill-library.model';
+import {
+  skillDetailPath, skillKindLabel, skillLibraryPath, skillRevisionProposalPath, skillUsageCardHref,
+  type SkillLibraryDetail, type SkillLibraryEntry, type SkillRevisionProposal, type SkillVersionFindings,
+} from './skill-library.model';
 
 /**
  * AGT-5076: the Skill library. Lists every skill package the installation delivers and,
  * for the selected skill, the cards whose runs recorded it, newest first. A card's skill
  * link opens the library on that skill (AGT-5262), and each card row links back to its card.
+ * Review findings that name the skill are listed per version, and "Propose revision" previews a
+ * revision card for the owner role that is created through the task API after confirmation (AGT-5267).
  * Below both, the outcome figures of the selected skill per version and project (AGT-5263).
  */
 @Component({
@@ -25,6 +33,7 @@ import { skillDetailPath, skillKindLabel, skillLibraryPath, skillUsageCardHref, 
 export class SkillLibraryComponent {
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
+  private readonly tasks = inject(TaskService);
   readonly workspaceId = input.required<string>();
   readonly workspaceName = input.required<string>();
   readonly back = output<void>();
@@ -36,8 +45,16 @@ export class SkillLibraryComponent {
   protected readonly loadingDetail = signal(false);
   protected readonly error = signal('');
   protected readonly detailError = signal('');
+  protected readonly proposal = signal<SkillRevisionProposal | null>(null);
+  protected readonly proposalProject = signal('');
+  protected readonly proposalBusy = signal(false);
+  protected readonly proposalError = signal('');
+  protected readonly createdCard = signal<{ id: string; href: string | null } | null>(null);
   private readonly reloads = signal(0);
   private readonly detailHeading = viewChild<ElementRef<HTMLElement>>('detailHeading');
+  private readonly proposalHeading = viewChild<ElementRef<HTMLElement>>('proposalHeading');
+  /** The pending preview request; a newer skill selection cancels it. */
+  private previewRequest: Subscription | null = null;
 
   protected readonly selected = computed(() => this.skills()?.find(entry => entry.package === this.selectedPackage()) ?? null);
   protected readonly errorCount = computed(() => this.skills()?.filter(entry => entry.error).length ?? 0);
@@ -86,10 +103,15 @@ export class SkillLibraryComponent {
       this.appliedSkill = requested;
       this.selectedPackage.set(match.package);
     });
+    // An opened preview sits below the findings; focus brings it into view for keyboard and pointer users.
+    effect(() => this.proposalHeading()?.nativeElement.focus());
     effect(onCleanup => {
       const skill = this.selected();
       this.detail.set(null);
       this.detailError.set('');
+      this.proposal.set(null);
+      this.proposalError.set('');
+      this.createdCard.set(null);
       if (!skill?.id) return;
       this.loadingDetail.set(true);
       const request = this.http.get<SkillLibraryDetail>(skillDetailPath(this.workspaceId(), skill.id)).subscribe({
@@ -106,8 +128,78 @@ export class SkillLibraryComponent {
       onCleanup(() => {
         request.unsubscribe();
         this.loadingDetail.set(false);
+        this.cancelPreviewRequest();
       });
     });
+  }
+
+  /** Loads the revision card preview for one version's findings; nothing is created yet. */
+  protected proposeRevision(group: SkillVersionFindings): void {
+    const skillId = this.selected()?.id;
+    if (!skillId || this.proposalBusy()) return;
+    this.proposalBusy.set(true);
+    this.proposalError.set('');
+    this.createdCard.set(null);
+    this.previewRequest = this.http.get<SkillRevisionProposal>(skillRevisionProposalPath(this.workspaceId(), skillId, group.version)).subscribe({
+      next: proposal => {
+        this.previewRequest = null;
+        this.proposal.set(proposal);
+        this.proposalProject.set(proposal.projects[0]?.id ?? '');
+        this.proposalBusy.set(false);
+      },
+      error: failure => {
+        this.previewRequest = null;
+        this.proposalError.set(editorMemberMessage(failure, 'The revision card preview could not be loaded.'));
+        this.proposalBusy.set(false);
+      },
+    });
+  }
+
+  /** A preview of the previous skill must not open under the next one, nor leave its button busy. */
+  private cancelPreviewRequest(): void {
+    if (!this.previewRequest) return;
+    this.previewRequest.unsubscribe();
+    this.previewRequest = null;
+    this.proposalBusy.set(false);
+  }
+
+  /** Creates the previewed card in the Backlog of the chosen project through the task API. */
+  protected confirmRevision(): void {
+    const proposal = this.proposal();
+    const project = this.proposalProject();
+    const skillPackage = this.selectedPackage();
+    if (!proposal || !project || this.proposalBusy()) return;
+    this.proposalBusy.set(true);
+    this.proposalError.set('');
+    this.tasks.createJob({
+      title: proposal.title,
+      summary: proposal.summary,
+      promptMarkdown: proposal.promptMarkdown,
+      agent: 'claude',
+      watchPath: project,
+      targetState: TaskState.Backlog,
+      kind: 'task',
+      mode: 'coding',
+      taskType: 'chore',
+    }).subscribe({
+      next: created => {
+        this.proposalBusy.set(false);
+        // The card exists either way; its confirmation shows only under the skill it revises.
+        if (this.selectedPackage() !== skillPackage) return;
+        this.createdCard.set({ id: created.id, href: this.cardHref({ cardKey: created.id, title: proposal.title }) });
+        this.proposal.set(null);
+      },
+      error: failure => {
+        this.proposalBusy.set(false);
+        if (this.selectedPackage() !== skillPackage) return;
+        this.proposalError.set(editorMemberMessage(failure, 'The revision card could not be created.'));
+      },
+    });
+  }
+
+  protected cancelRevision(): void {
+    this.proposal.set(null);
+    this.proposalError.set('');
   }
 
   protected reload(): void {

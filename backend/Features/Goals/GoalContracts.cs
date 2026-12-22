@@ -385,6 +385,9 @@ public sealed record GoalView
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ComputedState { get; init; }
+    /// <summary>The number of the goal's problems in the goal list (AGT-5283); absent on a single goal read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProblemCount { get; init; }
     public string? PausedUntil { get; init; }
     public string? HeldAs { get; init; }
     public GoalCheck? Check { get; init; }

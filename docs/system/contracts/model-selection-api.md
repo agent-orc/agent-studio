@@ -232,3 +232,207 @@ retains normal selection and records the refused move ID and reason.
 Apply, expiry and undo emit `distribution_move` timeline entries with move
 and decision record IDs, from and to routes, operation and reason. A periodic
 backend reconciliation also ends expired moves without a selection call.
+
+## Review step moves and the reset-tail allowance (AGT-5244)
+
+Distribution rounds apply these two time-boxed changes in process through
+`StepMoveService.Apply` and `ResetTailAllowanceService.Apply`. Each request
+carries the round's `QuotaDistributionPolicy` decision. A change is written
+only when that decision lists it under `allowedMoves`. Otherwise the refusal
+reason the decision gives for it is returned, for example `metered-cap`, or
+`not-allowed`. Records live next to the card moves in
+`.runtime/quota-distribution/step-moves.json` and `allowances.json`. They
+carry id, project, round and decision record ids, reason, actor, set time,
+`until` and a status: `active`, `restored`, `superseded` or `failed`.
+
+- A step move writes the step route through the step-route writer of
+  `POST /api/projects/{project}/step-routes`, with pin mode `preference` and
+  a reason naming the move, round and decision record. It keeps the returned
+  change id and calls the writer's undo at `until`, which is at most the
+  allowed reset. A `target-changed` undo ends the move as `superseded` and
+  leaves the later write in place. A step whose setting, step selection,
+  pipeline type selection or consumer selection carries pin mode `hard` is
+  refused with `hard-pin`. A second active move of the same step is refused
+  with `active-move`. An undo made through the step-route endpoint ends the
+  move as `restored` with reason `undone`.
+- A tail allowance needs an account (`subscriptionKey`) and a weekly window
+  with at most 6 hours to its reset. It writes a cap change (field `cap`,
+  points from the decision's ceiling, 98) through the quota change adapter,
+  with deadline and approved window at the reset, and acknowledges it at once.
+  The cap applies only to that reset, so the reset restores the baseline. The
+  adapter then raises no restore request for it. While the allowance is active,
+  coding admission does not subtract the short-step reserve for that window.
+  The 5-hour window keeps its cap. Refusals: `allowance-active` (one active
+  allowance per provider window), `not-weekly`, `outside-tail`,
+  `account-required`, and `account-cap-configured` (a label-wide account cap
+  exists, which the reset-scoped cap would replace). A cap change refused by
+  the adapter ends the allowance as `failed` with the adapter's code.
+
+The card move reconciliation timer also restores both kinds every minute and
+once at backend start. It confirms writes interrupted by a restart: a step
+move without a change id or an allowance without an acknowledged change. The
+writer's ledger or the quota change record decides whether the write landed.
+Apply, restore, supersede and failure append operator feed entries with topic
+`distribution_step_move` or `distribution_allowance`. Each entry has receipt
+id `<topic>:<id>:<apply|restored|superseded|failed>`, and failures are alerts.
+`GET /api/quota-distribution/step-moves` and
+`GET /api/quota-distribution/allowances` (`workspace.operate`) return all
+records of each kind.
+
+## Distribution rounds and the mode switch (AGT-5246)
+
+The workspace policy (`model-selection-policy.json`) holds
+`quotaDistribution.mode`: `off` (default), `shadow`, `rules` or `team`
+(QD-D8 option B). A policy written before this field reads as `off`. The
+Owner sets it with `PUT /api/model-selection/policy/quota-distribution`
+(`workspace.settings.write`, body `{ "mode": "rules" }`).
+`GET /api/model-selection/policy/quota-distribution` (`workspace.read`,
+AGT-5248) returns `{ "mode": string, "canChange": boolean }`; `canChange`
+is true when the session holds `workspace.settings.write` workspace-wide
+(always on the local profile). The Operations Distribution view
+(`#/operations/distribution`) shows the switch only when `canChange` is
+true and the mode read-only otherwise.
+
+`DistributionRoundHostedService` ticks every minute outside the public demo
+profile. A tick reads the quota outlook, refreshes the `quota.reset-headroom`
+and `quota.near-limit` signals (see the
+[operator API](../../operations/operator-api.md)) and finishes rounds a
+restart interrupted. It runs a round 15 minutes after the previous one or at
+once on a new signal. The round's `trigger` is `schedule` or the event type.
+A round in mode `off` reads nothing and records nothing.
+
+A round builds `DistributionFacts` from the outlook with median points per
+card. The facts include every Ready card with its published equivalents on
+the other providers and fresh coding host acceptance. They also include the
+review aspect, grade and concept-fit steps of the pipeline types those cards
+use, with fresh review host acceptance, plus the active card moves, step moves
+and allowances. A round moves at most 10 routes. It evaluates
+`QuotaDistributionPolicy` and then `QuotaDistributionRoundPolicy`.
+
+- Fewer than two providers with fresh readings skip the round with reason
+  `single-provider`, as on a Codex-only installation. A skipped round writes
+  no decision record. Consecutive skips for the same reason share one round
+  file and count `repeats`.
+- `shadow` writes the decision record with `applied: false` and applies
+  nothing.
+- `rules` applies the default plan (QD-D1 option C).
+- `team` lets the Quota steward choose within the allowed moves
+  ([Quota steward](#quota-steward-in-team-mode-agt-5247)). A team round
+  without allowed moves applies its empty default plan at once.
+
+Each recorded round is one decision record (QD-D6 option B) with source
+`quota-distribution-round` and the round id. The record is an installation
+record (`DEC-INST-<n>`) whose card places are the cards of its card moves,
+order hints and holds. Its first step, `distribution-round`, carries
+`distributionRound`. That object holds `id`, `at`, `trigger`, `mode`,
+`status`, `ruleRevision`, `chooser`, `applies` and `readings` (the outlook
+windows used). It also holds `windows` (state, effective ceiling and move
+limit per account window), `allowedMoves`, `refusedCandidates` (kind, subject,
+reason code, target provider, pipeline type and step) and `chosenMoves`, plus
+`applied`. The step is `decided` with a shadow engine decider in `shadow` and
+`open` in an applying mode.
+
+An applying round then applies each chosen move in order. Card moves go
+through `CardMoveService`, step moves through `StepMoveService` and the tail
+allowance through `ResetTailAllowanceService`. Each call carries the round id
+and decision record id, so every move links the record. Order and hold
+actions have no applier. Each chosen move records `project`, `moveId` and
+`result` (`applied` or the applier's refusal code). When every move has an
+answer, the round appends `distribution-round-applied` (`decided`,
+`applied: true`). A round is saved before its record and after each answer.
+A restart therefore resumes a `recording`, `awaiting-member` or `applying`
+round. The appliers return the existing move for a replay of the same round
+and record.
+
+Rounds live in `.runtime/quota-distribution/rounds/<id>.json`, one file per
+round with a sortable id (`<UTC time>-<hex>`). Files older than 8 days are
+removed; their moves have expired at the reset.
+
+- `GET /api/quota-distribution/rounds?limit=50` (`workspace.operate`)
+  returns rounds newest first, with `limit` clamped to 1 to 200.
+- `POST /api/quota-distribution/rounds/{id}/undo` (`workspace.operate`,
+  operator operation `routing.distribution.apply`) undoes every applied move
+  of an applied round. A card move ends as `undone`. A step move is undone
+  through the step-route writer and ends `restored`, or `superseded` when a
+  later write changed the step. An allowance restores its cap change early
+  through the quota change adapter and ends `restored` with reason `undone`.
+  Order hints and holds end with the round. Each chosen move records its
+  `undo` outcome. Moves that had already ended report `ended:<reason>`.
+  When the Owner undoes the round from an active human Owner session, the
+  record receives an `owner-override` step (choice `undo`, status
+  `overridden`). Any other caller adds `distribution-round-undone`. The round
+  status becomes `undone`. Returns the round with 200, 404
+  `round-not-found`, or 409 with the round for `round-not-applied` (a
+  shadow, skipped or unfinished round) or `round-undo-incomplete`. The last
+  case occurs when a move could not be undone yet, for example a refused cap
+  restore; a repeated undo retries only those moves. Undoing an undone
+  round returns it unchanged.
+
+Dispatch reads the order and hold actions of the latest recorded round. The
+dispatcher's `DispatchFacts` and the `GET /api/tasks/ready-queue` view fill
+`QuotaOrderHints` and `QuotaHolds` from it when the round applied its moves,
+was not undone and the mode is `rules` or `team`. A shadow round fills
+nothing and ends the terms of an earlier round. A team round that still waits
+for its member leaves the terms of the earlier round in place.
+
+### Quota steward in team mode (AGT-5247)
+
+QD-D1 option C and QD-D7 option A. In `team` mode a round with allowed moves
+is saved with `status: awaiting-member`, `memberDeadline` (round time plus 10
+minutes), `rulePlan` (the rule-only plan, equal to the chosen moves at that
+point) and `moveNotes`. Every allowed move has the id `m<n>`, its position in
+`allowedMoves` counted from 1. Each note holds `moveId`, `project`, the card
+`title` and the card's `fit` with `fitRuleIds`. Each chosen move of the rule
+plan carries its `allowedId`. The first record step is `distribution-round`
+(choice `default-plan`, `open`). No new round starts while one waits.
+
+The waiting round raises a `manual.run` trigger with reference
+`distribution.round:<round id>` for the workspace's Quota steward
+(`backend/Policies/team-members/quota-steward.team-member.json`). Admission,
+budget and grants still decide whether the occurrence runs. The steward's
+grounds carry `distributionRound`: `roundId`, `mode`, `ruleRevision`,
+`deadlineUtc`, `windows` (provider, window, state, used and projected percent,
+reset, ceiling and move limit), `allowedMoves` (id, kind, subject, project,
+title, step, window, target provider, distribution rule, expiry, fit and fit
+rule ids), `rulePlan` (move ids) and `omittedMoves`. The round's share is at
+most 8,000 bytes and the steward's other sources at most 6,000 bytes, so the
+prompt stays within the 12,000-token member lease. Moves past the share are
+left out and counted.
+
+The steward answers with the typed proposal `distributionPlan` (kind
+`distribution.plan`): `{ "roundId": "...", "moves": [{ "moveId": "m2",
+"reason": "..." }] }`, ordered, each with a one-line reason of at most 300
+characters. An empty `moves` applies no move. A plan without
+`distributionRound` in the grounds, or for another round, fails the
+occurrence (`distribution-plan-not-granted`, `distribution-plan-invalid`).
+`TeamDecisionCoordinator.ProposeDistributionPlan` accepts it only from an
+Active or Shadow Quota steward holding `routing.distribution.apply`, with a
+live principal and no kill switch. The round then checks it under its lock:
+
+- `move-not-allowed` for any id outside the round's allowed set (the ids are
+  listed), `move-duplicate`, `reason-invalid` or `round-mismatch` reject the
+  whole plan. The record receives one open `distribution-plan-rejected` step
+  per distinct plan and the round keeps waiting.
+- A valid plan from a Shadow steward, or from an occurrence inside the
+  activation's shadow period, adds a shadow
+  `distribution-member-shadow-plan` step; the round keeps waiting.
+- An accepted plan replaces `chosenMoves` with the member's moves in its
+  order, each with `allowedId` and `reason`. It sets `chooser` to the member
+  id and `member` (`memberId`, `at`, `moves`), keeps `rulePlan`, and appends
+  `distribution-member-plan` with both plans before the moves apply. A replay
+  of the accepted plan changes nothing.
+- A plan after the deadline or for a round that no longer waits returns
+  `member-timeout` or `round-not-awaiting-member`.
+
+When the deadline passes without an accepted plan, the next tick applies the
+rule-only plan with `chooser: rules-default` and `fallbackReason:
+member-timeout`. It first appends `distribution-member-timeout` (choice
+`member-timeout`). When the Owner switches the mode away from `team` while a
+round waits, the round ends as `recorded` with `applies: false` and
+`fallbackReason: mode-changed`. Its record receives `distribution-round-ended`,
+and a later plan for it returns `round-not-awaiting-member`. Moves outside the allowed set, tier increases and cap
+changes beyond the reset-tail allowance are never applied by the member. It
+refers them to the Owner as decision requests (`routing.distribution.escalate`,
+T2). The steward's standing grant leaves out `routing.distribution.apply`, so
+the member never reaches the operator move routes. It applies only through
+the coordinator.

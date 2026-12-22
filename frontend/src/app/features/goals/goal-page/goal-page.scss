@@ -1,0 +1,98 @@
+@use '../../../../styles/work-panel' as work;
+
+// The goal page (AGT-5288): U1 and U2 across the page as flat panels; a
+// full-surface view without a max-width cap (DR-13).
+:host { display: block; min-width: 0; }
+
+.goal-page { @include work.view; }
+.goal-page__panel { @include work.panel; }
+
+.goal-page__crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); font-size: var(--studio-font-size-sm); }
+.goal-page__back { @include work.link; }
+
+.goal-page__key {
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-page__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--studio-spacing-4) var(--studio-spacing-5);
+}
+
+.goal-page__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2) var(--studio-spacing-3); min-width: 0; }
+
+.goal-page__title h1 {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-2xl);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.goal-page__continues,
+.goal-page__wide,
+.goal-page__facts { grid-column: 1 / -1; }
+
+.goal-page__continues { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+
+.goal-page__continues p {
+  max-width: var(--studio-measure-prose);
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-xl);
+  font-weight: 600;
+}
+
+.goal-page__quiet { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+.goal-page__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--studio-spacing-3) var(--studio-spacing-4);
+  margin: 0;
+  padding-top: var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border-muted);
+}
+
+.goal-page__facts div { display: flex; flex-direction: column; gap: var(--studio-spacing-1); min-width: 0; }
+.goal-page__facts dd { margin: 0; color: var(--studio-fg-strong); font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.goal-page__fine { display: block; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 400; }
+
+@media (width < 720px) {
+  .goal-page__header { grid-template-columns: minmax(0, 1fr); }
+  .goal-page__continues p { font-size: var(--studio-font-size-lg); }
+  .goal-page__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+// AGT-5289: U1 and U2 across the page, then U3 beside U4. On a phone U4
+// follows U1, so an owner escalation stands before the timeline.
+.goal-page__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-areas:
+    'u1 u1'
+    'u2 u2'
+    'u3 u4';
+  align-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+.goal-page__grid--no-u2 { grid-template-areas: 'u1 u1' 'u3 u4'; }
+
+.goal-page__header { grid-area: u1; }
+.goal-page__u2 { grid-area: u2; }
+.goal-page__u3 { grid-area: u3; }
+.goal-page__u4 { grid-area: u4; }
+
+@media (width < 960px) {
+  .goal-page__grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'u1' 'u4' 'u2' 'u3';
+  }
+
+  .goal-page__grid--no-u2 { grid-template-areas: 'u1' 'u4' 'u3'; }
+}

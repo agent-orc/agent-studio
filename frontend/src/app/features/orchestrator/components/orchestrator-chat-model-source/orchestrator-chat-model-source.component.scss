@@ -1,0 +1,15 @@
+:host {
+  display: block;
+  flex: 0 0 auto;
+  background: var(--orch-panel-bg);
+}
+
+.model-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+  padding: 0 var(--studio-spacing-4) var(--studio-spacing-2);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-6);
+}

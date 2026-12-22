@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29",
+  "version": "2026-12-21",
   "wikiPath": "docs/system/domains/model-routing-policy.md",
   "migrations": [
     {
@@ -18,7 +18,7 @@
     },
     {
       "from": "claude-opus-5",
-      "to": "claude-opus-5-5",
+      "to": "claude-opus-5-6",
       "family": "claude-opus",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -40,7 +40,7 @@
     },
     {
       "from": "claude-opus-4-8",
-      "to": "claude-opus-5-5",
+      "to": "claude-opus-5-6",
       "family": "claude-opus",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -48,7 +48,7 @@
     },
     {
       "from": "claude-opus-4-7",
-      "to": "claude-opus-5-5",
+      "to": "claude-opus-5-6",
       "family": "claude-opus",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -56,7 +56,7 @@
     },
     {
       "from": "claude-opus-4-6",
-      "to": "claude-opus-5-5",
+      "to": "claude-opus-5-6",
       "family": "claude-opus",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -64,7 +64,7 @@
     },
     {
       "from": "claude-opus-4-5",
-      "to": "claude-opus-5-5",
+      "to": "claude-opus-5-6",
       "family": "claude-opus",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -72,7 +72,7 @@
     },
     {
       "from": "claude-sonnet-4-6",
-      "to": "claude-sonnet-5-5",
+      "to": "claude-sonnet-5-6",
       "family": "claude-sonnet",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -80,7 +80,7 @@
     },
     {
       "from": "claude-sonnet-4-5",
-      "to": "claude-sonnet-5-5",
+      "to": "claude-sonnet-5-6",
       "family": "claude-sonnet",
       "safeAuto": false,
       "thinkingLevel": "medium",
@@ -88,7 +88,23 @@
     },
     {
       "from": "claude-sonnet-5",
-      "to": "claude-sonnet-5-5",
+      "to": "claude-sonnet-5-6",
+      "family": "claude-sonnet",
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
+    },
+    {
+      "from": "claude-opus-5-5",
+      "to": "claude-opus-5-6",
+      "family": "claude-opus",
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
+    },
+    {
+      "from": "claude-sonnet-5-5",
+      "to": "claude-sonnet-5-6",
       "family": "claude-sonnet",
       "safeAuto": false,
       "thinkingLevel": "medium",

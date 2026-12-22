@@ -96,6 +96,17 @@ describe('sandboxed HTML navigation', () => {
     expect(srcdoc).toContain('img-src data:;');
   });
 
+  it('names the repository path on a work app and drops an authored one elsewhere (AGT-5177)', () => {
+    const workApp = '<html data-work-app-path="spoofed"><body><script type="application/json" id="app-state">{}</script></body></html>';
+    const parse = (srcdoc: string) => new DOMParser().parseFromString(srcdoc, 'text/html').documentElement;
+
+    expect(parse(buildIsolatedHtmlSrcdoc(workApp, { workAppPath: 'docs/guides/work-apps/x.html' }))
+      .getAttribute('data-work-app-path')).toBe('docs/guides/work-apps/x.html');
+    expect(parse(buildIsolatedHtmlSrcdoc(workApp)).hasAttribute('data-work-app-path')).toBe(false);
+    expect(parse(buildIsolatedHtmlSrcdoc('<p>Plain page</p>', { workAppPath: 'docs/x.html' }))
+      .hasAttribute('data-work-app-path')).toBe(false);
+  });
+
   it('resolves docs-relative targets and rejects paths that escape docs', () => {
     expect(resolveIsolatedHtmlNavigation(
       'docs/operations/nordstern/index.html',

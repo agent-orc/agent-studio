@@ -1,5 +1,6 @@
 import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import { OrchestratorChatAttachmentsDirective } from './orchestrator-side-sheet.attachments';
+import { OrchestratorChatRecipientDirective } from './orchestrator-side-sheet.recipient';
 import { chatMessageText } from '../../chat-attachment-policy';
 import {
   ChangeDetectionStrategy,
@@ -28,6 +29,7 @@ import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
 import { questionReply, type QuestionChoice, type QuestionReply } from '../../chat-question';
 import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
+import { receiveComposerHandoff } from './orchestrator-side-sheet.composer-handoff';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
   ChatContextAttachment, ChatDraftAttachment, ChatEvent, ChatModelSelection, ChatQueuedFollowUp, ChatSubmitEvent,
@@ -36,6 +38,7 @@ import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.co
 import { OrchestratorContextHeaderComponent } from '../orchestrator-context-header/orchestrator-context-header.component';
 import { OrchestratorPanelHeaderComponent } from '../orchestrator-panel-header/orchestrator-panel-header.component';
 import { OrchestratorJumpLatestComponent } from '../orchestrator-jump-latest/orchestrator-jump-latest.component';
+import { OrchestratorChatModelSourceComponent } from '../orchestrator-chat-model-source/orchestrator-chat-model-source.component';
 import { OrchestratorContextReceiptComponent } from '../orchestrator-context-receipt/orchestrator-context-receipt.component';
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
@@ -60,11 +63,12 @@ import {
   parseOrchestratorContextKey,
   resolveEffectiveContextKey,
 } from './orchestrator-context-key.util';
-import { pageContextKey, type PageContext } from '../../../../models/page-context.model';
+import type { PageContext } from '../../../../models/page-context.model';
 import {
   AUTOMATIC_CONTEXT_ATTACHMENT_ID,
   buildComposerContextAttachments,
   buildContextChipPresentation,
+  buildCurrentTabSource,
 } from '../../composer-location-context';
 import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { PlanStripComponent } from '../../../plan-strip';
@@ -80,7 +84,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective,
+  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective, OrchestratorChatRecipientDirective,
     ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,
@@ -92,6 +96,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent,
     OrchestratorPanelHeaderComponent,
     OrchestratorJumpLatestComponent,
+    OrchestratorChatModelSourceComponent,
     PlanStripComponent,
     StatusIndicatorComponent,
   ],
@@ -387,6 +392,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly assignments = viewChild(AssignmentPanelComponent);
   private readonly contextPicker = viewChild<OrchestratorContextPickerComponent>('contextPicker');
   private readonly attachmentIntake = viewChild(OrchestratorChatAttachmentsDirective);
+  private readonly chatRecipient = viewChild(OrchestratorChatRecipientDirective);
 
   private readonly chatLocation = computed<ComposerLocationContext | null>(() => {
     const thread = this.thread();
@@ -407,21 +413,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     location: this.chatLocation(),
   }));
 
-  readonly currentTabSource = computed<OrchestratorContextSourceOption | null>(() => {
-    if (this.contextKind() !== 'project') return null;
-    const project = this.effectiveProject();
-    const page = this.pageContext();
-    if (!project || !page || page.projectName !== project) return null;
-    const reference = { kind: 'page' as const, reference: pageContextKey(page), projectId: project };
-    return {
-      id: `${reference.kind}:${project}:${reference.reference}`,
-      category: 'current',
-      label: page.title,
-      detail: `${page.pageType === 'workbench' ? 'Dossier' : 'Page'} · ${page.relPath}`,
-      estimateTokens: 1_200,
-      reference,
-    };
-  });
+  readonly currentTabSource = computed(() =>
+    buildCurrentTabSource(this.contextKind(), this.effectiveProject(), this.pageContext()));
   /** Automatic context rides on every task or Dossier turn; project scope may drop it once. */
   readonly automaticContextIncluded = computed(() =>
     this.contextKind() !== 'project' || !this.contextDismissed());
@@ -546,6 +539,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       previousComposer = composer;
       previousDraftKey = draftKey;
     });
+    receiveComposerHandoff(this.composer, this.open);
 
     // MC-2: reload when the *effective context* changes — pinning freezes
     // the scope, so following the effective value (not the raw picker)
@@ -1040,7 +1034,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     images: readonly ChatDraftAttachment[] = []) {
     const included = this.automaticContextIncluded();
     const project = this.effectiveProject();
-    const selection = this.composerModel.effectiveSelection();
+    const selection = this.composerModel.sendSelection();
     const snapshot = {
       contextKey, text, answer, capturedAt: new Date(),
       navigation: included ? {
@@ -1049,13 +1043,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
-      cliType: selection.cliType || null, model: selection.model || null, thinkingLevel: selection.thinkingLevel,
-      selectionSource: this.composerModel.selectionSource(),
+      cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
+      selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(),
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;
     const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);
     if (images.length > 0 && project) body.attachments = await this.attachmentIntake()?.uploadImages(project, images);
     const accepted = () => {
+      this.chatRecipient()?.sent();
       if (this.contextKey() === contextKey) {
         if (resetsInclusion) this.contextDismissed.set(false);
         this.contextAttachments.set([]);

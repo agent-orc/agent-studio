@@ -311,11 +311,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             long workerSourceReadyMs = -1;
             _logger.LogInformation("remote_gate_dispatched run_id={RunId} host={Host} expected_sha={ExpectedSha} bundle_sha256={Digest} bundle_bytes={BundleBytes} transfer_ms={TransferMs}",
                 runId, options.Host, request.ExpectedSha, digest, bundleBytes, transfer.ElapsedMilliseconds);
-            var command = "cd " + Quote(remote) + " && exec flock " + Quote(remote + "/worker.lock")
-                + " timeout --signal=TERM --kill-after=120s "
-                + overallSeconds + "s env DOTNET_PROCESSOR_COUNT=" + options.ProcessorCount
-                + " dotnet " + Quote(options.WorkerPath)
-                + " --remote-build-test-gate-worker " + Quote(remote + "/request.json");
+            var command = WorkerCommand(remote, overallSeconds, options);
             if (binding is not null)
             {
                 binding.Bind(invocation, Convert.ToHexStringLower(SHA256.HashData(invocationBytes)),
@@ -330,6 +326,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 await Ssh(options, local, detached, infra, ct).ConfigureAwait(false);
                 return await WaitForDetachedAsync(binding.Flight!, request, ct).ConfigureAwait(false);
             }
+            Exception? workerExit = null;
             using (var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 var heartbeat = RefreshHeartbeatAsync(options, local, remote, infra, heartbeatStop.Token);
@@ -349,6 +346,13 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                             ReportWorkerLine(line, runId, options.Host, request);
                         });
                 }
+                catch (Exception exception) when (exception is IOException or TimeoutException
+                    && !ct.IsCancellationRequested)
+                {
+                    // AGT-5317: a worker that wrote its result and was then ended
+                    // by the outer limit still judged the run; the result decides.
+                    workerExit = exception;
+                }
                 finally
                 {
                     heartbeatStop.Cancel();
@@ -360,8 +364,24 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 }
             }
             var handBack = Stopwatch.StartNew();
-            await Scp(options, local, options.Host + ":" + remote + "/response.json", "response.json", infra, ct);
+            try
+            {
+                await Scp(options, local, options.Host + ":" + remote + "/response.json", "response.json", infra, ct);
+            }
+            catch (Exception exception) when (workerExit is not null
+                && exception is IOException or TimeoutException && !ct.IsCancellationRequested)
+            {
+                _logger.LogDebug(exception, "remote_gate_response_missing run_id={RunId}", runId);
+            }
             var responsePath = Path.Combine(local, "response.json");
+            if (workerExit is not null)
+            {
+                // No result file: the worker's own exit is the failure to report.
+                if (!File.Exists(responsePath))
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(workerExit).Throw();
+                _logger.LogWarning("remote_gate_worker_exit_after_result run_id={RunId} host={Host} exit={Exit}",
+                    runId, options.Host, workerExit.Message);
+            }
             if (new FileInfo(responsePath).Length > 16 * 1024 * 1024)
                 throw new InvalidDataException("Remote gate response exceeds the evidence limit.");
             var response = JsonSerializer.Deserialize<RemoteGateResponse>(
@@ -768,6 +788,11 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
 
     internal void ReportWorkerLine(string line, string runId, string host, BuildTestGateRequest request)
     {
+        if (line.StartsWith("REMOTE_GATE_PHASE " + runId + " ", StringComparison.Ordinal)
+            && line[("REMOTE_GATE_PHASE " + runId + " ").Length..].Split(' ') is [var phase, var elapsed]
+            && long.TryParse(elapsed, out var elapsedMs))
+            _logger.LogInformation("remote_gate_worker_phase run_id={RunId} host={Host} gate={GateId} expected_sha={ExpectedSha} phase={Phase} worker_elapsed_ms={ElapsedMs}",
+                runId, host, request.GateId, request.ExpectedSha, phase, elapsedMs);
         if (line.StartsWith("REMOTE_GATE_CAPACITY_WARNING ", StringComparison.Ordinal))
             _logger.LogWarning("remote_gate_capacity_warning host={Host} {Detail}", host, line);
         if (line == "REMOTE_GATE_ACQUIRED " + runId)
@@ -966,6 +991,22 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             throw;
         }
     }
+
+    /// <summary>
+    /// AGT-5317: the worker ends itself at its own deadline
+    /// (<see cref="RemoteGateInvocation.OverallTimeoutSeconds"/>) and writes its
+    /// result. The outer <c>timeout</c> follows that deadline plus
+    /// <see cref="GateRunDeadlinePolicy.WorkerExitGrace"/>, so it never races the
+    /// worker's own end; its KILL follows 20 seconds later, inside the SSH budget
+    /// of deadline plus 150 seconds.
+    /// </summary>
+    internal static string WorkerCommand(string remote, int workerDeadlineSeconds, RemoteGateOptions options)
+        => "cd " + Quote(remote) + " && exec flock " + Quote(remote + "/worker.lock")
+            + " timeout --signal=TERM --kill-after=20s "
+            + GateRunDeadlinePolicy.WorkerOuterLimitSeconds(workerDeadlineSeconds)
+            + "s env DOTNET_PROCESSOR_COUNT=" + options.ProcessorCount
+            + " dotnet " + Quote(options.WorkerPath)
+            + " --remote-build-test-gate-worker " + Quote(remote + "/request.json");
 
     internal static string Quote(string text) => "'" + text.Replace("'", "'\"'\"'") + "'";
 }

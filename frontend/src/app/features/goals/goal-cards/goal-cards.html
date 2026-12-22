@@ -1,0 +1,52 @@
+<section class="cards" aria-labelledby="goal-cards-title" data-testid="goal-cards">
+  <header class="cards__head">
+    <h2 id="goal-cards-title">Cards by milestone</h2>
+    @if (cards()) { <p class="cards__meta" data-testid="goal-cards-summary">{{ summary() }}</p> }
+  </header>
+
+  @if (failed()) {
+    <div class="cards__quiet" role="alert" data-testid="goal-cards-error">
+      <p>The cards of this goal could not be loaded.</p>
+      <div><button type="button" class="studio-button studio-button--secondary" (click)="reload.emit()">Reload cards</button></div>
+    </div>
+  } @else if (!cards()) {
+    <app-loading-surface kind="list" label="Loading cards…" />
+  } @else if (!cards()?.length) {
+    <p class="cards__quiet" data-testid="goal-cards-empty">No card names this goal yet. A card joins it through its goal link.</p>
+  } @else {
+    @for (group of groups(); track group.id) {
+      <section class="cards__group" [attr.aria-labelledby]="'goal-cards-group-' + group.id" [attr.data-testid]="'goal-cards-group-' + group.id">
+        <div class="cards__group-head">
+          <h3 [id]="'goal-cards-group-' + group.id">
+            @if (group.id !== 'none') { <span class="cards__key">{{ group.id }}</span> }
+            {{ group.title ?? 'Not a milestone of this goal' }}
+          </h3>
+          <sui-count-badge [value]="group.cards.length" />
+          @if (group.milestone; as milestone) {
+            @let state = milestoneState(milestone.displayState);
+            <app-status-indicator [tone]="state.tone" [label]="state.label" [compact]="true" />
+          }
+        </div>
+        @if (group.cards.length) {
+          <ul class="cards__rows">
+            @for (card of group.cards; track card.taskKey) {
+              @let age = elapsedLabel(card.enteredLaneAt, now());
+              <li>
+                <a class="cards__row" [href]="href(card)" [attr.data-testid]="'goal-card-' + cardKey(card)">
+                  <span class="cards__key">{{ cardKey(card) }}</span>
+                  <span class="cards__title">{{ card.title }}</span>
+                  <span class="cards__lane">
+                    <span class="cards__dot" [attr.data-lane-tone]="laneTone(card.state)" aria-hidden="true"></span>{{ laneName(card.state) }}
+                    @if (age) { <span class="cards__age" [attr.aria-label]="age + ' in lane'">{{ age }}</span> }
+                  </span>
+                </a>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="cards__empty">No cards yet.</p>
+        }
+      </section>
+    }
+  }
+</section>

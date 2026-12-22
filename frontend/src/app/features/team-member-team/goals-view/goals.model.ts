@@ -1,6 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 import type { GoalHistoryEntry, GoalType, GoalView, OutcomeHealth } from '../../../models/project-goals.model';
+import { goalStateLabel, sentenceCase } from '../../../domain/goals/goal-labels';
+export { goalStateLabel, teamMemberLabel } from '../../../domain/goals/goal-labels';
 export type { GoalDocument, GoalList, GoalView } from '../../../models/project-goals.model';
 
 export { goalsRoute } from '../../../core/navigation/studio-route';
@@ -44,10 +46,6 @@ function goalNumber(key: string): number {
   return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 }
 
-const STATE_LABELS: Record<string, string> = {
-  draft: 'Draft', rejected: 'Rejected', proposed: 'Proposed', active: 'Active', achieved: 'Achieved', closed: 'Closed', dropped: 'Dropped',
-  defined: 'Defined', healthy: 'Healthy', 'at-risk': 'At risk', breached: 'Breached',
-};
 const STATE_TONES: Record<GoalType, Record<string, StatusTone>> = {
   guardrail: { defined: 'neutral', healthy: 'success', 'at-risk': 'warning', breached: 'danger' },
   outcome: { proposed: 'neutral', active: 'info', achieved: 'success', closed: 'neutral', dropped: 'neutral' },
@@ -55,18 +53,10 @@ const STATE_TONES: Record<GoalType, Record<string, StatusTone>> = {
 const HEALTH_LABELS: Record<OutcomeHealth, string> = { 'on-track': 'On track', 'at-risk': 'At risk', 'off-track': 'Off track' };
 const HEALTH_TONES: Record<OutcomeHealth, StatusTone> = { 'on-track': 'success', 'at-risk': 'warning', 'off-track': 'danger' };
 
-export function goalStateLabel(state: string): string { return STATE_LABELS[state] ?? sentenceCase(state); }
 export function goalStateTone(goal: Pick<GoalView, 'type' | 'state'>): StatusTone { return STATE_TONES[goal.type]?.[goal.state] ?? 'neutral'; }
 export function healthLabel(health: OutcomeHealth): string { return HEALTH_LABELS[health] ?? sentenceCase(health); }
 export function healthTone(health: OutcomeHealth): StatusTone { return HEALTH_TONES[health] ?? 'neutral'; }
 
-/** 'security-officer' -> 'Security officer'. */
-export function teamMemberLabel(id: string): string { return id.startsWith('@') || id.includes(' · ') ? id : sentenceCase(id); }
-
-function sentenceCase(value: string): string {
-  const words = value.replace(/[-_]+/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : value;
-}
 
 /** The newest state change: the server projection, else the newest history entry without a field. */
 export function lastStateChange(goal: Pick<GoalView, 'lastStateChange' | 'history'>): GoalHistoryEntry | null {

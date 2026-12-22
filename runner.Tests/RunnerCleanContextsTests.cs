@@ -170,6 +170,104 @@ public sealed class RunnerCleanContextsTests(ITestOutputHelper output) : IDispos
         Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
     }
 
+    private TaskCleanContextLease SeedCodexWithCatalog(string key, string sessionId, bool runnerManaged = false)
+    {
+        var account = Path.Combine(User, ".codex", "auth.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(account)!);
+        if (!File.Exists(account)) File.WriteAllText(account, "account");
+        File.WriteAllText(Path.Combine(User, ".codex", "config.toml"), "model = \"fixture\"");
+        var lease = Seed(key, "codex", 16, Now, runnerManaged);
+        foreach (var file in new[]
+        {
+            Path.Combine("sessions", "2026", "12", "22", $"rollout-2026-12-22T08-47-16-{sessionId}.jsonl"),
+            Path.Combine("cache", "remote_plugin_catalog", "catalog.json"),
+            Path.Combine("cache", "codex_apps_tools", "tools.json"),
+            Path.Combine("plugins", "cache", "openai-curated-remote", "plugin.json"),
+        })
+        {
+            var path = Path.Combine(lease.HomePath, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[1024]);
+        }
+        return lease;
+    }
+
+    [Fact]
+    public void Prune_removes_the_codex_catalog_and_keeps_session_sign_in_and_configuration()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        const string session = "01a29cee-f4dc-7501-9f99-5c555b439261";
+        using var seeded = SeedCodexWithCatalog("AGT-1", session);
+        var home = seeded.HomePath;
+        // Leftover of a pass that stopped between rename and delete.
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(
+            Path.Combine(home, "plugins.pruning-0123")).FullName, "plugin.json"), "{}");
+        using var claudeLease = Seed("AGT-2", "claude", 16, Now);
+        var claude = claudeLease.HomePath;
+        Directory.CreateDirectory(Path.Combine(claude, "cache"));
+        var logs = new List<string>();
+
+        new RunnerCleanContexts(Root, () => [], logs.Add).PruneRegenerable(RunnerCleanContexts.PruneBudget, default);
+
+        Assert.Equal([TaskCleanContextStore.MarkerFileName, "auth.json", "config.toml", "fixture-rollout", "sessions"],
+            Directory.EnumerateFileSystemEntries(home).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
+        Assert.Equal("account", File.ReadAllText(Path.Combine(home, "auth.json")));
+        Assert.True(MechanicalSessionContinuation.SessionExists(home, session));
+        Assert.True(Directory.Exists(Path.Combine(claude, "cache")));
+        Assert.Contains(logs, line => line.StartsWith("clean-context-pruned homes=1 ", StringComparison.Ordinal));
+
+        // The continued session reopens the same home with its rollout.
+        using var continued = TaskCleanContextStore.Acquire("codex", "AGT-1", User, Root, runnerManaged: true);
+        Assert.True(continued.Reused);
+        Assert.Equal(home, continued.HomePath);
+        Assert.True(MechanicalSessionContinuation.SessionExists(continued.HomePath, session));
+    }
+
+    [Fact]
+    public void Prune_leaves_a_context_in_use_untouched()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var running = SeedCodexWithCatalog("AGT-1", "session-running", runnerManaged: true);
+        using var reserved = SeedCodexWithCatalog("AGT-2", "session-reserved");
+        using var linkedLease = SeedCodexWithCatalog("AGT-3", "session-linked");
+        var linked = linkedLease.HomePath;
+        var outside = Directory.CreateDirectory(Path.Combine(_fixture, "outside")).FullName;
+        File.WriteAllText(Path.Combine(outside, "keep"), "untouched");
+        Directory.Delete(Path.Combine(linked, "cache"), recursive: true);
+        Directory.CreateSymbolicLink(Path.Combine(linked, "cache"), outside);
+        var state = new RunnerStateStore(Path.Combine(_fixture, "state"));
+        state.Create("AGT-2", new RunLeaseInfoDto("AGT-2", "runner", "runner", "host", 0, "test", "lease", 1,
+            Now.UtcDateTime, Now.UtcDateTime.AddMinutes(5)), Path.Combine(_fixture, "worktree"));
+        var sweeper = new RunnerCleanContexts(Root, state.LoadAll, _ => { });
+
+        sweeper.PruneRegenerable(RunnerCleanContexts.PruneBudget, default);
+
+        Assert.True(Directory.Exists(Path.Combine(running.HomePath, "cache", "remote_plugin_catalog")));
+        Assert.True(Directory.Exists(Path.Combine(reserved.HomePath, "cache", "remote_plugin_catalog")));
+        Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
+        Assert.True(Directory.Exists(Path.Combine(linked, "cache")));
+        Assert.False(Directory.Exists(Path.Combine(linked, "plugins")));
+
+        running.Dispose();
+        sweeper.PruneRegenerable(RunnerCleanContexts.PruneBudget, default);
+        Assert.False(Directory.Exists(Path.Combine(running.HomePath, "cache")));
+        Assert.False(Directory.Exists(Path.Combine(running.HomePath, "plugins")));
+        Assert.True(MechanicalSessionContinuation.SessionExists(running.HomePath, "session-running"));
+    }
+
+    [Fact]
+    public void Prune_stops_between_homes_when_its_time_is_up()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var seeded = SeedCodexWithCatalog("AGT-1", "session");
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+
+        new RunnerCleanContexts(Root, () => [], _ => { }).PruneRegenerable(RunnerCleanContexts.PruneBudget, stopped.Token);
+
+        Assert.True(Directory.Exists(Path.Combine(seeded.HomePath, "cache")));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_fixture)) Directory.Delete(_fixture, recursive: true);

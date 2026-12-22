@@ -238,6 +238,8 @@ export function reduceTurnEvent(turn: LiveChatTurn, event: OrchestratorChatTurnS
         }],
       };
     }
+    // A stored artifact version shows as a finished step row, for example "wrote pomodoro/v2".
+    case 'artifact.version':
     case 'step.completed': {
       const stepId = event.stepId || `seq-${event.seq}`;
       const status = event.status === 'failed' ? 'failed' : 'done';

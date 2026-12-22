@@ -71,16 +71,17 @@ export async function createHandler(pool, migrations, { version, trustEdge = fal
         if (route === '/logout') return reply(response, 200, { status: 'ok' }, { 'set-cookie': await auth.logout(request) });
         const input = credentials(await jsonBody(request));
         if (!input) return reply(response, 400, { error: 'Use a valid username and a password of 8 to 128 characters.' });
-        if (!await auth.allowAttempt(route, clientOf(request, trustEdge), input.username)) {
-          return reply(response, 429, { error: 'Too many attempts. Try again later.' }, { 'retry-after': auth.retryAfter });
+        const client = clientOf(request, trustEdge);
+        const result = route === '/register' ? await auth.register(input, client) : await auth.login(input, client);
+        if (result.status === 'limited') {
+          return reply(response, 429, { error: 'Too many attempts. Try again later.' }, { 'retry-after': String(result.retryAfter) });
         }
         if (route === '/register') {
-          const created = await auth.register(input);
+          const created = result.status === 'created';
           return reply(response, created ? 201 : 409, created ? { status: 'ok' } : { error: 'Username unavailable.' });
         }
-        const cookie = await auth.login(input);
-        return cookie
-          ? reply(response, 200, { status: 'ok' }, { 'set-cookie': cookie })
+        return result.status === 'ok'
+          ? reply(response, 200, { status: 'ok' }, { 'set-cookie': result.cookie })
           : reply(response, 401, { error: 'Invalid username or password.' });
       }
       return reply(response, 404, { error: 'Not found.' });

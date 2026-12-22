@@ -172,6 +172,22 @@ describe('orchestrator-side-sheet.util', () => {
       expect(plain).toMatchObject({ model: 'gpt-6.2-sol', metadata: { model: 'gpt-6.2-sol' } });
     });
 
+    it('puts the answering team member on its reply and leaves Studio chat replies without an author (TM-5)', () => {
+      const member: OrchestratorChatTurn = {
+        id: 'member', ts: '2026-12-20T10:00:00Z', role: 'orchestrator', text: 'Looks good.',
+        memberInstanceId: 'quality-demo', memberHandle: '@quinn-demo', memberName: 'Quinn Berg', memberRole: 'Quality lead',
+      };
+      const studio: OrchestratorChatTurn = { id: 'studio', ts: '2026-12-20T10:01:00Z', role: 'orchestrator', text: 'Hi.' };
+      const [memberEvent, studioEvent] = buildOrchestratorConversationEvents([member, studio], [], [], 'demo', 'project:demo');
+
+      expect(memberEvent).toMatchObject({
+        kind: 'message.orchestrator',
+        author: { id: 'quality-demo', name: 'Quinn Berg', handle: 'quinn-demo', role: 'Quality lead', avatar: { initials: 'QB' } },
+      });
+      expect(studioEvent).not.toHaveProperty('author');
+      expect(sameOrchestratorChatTurns([member], [{ ...member, memberName: 'Quinn' }])).toBe(false);
+    });
+
     it('dedupes optimistic turns, resolves attachments, maps actors, and sorts the transcript', () => {
       const server: OrchestratorChatTurn[] = [
         {

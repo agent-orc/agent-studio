@@ -45,9 +45,21 @@ The server starts only after applying all migrations.
   64 characters. Passwords must contain 8 to 128 characters.
 - Passwords are hashed with Argon2id. Sessions expire after seven days and
   only the hash of the random session token is stored. The host-only cookie
-  is Secure, HttpOnly and SameSite=Lax. The database limits registration
-  and login independently to five attempts per client and per username
-  in fifteen minutes, across restarts and app revisions.
+  is Secure, HttpOnly and SameSite=Lax.
+- The database throttles sign-in and registration in fifteen-minute windows,
+  across restarts, app instances and app revisions (`limits` in `auth.mjs`):
+  - five failed sign-ins per username, known or unknown, then `POST /login`
+    answers 429 for that username, even with the correct password;
+  - 100 failed sign-ins per network address, so people behind one shared
+    address (a class, an office) can all sign in;
+  - 30 registrations per network address.
+
+  Successful sign-ins do not count. Each sign-in is counted before the
+  password check and taken back after a success, so parallel guesses cannot
+  get past the limit. A refused request does not count. A 429 answer carries
+  `retry-after` with the seconds until the window ends. Behind the Studio
+  run-target edge, set `TRUST_EDGE_PROXY=true` so the address is the
+  verified client address.
 - Add a new `migrations/NNNN_name.sql` file for each schema change, with a
   unique ascending four-digit number. Do not edit an applied migration.
   Startup applies pending migrations and records their names in

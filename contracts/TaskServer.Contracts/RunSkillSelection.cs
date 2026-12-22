@@ -19,29 +19,43 @@ public sealed record RunSkillPackage(
 {
     public string? RuleVersion { get; init; }
     public string? RuleContent { get; init; }
+
+    /// <summary>Ids of the skills this package requires. Null in selections frozen before AGT-5254.</summary>
+    public IReadOnlyList<string>? Requires { get; init; }
+
+    /// <summary>Ids that conflict with this package in either direction. Null in selections frozen before AGT-5254.</summary>
+    public IReadOnlyList<string>? ConflictsWith { get; init; }
 }
 
-/// <summary>Frozen instruction bundle for a single Developer selection and its delivery check.</summary>
+/// <summary>Frozen instruction bundle for a single role skill selection and its delivery check.</summary>
 public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<RunSkillPackage> Packages)
 {
     public string? RoleContent { get; init; }
 
     public const string Included = "included";
     public const string Extension = "extension";
+    public const string RequiredBy = "required-by";
+    public const string ExcludedDependency = "excluded-dependency";
     public const string OmittedBudget = "omitted-budget";
     public const string OmittedSize = "omitted-size";
     public const string SourceMissing = "source-missing";
     public const string Overflow = "skill-context-overflow";
+    public const string Conflict = "skill-conflict";
+    public const string DependencyMissing = "skill-dependency-missing";
+
+    /// <summary>True for a reason whose skill text reaches the CLI.</summary>
+    public static bool IsDelivered(string? reason) => reason is Included or Extension or RequiredBy;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public static string Preface(string? platformRules, string? skillText) => string.IsNullOrEmpty(skillText)
+    public static string Preface(string? platformRules, string? skillText, string heading = "Developer skills") =>
+        string.IsNullOrEmpty(skillText)
         ? string.Empty
         : (string.IsNullOrWhiteSpace(platformRules) ? "" : platformRules.TrimEnd() + "\n\n")
-          + "## Developer skills\n\n" + skillText + "\n\n";
+          + "## " + heading + "\n\n" + skillText + "\n\n";
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public string PromptText => Render(Receipt.Candidates.Where(entry => entry.Reason is Included or Extension));
+    public string PromptText => Render(Receipt.Candidates.Where(entry => IsDelivered(entry.Reason)));
 
     public string Render(IEnumerable<RunSkillCandidate> entries) => string.Join("\n\n",
         entries.Select(entry => Packages.Single(package => package.SkillId == entry.SkillId).Text));
@@ -79,7 +93,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
         IReadOnlyList<RunSkillCandidate>? candidates = null)
     {
         var entries = candidates ?? Receipt.Candidates.Where(candidate => kind == "delivered"
-            ? candidate.Reason == Included
+            ? candidate.Reason is Included or RequiredBy
             : reason == Overflow ? candidate.Reason == OmittedBudget
             : candidate.Reason == "excluded-trigger").ToArray();
         if (entries.Count == 0) return;

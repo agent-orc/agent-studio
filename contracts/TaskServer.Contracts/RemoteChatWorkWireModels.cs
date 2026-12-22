@@ -44,7 +44,9 @@ public sealed record RemoteChatWorkItem(
     string? ConfiguredCliType = null,
     string? ConfiguredModel = null,
     string? QuotaFallbackReason = null, string? UsageGrant = null,
-    RemoteChatSessionTurn? Session = null);
+    RemoteChatSessionTurn? Session = null,
+    // AGT-5165: the turn may write artifacts into a fresh scratch folder. Older runners ignore it.
+    bool Artifacts = false);
 
 /// <summary>
 /// Session form of a remote chat turn (E1). The Runner keeps one CLI session per
@@ -162,7 +164,9 @@ public sealed record RemoteChatWorkCompletionRequest(
     string? ProviderThreadId = null,
     DateTime? FirstEventAt = null,
     DateTime? FirstTextAt = null,
-    RemoteChatSessionState? Session = null);
+    RemoteChatSessionState? Session = null,
+    // AGT-5165: what a successful artifact turn wrote into its scratch folder, or why it was not taken.
+    IReadOnlyList<ChatArtifactUpload>? Artifacts = null);
 
 public sealed record ChatExecutionContext(
     string ExecutionKind,

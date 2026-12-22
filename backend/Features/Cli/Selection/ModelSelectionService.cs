@@ -104,6 +104,7 @@ public sealed class ModelSelectionService : IModelSelectionService
     private readonly ITokenPricing? _pricing;
     private readonly ProviderRoutingHealth? _health;
     private readonly Func<CardMoveService>? _cardMoves;
+    private readonly CardMoveStore? _distribution;
     private readonly object _receiptSync = new();
     private readonly Dictionary<string, string> _receiptIds = new(StringComparer.Ordinal);
 
@@ -121,7 +122,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         ModelSelectionPolicyStore? policy = null,
         ITokenPricing? pricing = null,
         ProviderRoutingHealth? health = null,
-        Func<CardMoveService>? cardMoves = null)
+        Func<CardMoveService>? cardMoves = null,
+        CardMoveStore? distribution = null)
     {
         _quota = quota;
         _caps = caps;
@@ -137,6 +139,24 @@ public sealed class ModelSelectionService : IModelSelectionService
         _pricing = pricing;
         _health = health;
         _cardMoves = cardMoves;
+        _distribution = distribution;
+    }
+
+    /// <summary>AGT-5244: the windows whose active reset-tail allowance lifts the coding reserve.</summary>
+    private Func<string, string, string?, DateTime?, bool>? ReserveLifted(DateTime now)
+    {
+        IReadOnlyList<TailAllowance> allowances;
+        try { allowances = _distribution?.ReadAllowances() ?? []; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+            or System.Text.Json.JsonException)
+        {
+            // Without readable allowances the reserve stays; admission is never widened on doubt.
+            return null;
+        }
+        var active = allowances.Where(allowance => allowance.Status == DistributionMoveStatus.Active
+            && allowance.Applied && now < allowance.Until).ToArray();
+        return active.Length == 0 ? null : (cli, window, subscription, reset) =>
+            active.Any(allowance => allowance.Lifts(cli, subscription, window, reset, now));
     }
 
     public void RecordCodingStart(string? selectionId, DateTime startedAt)
@@ -311,6 +331,7 @@ public sealed class ModelSelectionService : IModelSelectionService
             Caps = _caps,
             PaceFor = (cli, window) => workspacePolicy?.PaceFor(cli, window) ?? QuotaPace.Steady,
             ShortStepReservePoints = workspacePolicy?.ShortStepReservePoints ?? 10,
+            ReserveLifted = ReserveLifted(now),
             ProviderUnavailable = Unavailable,
             AccountQuotaUnavailable = AccountWait,
             SnapshotFor = snapshotOverride ?? (cli => string.IsNullOrWhiteSpace(cli) ? null : EvidenceFor(cli).Snapshot),
@@ -322,6 +343,7 @@ public sealed class ModelSelectionService : IModelSelectionService
             FallbackProviderAllowed = cli => _preference?.Get(cli).Active != true,
             HostAccepts = call.HostAccepts,
             HostAcceptsFallback = call.HostAcceptsFallback,
+            OlderReleaseSibling = _routing is null ? null : _routing.OlderReleaseSibling,
             Tiers = _routing?.Policy.Tiers ?? [],
             NormalizeModelId = ModelMetadataRegistry.NormalizeId,
             CorrectnessFloor = call.CorrectnessFloor,

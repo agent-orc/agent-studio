@@ -61,6 +61,7 @@ import { WikiDashboardComponent } from './wiki-dashboard/wiki-dashboard.componen
 import { WikiAgentReadsComponent } from './wiki-agent-reads/wiki-agent-reads.component';
 import { WikiDocHistoryComponent } from './wiki-doc-history/wiki-doc-history.component';
 import { WikiFolderViewComponent } from './wiki-folder-view/wiki-folder-view.component';
+import { WikiArtifactsComponent } from './wiki-artifacts/wiki-artifacts.component';
 import { WikiPulseOpenRequest } from './wiki-pulse/wiki-pulse.component';
 import { WikiSearchResultsComponent } from './wiki-search-results/wiki-search-results.component';
 import { WikiSourceBadgeComponent } from './wiki-source-badge/wiki-source-badge.component';
@@ -132,6 +133,8 @@ import {
   openIsolatedHtmlExternalLink,
   resolveIsolatedHtmlNavigation,
 } from '../../../../services/sandboxed-html.util';
+import { ChatComposerHandoffService } from '../../../../services/chat-composer-handoff.service';
+import { readWorkAppReference } from '../../../../services/work-app-reference';
 
 const FILE_DRAG_TYPE = 'application/x-wiki-file';
 const FOLDER_DRAG_TYPE = 'application/x-wiki-folder';
@@ -200,7 +203,7 @@ interface WikiResizeState {
     WikiDriftModalComponent,
     WikiPageStewardshipComponent,
     WikiStewardshipFiltersComponent,
-    StatusIndicatorComponent,
+    StatusIndicatorComponent, WikiArtifactsComponent,
   ],
   providers: [
     WikiLiveRefreshService,
@@ -233,6 +236,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   private readonly notifications = inject(NotificationService);
   private readonly publicDemo = inject(PublicDemoModeService);
   private readonly confirmDialog = inject(ConfirmDialogService);
+  private readonly composerHandoff = inject(ChatComposerHandoffService);
   private readonly taskNavigation = inject(TaskReferenceNavigationService);
   private readonly metaPanelState = inject(WikiMetaPanelStateService);
   private readonly wikiLiveRefresh = inject(WikiLiveRefreshService);
@@ -268,8 +272,8 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   readonly folderReloadNonce = signal(0);
   readonly filter = signal('');
   readonly filterOpen = signal(false);
-  readonly glossaryOpen = signal(false);
-  openGlossaries(): void { this.glossaryOpen.set(true); }
+  readonly asidePane = signal<'glossary' | 'artifacts' | null>(null); // replaces the page viewer; artifacts: AGT-5178
+  openGlossaries(): void { this.asidePane.set('glossary'); }
   openGlossaryPage(rel: string): void { this.openFile(rel, this.wikiTypeForRel(rel)); }
 
   readonly expanded = signal<ReadonlySet<string>>(new Set());
@@ -427,6 +431,8 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   @HostListener('window:message', ['$event'])
   onHtmlFrameMessage(event: MessageEvent): void {
     if (!this.htmlFrames().some(frame => event.source === frame.nativeElement.contentWindow)) return;
+    const reference = readWorkAppReference(event.data);
+    if (reference !== null) return void this.composerHandoff.deliver(reference);
     const message = event.data as {
       type?: unknown; href?: unknown; button?: unknown; ctrlKey?: unknown; metaKey?: unknown;
     } | null;
@@ -527,7 +533,8 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   /** `allow-scripts` enables interaction; omitted same-origin isolates Studio state and APIs. */
   readonly trustedHtml = computed<SafeHtml>(() =>
     this.sanitizer.bypassSecurityTrustHtml(
-      buildIsolatedHtmlSrcdoc(this.displayContent(), { resolveAssetSrc: this.imageResolver() })));
+      buildIsolatedHtmlSrcdoc(this.displayContent(), { resolveAssetSrc: this.imageResolver(),
+        workAppPath: this.openedRel() ? `docs/${this.openedRel()}` : undefined })));
 
   readonly trustedReportHtml = computed<SafeHtml>(() =>
     this.sanitizer.bypassSecurityTrustHtml(this.reportHtmlForAnchor(
@@ -696,7 +703,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
     const target: WikiDeepLinkTarget = relPath
       ? { kind: 'folder', relPath, title: this.findNode(this.roots(), relPath)?.title }
       : { kind: 'overview' };
-    this.glossaryOpen.set(false);
+    this.asidePane.set(null);
     if (!inPlace && this.requestStudioTab(target, reuse)) return;
     this.resetSearchState();
     this.deepLinkMissing.set(null);
@@ -727,7 +734,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
 
   /** The pinned "Overview" tree node lights up whenever the landing is on screen. */
   readonly overviewActive = computed(() =>
-    !this.searchActive() && !this.openedRel() && !this.selectedFolderRel());
+    !this.searchActive() && !this.openedRel() && !this.selectedFolderRel() && !this.asidePane());
 
   /**
    * Pinned "Overview" node at the top of the tree: drops every selection
@@ -735,7 +742,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
    * the same state as the initial view.
    */
   openOverview(inPlace = false): void {
-    this.glossaryOpen.set(false);
+    this.asidePane.set(null);
     if (!inPlace && this.requestStudioTab({ kind: 'overview' })) return;
     this.resetSearchState();
     this.deepLinkMissing.set(null);
@@ -748,7 +755,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   // ---- wiki search (WikiSearchService owns the debounce and sequencing) ----
 
   onSearchQueryChange(value: string): void {
-    this.glossaryOpen.set(false);
+    this.asidePane.set(null);
     this.search.onQueryChange(this.projectName(), value);
   }
 
@@ -864,7 +871,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
 
   openFile(rel: string, type: WikiNodeType = 'md', tab: WikiViewerTab = 'doc', reportAnchor: string | null = null,
     reuse: 'replace-current' | 'new' = 'replace-current'): void {
-    this.glossaryOpen.set(false);
+    this.asidePane.set(null);
     if (this.requestStudioTab({ kind: 'page', relPath: rel, title: this.findNode(this.roots(), rel)?.title }, reuse)) return;
     this.resetSearchState();
     this.deepLinkMissing.set(null);

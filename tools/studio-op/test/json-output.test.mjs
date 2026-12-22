@@ -233,6 +233,8 @@ function cases({ prompt, file, article: articleFile }) {
       failure: ['DEMO-G3', 'M1', '--to-due', '2027-01-02'] },
     'goal milestone reach': { studio: 'fake', success: ['DEMO-G3', 'M1'], failure: ['DEMO-G404', 'M1'] },
     'goal milestone miss': { studio: 'fake', success: ['DEMO-G3', 'M2', '--reason', 'Late'], failure: ['DEMO-G3', 'M2'] },
+    'goal journal add': { studio: 'fake', success: ['DEMO-G3', '--text', 'Paused the deploy cards.', '--ref', 'DEMO-12'],
+      failure: ['DEMO-G3'] },
     snap: { studio: 'board', success: [], failure: ['--frobnicate'] },
     card: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
     ready: { studio: 'board', success: [], failure: ['--project'] },
