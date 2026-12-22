@@ -143,7 +143,7 @@
           Global orchestrator selected. This workspace has no global transcript yet.
         </section>
       } @else if (effectiveProject()) {
-        <section class="sheet__chat">
+        <app-orchestrator-artifact-workspace class="sheet__chat" [project]="effectiveProject()!" [commentTarget]="composer()">
           <app-orchestrator-chat-usage-header [turns]="turns()" [project]="effectiveProject()" />
           @if (executionReadiness(); as readiness) {
             @if (!readiness.ready) {
@@ -242,7 +242,7 @@
             (modelRefreshRequested)="composerModel.requestCatalog($event, true)">
           </cac-chat>
           <app-orchestrator-chat-model-source />
-        </section>
+        </app-orchestrator-artifact-workspace>
       } @else {
         <div class="sheet__no-project">No watched projects yet.</div>
       }

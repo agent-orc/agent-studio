@@ -7,6 +7,8 @@ import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestratorContextDigest } from '../../models/orchestrator.model';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
+import { of } from 'rxjs';
+import { ChatArtifactsService } from '../../../../services/chat-artifacts.service';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { ChatComponent } from 'coding-agent-chat/composer';
 
@@ -29,6 +31,8 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        // AGT-5168: the artifact panel's list read is not part of these flows.
+        { provide: ChatArtifactsService, useValue: { list: () => of({ project: '', folder: '', items: [] }) } },
       ],
     }).compileComponents();
     return TestBed.createComponent(OrchestratorSideSheetComponent);

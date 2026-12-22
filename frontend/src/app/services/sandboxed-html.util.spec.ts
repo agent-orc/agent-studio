@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfirmDialogOptions } from '@studio/ui/models/app-dialog.model';
 import {
   ISOLATED_HTML_ACTIVE_ANCHOR_MESSAGE,
+  ISOLATED_HTML_ELEMENT_REF_MESSAGE,
   ISOLATED_HTML_ANCHORS_READY_MESSAGE,
   ISOLATED_HTML_LINK_MESSAGE,
   ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE,
@@ -11,6 +12,7 @@ import {
   buildIsolatedHtmlSrcdoc,
   focusScrollRegions,
   openIsolatedHtmlExternalLink,
+  readIsolatedHtmlElementRef,
   resolveIsolatedHtmlNavigation,
 } from './sandboxed-html.util';
 
@@ -141,6 +143,74 @@ describe('sandboxed HTML navigation', () => {
       'docs/operations/nordstern/index.html',
       'mailto:docs@example.com',
     )).toBeNull();
+  });
+});
+
+describe('click references from the isolated frame (AGT-5168)', () => {
+  const page = '<main><section data-ref="timer"><h1 id="title">Pomodoro</h1>'
+    + '<p>One</p><p>Two <button aria-label="Start timer">Go</button></p>'
+    + '<a href="../other/index.html">Other</a></section></main>';
+
+  function frame(html: string): { doc: Document; posted: unknown[]; scripts: string[] } {
+    const srcdoc = buildIsolatedHtmlSrcdoc(html, { elementReferences: true });
+    const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+    const scripts = Array.from(doc.querySelectorAll('script')).map(script => script.textContent ?? '');
+    const posted: unknown[] = [];
+    const parent = { postMessage: (message: unknown) => posted.push(message) };
+    const frameWindow = { addEventListener: () => undefined, matchMedia: () => ({ matches: false }) };
+    // The reference script and the link delegate, in their order in the frame document.
+    for (const script of scripts.slice(0, 2)) new Function('document', 'window', 'parent', script)(doc, frameWindow, parent);
+    return { doc, posted, scripts };
+  }
+
+  function altClick(target: Element, altKey = true): MouseEvent {
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, altKey, button: 0 });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it('adds the reference script only when asked, ahead of the link delegate', () => {
+    expect(buildIsolatedHtmlSrcdoc(page)).not.toContain(ISOLATED_HTML_ELEMENT_REF_MESSAGE);
+    const { scripts } = frame(page);
+    expect(scripts[0]).toContain(ISOLATED_HTML_ELEMENT_REF_MESSAGE);
+    expect(scripts[1]).toContain(ISOLATED_HTML_LINK_MESSAGE);
+  });
+
+  it('posts the data-ref, a short CSS path and the accessible name of an Alt+clicked element', () => {
+    const { doc, posted } = frame(page);
+    const event = altClick(doc.querySelector('button')!);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(posted).toEqual([{
+      type: ISOLATED_HTML_ELEMENT_REF_MESSAGE, dataRef: 'timer',
+      selector: 'main > section > p:nth-of-type(2) > button', label: 'Start timer',
+    }]);
+    altClick(doc.querySelector('h1')!);
+    expect(posted[1]).toMatchObject({ selector: '#title', label: 'Pomodoro' });
+  });
+
+  it('reports an Alt+clicked link instead of following it, and leaves a plain click alone', () => {
+    const { doc, posted } = frame(page);
+    const link = doc.querySelector('a')!;
+
+    altClick(link);
+    expect(posted).toEqual([expect.objectContaining({ type: ISOLATED_HTML_ELEMENT_REF_MESSAGE, label: 'Other' })]);
+    altClick(link, false);
+    expect(posted[1]).toMatchObject({ type: ISOLATED_HTML_LINK_MESSAGE, href: '../other/index.html' });
+    altClick(doc.querySelector('p')!, false);
+    expect(posted).toHaveLength(2);
+  });
+
+  it('reads only reference messages and caps their text', () => {
+    expect(readIsolatedHtmlElementRef({ type: ISOLATED_HTML_ELEMENT_REF_MESSAGE, label: '  Start\n timer ' }))
+      .toEqual({ label: 'Start timer' });
+    expect(readIsolatedHtmlElementRef({ type: ISOLATED_HTML_ELEMENT_REF_MESSAGE, label: '', dataRef: 'timer', selector: 'main' }))
+      .toEqual({ label: 'timer', dataRef: 'timer', selector: 'main' });
+    expect(readIsolatedHtmlElementRef({ type: ISOLATED_HTML_ELEMENT_REF_MESSAGE, label: 'x'.repeat(500) })!.label)
+      .toHaveLength(200);
+    expect(readIsolatedHtmlElementRef({ type: ISOLATED_HTML_ELEMENT_REF_MESSAGE, label: 7 })).toBeNull();
+    expect(readIsolatedHtmlElementRef({ type: ISOLATED_HTML_LINK_MESSAGE, label: 'Start' })).toBeNull();
+    expect(readIsolatedHtmlElementRef('Start')).toBeNull();
   });
 });
 

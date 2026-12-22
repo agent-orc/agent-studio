@@ -1,0 +1,18 @@
+// The host carries the side sheet's chat column class; with artifacts the
+// workspace fills that column and the conversation pane keeps its layout.
+.artifact-workspace {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.artifact-conversation {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  min-height: 0;
+}
+
+.artifact-panel {
+  min-height: 0;
+}

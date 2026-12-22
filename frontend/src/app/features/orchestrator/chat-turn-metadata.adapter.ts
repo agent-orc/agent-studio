@@ -30,6 +30,9 @@ export function adaptChatTurnMetadata(source: StudioChatTurnMetadata | null | un
   if (!source) return null;
   const queueDurationMs = duration(source.queuedAt, source.startedAt);
   const runDurationMs = duration(source.startedAt, source.finishedAt);
+  // coding-agent-chat 0.10.0 (CAC-37): both first-output times count from the start of the run.
+  const firstOutputMs = duration(source.startedAt, source.firstEventAt);
+  const firstTextMs = duration(source.startedAt, source.firstTextAt);
   return {
     metadata: {
       model: chatTurnModelLabel(source.model, configuredModel) ?? undefined,
@@ -45,6 +48,8 @@ export function adaptChatTurnMetadata(source: StudioChatTurnMetadata | null | un
       priceCatalogueVersion: source.priceCatalogueVersion ?? undefined,
       queueDurationMs: queueDurationMs ?? undefined,
       runDurationMs: runDurationMs ?? undefined,
+      firstOutputMs: firstOutputMs ?? undefined,
+      firstTextMs: firstTextMs ?? undefined,
     },
     capabilities: {
       tokens: source.inputTokens != null || source.outputTokens != null,
@@ -53,6 +58,7 @@ export function adaptChatTurnMetadata(source: StudioChatTurnMetadata | null | un
       queueDuration: queueDurationMs != null,
       runDuration: runDurationMs != null,
       providerThreadId: !!source.providerThreadId,
+      firstOutput: firstOutputMs != null || firstTextMs != null,
     },
   };
 }

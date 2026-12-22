@@ -456,6 +456,10 @@ export interface StudioChatTurnMetadata {
   queuedAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** First output of any kind of the run (backend `ChatTurnMetadata.FirstEventAt`). */
+  firstEventAt?: string | null;
+  /** First visible answer text of the run (backend `ChatTurnMetadata.FirstTextAt`). */
+  firstTextAt?: string | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   outputTokens?: number | null;

@@ -1,0 +1,19 @@
+@if (artifacts().length) {
+  <cac-artifact-workspace class="artifact-workspace" data-testid="orch-artifact-workspace" [artifactCount]="artifacts().length">
+    <div cacWorkspaceConversation class="artifact-conversation">
+      <ng-container [ngTemplateOutlet]="conversation" />
+    </div>
+    <cac-artifact-panel cacWorkspaceArtifacts #panel class="artifact-panel" data-testid="orch-artifact-panel"
+                        [artifacts]="artifacts()" [commentTarget]="commentTarget() ?? null">
+      <ng-template cacArtifactContent let-version let-artifact="artifact">
+        <app-orchestrator-artifact-frame [project]="project()" [name]="artifact.id" [version]="version"
+                                         (reference)="panel.insertComment($event)" />
+      </ng-template>
+    </cac-artifact-panel>
+  </cac-artifact-workspace>
+} @else {
+  <ng-container [ngTemplateOutlet]="conversation" />
+}
+
+<!-- Projected once; the composer and conversation move between the two layouts without being re-created. -->
+<ng-template #conversation><ng-content /></ng-template>
