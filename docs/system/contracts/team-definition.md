@@ -574,6 +574,22 @@ project's deploy runs that name this member as responsible. Reads and writes
 use `GET` and `PUT /api/projects/{project}/deploy/release-knowledge`; see the
 [deployment contract](../../concepts/deployment-first-class.md#responsible-team-member-and-deploy-knowledge-agt-5140).
 
+## Quota steward
+
+The Quota steward (`quota-steward`, AGT-5247, QD-D7 option A) is a
+workspace-place role in the Operations aspect at autonomy A1. Its triggers are
+`quota.reset-headroom` and `quota.near-limit`, and it reports once a day
+(template `quota-steward-v1`, sources `distribution-round:<id>` in area
+`quota.distribution`). `quota-steward.grants.v1.json` lists
+`routing.distribution.apply` (T1, only moves allowed by the current round,
+same tier, no metered spend) and `routing.distribution.escalate` (T2, the
+Owner decides). From A1 on the activation holds `routing.distribution.apply`.
+The member applies it only through the team decision coordinator, never
+through a standing grant. It never holds the escalation; it refers such moves
+to the Owner as decision requests. In `team` mode it chooses and orders a
+round's allowed moves with a one-sentence reason each; see
+[Quota steward in team mode](model-selection-api.md#quota-steward-in-team-mode-agt-5247).
+
 ## Team evaluation and archive
 
 Owner decision E32 measures a team by fixed figures per team version and a

@@ -77,6 +77,9 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     public IReadOnlyList<TeamMemberDeployKnowledgeV1>? DeployKnowledge { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TeamMemberCardPlanGround? CardPlanning { get; init; }
+    /// <summary>AGT-5247: the team distribution round waiting for the Quota steward's choice.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QuotaStewardRoundGround? DistributionRound { get; init; }
 }
 
 /// <summary>
@@ -115,6 +118,9 @@ public sealed record TeamMemberOccurrenceResponseV1(IReadOnlyList<TeamMemberItem
     public GoalDraftRequest? GoalDraft { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberPlannedCard?>? CardPlan { get; init; }
+    /// <summary>AGT-5247: the Quota steward's typed <c>distribution.plan</c> proposal.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamDistributionPlanProposal? DistributionPlan { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberGoalReport>? GoalReports { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -329,6 +335,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly DesignWalkCapture _designCapture;
     private readonly WorkspaceSettingsService? _workspaceSettings;
     private readonly TeamMemberCardPlanning? _planning;
+    private readonly QuotaStewardRounds? _steward;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -345,7 +352,8 @@ public sealed partial class TeamMemberOccurrenceService
         RuntimePromptService prompts,
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
-        WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null)
+        WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
+        QuotaStewardRounds? steward = null)
     {
         _versions = versions;
         _managers = managers;
@@ -372,6 +380,7 @@ public sealed partial class TeamMemberOccurrenceService
         _designCapture = new(configuration);
         _workspaceSettings = workspaceSettings;
         _planning = planning;
+        _steward = steward;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -737,7 +746,8 @@ public sealed partial class TeamMemberOccurrenceService
                     (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
                     (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
                     (platform ? PlatformRole.Prompt + "\n" : "") +
-                    DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
+                    DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) +
+                    (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
                     (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide;
                 StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, prompt,
@@ -950,6 +960,8 @@ public sealed partial class TeamMemberOccurrenceService
         if (response.Items is null || response.Items.Count > activation.Descriptor.Report.MaxItems)
             return Fail("item-count-exceeded");
         if (TeamMemberCardPlanning.Validate(response.CardPlan, grounds.CardPlanning) is { } planError) return Fail(planError);
+        if (QuotaStewardRounds.Validate(response.DistributionPlan, grounds.DistributionRound) is { } distributionError)
+            return Fail(distributionError);
         if (response.GoalDraft is { } draft)
         {
             if (fleet || _goals is null || !hiringShadow && (receipt.WindowEndUtc <= activation.ShadowUntil
@@ -1116,6 +1128,9 @@ public sealed partial class TeamMemberOccurrenceService
         var memoryWrites = new List<string>();
         var planResult = grounds.CardPlanning is { } planning
             ? _planning!.Publish(activation, receipt.Key, planning, publication.Response.CardPlan) : null;
+        // The coordinator checks the plan against the round; a replay of an accepted plan changes nothing.
+        if (grounds.DistributionRound is not null && publication.Response.DistributionPlan is { } distribution && _steward is not null)
+            _steward.Propose(activation, receipt.WorkspaceId, distribution, receipt.WindowEndUtc <= activation.ShadowUntil);
         if (publication.Response.GoalDraft is { } goalDraft)
             memoryWrites.Add(_goals!.PublishDraft(activation, receipt.WorkspaceId, receipt.Key, goalDraft));
         IReadOnlySet<string> breached = new HashSet<string>(StringComparer.Ordinal);
@@ -1323,7 +1338,11 @@ public sealed partial class TeamMemberOccurrenceService
         bool historySupported = false)
     {
         var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
-        return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with { CardPlanning = _planning?.Grounds(activation) };
+        return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with
+        {
+            CardPlanning = _planning?.Grounds(activation),
+            DistributionRound = _steward?.Grounds(activation, receipt.TriggerRefs),
+        };
     }
 
     private TeamMemberGroundsV1 BuildBaseGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
@@ -1541,6 +1560,7 @@ public sealed partial class TeamMemberOccurrenceService
                     Truncate(card.Title + " (" + card.State + ")", 320), false) { Area = area });
             }
         }
+        if (_steward is not null) sources.AddRange(_steward.Sources(activation));
         if ((activation.RoleId ?? activation.Descriptor.Id) == "cost-controller")
         {
             if (activation.Scope.Areas.Contains("team-members.budget", StringComparer.Ordinal))
@@ -1588,8 +1608,13 @@ public sealed partial class TeamMemberOccurrenceService
         // A dense JSON envelope can tokenize close to one token per character.
         // Reserve framing room and truncate by serialized UTF-8 bytes.
         var selected = new List<TeamMemberGroundsSourceV1>();
-        var sourceByteLimit = (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout"
-            ? 9_000 : 18_000;
+        // The Quota steward's round grounds take their share of the lease limit from the sources (AGT-5247).
+        var sourceByteLimit = (activation.RoleId ?? activation.Descriptor.Id) switch
+        {
+            "improvement-scout" => 9_000,
+            QuotaStewardRole.Id => QuotaStewardRounds.SourceBytes,
+            _ => 18_000,
+        };
         var omissions = new List<string>();
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
