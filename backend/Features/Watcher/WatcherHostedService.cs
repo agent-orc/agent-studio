@@ -140,6 +140,7 @@ public sealed class WatcherHostedService : BackgroundService
 
         var observations = new List<WatcherSignalObservation>();
         var operationalProbeSucceeded = false;
+        var everyProbeSucceeded = options.Enabled;
         foreach (var probe in _probes.Where(p => options.Enabled
             || options.OperationalMonitoringEnabled && p is OperationalStallProbe))
         {
@@ -150,6 +151,7 @@ public sealed class WatcherHostedService : BackgroundService
             }
             catch (Exception ex)
             {
+                everyProbeSucceeded = false;
                 _logger.LogWarning(ex, "watcher-probe-failed probe={Probe}", probe.Name);
             }
         }
@@ -193,19 +195,21 @@ public sealed class WatcherHostedService : BackgroundService
             try { await _presenterDecks.ComposeDueAllAsync(nowUtc, ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "Presenter deck composition failed"); }
 
-        var previouslyResolved = observations.Where(x => x.Subject is not null)
-            .Where(x => _caseStore.Find(workspaceRoot, WatcherFingerprint.Compute(x))?.State == WatcherCaseStates.Resolved)
-            .Select(WatcherFingerprint.Compute).ToHashSet(StringComparer.Ordinal);
         var ingest = _engine.Ingest(workspaceRoot, observations, sweepId, options, nowUtc);
 
-        // Noise rule (§4): a brand-new fingerprint raises one Problem entry.
-        // A recurring one only updates the durable case counters.
-        foreach (var freshCase in ingest.UpdatedCases.Where(c => c.OccurrenceCount == 1
-            || previouslyResolved.Contains(c.Fingerprint)))
+        // Noise rule (§4): a brand-new fingerprint raises one Problem entry,
+        // and so does a closed case that comes back. A recurring one only
+        // updates the durable case counters.
+        var reopened = ingest.Reopened.Select(c => c.Fingerprint).ToHashSet(StringComparer.Ordinal);
+        foreach (var freshCase in ingest.UpdatedCases.Where(c => c.OccurrenceCount == 1 || reopened.Remove(c.Fingerprint)))
             _activity.ProjectFindingRaised(freshCase, _packs.Build(freshCase));
 
         if (operationalProbeSucceeded)
             foreach (var cleared in _engine.ResolveClearedOperationalCases(workspaceRoot, observations, nowUtc))
+                _activity.ProjectResolved(cleared);
+        // Only a sweep in which every detector probe ran proves a finding gone.
+        if (everyProbeSucceeded)
+            foreach (var cleared in _engine.ResolveClearedCases(workspaceRoot, observations, nowUtc))
                 _activity.ProjectResolved(cleared);
 
         var proposalsCreated = 0;
@@ -215,6 +219,15 @@ public sealed class WatcherHostedService : BackgroundService
 
         foreach (var readyCase in ingest.ReadyForProposal.Where(_ => options.Enabled))
         {
+            // Every draft needs the proposal budget. Without it the analysis
+            // would only be repeated on every sweep and thrown away; the case
+            // stays open and is analysed once the budget allows a draft.
+            if (!_contingent.CanCreateProposal(workspaceRoot, budgets, nowUtc))
+            {
+                contingentBlocked++;
+                continue;
+            }
+
             var pack = _packs.Build(readyCase);
             WatcherAnalysisReceipt? analysis = null;
 

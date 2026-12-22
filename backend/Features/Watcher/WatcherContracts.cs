@@ -97,7 +97,7 @@ public sealed record WatcherCase
     /// <summary>Total observations folded into this case across every sweep.</summary>
     public int OccurrenceCount { get; init; }
 
-    /// <summary>Distinct sweeps in which this fingerprint was observed. Two sweeps is the W2 analysis admission threshold (§10.3).</summary>
+    /// <summary>Distinct sweeps in which this fingerprint was observed since the case last opened; a reopen starts again at one. Two sweeps is the W2 analysis admission threshold (§10.3).</summary>
     public int SweepCount { get; init; }
 
     /// <summary>Sweep id last counted toward <see cref="SweepCount"/>, so re-observing within the same tick never double-counts.</summary>
@@ -112,6 +112,9 @@ public sealed record WatcherCase
     public string? ProposalJobId { get; init; }
     public bool IsCommentOnly { get; init; }
     public string? GaveUpReason { get; init; }
+
+    /// <summary>Set when a successful sweep no longer reported the fingerprint; a recurrence then reopens the case. Null otherwise.</summary>
+    public string? ClearedReason { get; init; }
     public string? Subject { get; init; }
     public string? Severity { get; init; }
     public DateTime? SinceUtc { get; init; }
