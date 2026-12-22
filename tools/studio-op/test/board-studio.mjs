@@ -145,7 +145,7 @@ export async function boardStudio(t) {
       if (state.failCreates > 0) { state.failCreates--; return send(503, { error: 'unavailable' }); }
       const key = `DEMO-${cards.size + 1}`;
       const card = { key, id: `created-${cards.size}`, projectName: 'Demo', state: body.targetState,
-        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, references: {},
+        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, summary: body.summary, references: {},
         creationSource: body.creationSource, createdAt: new Date().toISOString() };
       cards.set(key, card);
       // A timed-out POST: Studio created the card, but its answer never arrives.
@@ -189,6 +189,8 @@ export async function boardStudio(t) {
           for (const other of cards.values()) if (other.state === '2-ready') other.order = (other.order ?? 0) + 1;
           card.order = 0;
         }
+        // The server's brief check reads the stored summary when a card enters Ready.
+        if (body.targetState === '2-ready' && card.state !== '2-ready') (state.briefChecks ??= []).push({ key: card.key, summary: card.summary });
         card.state = body.targetState;
       }
       if (suffix === '/continue') { card.state = '2-ready'; return send(202, { status: 'queued' }); }
