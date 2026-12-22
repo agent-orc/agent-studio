@@ -219,6 +219,7 @@ public static class EndpointMapping
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapFilesystemLayerEndpoints();
         app.MapSystemEndpoints();
         AgentStudio.Readiness.ServerReadinessEndpoints.MapServerReadinessEndpoints(app);
+        AgentStudio.Diagnostics.HostRecovery.HostRecoveryEndpoints.MapHostRecoveryEndpoints(app);
         app.MapCliEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDevToolsEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapUpdateServiceTokenEndpoints();

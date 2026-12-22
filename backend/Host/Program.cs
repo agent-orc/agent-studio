@@ -362,11 +362,13 @@ else
 // death. The detector is a production operational feature - naming how the one
 // long-lived backend died between OS-level restarts - and has no meaning across
 // ephemeral in-process test boots.
+PreviousRunReport? previousRunReport = null;
 if (!underTestHost)
 {
     try
     {
         var previousRun = crashRecorder.ClassifyPreviousRunAndArm();
+        previousRunReport = previousRun;
         if (previousRun.Verdict == PreviousRunVerdict.SilentKill)
             Console.Error.WriteLine(
                 $"[startup] previous backend run died silently (pid={previousRun.PreviousPid}, " +
@@ -378,6 +380,9 @@ if (!underTestHost)
         Log.ForContext("SourceContext", "Program").Warning(ex, "Boot silent-death detector failed");
     }
 }
+
+// AGT-5350: the operations page names the host's stopped services after an unclean stop.
+builder.Services.AddSingleton(new AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun(previousRunReport));
 
 var registrationOrder = new StartupServiceRegistrationOrder();
 builder.Services.AddAdHoc();

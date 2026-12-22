@@ -77,6 +77,24 @@ if (args is ["deploy-loop", ..])
     return 0;
 }
 
+// AGT-5350: the Studio outage watch on a second host, and the service report of the Studio host.
+if (args is ["studio-watch", ..])
+{
+    using var watchStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; watchStop.Cancel(); };
+    using var watchSigterm = OperatingSystem.IsWindows() ? null
+        : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; watchStop.Cancel(); });
+    return await StudioWatchCommand.RunAsync(args[1..], Console.Error, watchStop.Token);
+}
+
+if (args is ["host-services-report"])
+{
+    using var reportStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; reportStop.Cancel(); };
+    try { return await HostServiceReportCommand.RunAsync(Console.Error, reportStop.Token); }
+    catch (OperationCanceledException) when (reportStop.IsCancellationRequested) { return 130; }
+}
+
 // AGT-3005: every process this host starts, daemon or detached worker, inherits
 // the build-server fence, so no dotnet invocation it spawns can leave a reusable
 // MSBuild node or MSBuild server behind after its run.

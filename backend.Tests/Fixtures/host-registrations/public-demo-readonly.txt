@@ -119,6 +119,8 @@ AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor | Singleton | factor
 AgentStudio.Diagnostics.BackendFileLogSink | Singleton | AgentStudio.Diagnostics.BackendFileLogSink
 AgentStudio.Diagnostics.CrashRecorder | Singleton | AgentStudio.Diagnostics.CrashRecorder
 AgentStudio.Diagnostics.FilesystemLayerSnapshotService | Singleton | AgentStudio.Diagnostics.FilesystemLayerSnapshotService
+AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun | Singleton | AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun
+AgentStudio.Diagnostics.HostRecovery.HostRecoveryStore | Singleton | AgentStudio.Diagnostics.HostRecovery.HostRecoveryStore
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
