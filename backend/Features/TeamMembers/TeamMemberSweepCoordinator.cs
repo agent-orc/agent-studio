@@ -172,6 +172,9 @@ public sealed class TeamMemberSweepCoordinator
                 if (_steward?.Trigger(a) is { } round && !_scheduling.Receipts(workspace.Id).Any(receipt =>
                         a.OwnsRecord(receipt.TeamMemberId, receipt.InstanceId) && receipt.TriggerRefs.Contains(round.Ref, StringComparer.Ordinal)))
                     rows.Add(round);
+                if (_goals is not null)
+                    rows.AddRange(_goals.GoalTriggers(a, projects.Where(p => projectNames.Contains(p.Id)).ToArray(),
+                        now, TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id)));
                 if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<TeamMemberTrigger>)rows;
             }, StringComparer.Ordinal);

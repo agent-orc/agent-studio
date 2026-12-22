@@ -22,7 +22,8 @@ public sealed record GoalStatusResponse(string Key, string? State, string? Rule,
 /// the project's Guardrails. Reads only; nothing is written.
 /// </summary>
 public sealed class GoalStateService(GoalService goals, TaskScannerService scanner, ProjectRegistry registry,
-    TimelineLog timeline, StudioDecisionStore decisions, TimeProvider? clock = null, IBatchGateStateRecords? gates = null)
+    TimelineLog timeline, StudioDecisionStore decisions, TimeProvider? clock = null, IBatchGateStateRecords? gates = null,
+    GoalJournalStore? journal = null)
 {
     /// <summary>The project sample reads at most this many accepted cards' timelines.</summary>
     private const int ProjectSampleReads = 4 * GoalStateOptions.LeadTimeSample;
@@ -129,7 +130,8 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
             .ToArray();
         // AGT-5014 T5 and T6 (goal cost account and budget) are not built yet: the spend share is unknown.
         return new(goal.Type, goal.State, goal.PausedUntil, cards, context.ProjectCards, open, goal.Milestones,
-            LastTeamLeadRunAtUtc: null, SpendShare: null, now);
+            LastTeamLeadRunAtUtc: context.ProjectId is { } id ? journal?.List(id, goal.Key)
+                .FirstOrDefault(entry => entry.Kind == GoalJournalKinds.TeamLeadReport)?.At : null, SpendShare: null, now);
     }
 
     private static GoalOpenDecisionFacts Decision(StudioDecisionRecord record, bool namesGoal, IReadOnlySet<string> cardKeys) =>

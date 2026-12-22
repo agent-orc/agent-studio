@@ -4,8 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Goals;
+using AgentStudio.StudioData;
+using AgentStudio.DecisionRecords;
 using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
+using AgentStudio.Tasks;
+using AgentStudio.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -13,6 +17,81 @@ namespace AgentStudio.Tests;
 
 public sealed partial class TeamMemberEndpointsTests
 {
+    [Theory]
+    [InlineData(GoalOccurrence.Daily)]
+    [InlineData(GoalOccurrence.Event)]
+    [Trait("Category", "MachineBound")]
+    public async Task Goal_occurrence_completion_publishes_only_one_journal_entry_on_replay(string kind)
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var services = factory.Services;
+        var project = SetNotesRepository(services.GetRequiredService<ProjectRegistry>(), RegisterAlpha(factory));
+        var teamUrl = $"/api/workspaces/{project.WorkspaceId}/team-members";
+        var lead = await CreateNoteTeamMember(owner, teamUrl + "/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        _clock.SetUtcNow(lead.ShadowUntil.AddDays(1));
+        using var current = await OwnerClientAsync(factory);
+        await ReadOk(current.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(current.PostAsJsonAsync(teamUrl + "/renew-grants", new { }));
+        lead = services.GetRequiredService<TeamMemberActivationStore>().FindInstance(project.WorkspaceId, lead.InstanceId!)!;
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        services.GetRequiredService<StudioDataRepository>().Write(null,
+            new Dictionary<string, string?>
+            {
+                [scope.Path] = JsonSerializer.Serialize(new TeamDefinition(1, [lead.InstanceId!], [], []), TeamDefinition.Json),
+            }, StudioDataAuthor.Studio, "Define goal team");
+        var goals = services.GetRequiredService<GoalService>();
+        var created = goals.Create(project.Id, new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Improve review quality", Owner = lead.Handle,
+            HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
+        });
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        Assert.True(goals.Move(project.Id, key, new MoveGoalRequest { To = "active", Reason = "Start." }).Success);
+        var before = goals.Get(project.Id, key)!;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var cardsBefore = scanner.ScanAutomationJobsWithArchive(project.StorageLocation)
+            .Select(card => (card.Id, card.Title, card.State, card.Goal)).ToArray();
+        Assert.Equal("shadow", before.Mode);
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        // The ordinary cadence is independent of the goal occurrence under test.
+        var admitted = Assert.Single(scheduling.Sweep(project.WorkspaceId, now, null,
+            [lead with { ActivatedAt = now }], new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+            {
+                [lead.InstanceId!] = [new(now, kind, GoalOccurrence.Reference(project.Id, key))],
+            }, _ => new("ok", true, ["runner"], true)).Where(row => row.WakeCause == kind));
+        Assert.Equal(TeamMemberOccurrenceStates.Admitted, admitted.State);
+        var session = services.GetRequiredService<AccessSecurityStore>().MintTeamMemberOccurrenceSession(
+            project.WorkspaceId, lead.InstanceId!, admitted.Key);
+        var grounds = occurrences.BuildGrounds(admitted, lead, now);
+        Assert.NotNull(grounds.GoalOccurrence);
+        var claim = scheduling.Claim(project.WorkspaceId, admitted.Key, "runner", now,
+            TeamMemberOccurrenceService.GroundsDigest(grounds), "model")!;
+        scheduling.BindSession(project.WorkspaceId, claim.Key, claim.ClaimToken!, session.Session.Id);
+        occurrences.SaveGrounds(claim.ClaimToken!, grounds);
+        var completion = new TeamMemberLeaseCompletion("runner", project.WorkspaceId, claim.Key, claim.ClaimToken!,
+            true, """{"assessment":"Review evidence.","intendedActions":[{"kind":"create-card","target":"AGT-12","reason":"Collect evidence"}]}""",
+            100, 20, "model");
+        Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
+        Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
+        var entry = Assert.Single(services.GetRequiredService<GoalJournalStore>().List(project.Id, key));
+        Assert.Equal((GoalJournalKinds.TeamLeadReport, now, lead.Handle, "Review evidence.\ncreate-card AGT-12: Collect evidence"),
+            (entry.Kind, entry.At, entry.Author, entry.Text));
+        Assert.Equal(["AGT-12"], entry.Refs);
+        Assert.Equal(before.Revision, goals.Get(project.Id, key)!.Revision);
+        Assert.Empty(services.GetRequiredService<StudioDecisionStore>().ListGoal(project.Id, key));
+        Assert.Equal(cardsBefore, scanner.ScanAutomationJobsWithArchive(project.StorageLocation)
+            .Select(card => (card.Id, card.Title, card.State, card.Goal)).ToArray());
+        Assert.Single(scheduling.TokenReceipts(project.DisplayName));
+        Assert.Empty(services.GetRequiredService<TeamMemberItemStore>().List(project.WorkspaceId));
+        Assert.Empty(services.GetRequiredService<TeamMemberReportStore>().List(project.WorkspaceId));
+        Assert.Equal(now, services.GetRequiredService<GoalStateService>().Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+    }
+
     [Theory]
     [InlineData("rejected")]
     [InlineData("adopted")]
