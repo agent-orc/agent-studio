@@ -91,6 +91,8 @@ public sealed class WorkspaceRepositoryMaintenanceService
     {
         "/logs/bus/",
         "/.metadata/attempt-authority*",
+        // AGT-5318: pending lane-move follow-ups are runtime state.
+        "/.metadata/move-follow-ups/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,
         AgentStudio.Magazine.MagazineStorePathPolicy.IgnorePattern,

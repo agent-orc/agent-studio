@@ -80,8 +80,14 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         using var revision = JsonDocument.Parse(File.ReadAllText(revisionPath));
         Assert.Equal(2, revision.RootElement.GetProperty("revision").GetInt32());
         var candidates = revision.RootElement.GetProperty("candidates").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "extension", "included", "extension" },
-            candidates.Select(candidate => candidate.GetProperty("reason").GetString()));
+        Assert.Equal(new[]
+        {
+            ("studio/angular", "extension"),
+            ("studio/design", "extension"),
+            ("studio/dotnet", "included"),
+        }, candidates.Select(candidate => (SkillId: candidate.GetProperty("skillId").GetString(),
+                Reason: candidate.GetProperty("reason").GetString()))
+            .OrderBy(candidate => candidate.SkillId, StringComparer.Ordinal));
     }
 
     [Theory]

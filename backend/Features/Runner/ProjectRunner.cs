@@ -1801,6 +1801,13 @@ public partial class ProjectRunner
         return picked;
     }
 
+    /// <summary>Test seam: publishes a pickup pass result without running a tick.</summary>
+    internal void PublishPickupForTest(RunnerPickupWait? gate, IReadOnlyList<RunnerPickupSkip> skips)
+    {
+        _pickupGate = gate;
+        _pickupSkips = skips;
+    }
+
     /// <summary>AGT-3579: the mode gate in the words the lane mode chip uses.</summary>
     private RunnerPickupWait ModeGate()
     {

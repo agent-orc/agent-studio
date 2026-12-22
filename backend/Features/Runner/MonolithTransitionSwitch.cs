@@ -19,7 +19,11 @@ public static class EngineDecisionWaitMarker
     public static string? Read(string folder)
     {
         var path = Path.Combine(folder, FileName);
-        return TaskIndexWork.Exists(path) ? TaskIndexWork.ReadText(path).Trim() : null;
+        if (!TaskIndexWork.Exists(path)) return null;
+        // Clear can delete the file between the probe and the read. A marker
+        // that is gone is absent, not a failed read (AGT-5341).
+        try { return TaskIndexWork.ReadText(path).Trim(); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
     public static void Write(string folder, string runId)

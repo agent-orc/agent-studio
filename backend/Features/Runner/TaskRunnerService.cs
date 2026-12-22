@@ -582,6 +582,14 @@ public class TaskRunnerService : BackgroundService
         return new RunnerStatus { Projects = projects };
     }
 
+    /// <summary>Test seam: see <see cref="ProjectRunner.PublishPickupForTest"/>.</summary>
+    internal bool PublishPickupForTest(string projectName, RunnerPickupWait? gate, IReadOnlyList<RunnerPickupSkip> skips)
+    {
+        if (!TryGetRunner(projectName, out var runner)) return false;
+        runner.PublishPickupForTest(gate, skips);
+        return true;
+    }
+
     public bool SetMode(string projectName, string mode, string? reason = null)
     {
         var result = RequestModeChange(projectName, mode, reason);

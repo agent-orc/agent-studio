@@ -79,7 +79,16 @@ public enum CoverageRunVerdict
 public sealed record CoverageRunAdmissionDecision(CoverageRunVerdict Verdict, string Reason);
 
 /// <summary>Host load as the coverage run sees it: normalized load and active work slots.</summary>
-public sealed record CoverageHostLoad(double? LoadPerCore, int ActiveSlots);
+public sealed record CoverageHostLoad(double? LoadPerCore, int ActiveSlots)
+{
+    /// <summary>
+    /// AGT-5344: the coding slots of this runner alone, the slots a post-merge
+    /// reservation can hold. Null when the probe knows only <see cref="ActiveSlots"/>.
+    /// </summary>
+    public int? CodingSlots { get; init; }
+
+    internal int ReservableSlots => CodingSlots ?? ActiveSlots;
+}
 
 /// <summary>
 /// Pure admission rules for the scheduled coverage run. The run yields to any
