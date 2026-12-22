@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import type { CliModelInfo } from '../../cli';
 import { CliCatalogStore } from '../../cli';
 import { TaskService } from '../../../services/task.service';
-import type { ChatModelAllowList } from '../models/orchestrator.model';
+import type { ChatModelAllowList, ChatModelRoute } from '../models/orchestrator.model';
 import { OrchestratorComposerModelService } from './orchestrator-composer-model.service';
-import { NOT_ALLOWED_REASON, allowedCatalog, resolveComposerSelection } from './orchestrator-composer-model.util';
+import {
+  NOT_ALLOWED_REASON, allowedCatalog, composerModelHint, resolveComposerSelection,
+} from './orchestrator-composer-model.util';
 
 /** The backend's built-in list (CH-10 update of 19 December 2026). */
 const builtin: ChatModelAllowList = {
@@ -44,15 +46,28 @@ function model(id: string, thinkingLevels: string[], isDefault = false): CliMode
   };
 }
 
-function setup(list: ChatModelAllowList | Subject<ChatModelAllowList>) {
+const quinnSonnet: ChatModelRoute = { cliType: 'claude', model: 'claude-sonnet-5-5', thinkingLevel: 'medium' };
+
+function setup(list: ChatModelAllowList | Subject<ChatModelAllowList>, stored: Record<string, ChatModelRoute> = {}) {
+  const saved: [string, ChatModelRoute | null][] = [];
+  const tasks = {
+    getOrchestratorChatModelAllowList: () => list instanceof Subject ? list : of(list),
+    getOrchestratorChatModelOverride: vi.fn((contextKey: string) => of({ contextKey, override: stored[contextKey] ?? null })),
+    setOrchestratorChatModelOverride: vi.fn((contextKey: string, route: ChatModelRoute | null) => {
+      saved.push([contextKey, route]);
+      return of({ contextKey, override: route });
+    }),
+  };
   TestBed.configureTestingModule({
     providers: [
       OrchestratorComposerModelService,
       { provide: CliCatalogStore, useValue: { modelsFor: (cli: string) => cli === 'codex' ? codexCatalog : [], ensure: () => of([]) } },
-      { provide: TaskService, useValue: { getOrchestratorChatModelAllowList: () => list instanceof Subject ? list : of(list) } },
+      { provide: TaskService, useValue: tasks },
     ],
   });
-  return TestBed.inject(OrchestratorComposerModelService);
+  const service = TestBed.inject(OrchestratorComposerModelService);
+  service.openConversation('task:alpha/AGT-1');
+  return Object.assign(service, { saved, api: tasks });
 }
 
 describe('OrchestratorComposerModelService', () => {
@@ -83,6 +98,70 @@ describe('OrchestratorComposerModelService', () => {
 
     service.commit({ cliType: 'codex', model: 'gpt-5.4-mini', thinkingLevel: 'low' });
     expect(service.effectiveSelection().model).toBe('gpt-6.1-sol');
+  });
+
+  it('shows the member chat model and lets the backend resolve it on send', () => {
+    const service = setup(builtin);
+
+    service.setMember(quinnSonnet, 'Quinn');
+
+    expect(service.effectiveSelection()).toEqual(quinnSonnet);
+    expect(service.source()).toBe('member');
+    expect(service.sendSelection()).toBeNull();
+    expect(composerModelHint(service.effectiveSelection(), service.source(), service.memberName()))
+      .toBe("claude-sonnet-5-5 · medium · Quinn's chat model");
+  });
+
+  it('switches only the open conversation; the next conversation starts on the member chat model', () => {
+    const service = setup(builtin);
+    service.setMember(quinnSonnet, 'Quinn');
+
+    service.commit({ cliType: 'claude', model: 'claude-haiku-5-5', thinkingLevel: 'high' });
+    expect(service.effectiveSelection()).toEqual({ cliType: 'claude', model: 'claude-haiku-5-5', thinkingLevel: 'high' });
+    expect(service.sendSelection()).toEqual(service.effectiveSelection());
+    expect(service.saved).toEqual([['task:alpha/AGT-1', { cliType: 'claude', model: 'claude-haiku-5-5', thinkingLevel: 'high' }]]);
+
+    service.openConversation('task:alpha/AGT-2');
+    expect(service.effectiveSelection()).toEqual(quinnSonnet);
+    expect(service.source()).toBe('member');
+
+    service.openConversation('task:alpha/AGT-1');
+    expect(service.effectiveSelection().model).toBe('claude-haiku-5-5');
+    expect(service.api.getOrchestratorChatModelOverride).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the switch stored with a conversation and returns to the member model on reset', () => {
+    const service = setup(builtin, { 'task:alpha/AGT-9': { cliType: 'codex', model: 'gpt-6-luna', thinkingLevel: 'high' } });
+    service.setMember(quinnSonnet, 'Quinn');
+
+    service.openConversation('task:alpha/AGT-9');
+    expect(service.effectiveSelection()).toEqual({ cliType: 'codex', model: 'gpt-6-luna', thinkingLevel: 'high' });
+    expect(service.source()).toBe('conversation');
+
+    service.resetToMember();
+    expect(service.effectiveSelection()).toEqual(quinnSonnet);
+    expect(service.saved).toEqual([['task:alpha/AGT-9', null]]);
+  });
+
+  it('clears the switch when the person picks what the member would run anyway', () => {
+    const service = setup(builtin);
+    service.setMember(quinnSonnet, 'Quinn');
+    service.commit({ cliType: 'codex', model: 'gpt-6.1-sol', thinkingLevel: 'high' });
+
+    service.commit({ ...quinnSonnet });
+
+    expect(service.source()).toBe('member');
+    expect(service.saved.at(-1)).toEqual(['task:alpha/AGT-1', null]);
+  });
+
+  it('keeps the previous model when the switch cannot be stored', () => {
+    const service = setup(builtin);
+    service.api.setOrchestratorChatModelOverride.mockReturnValueOnce(throwError(() => new Error('offline')));
+
+    service.commit({ cliType: 'codex', model: 'gpt-6.1-sol', thinkingLevel: 'high' });
+
+    expect(service.effectiveSelection()).toEqual({ cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' });
+    expect(service.error()).toBe('Could not switch the model of this conversation.');
   });
 
   it('sends no model before the list is read, so the backend applies its default', () => {
@@ -126,6 +205,18 @@ describe('orchestrator composer model util', () => {
       ]);
     expect(resolveComposerSelection(builtin, { cliType: 'agy', model: 'gemini-4-neon-low', thinkingLevel: 'high' }))
       .toEqual({ cliType: 'gemini', model: 'gemini-4-neon-low', thinkingLevel: null });
+  });
+
+  it('resolves the switch, then the member, then the list default', () => {
+    const luna = { cliType: 'codex', model: 'gpt-6-luna', thinkingLevel: 'high' };
+    const refused = { cliType: 'claude', model: 'claude-opus-4-8', thinkingLevel: 'low' };
+
+    expect(resolveComposerSelection(builtin, luna, quinnSonnet)).toEqual(luna);
+    expect(resolveComposerSelection(builtin, null, quinnSonnet)).toEqual(quinnSonnet);
+    expect(resolveComposerSelection(builtin, refused, quinnSonnet)).toEqual(quinnSonnet);
+    expect(resolveComposerSelection(builtin, null, refused)).toEqual(builtin.default);
+    expect(composerModelHint(builtin.default, 'default', null)).toBe('claude-opus-5-5 · low · default chat model');
+    expect(composerModelHint(luna, 'conversation', 'Quinn')).toBe('gpt-6-luna · high · switched for this conversation');
   });
 
   it('replaces an effort outside the list with the CLI default effort', () => {

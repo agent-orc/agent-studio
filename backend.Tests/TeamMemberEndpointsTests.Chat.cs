@@ -118,6 +118,86 @@ public sealed partial class TeamMemberEndpointsTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    public async Task Member_chat_runs_on_the_member_chat_model_until_the_conversation_is_switched()
+    {
+        // AGT-5166: switch, then member, then default; a new conversation is back on the member's model.
+        var runner = new RouteRecordingRunner();
+        using var factory = BuildFactory(configureServices: services =>
+        {
+            var artifact = new ReleaseArtifactIdentity("fixture", "1", "fixture", "fixture-commit", "fixture");
+            services.AddSingleton(new BuildIdentity(1, "Studio", "fixture", "1", "fixture-commit", false,
+                null, "fixture", artifact, artifact));
+            services.AddSingleton(sp =>
+            {
+                var config = new ConfigurationBuilder().AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["TaskRepository"] = _workspace }).Build();
+                return new OrchestratorChatService(TokenTestServices.Pricing(), sp.GetRequiredService<OrchestratorChat>(), runner,
+                    sp.GetRequiredService<GlobalOrchestratorSessionStore>(), sp.GetRequiredService<GlobalOrchestratorBootstrap>(),
+                    sp.GetRequiredService<TaskScannerService>(), config, NullLogger<OrchestratorChatService>.Instance,
+                    recipients: sp.GetRequiredService<ChatRecipientResolver>(),
+                    memberGrounds: sp.GetRequiredService<ChatMemberGrounds>(),
+                    sessions: sp.GetRequiredService<OrchestratorSessionRegistry>());
+            });
+        });
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{project.WorkspaceId}/team-members/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        _clock.SetUtcNow(member.ShadowUntil.AddDays(1));
+        using var current = await OwnerClientAsync(factory);
+        var team = new TeamScope(project.WorkspaceId, project.Id);
+        var data = services.GetRequiredService<StudioDataRepository>();
+        data.Read(team.Path);
+        WriteDataByHand(data.Root, team.Path, JsonSerializer.Serialize(new TeamDefinition(1, [member.InstanceId!], [], [])
+        {
+            MemberSettings = new Dictionary<string, TeamMemberSettings>
+            {
+                [member.InstanceId!] = new(new("claude", ModelIds.ClaudeSonnet55, "medium")),
+            },
+        }, TeamDefinition.Json));
+        var memberModel = (CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium");
+
+        const string switched = "task:alpha/alpha-card";
+        const string next = "project:alpha";
+        using var preview = await current.PostAsJsonAsync($"/api/runner/{switched}/orchestrator-chat/recipient",
+            new { text = $"Please review this, {member.Handle}." });
+        var recipient = (await preview.Content.ReadFromJsonAsync<ChatRecipientResponse>())!.Recipient!;
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"), recipient.ChatModel);
+
+        await ReadOk(current.PostAsJsonAsync($"/api/runner/{switched}/orchestrator-chat",
+            new { text = $"Please review this, {member.Handle}." }));
+        Assert.Equal(memberModel, runner.LastCall);
+
+        using var refused = await current.PostAsJsonAsync("/api/orchestrator/sessions/chat-model",
+            new { contextKey = switched, cliType = "codex", model = ModelIds.Gpt6Luna, thinkingLevel = "xhigh" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("chat-model-not-allowed", await refused.Content.ReadAsStringAsync());
+
+        var stored = await ReadOk(current.PostAsJsonAsync("/api/orchestrator/sessions/chat-model",
+            new { contextKey = switched, cliType = "codex", model = ModelIds.Gpt6Luna, thinkingLevel = "high" }));
+        Assert.Equal(ModelIds.Gpt6Luna, stored.GetProperty("override").GetProperty("model").GetString());
+        var read = await current.GetFromJsonAsync<JsonElement>($"/api/orchestrator/sessions/chat-model?contextKey={switched}");
+        Assert.Equal(CliTypes.Codex, read.GetProperty("override").GetProperty("cliType").GetString());
+
+        var reply = (await ReadOk(current.PostAsJsonAsync($"/api/runner/{switched}/orchestrator-chat",
+            new { text = "And the tests?" }))).GetProperty("reply");
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt6Luna, "high"), runner.LastCall);
+        Assert.Equal(member.InstanceId, reply.GetProperty("memberInstanceId").GetString());
+
+        await ReadOk(current.PostAsJsonAsync($"/api/runner/{next}/orchestrator-chat",
+            new { text = $"A new question, {member.Handle}." }));
+        Assert.Equal(memberModel, runner.LastCall);
+        var untouched = await current.GetFromJsonAsync<JsonElement>($"/api/orchestrator/sessions/chat-model?contextKey={next}");
+        Assert.Equal(JsonValueKind.Null, untouched.GetProperty("override").ValueKind);
+
+        await ReadOk(current.PostAsJsonAsync("/api/orchestrator/sessions/chat-model", new { contextKey = switched }));
+        await ReadOk(current.PostAsJsonAsync($"/api/runner/{switched}/orchestrator-chat", new { text = "Back to you." }));
+        Assert.Equal(memberModel, runner.LastCall);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Member_chat_notes_share_the_run_limit_and_point_to_the_durable_sender_turn()
     {
         var runner = new MemberChatRunner();
@@ -414,11 +494,42 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
+    private sealed class RouteRecordingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
+    {
+        public (string Cli, string? Model, string? Thinking)? LastCall { get; private set; }
+
+        public override Task<OrchestratorDecisionResult> DecideWithCliAsync(string cliType, string prompt, string? model,
+            string? thinkingLevel, string workingDirectory, CancellationToken ct = default)
+        {
+            LastCall = (cliType, model, thinkingLevel);
+            return Task.FromResult(new OrchestratorDecisionResult(true, "Here is my answer.", model ?? "", null, null, null)
+            {
+                CliType = cliType,
+            });
+        }
+
+        public override Task<OrchestratorDecisionResult> DecideCodexAsync(string prompt, string model,
+            string? thinkingLevel, string workingDirectory, CancellationToken ct = default,
+            string? projectName = null, string? watchPath = null)
+        {
+            LastCall = (CliTypes.Codex, model, thinkingLevel);
+            return Task.FromResult(new OrchestratorDecisionResult(true, "Here is my answer.", model, null, null, null)
+            {
+                CliType = CliTypes.Codex,
+            });
+        }
+    }
+
     private sealed class MemberChatRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
     {
         public string Prompt { get; private set; } = "";
         public string Reply { get; set; } = "Here is my answer.";
         public ModelInvocationContext? Invocation { get; private set; }
+
+        // The chat default runs on Claude since CH-10; answer it the same way as a Codex turn.
+        public override Task<OrchestratorDecisionResult> DecideWithCliAsync(string cliType, string prompt, string? model,
+            string? thinkingLevel, string workingDirectory, CancellationToken ct = default)
+            => DecideCodexAsync(prompt, model ?? "", thinkingLevel, workingDirectory, ct);
 
         public override Task<OrchestratorDecisionResult> DecideCodexAsync(string prompt, string model,
             string? thinkingLevel, string workingDirectory, CancellationToken ct = default,

@@ -28,7 +28,9 @@ internal sealed record TeamDefinition(
     IReadOnlyList<TeamRelation> Relations,
     IReadOnlyList<TeamDecisionRight> Rights,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? NamingStrategy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? WeeklyBudgetUsd = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? WeeklyBudgetUsd = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyDictionary<string, TeamMemberSettings>? MemberSettings = null)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -54,6 +56,21 @@ internal sealed record TeamDefinition(
         return roots is [var top] ? top : null;
     }
 }
+
+/// <summary>
+/// Settings of one listed member, keyed by instance ID in <see cref="TeamDefinition.MemberSettings"/>.
+/// Settings of an instance ID that the file does not list are ignored.
+/// </summary>
+internal sealed record TeamMemberSettings(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamMemberChatSetting? Chat = null);
+
+/// <summary>
+/// The member's chat model (AGT-5166, owner decision E2): chats addressed to the
+/// member run on it unless the person switched the conversation. The values must
+/// be on the chat model allow-list; a missing effort takes the list's effort.
+/// </summary>
+internal sealed record TeamMemberChatSetting(string Cli, string Model,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Effort = null);
 
 internal sealed record TeamRelation(string Kind, string From, string To,
     string? TargetTeam = null, string? What = null, string? When = null)

@@ -210,6 +210,7 @@
 /api/orchestrator/context/task:{projectId}/{taskKey}	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/orchestrator/context/workbench:{projectId}/{workbenchKey}	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/orchestrator/sessions/	free	-	-	-
+/api/orchestrator/sessions/chat-model	free	-	-	-
 /api/orchestrator/sessions/{**contextKey}	free	-	-	-
 /api/parked-cards	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
 /api/team-members/installation/assignments/	free	-	-	-

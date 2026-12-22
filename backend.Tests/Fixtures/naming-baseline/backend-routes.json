@@ -51,8 +51,10 @@
   ],
   "OrchestratorSessionEndpoints": [
     "GET /api/orchestrator/sessions/ -> project.read",
+    "GET /api/orchestrator/sessions/chat-model -> project.read",
     "GET /api/orchestrator/sessions/{**contextKey} -> project.read",
     "POST /api/orchestrator/sessions/archive -> project.chat.write",
+    "POST /api/orchestrator/sessions/chat-model -> project.chat.write",
     "POST /api/orchestrator/sessions/global/park -> project.chat.write",
     "POST /api/orchestrator/sessions/global/turns -> project.chat.write",
     "POST /api/orchestrator/sessions/project:{projectId}/park -> project.chat.write",
