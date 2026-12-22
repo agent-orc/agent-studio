@@ -15,10 +15,14 @@ internal sealed record GateShardContext(
 }
 
 /// <summary>Parallel lanes for one sharded suite step: the gate's own slot plus borrowed free slots.</summary>
-internal sealed class GateShardLanes(int count, IReadOnlyList<IDisposable> borrowed, int? processors = null) : IDisposable
+internal sealed class GateShardLanes(int count, IReadOnlyList<IDisposable> borrowed, int? processors = null,
+    GateFullCheckShare? share = null) : IDisposable
 {
     public int Count { get; } = count;
     public int? Processors { get; } = processors;
+
+    /// <summary>The full-check share behind <see cref="Processors"/>; null for shard lanes and hermetic runs.</summary>
+    public GateFullCheckShare? Share { get; } = share;
 
     public void Dispose()
     {
@@ -108,6 +112,8 @@ public sealed partial class BuildTestGateRunner
     // A gate owns its admission slot for the whole run. Borrow only slots
     // that are free now, and release them at the next phase boundary. Include
     // the dedicated integration lane in the host-wide processor partition.
+    // AGT-5342: the share is every processor no other admitted check holds,
+    // counted again at each phase boundary.
     private async Task<GateShardLanes> AcquireFullGateCapacityAsync(
         int slots, BuildTestGateRequest request, CancellationToken ct)
     {
@@ -115,11 +121,21 @@ public sealed partial class BuildTestGateRunner
             return new GateShardLanes(_hermeticShardLanes, [], null);
 
         var cores = GateHostCapacity.OnlineCores();
-        var perSlot = Math.Max(1, cores / (slots + 1));
         var borrowed = await _machineSlots.TryAcquireFreeAsync(slots, slots, ct,
             request.DurationClass, request.ReserveBatchSlot).ConfigureAwait(false);
-        var count = 1 + borrowed.Count;
-        return new GateShardLanes(count, borrowed, Math.Min(cores, count * perSlot));
+        try
+        {
+            // The probe sees this gate's own share and its borrowed slots as held.
+            var held = await _machineSlots.CountHeldAsync(slots, ct).ConfigureAwait(false);
+            var share = GateFullSuiteSchedule.Share(cores, slots, borrowed.Count,
+                Math.Max(0, held - 1 - borrowed.Count));
+            return new GateShardLanes(1 + borrowed.Count, borrowed, share.Processors, share);
+        }
+        catch
+        {
+            foreach (var lease in borrowed) lease.Dispose();
+            throw;
+        }
     }
 
     private async Task<GateShardLanes> AcquireShardLanesAsync(int slots, int runnable,

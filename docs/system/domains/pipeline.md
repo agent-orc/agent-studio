@@ -495,7 +495,10 @@ connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
 On the coding host a suite starts only while at most half of its coding slots
-are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). Above that share
+are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). The share counts
+only the coding slots of that runner, the slots a reservation can hold; slots of
+other runners, reviews and gates on the same machine are left to the load and
+memory checks (AGT-5344). Above that share
 the run waits also when its window is due, logs
 `post-merge waiting: coding slots 6/8 in use, above the post-merge share of 50%`,
 and reports that sentence as the window's admission reason. Its test commands

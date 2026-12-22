@@ -456,7 +456,11 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo",
             "/api/quota-distribution/rounds/{}/undo");
         Add("R", IamPermissions.WorkspaceOperate, "/api/quota-distribution/active",
-            "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds");
+            "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds",
+            "/api/quota-distribution/fit-outcomes");
+        // AGT-5249: only the Owner answers a fit table proposal; the handler checks the Owner.
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/quota-distribution/fit-proposals/{}/accept",
+            "/api/quota-distribution/fit-proposals/{}/decline");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,

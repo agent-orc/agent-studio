@@ -304,6 +304,23 @@ public class TaskScannerService : ITaskScanner
         else _indexCache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
     }
 
+    /// <summary>
+    /// AGT-5318: publish a lane move of a card that keeps its folder into the
+    /// resident board and core indexes, without dirtying the whole index.
+    /// Falls back to the full invalidation and core publication when the card
+    /// cannot be read or is not in the published generation.
+    /// </summary>
+    public void PublishMovedFromFolder(string folder, string watchPath, string projectName, string state)
+    {
+        _statsMetadataCache?.Invalidate();
+        if (_indexCache is null) return;
+        var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
+        var info = ScanJobFolder(folder, entry, state, bypassMemo: true);
+        if (info is not null && _indexCache.PublishMovedMutation(info)) return;
+        InvalidateCache();
+        PublishCoreFromFolder(folder, watchPath, projectName, state);
+    }
+
     public void RemoveCore(TaskInfo info) => _indexCache?.RemoveCore(info);
 
     public void RemoveCoreByFolder(string folder) => _indexCache?.RemoveCoreByFolder(folder);

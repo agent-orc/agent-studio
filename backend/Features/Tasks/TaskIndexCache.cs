@@ -1004,6 +1004,59 @@ public sealed class TaskIndexCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// AGT-5318: publish one lane move of a card that keeps its folder (the
+    /// flat layout) into the published generation without a workspace walk.
+    /// A move used to invalidate the whole index, so the next card lookup of
+    /// the same request waited for a scan of every card. Returns false when
+    /// the card is not in the published generation; the caller then
+    /// invalidates as before.
+    /// </summary>
+    public bool PublishMovedMutation(TaskInfo info)
+    {
+        lock (_corePublicationLock)
+        {
+            lock (_lock)
+            {
+                if (!_hasSnapshot) return false;
+                var prior = _publication;
+                var liveIndex = prior.Live.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archiveIndex = prior.Archive.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                if (liveIndex < 0 && archiveIndex < 0) return false;
+            }
+            PublishCore(info);
+            lock (_lock)
+            {
+                var prior = _publication;
+                var liveIndex = prior.Live.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archiveIndex = prior.Archive.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archived = info.State == TaskStates.Archive;
+                var live = liveIndex < 0 ? prior.Live
+                    : archived ? prior.Live.RemoveAt(liveIndex) : prior.Live.SetItem(liveIndex, info);
+                var archive = archiveIndex < 0 ? prior.Archive
+                    : archived ? prior.Archive.SetItem(archiveIndex, info) : prior.Archive.RemoveAt(archiveIndex);
+                if (archived && archiveIndex < 0) archive = archive.Add(info);
+                if (!archived && liveIndex < 0) live = live.Add(info);
+                // The lane is a reference fact (a dependency is met in Completed),
+                // so the reference indexes follow the moved card.
+                var all = live.Concat(archive).ToArray();
+                _publication = new TaskIndexPublication(live, archive,
+                    TaskReferenceIndex.Build(all),
+                    TaskReferenceIndex.Build(all.Where(task => !task.Fixture)),
+                    prior.Generation + 1);
+                var mutationGeneration = ++_requiredMutationGen;
+                _publishedMutationGen = mutationGeneration;
+                _apiTaskStamps[info.FolderPath] = SourceStamp(info);
+                if (_incremental)
+                    _pendingFolderPaths.Add(Path.Combine(info.FolderPath, "task.json"));
+                // A scan already in flight may contain the old lane. Its
+                // generation check keeps it dirty for one reconciliation pass.
+                if (_refreshCompletion is not null) ++_invalidationGen;
+            }
+            return true;
+        }
+    }
+
     internal readonly record struct FolderRead(TaskInfo? Info, Action? Repair = null);
 
     // Order the read with publication. A legacy repair takes the folder lock,
@@ -1729,6 +1782,24 @@ public sealed class TaskIndexCache : IDisposable
             paths = _pendingFolderPaths.ToArray();
             _pendingFolderPaths.Clear();
         }
+        try { return ApplyQueuedFolders(enumerate, paths); }
+        catch
+        {
+            // The taken paths and the enumeration flag are the only record of
+            // the disk changes this scan was meant to apply. Put them back, so
+            // the next refresh applies them instead of waiting for the
+            // periodic reconciliation (AGT-5341).
+            lock (_lock)
+            {
+                _enumerateFolders |= enumerate;
+                _pendingFolderPaths.UnionWith(paths);
+            }
+            throw;
+        }
+    }
+
+    private List<TaskInfo> ApplyQueuedFolders(bool enumerate, string[] paths)
+    {
         var entries = _scanner.GetWatchPaths();
         var candidates = new Dictionary<string, (WatchPathEntry Entry, string State)>(PathComparer);
         var forced = new HashSet<string>(PathComparer);
@@ -1828,8 +1899,19 @@ public sealed class TaskIndexCache : IDisposable
                 baseFact = _coreFactsByFolder.GetValueOrDefault(folder) ?? _folderFacts[folder];
             // Archive facts have no volatile live markers and retain their
             // slim-hydrated instance across unchanged refreshes.
-            _folderFacts[folder] = baseFact.State == TaskStates.Archive
-                ? baseFact : _scanner.ApplyVolatileMarkers(baseFact, folder);
+            if (baseFact.State == TaskStates.Archive)
+            {
+                _folderFacts[folder] = baseFact;
+                return;
+            }
+            // One unreadable marker must not fail the refresh of every card.
+            // Keep the last known fact; the next refresh reads it again.
+            try { _folderFacts[folder] = _scanner.ApplyVolatileMarkers(baseFact, folder); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "task-index-volatile-marker-read-failed folder={Folder}", folder);
+                _folderFacts[folder] = baseFact;
+            }
         }
 
         static bool IsWithin(string root, string path)
@@ -1865,6 +1947,8 @@ public sealed class TaskIndexCache : IDisposable
     {
         lock (_lock)
         {
+            // A watcher error can arrive while the host stops (AGT-5341).
+            if (_disposed) return Task.CompletedTask;
             _enumerateFolders = true;
             _invalidationGen++;
             _dirty = true;

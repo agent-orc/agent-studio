@@ -548,6 +548,99 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
             .GetProperty("params").GetProperty("threadId").GetString());
     }
 
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Send_now_steers_or_starts_next_turn_when_provider_has_ended(bool rejected)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
+        var (codex, home, admission) = CreateFakeAppServer();
+        using var factory = CreateFactory(codex, "codex-app-server", admission);
+        using var client = CreateClient(factory);
+        const string route = $"/api/runner/project:{Project}/orchestrator-chat/follow-ups";
+        var running = await StartSessionTurnAsync(client, rejected ? "Reject steer" : "Hold");
+        await WaitForTextAsync(client, running);
+        using var queued = await client.PostAsJsonAsync(route, new SendOrchestratorChatRequest("Change direction", null));
+        queued.EnsureSuccessStatusCode();
+        var item = (await queued.Content.ReadFromJsonAsync<OrchestratorChatFollowUpQueued>())!.Item;
+        using var send = await client.PostAsync($"{route}/{item.Id}/send-now", null);
+        send.EnsureSuccessStatusCode();
+        var accepted = (await send.Content.ReadFromJsonAsync<OrchestratorChatSendNowAccepted>())!;
+        Assert.True(accepted.SessionSend);
+        Assert.Null(accepted.StoppedTurnId);
+        var original = await WaitForTerminalAsync(client, running);
+        var requests = ReadRequests(home);
+        var steer = requests.Single(frame => IsMethod(frame, "turn/steer")).GetProperty("params");
+        Assert.Equal("Change direction", steer.GetProperty("input")[0].GetProperty("text").GetString());
+        Assert.DoesNotContain(requests, frame => IsMethod(frame, "turn/interrupt"));
+        if (rejected)
+        {
+            Assert.NotEqual(running, accepted.TurnId);
+            Assert.Equal("completed", (await WaitForTerminalAsync(client, accepted.TurnId)).Status);
+            Assert.DoesNotContain(original.Events, item => item.Type == "steering.message");
+            Assert.Equal(2, ReadRequests(home).Count(frame => IsMethod(frame, "turn/start")));
+        }
+        else
+        {
+            Assert.Equal(running, accepted.TurnId);
+            Assert.Equal("Change direction", original.Events.Single(item => item.Type == "steering.message").Text);
+            var reply = await ReadReplyAsync(client, original.Events[^1].ReplyTurnId!);
+            Assert.Equal("Change direction", reply.GetProperty("steeringMessages")[0].GetProperty("text").GetString());
+            Assert.Single(requests, frame => IsMethod(frame, "turn/start"));
+        }
+    }
+
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(false, "No active turn", true)]
+    [InlineData(false, "turn has ended", true)]
+    [InlineData(false, "turn is not running", true)]
+    [InlineData(false, "invalid input", false)]
+    [InlineData(false, null, false)]
+    public void Steer_rejection_only_starts_a_next_turn_when_target_ended(bool completed, string? detail, bool expected)
+        => Assert.Equal(expected, CodexAppServerChatRuntime.SteerTargetEnded(completed, detail));
+
+    [SkippableFact]
+    public async Task A_provider_refusal_preserves_the_queue_order_and_allows_steering_retry()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
+        var (codex, home, admission) = CreateFakeAppServer();
+        using var factory = CreateFactory(codex, "codex-app-server", admission);
+        using var client = CreateClient(factory);
+        const string route = $"/api/runner/project:{Project}/orchestrator-chat/follow-ups";
+        var running = await StartSessionTurnAsync(client, "Hold");
+        await WaitForTextAsync(client, running);
+        using var earlier = await client.PostAsJsonAsync(route, new SendOrchestratorChatRequest("Queued earlier", null));
+        earlier.EnsureSuccessStatusCode();
+        using var chosen = await client.PostAsJsonAsync(route, new SendOrchestratorChatRequest("Refuse this input", null));
+        chosen.EnsureSuccessStatusCode();
+        var item = (await chosen.Content.ReadFromJsonAsync<OrchestratorChatFollowUpQueued>())!.Item;
+
+        var turns = factory.Services.GetRequiredService<OrchestratorChatTurnService>();
+        var mismatch = await Assert.ThrowsAsync<OrchestratorContextEnvelopeException>(() =>
+            turns.SendFollowUpNowAsync(Project, _watchPath, "different-sender", ProjectContext(), item.Id,
+                TimeSpan.FromSeconds(5), new ChatSessionSender("different-sender", null)));
+        Assert.Equal("sender-mismatch", mismatch.Code);
+        Assert.DoesNotContain(ReadRequests(home), frame => IsMethod(frame, "turn/steer"));
+
+        using var refused = await client.PostAsync($"{route}/{item.Id}/send-now", null);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var queue = (await client.GetFromJsonAsync<OrchestratorChatFollowUpList>(route))!;
+        Assert.Equal(running, queue.RunningTurnId);
+        Assert.Equal(new[] { "Queued earlier", "Refuse this input" }, queue.Items.Select(message => message.Request.Text));
+        using var edited = await client.PutAsJsonAsync($"{route}/{item.Id}", new EditOrchestratorChatFollowUpRequest("Change direction"));
+        edited.EnsureSuccessStatusCode();
+        using var sent = await client.PostAsync($"{route}/{item.Id}/send-now", null);
+        sent.EnsureSuccessStatusCode();
+        var accepted = (await sent.Content.ReadFromJsonAsync<OrchestratorChatSendNowAccepted>())!;
+        Assert.Equal(running, accepted.TurnId);
+        var terminal = await WaitForTerminalAsync(client, running);
+        Assert.Equal("Change direction", terminal.Events.Single(message => message.Type == "steering.message").Text);
+        var requests = ReadRequests(home);
+        Assert.Equal(2, requests.Count(frame => IsMethod(frame, "turn/steer")));
+        Assert.DoesNotContain(requests, frame => IsMethod(frame, "turn/interrupt"));
+    }
+
     [SkippableFact]
     public async Task Members_in_one_context_use_distinct_threads_in_the_same_app_server()
     {

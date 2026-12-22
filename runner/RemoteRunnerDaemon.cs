@@ -520,7 +520,7 @@ public sealed class RemoteRunnerDaemon
             if (sustainedLoad && decision.HoldCode is null)
                 decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
                     decision.LoadPerCore, HoldCode: "host-load-gate");
-            decision = HostAdmissionPolicy.ReservePostMergeCapacity(decision, _client.PostMergeCapacityReserved);
+            decision = HostAdmissionPolicy.ReservePostMergeCapacity(decision, _client.PostMergeReservation);
 
             if (decision.HoldCode != claimHold?.Code)
                 nextCapabilityAdvertisement = DateTime.MinValue;

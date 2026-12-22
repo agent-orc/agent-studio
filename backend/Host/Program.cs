@@ -1150,6 +1150,9 @@ watcher.OnJobChanged += path =>
 // client to revalidate (a conditional read, so an unmoved board costs a 304).
 jobIndexCache.AttachBulkChangedPublisher(app.Services.GetRequiredService<TaskChangeNotifier>().PublishBulkChanged);
 watcher.OnPathChanged += jobIndexCache.NotifyCoreFileChanged;
+// AGT-5341: a watcher overflow or restart may have lost events; rescan now
+// instead of waiting for the periodic reconciliation.
+watcher.OnWatchError += () => _ = jobIndexCache.QueueReconciliation();
 watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // AGT-2703: the board ETag needs the events the line above filters out. The
 // task index only cares about task.json semantics and folder structure, while
