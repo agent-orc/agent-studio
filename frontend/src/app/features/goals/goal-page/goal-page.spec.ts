@@ -1,0 +1,133 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { AuthService } from '../../../services/auth.service';
+import { exampleGoal, exampleStatus } from '../testing/goal-page.fixture';
+import { GoalPageComponent } from './goal-page';
+
+const GOAL_URL = '/api/projects/PROJ-002/goals/MEMO-G10';
+
+describe('GoalPageComponent', () => {
+  const open = vi.fn();
+  let controller: HttpTestingController | null = null;
+
+  function setup(role = 'owner') {
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: { open } },
+      { provide: AuthService, useValue: { status: signal({ user: { role } }) } }] });
+    const fixture = TestBed.createComponent(GoalPageComponent);
+    fixture.componentRef.setInput('projectId', 'PROJ-002');
+    fixture.componentRef.setInput('goalKey', 'MEMO-G10');
+    fixture.detectChanges();
+    controller = TestBed.inject(HttpTestingController);
+    return { fixture, http: controller, host: fixture.nativeElement as HTMLElement };
+  }
+
+  async function loaded(role = 'owner', goal = exampleGoal(), status = exampleStatus()) {
+    const context = setup(role);
+    context.http.expectOne(GOAL_URL).flush(goal);
+    context.http.expectOne(`${GOAL_URL}/status`).flush(status);
+    await context.fixture.whenStable();
+    return context;
+  }
+
+  const text = (host: HTMLElement, testId: string) => host.querySelector(`[data-testid="${testId}"]`)?.textContent?.replace(/\s+/g, ' ').trim();
+
+  beforeEach(() => open.mockReset());
+  afterEach(() => { controller?.verify(); controller = null; });
+
+  it('renders U1 with title, lifecycle, computed state, continues-when, owner and team lead', async () => {
+    const { host } = await loaded();
+    expect(text(host, 'goal-page-title')).toBe('MemoWikis migration');
+    expect(text(host, 'goal-page-lifecycle')).toBe('Active');
+    const state = host.querySelector('[data-testid="goal-page-state"]')!;
+    expect(state.textContent).toContain('At risk');
+    expect(state.getAttribute('data-tone')).toBe('warning');
+    expect(text(host, 'goal-page-continues')).toBe('M2 is moved, or MEMO-42 and MEMO-44 are accepted.');
+    expect(text(host, 'goal-page-owner')).toBe('Ada Owner');
+    expect(text(host, 'goal-page-team-lead')).toContain('Hosting lead');
+    expect(text(host, 'goal-page-next')).toContain('M2 due');
+    expect(text(host, 'goal-page-next')).toContain('1 of 3 criteria done');
+  });
+
+  it('shows a proposed Outcome as Draft and falls back to the answering team member', async () => {
+    const goal = exampleGoal({ state: 'proposed', humanOwner: null, teamLeadInstance: null, teamLeadRole: null });
+    const { host } = await loaded('owner', goal, exampleStatus({ state: null, rule: null, forecast: null, continuesWhen: null }));
+    expect(text(host, 'goal-page-lifecycle')).toBe('Draft');
+    expect(host.querySelector('[data-testid="goal-page-state"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-page-continues"]')).toBeNull();
+    expect(text(host, 'goal-page-owner')).toBe('Deployment and hosting');
+    expect(text(host, 'goal-page-team-lead')).toContain('Deployment and hosting');
+    expect(host.querySelector('[data-testid="goal-page-pause"]')).toBeNull();
+  });
+
+  it('renders U2 with the milestones by due date', async () => {
+    const { host } = await loaded();
+    const ids = [...host.querySelectorAll('[data-testid^="goal-milestone-toggle-"]')].map(node => node.getAttribute('data-testid'));
+    expect(ids).toEqual(['goal-milestone-toggle-M1', 'goal-milestone-toggle-M2', 'goal-milestone-toggle-M3']);
+    expect(text(host, 'goal-milestone-forecast-M2')).toContain('after its due date');
+  });
+
+  it('shows Pause to the Owner', async () => {
+    const { host } = await loaded('owner');
+    expect(host.querySelector('[data-testid="goal-page-pause-toggle"]')?.textContent).toContain('Pause goal');
+  });
+
+  it.each(['operator', 'contributor', 'viewer'])('hides Pause and Resume from the %s role', async role => {
+    const active = await loaded(role);
+    expect(active.host.querySelector('[data-testid="goal-page-pause"]')).toBeNull();
+    active.fixture.componentRef.setInput('goalKey', 'MEMO-G11');
+    active.fixture.detectChanges();
+    active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11').flush(exampleGoal({ key: 'MEMO-G11', state: 'paused' }));
+    active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11/status').flush(exampleStatus({ key: 'MEMO-G11', state: 'paused' }));
+    await active.fixture.whenStable();
+    expect(text(active.host, 'goal-page-lifecycle')).toBe('Paused');
+    expect(active.host.querySelector('[data-testid="goal-page-resume"]')).toBeNull();
+  });
+
+  it('pauses through the move route with a reason and resume date, then reads the state again', async () => {
+    const { fixture, http, host } = await loaded();
+    host.querySelector<HTMLButtonElement>('[data-testid="goal-page-pause-toggle"]')!.click();
+    await fixture.whenStable();
+    host.querySelector<HTMLInputElement>('[data-testid="goal-page-move-reason"]')!.value = 'Hosting budget is spent this month.';
+    host.querySelector<HTMLInputElement>('[data-testid="goal-page-move-until"]')!.value = '2099-02-01';
+    host.querySelector<HTMLButtonElement>('[data-testid="goal-page-move-submit"]')!.click();
+    const move = http.expectOne(`${GOAL_URL}/move`);
+    expect(move.request.method).toBe('POST');
+    expect(move.request.body).toEqual({ to: 'paused', reason: 'Hosting budget is spent this month.', pausedUntil: '2099-02-01', expectedRevision: 'r7' });
+    move.flush({ success: true, errorCode: null, error: null, goal: exampleGoal({ state: 'paused', pausedUntil: '2099-02-01', revision: 'r8' }) });
+    http.expectOne(`${GOAL_URL}/status`).flush(exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.' }));
+    await fixture.whenStable();
+    expect(text(host, 'goal-page-lifecycle')).toBe('Paused');
+    expect(text(host, 'goal-page-state')).toBe('Paused');
+    expect(text(host, 'goal-page-paused-until')).toContain('2099');
+    expect(host.querySelector('[data-testid="goal-page-resume-toggle"]')?.textContent).toContain('Resume goal');
+  });
+
+  it('keeps the form open with the server refusal', async () => {
+    const { fixture, http, host } = await loaded('owner', exampleGoal({ state: 'paused' }), exampleStatus({ state: 'paused' }));
+    host.querySelector<HTMLButtonElement>('[data-testid="goal-page-resume-toggle"]')!.click();
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="goal-page-move-until"]')).toBeNull();
+    host.querySelector<HTMLInputElement>('[data-testid="goal-page-move-reason"]')!.value = 'Budget is back.';
+    host.querySelector<HTMLButtonElement>('[data-testid="goal-page-move-submit"]')!.click();
+    const move = http.expectOne(`${GOAL_URL}/move`);
+    expect(move.request.body).toEqual({ to: 'active', reason: 'Budget is back.', expectedRevision: 'r7' });
+    move.flush({ success: false, errorCode: 'stale', error: 'MEMO-G10 changed meanwhile.', goal: null }, { status: 409, statusText: 'Conflict' });
+    await fixture.whenStable();
+    expect(text(host, 'goal-page-move-error')).toBe('MEMO-G10 changed meanwhile.');
+    expect(text(host, 'goal-page-lifecycle')).toBe('Paused');
+  });
+
+  it('names a missing goal and opens the goals list from the page', async () => {
+    const { fixture, http, host } = setup();
+    http.expectOne(GOAL_URL).flush({ error: 'Goal MEMO-G10 was not found.' }, { status: 404, statusText: 'Not Found' });
+    http.expectOne(`${GOAL_URL}/status`).flush({}, { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
+    expect(text(host, 'goal-page-error')).toContain('Goal MEMO-G10 was not found.');
+    host.querySelector<HTMLAnchorElement>('[data-testid="goal-page-list-link"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    expect(open).toHaveBeenCalledWith({ kind: 'team', teamMemberId: 'goals:PROJ-002', goalKey: 'MEMO-G10' });
+  });
+});

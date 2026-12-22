@@ -45,7 +45,7 @@ public sealed class RemoteChatWorkBroker
         string? configuredCliType = null,
         string? configuredModel = null,
         string? quotaFallbackReason = null, ModelInvocationContext? invocation = null,
-        OrchestratorChatTurnStream? stream = null)
+        OrchestratorChatTurnStream? stream = null, bool artifacts = false)
     {
         var pending = PendingRemoteChatWork.Create(
             RemoteChatWorkKinds.Turn,
@@ -58,6 +58,7 @@ public sealed class RemoteChatWorkBroker
             configuredModel,
             quotaFallbackReason, invocation);
         pending.Stream = stream;
+        pending.Artifacts = artifacts;
         lock (_gate)
         {
             _work.Add(pending);
@@ -270,7 +271,8 @@ public sealed class RemoteChatWorkBroker
                         ? _modelCalls?.Grant(request.RunnerId, request.Hostname, item.CliType, item.Model,
                             item.ThinkingLevel, item.Invocation ?? new("project-chat", null, item.Route.ProjectId,
                                 null, item.Id), prompt, assembledOnly: true)
-                        : null));
+                        : null,
+                    item.Artifacts));
         }
     }
 
@@ -368,6 +370,8 @@ public sealed class RemoteChatWorkBroker
             FirstTextAt = request.FirstTextAt,
             ThinkingLevel = item.ThinkingLevel,
             HostName = item.ClaimedHost ?? item.Route.RunnerId,
+            // Only a turn that was offered a scratch folder, and that succeeded, may hand in artifacts.
+            Artifacts = item.Artifacts && request.Success ? request.Artifacts : null,
         };
         item.Completion.TrySetResult(result);
         _logger.LogInformation(
@@ -451,6 +455,7 @@ public sealed class RemoteChatWorkBroker
         public bool ProgressFromExpiredClaim { get; set; }
         public bool Heavy { get; set; }
         public double? CpuPercent { get; set; }
+        public bool Artifacts { get; set; }
 
         public static PendingRemoteChatWork Create(
             string kind,
@@ -551,4 +556,5 @@ public sealed record RemoteChatWorkResult(
     public string? ProviderThreadId { get; init; }
     public string? ThinkingLevel { get; init; }
     public string? HostName { get; init; }
+    public IReadOnlyList<ChatArtifactUpload>? Artifacts { get; init; }
 }

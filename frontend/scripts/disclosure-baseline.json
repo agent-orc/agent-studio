@@ -12,6 +12,8 @@
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",
     "src/app/features/progress-story/milestone-card/milestone-card.html",
+    "src/app/features/goals/goal-milestones/goal-milestones.html",
+    "src/app/features/goals/goal-pause/goal-pause.html",
     "src/app/features/team-member-team/departments-view/departments-view.html",
     "src/app/features/decision-records/decision-versions/decision-versions.component.html",
     "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",

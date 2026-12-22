@@ -256,6 +256,9 @@
 /api/projects/{projectName}/architecture/decisions/{id}	free	-	-	-
 /api/projects/{projectName}/areas	free	-	-	-
 /api/projects/{projectName}/areas/{areaId}/glossary	free	-	-	-
+/api/projects/{projectName}/artifacts	free	-	-	-
+/api/projects/{projectName}/artifacts/{name}/versions	free	-	-	-
+/api/projects/{projectName}/artifacts/{name}/versions/{version:int}	free	-	-	-
 /api/projects/{projectName}/autonomy	free	-	-	-
 /api/projects/{projectName}/batch-gate	free	-	-	-
 /api/projects/{projectName}/batch-gate/failed-tests	free	-	-	-
@@ -352,6 +355,7 @@
 /api/projects/{projectName}/goals	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}/decisions	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}/journal	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}/status	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-

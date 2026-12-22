@@ -1,0 +1,111 @@
+@use '../../../../styles/work-panel' as work;
+@use '../../../../styles/mixins' as m;
+
+// U2 milestone timeline (AGT-5288): a flat panel, a neutral axis with one node
+// per milestone; state reads only from the status indicator (DR-5).
+:host { display: block; min-width: 0; }
+
+.milestones { @include work.panel; }
+.milestones__head { @include work.panel-head; flex-wrap: wrap; align-items: baseline; }
+.milestones__head h2 { @include work.panel-title; }
+.milestones__meta { @include work.panel-sub; }
+
+.milestones__track {
+  display: grid;
+  grid-auto-columns: minmax(12rem, 1fr);
+  grid-auto-flow: column;
+  gap: var(--studio-spacing-4);
+  margin: 0;
+  padding: 0 0 var(--studio-spacing-2);
+  overflow-x: auto;
+  list-style: none;
+  overscroll-behavior-x: contain;
+}
+
+.milestones__item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding-top: var(--studio-spacing-5);
+
+  // The axis runs through every node and on to the next milestone.
+  &::before {
+    position: absolute;
+    top: 7px;
+    right: calc(-1 * var(--studio-spacing-4));
+    left: 0;
+    height: 2px;
+    background: var(--studio-border-strong);
+    content: '';
+  }
+
+  &:last-child::before { right: 0; }
+}
+
+.milestones__node {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--studio-border-strong);
+  border-radius: 50%;
+  background: var(--studio-bg-surface);
+}
+
+.milestones__toggle {
+  @include m.disclosure-control;
+  align-items: flex-start;
+  margin-left: calc(-1 * var(--studio-spacing-2));
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.milestones__id,
+.milestones__ref { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.milestones__num { font-variant-numeric: tabular-nums; }
+.milestones__id { flex: none; color: var(--studio-accent-strong); }
+.milestones__title { min-width: 0; overflow-wrap: anywhere; }
+
+.milestones__due,
+.milestones__fact {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.milestones__due { color: var(--studio-fg); }
+.milestones__fact--late { color: var(--studio-state-warn); }
+
+.milestones__detail {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--studio-spacing-4);
+  padding-top: var(--studio-spacing-3);
+  border-top: 1px solid var(--studio-border-muted);
+}
+
+.milestones__detail h3 { margin: 0 0 var(--studio-spacing-2); }
+.milestones__list { display: flex; flex-direction: column; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
+.milestones__criterion { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-2); }
+.milestones__ref { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+.milestones__move { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+.milestones__quiet { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+@media (width < 720px) {
+  // Phone: the track turns into a vertical list with the axis on the left.
+  .milestones__track { grid-auto-flow: row; grid-auto-columns: auto; overflow-x: visible; }
+
+  .milestones__item {
+    padding-top: 0;
+    padding-left: var(--studio-spacing-5);
+
+    &::before { top: 0; right: auto; bottom: calc(-1 * var(--studio-spacing-4)); left: 5px; width: 2px; height: auto; }
+    &:last-child::before { bottom: 0; }
+  }
+
+  .milestones__detail { grid-template-columns: minmax(0, 1fr); }
+}

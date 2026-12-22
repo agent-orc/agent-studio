@@ -164,6 +164,13 @@ export interface TeamTab {
 }
 
 /**
+ * The page of one goal (AGT-5288, owner decision E8): `#/goals/<project>/<goalKey>`.
+ * `projectName` is what the address names (registry id, display name or short
+ * code); the goal API resolves each of them.
+ */
+export interface GoalTab { kind: 'goal'; projectName: string; goalKey: string; }
+
+/**
  * Workspace pages that need no project (AGT-5019): the project directory
  * (every workspace with its projects and their destinations) and the
  * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
@@ -205,7 +212,7 @@ export function isRunAreaView<A extends RunArea>(area: A, value: string): value 
 /** Workspace overview (welcome), or one of the workspace pages. */
 type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab | RunPageTab;
 
-export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
+export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | GoalTab | WelcomeTab;
 
 /**
  * Build the stable target identity for a tab. Replaceable substate is omitted:
@@ -240,6 +247,7 @@ export function studioTabKey(tab: StudioTab): string {
     case 'deployment-dashboard': return 'deployment-dashboard';
     case 'structure': return `structure:${tab.projectName ?? 'workspace'}`;
     case 'team': return `team:${tab.teamMemberId ?? 'all'}`;
+    case 'goal': return `goal:${tab.projectName}:${tab.goalKey}`;
     case 'welcome':  return tab.page ? `welcome:${tab.page}` : 'welcome';
   }
 }

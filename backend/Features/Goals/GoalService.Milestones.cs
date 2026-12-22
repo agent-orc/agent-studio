@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using AgentStudio.Security;
 
@@ -109,8 +110,14 @@ public sealed partial class GoalService
         });
     }
 
-    public GoalWriteResult ReachMilestone(string projectName, string key, string id, ReachGoalMilestoneRequest body, StudioUser? user) =>
-        ChangeMilestone(projectName, key, id, body.ExpectedRevision, user, "Reached.", (milestone, actor) =>
+    /// <summary>
+    /// Reaches a planned milestone, then proposes its chronicle milestone and links it in a
+    /// second commit (AGT-5279). A repeated reach of a reached milestone without a link
+    /// proposes again; the milestone service reuses a proposal that already stands.
+    /// </summary>
+    public GoalWriteResult ReachMilestone(string projectName, string key, string id, ReachGoalMilestoneRequest body, StudioUser? user)
+    {
+        var reached = ChangeMilestone(projectName, key, id, body.ExpectedRevision, user, "Reached.", (milestone, actor) =>
         {
             if (milestone["criteria"]!.AsArray().Any(criterion => criterion!["done"]!.GetValue<bool>() == false))
                 return Refusal("criteria-open", "All milestone criteria must be done.");
@@ -119,6 +126,78 @@ public sealed partial class GoalService
             milestone["reachedBy"] = actor;
             return null;
         });
+        if (_chronicle is null) return reached;
+        if (reached.Success) return Chronicle(projectName, reached.Goal!, id, user) ?? reached;
+        if (reached.ErrorCode == "invalid-transition" && Get(projectName, key) is { } goal &&
+            (body.ExpectedRevision is null || body.ExpectedRevision == goal.Revision) &&
+            goal.Milestones.FirstOrDefault(milestone => milestone.Id == id) is { State: "reached", ChronicleMilestoneId: null })
+            return Chronicle(projectName, goal, id, user) ?? reached;
+        return reached;
+    }
+
+    /// <summary>
+    /// Proposes the chronicle milestone of reached milestone <paramref name="id"/> and stores its id,
+    /// or records the failed proposal in the goal history. The milestone stays reached either way.
+    /// Null when the milestone needs no proposal or the second commit could not be written.
+    /// </summary>
+    private GoalWriteResult? Chronicle(string projectName, GoalView goal, string id, StudioUser? user)
+    {
+        if (goal.Milestones.FirstOrDefault(milestone => milestone.Id == id) is not { State: "reached", ChronicleMilestoneId: null } reached)
+            return null;
+        var actor = MilestoneActor(user);
+        var sourceRef = $"{goal.Key}/{id}";
+        GoalChronicleResult proposal;
+        try
+        {
+            proposal = _chronicle!.Propose(projectName,
+                new GoalChronicleRequest(reached.Title, sourceRef, ChronicleStory(goal, reached), reached.ReachedBy ?? actor));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            proposal = new(null, "proposal-failed", ex.Message);
+        }
+        if (proposal.MilestoneId is null)
+            _logger?.LogWarning("goal-chronicle-proposal-failed project={Project} source={SourceRef} error={Error} message={Message}",
+                projectName, sourceRef, proposal.Error, proposal.Message);
+
+        var linked = Mutate(projectName, goal.Key, null, $"Link chronicle milestone of {sourceRef}", user, (_, file) =>
+        {
+            var milestone = FindById(file["milestones"] as JsonArray, id);
+            if (milestone == null || Text(milestone["state"]) != "reached")
+                return Refusal("invalid-transition", $"Milestone {id} is not reached.");
+            if (Text(milestone["chronicleMilestoneId"]) != null)
+                return Refusal("invalid-transition", $"Milestone {id} already has a chronicle milestone.");
+            if (proposal.MilestoneId is { } chronicleId)
+                milestone["chronicleMilestoneId"] = chronicleId;
+            else
+                AppendHistory(file, actor, ChronicleFailure(id, proposal), "reached", "reached", "milestone");
+            return null;
+        });
+        if (linked.Success) return linked;
+        _logger?.LogWarning("goal-chronicle-link-failed project={Project} source={SourceRef} chronicle={Chronicle} error={Error} message={Message}",
+            projectName, sourceRef, proposal.MilestoneId, linked.ErrorCode, linked.Error);
+        return null;
+    }
+
+    /// <summary>The proposal's story: the goal, the milestone and each criterion with its evidence reference.</summary>
+    private static string ChronicleStory(GoalView goal, GoalMilestone milestone)
+    {
+        var story = new StringBuilder($"Goal {goal.Key} \"{goal.Title}\": milestone {milestone.Id} \"{milestone.Title}\" reached.");
+        foreach (var criterion in milestone.Criteria)
+            story.Append($"\n- {criterion.Text}").Append(criterion.EvidenceRef is { } evidence ? $" (evidence: {evidence})" : "");
+        return story.Length <= ChronicleStoryLimit ? story.ToString() : story.ToString(0, ChronicleStoryLimit - 1) + "\u2026";
+    }
+
+    /// <summary>The story limit of a milestone proposal (docs/system/contracts/milestones.md).</summary>
+    private const int ChronicleStoryLimit = 8000;
+
+    private static string ChronicleFailure(string id, GoalChronicleResult proposal)
+    {
+        var reason = $"{id}: Chronicle milestone not proposed ({proposal.Error ?? "proposal-failed"}): {proposal.Message}";
+        reason = string.Join(' ', reason.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return reason.Length <= 500 ? reason : reason[..499] + "\u2026";
+    }
 
     public GoalWriteResult MissMilestone(string projectName, string key, string id, MissGoalMilestoneRequest body, StudioUser? user)
     {

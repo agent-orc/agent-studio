@@ -176,7 +176,8 @@ remains independent of this derived display value.
 All six routes below take optional `expectedRevision` and return the standard
 goal write result with the new revision. Each successful request writes one
 data commit and appends one history entry with `field: "milestone"` and the
-milestone id in its reason. Owner and operators with `project.cards.write`
+milestone id in its reason. Reach then writes the chronicle link as a second
+commit, described below. Owner and operators with `project.cards.write`
 and the T1 `goal.change` operation may write. Team-lead authorization follows
 AGT-5286.
 
@@ -188,7 +189,7 @@ The route prefix is `/api/projects/{p}/goals/{key}/milestones`.
 | PUT `/{id}` | Optional `title`, `due` before the first move, `criteria` (object mapping existing criterion ids to new text). Changing criterion text clears its check and evidence. |
 | POST `/{id}/criteria/{cid}` | Required boolean `done`, optional single-line `evidenceRef`. Studio records the checking actor and time. |
 | POST `/{id}/move` | `toDue`, single-line `reason` of 1 to 500 characters. Appends a move with the previous and new dates. |
-| POST `/{id}/reach` | All criteria must be done. Studio records the reaching actor and time. |
+| POST `/{id}/reach` | All criteria must be done. Studio records the reaching actor and time, then proposes the chronicle milestone (see below). |
 | POST `/{id}/miss` | Single-line `reason` of 1 to 500 characters, recorded in history. |
 
 Dates and text follow the schema above. Reached and missed milestones are
@@ -199,6 +200,20 @@ with 409 `criteria-open`. Unknown milestone or criterion ids return 404
 `validation`, and authenticated callers without write authority receive 403.
 A stale revision
 returns 409 `stale-revision`.
+
+After reach commits, Studio proposes a chronicle milestone with `sourceKind`
+`goal` and `sourceRef` `<goalKey>/<milestoneId>` (AGT-5279, owner decision E2;
+[milestones contract](../system/contracts/milestones.md#reached-goal-milestones)).
+A second data commit stores the returned `MS-<n>` id in `chronicleMilestoneId`
+and adds no history entry. If the proposal fails, the milestone stays reached
+and the second commit appends a `milestone` history entry from `reached` to
+`reached`, with the reason `M<n>: Chronicle milestone not proposed (<error>): <message>`.
+The reach response shows the goal after the second commit. If that commit
+cannot be written, the response shows the goal after the reach commit.
+A repeated reach of a reached milestone without `chronicleMilestoneId` runs
+the proposal again and reuses a proposal that already stands for the same
+`sourceRef`. A repeated reach of a linked milestone returns 409
+`invalid-transition` as before.
 
 ## States
 
@@ -296,6 +311,29 @@ goal cost account and budget of AGT-5014 T5 and T6 exist; a null spend share
 never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) stays null
 until AGT-5291 records it, so Q3 reads card progress only.
 
+### Problems
+
+The status route also lists the goal's problems (owner's model of
+21.12.2026, AGT-5283) in `problems`, each `{ kind, ref, title, since, onIt }`
+and sorted by `since`. The list is collected at read time; nothing is stored,
+and quota refusals are read from the card markers, never as events. Accepted
+and archived goal cards add no problem.
+
+| `kind` | `ref` | `since` |
+|---|---|---|
+| `escalated` | A goal card in `5e-escalated` | Its lane entry. |
+| `parked` | A goal card parked by an operator, in `3b-code-not-complete`, or with a parked blocker outside `5e-escalated` | The operator park, the lane entry, or the blocker's park time. |
+| `red-gate` | A goal card whose latest batch-gate pre-check is red and was taken after the card entered its lane | The card's phase start; the verdict time without a phase. |
+| `quota-stop` | A goal card in phase `quota-waiting`, with a quota-reset wait marker, a quota-admission refusal or a `quota-wait` pickup hold | The phase start, the marker start, the refusal or the hold start. |
+| `guardrail-breached` | Any `breached` Guardrail of the project | The history entry of the breach. |
+| `milestone-overdue` | A milestone id of the goal with `displayState` `overdue` | Its `due` date at 00:00 UTC. |
+
+`onIt` is, for a card, the agent of a card running in `3-progress`, else the
+actor of an operator park, else the goal's team lead (`teamLeadInstance`);
+for a Guardrail its owner; for a milestone the team lead. It is null when none
+of these is known. The goal list counts the problems of every goal in
+`problemCount`.
+
 ## History
 
 Every state change appends an entry to `history`: actor, time (UTC), reason,
@@ -308,6 +346,34 @@ to a successor or to the Owner appends an entry with `field: "owner"`; a goal
 held by the Owner has owner `owner` and `ownerName` `Owner`
 ([retirement with handover](../system/contracts/people-partner-review.md#retirement-with-handover)). `lastStateChange` is the newest entry
 without `field`.
+
+## Journal
+
+Each goal has a journal (owner's model and decision D3 of 21 December 2026,
+AGT-5284). `GET /api/projects/{p}/goals/{key}/journal?before=&limit=`
+requires `project.read` and returns `{ entries, nextBefore }`. Entries are
+newest first; each has `id`, `at` (UTC), `author`, `authorKind`, `kind`,
+`text` and `refs`. Entries that share a time are ordered by `id`, descending.
+
+| `kind` | Source | Stored |
+|---|---|---|
+| `state` | A goal `history` entry without `field`. | No, derived at read time. |
+| `milestone` | A goal `history` entry with `field: "milestone"` (`refs` holds the milestone id), or a [chronicle milestone](../system/contracts/milestones.md) with `sourceKind` `goal` and the goal key as `sourceRef`: one entry when proposed, one when confirmed or rejected. | No, derived at read time. |
+| `governance` | A goal `history` entry with any other `field` (`rank`, `hardLimit`, `threshold`, `owner`, `heldAs`, `fields`). | No, derived at read time. |
+| `decision` | A decision record that names the goal in `places.goalKeys` and that the caller may read, at its effective decision time. `refs` holds the record id. | No, derived at read time. |
+| `team-lead-report`, `operator` | Authored entries. | Yes, in `<TaskRepository>/.metadata/goals/journal.sqlite`, table `entries(id, project, goal_key, at, author, author_kind, kind, text, refs)`, next to the milestones file. |
+
+`authorKind` of a history entry is `owner` for a `human:` actor,
+`team-member` for a `@handle` and `operator` otherwise. A decision entry
+takes the kind of its last decider. Writing authored entries is not part of
+this route; it follows with AGT-5285.
+
+Paging: `limit` defaults to 50 and is capped at 200; a value below 1 or not
+a whole number returns 400 `validation`. `nextBefore` is null on the last
+page; otherwise pass it unchanged as `before` to read the next page without
+duplicates or gaps. `before` also accepts an ISO 8601 time and then returns
+entries strictly older than it. A malformed `before` returns 400
+`validation`. An unknown project or goal returns 404 `not-found`.
 
 ## Rank
 
@@ -474,10 +540,11 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. |
+| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. Every goal carries `problemCount`, the number of its [problems](#problems). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
-| GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare` and `evaluatedAtUtc`. 404 `not-found` for an unknown project or goal. |
+| GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
+| GET | `/api/projects/{p}/goals/{key}/journal` | The goal journal, newest first, paged with `before` and `limit`. See [Journal](#journal). |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
 | PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, check, threshold, consequence, review date. A `health` value is refused with 400 `validation` (`health is computed`). |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
@@ -501,7 +568,26 @@ the [Focus Graph permission and report visibility rules](../system/contracts/foc
 **Trace on System Canvas** opens the selected goal in the graph within the
 Goals view. The **Goal board** groups Guardrails and Outcomes by lifecycle
 state and keeps rank or key order within each state. Existing `?focus=<goal>`
-links open the table with the named goal selected.
+links open the table with the named goal selected. The Goals item sits in the
+Work navigation group (AGT-5288).
+
+## Goal page
+
+**Open page** in the table and **Open goal** on the Goal board open the page
+of one goal at `#/goals/<project>/<goal-key>` (AGT-5288, owner decision E8).
+Its header (U1) shows the title, the stored lifecycle state (a proposed
+Outcome reads as Draft), the computed state and the continues-when sentence
+from `GET /api/projects/{p}/goals/{key}/status`, the measure, the next
+milestone, the owner (`humanOwner`, else the answering team member) and the
+team lead (`teamLeadInstance`, else its role, else the answering team
+member). Only a session with the Owner role sees **Pause goal** on an active
+Outcome and **Resume goal** on a paused one; both post
+`/api/projects/{p}/goals/{key}/move` with a reason, and Pause takes an
+optional resume date after today. The milestone timeline (U2) lists the
+milestones by due date with their display state and criteria done of total;
+opening a milestone shows its criteria and its moves with their reasons.
+Cards by milestone, problems and decisions, journal, team and costs follow in
+AGT-5289 and AGT-5290.
 
 A grey Stale indicator
 appears when the last owner report, or the goal's creation time before its

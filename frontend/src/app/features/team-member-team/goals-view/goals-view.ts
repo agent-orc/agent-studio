@@ -1,6 +1,7 @@
 import { FocusGraphComponent, FocusGraphService } from '../../focus-graph';
 import { OfflineBannerComponent } from '../../../components/offline-banner/offline-banner.component';
 import { type GraphOptions } from '../../../core/navigation/graph-route-options';
+import { goalHref } from '../../../core/navigation/studio-route';
 import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { catchError, from, map, mergeMap, of } from 'rxjs';
@@ -154,11 +155,20 @@ export class GoalsViewComponent {
     this.activeTab.set('canvas');
   }
 
+  /** AGT-5288: each goal opens its own page, `#/goals/<project>/<goalKey>`. */
   openGoal(key: string): void {
-    this.selectGoal(key);
-    this.activeTab.set('lineage');
-    this.tabs.open({ kind: 'team', teamMemberId: `goals:${this.projectId()}`, goalKey: key,
-      workspaceId: this.project()?.workspaceId });
+    this.tabs.open({ kind: 'goal', projectName: this.projectId(), goalKey: key });
+  }
+
+  goalPageHref(key: string): string {
+    return goalHref({ projectName: this.projectId(), goalKey: key });
+  }
+
+  /** A plain click opens the page in place; a modified click keeps the browser's own handling. */
+  openGoalPage(event: MouseEvent, key: string): void {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    this.openGoal(key);
   }
 
   showInGraph(key: string): void {

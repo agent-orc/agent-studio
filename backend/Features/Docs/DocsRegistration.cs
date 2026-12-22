@@ -51,14 +51,19 @@ internal static class DocsRegistration
             sp.GetService<AgentStudio.TeamMembers.TeamMemberReportStore>(), sp.GetService<AgentStudio.TeamMembers.TeamMemberActivationStore>(),
             sp.GetService<AgentStudio.TeamMembers.TeamMemberGoalDecisionStore>(),
             sp.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
-            sp.GetService<ILogger<AgentStudio.Goals.GoalService>>()));
+            sp.GetService<ILogger<AgentStudio.Goals.GoalService>>(),
+            // AGT-5279: a reached goal milestone proposes its chronicle milestone.
+            sp.GetService<AgentStudio.Goals.IGoalChronicle>()));
         // AGT-5282: the computed Outcome state (owner decision E3).
         registrations.AddSingleton(sp => new AgentStudio.Goals.GoalStateService(sp.GetRequiredService<AgentStudio.Goals.GoalService>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<ProjectRegistry>(),
             sp.GetRequiredService<TimelineLog>(), sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
-            sp.GetService<TimeProvider>()));
+            sp.GetService<TimeProvider>(), sp.GetService<AgentStudio.Gates.BatchGateStore>()));
         // AGT-5281: the paused-goal facts of the pickup paths.
         registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
+        // AGT-5284: the goal journal over derived records and the stored authored entries.
+        registrations.AddSingleton<AgentStudio.Goals.GoalJournalStore>();
+        registrations.AddSingleton<AgentStudio.Goals.GoalJournal>();
         registrations.AddSingleton<WorkbenchGoalService>();
         registrations.AddSingleton<WorkbenchLifecycleService>();
         registrations.AddSingleton<DocumentStateService>();
