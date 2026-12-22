@@ -437,8 +437,6 @@ T2). The steward's standing grant leaves out `routing.distribution.apply`, so
 the member never reaches the operator move routes. It applies only through
 the coordinator.
 
-nothing and ends the terms of an earlier round.
-
 ## Fit outcomes and fit table proposals (AGT-5249)
 
 QD-D5 option B: `backend/Policies/provider-fit.v1.json` (AGT-5241) starts from
