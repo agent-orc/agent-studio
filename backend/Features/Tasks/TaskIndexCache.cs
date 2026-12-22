@@ -1004,6 +1004,59 @@ public sealed class TaskIndexCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// AGT-5318: publish one lane move of a card that keeps its folder (the
+    /// flat layout) into the published generation without a workspace walk.
+    /// A move used to invalidate the whole index, so the next card lookup of
+    /// the same request waited for a scan of every card. Returns false when
+    /// the card is not in the published generation; the caller then
+    /// invalidates as before.
+    /// </summary>
+    public bool PublishMovedMutation(TaskInfo info)
+    {
+        lock (_corePublicationLock)
+        {
+            lock (_lock)
+            {
+                if (!_hasSnapshot) return false;
+                var prior = _publication;
+                var liveIndex = prior.Live.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archiveIndex = prior.Archive.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                if (liveIndex < 0 && archiveIndex < 0) return false;
+            }
+            PublishCore(info);
+            lock (_lock)
+            {
+                var prior = _publication;
+                var liveIndex = prior.Live.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archiveIndex = prior.Archive.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archived = info.State == TaskStates.Archive;
+                var live = liveIndex < 0 ? prior.Live
+                    : archived ? prior.Live.RemoveAt(liveIndex) : prior.Live.SetItem(liveIndex, info);
+                var archive = archiveIndex < 0 ? prior.Archive
+                    : archived ? prior.Archive.SetItem(archiveIndex, info) : prior.Archive.RemoveAt(archiveIndex);
+                if (archived && archiveIndex < 0) archive = archive.Add(info);
+                if (!archived && liveIndex < 0) live = live.Add(info);
+                // The lane is a reference fact (a dependency is met in Completed),
+                // so the reference indexes follow the moved card.
+                var all = live.Concat(archive).ToArray();
+                _publication = new TaskIndexPublication(live, archive,
+                    TaskReferenceIndex.Build(all),
+                    TaskReferenceIndex.Build(all.Where(task => !task.Fixture)),
+                    prior.Generation + 1);
+                var mutationGeneration = ++_requiredMutationGen;
+                _publishedMutationGen = mutationGeneration;
+                _apiTaskStamps[info.FolderPath] = SourceStamp(info);
+                if (_incremental)
+                    _pendingFolderPaths.Add(Path.Combine(info.FolderPath, "task.json"));
+                // A scan already in flight may contain the old lane. Its
+                // generation check keeps it dirty for one reconciliation pass.
+                if (_refreshCompletion is not null) ++_invalidationGen;
+            }
+            return true;
+        }
+    }
+
     internal readonly record struct FolderRead(TaskInfo? Info, Action? Repair = null);
 
     // Order the read with publication. A legacy repair takes the folder lock,

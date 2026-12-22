@@ -19,7 +19,10 @@ public static partial class TaskCrudEndpoints
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
-        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        using (TaskSwitchTrace.Span("lock.claim-gate"))
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        // AGT-5318: the stage breakdown of the timing line names each part.
+        var checks = TaskSwitchTrace.Span("move.checks");
         try
         {
             var card = scanner.FindJob(jobId, watchPath);
@@ -134,8 +137,10 @@ public static partial class TaskCrudEndpoints
                 operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
                 expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
                 requireVerifiedPublication: requireVerifiedPublication);
+            checks.Dispose();
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
+            using var followUp = TaskSwitchTrace.Span("move.follow-up");
             if (moved.Status != MoveJobStatus.Success
                 && TimelineActors.IsHuman(OperatorActor(context)))
                 timeline.Append(card.FolderPath, TimelineEventKinds.OwnerMoveRefused,
@@ -196,6 +201,7 @@ public static partial class TaskCrudEndpoints
         }
         finally
         {
+            checks.Dispose();
             LeaseEndpoints.ClaimGate.Release();
         }
     }

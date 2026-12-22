@@ -161,11 +161,14 @@ public class TaskStateMachine
         // the first scan. An uncached scan enumerates every lane separately;
         // without this early lock it can miss a different task that another
         // writer moves between those enumerations.
-        using var requestedPathLock = string.IsNullOrWhiteSpace(watchPath)
-            ? null
-            : acceptedResearchFields is null
-                ? _laneMutex.Acquire(watchPath)
-                : _laneMutex.TryAcquireStrict(watchPath);
+        IDisposable? acquiredPathLock;
+        using (TaskSwitchTrace.Span("lock.lane"))
+            acquiredPathLock = string.IsNullOrWhiteSpace(watchPath)
+                ? null
+                : acceptedResearchFields is null
+                    ? _laneMutex.Acquire(watchPath)
+                    : _laneMutex.TryAcquireStrict(watchPath);
+        using var requestedPathLock = acquiredPathLock;
         if (acceptedResearchFields is not null && requestedPathLock is null)
             return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The card is moving. Retry the Magazine review transition.");
         var info = FindJobForLaneMutation(jobId, watchPath);
@@ -339,9 +342,11 @@ public class TaskStateMachine
                 var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger,
                     targetState == TaskStates.Ready ? operationId : null, acceptedResearchFields);
                 if (result.Location == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+                DateTime? enteredLaneAt = null;
                 if (result.Changed)
                 {
-                    TaskJsonFile.UpdateField(recheck.FolderPath, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+                    enteredLaneAt = DateTime.UtcNow;
+                    TaskJsonFile.UpdateField(recheck.FolderPath, "enteredLaneAt", enteredLaneAt.Value.ToString("o"), _logger);
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
@@ -351,14 +356,19 @@ public class TaskStateMachine
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
-                    _scanner.InvalidateCache();
-                    _scanner.PublishCoreFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
+                    // AGT-5318: the folder stays, so the move publishes the card
+                    // instead of sending the next lookup to a full workspace scan.
+                    using (TaskSwitchTrace.Span("move.board-projection"))
+                        _scanner.PublishMovedFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
                     EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, recheck.Id, recheck.State, targetState);
                     ClearReviewPriorityOnExit(recheck, targetState);
                     UpdateCompletionGateCancellation(recheck, targetState);
                     ReleaseSettledConflict(recheck, targetState, recheck.FolderPath);
                 }
-                return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
+                return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath)
+                {
+                    EnteredLaneAtUtc = enteredLaneAt,
+                };
             }
             catch (Exception ex)
             {
@@ -431,8 +441,9 @@ public class TaskStateMachine
             // Lane-entry sort anchor: the task just entered targetState, so
             // re-stamp its entry time. Drives the lane-entry default sort
             // (newest entry on top). Migration paths deliberately skip this.
+            var enteredLaneAt = DateTime.UtcNow;
             if (!stagedResearchMetadata)
-                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt.ToString("o"), _logger);
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
@@ -453,9 +464,12 @@ public class TaskStateMachine
             // sequence (e.g. drag a card, frontend re-polls) never sees the
             // pre-move snapshot. The 250 ms FileSystemWatcher debounce alone
             // is too slow for that round-trip.
-            _scanner.InvalidateCache();
-            _scanner.MoveCoreFromFolder(recheck.FolderPath, targetDir,
-                recheck.WatchPath, recheck.ProjectName, targetState);
+            using (TaskSwitchTrace.Span("move.board-projection"))
+            {
+                _scanner.InvalidateCache();
+                _scanner.MoveCoreFromFolder(recheck.FolderPath, targetDir,
+                    recheck.WatchPath, recheck.ProjectName, targetState);
+            }
             EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, targetSlug, recheck.State, targetState);
             ClearReviewPriorityOnExit(recheck, targetState);
             UpdateCompletionGateCancellation(recheck, targetState);
@@ -463,7 +477,10 @@ public class TaskStateMachine
             // Hand the post-move path back to the caller so chat-log writes
             // and follow-up files cannot land in the now-vanished source
             // folder via a stale FindJob result (see MoveJobOutcome docs).
-            return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: targetDir);
+            return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: targetDir)
+            {
+                EnteredLaneAtUtc = enteredLaneAt,
+            };
         }
         catch (Exception ex)
         {
