@@ -83,7 +83,6 @@ public sealed partial class GateFailureRouterTests : IDisposable
 
     [Theory]
     [InlineData("environment-worker-crash.AGT-2724.log", TaskStates.AutoReview)]
-    [InlineData("environment-run-budget.AGT-2839.log", TaskStates.AutoReview)]
     [InlineData("environment-worker-crash.AGT-2724.log", TaskStates.HumanReview)]
     public async Task EnvironmentClass_NeverReachesHumanReview_AndIsHandedToTheReplayLadder(
         string fixture, string lane)
@@ -110,6 +109,31 @@ public sealed partial class GateFailureRouterTests : IDisposable
         // Repeat sweeps neither park it nor raise anything.
         await stack.Reconciler.RunOnceAsync();
         Assert.Equal(TaskStates.AutoReview, Card(stack, id).State);
+        Assert.Empty(stack.Interventions.List(_watchPath));
+    }
+
+    [Fact]
+    public async Task RunBudgetWithoutARedTest_ParksTypedAtOnce_AndPinsItsSubject()
+    {
+        var stack = Build();
+        var id = SeedRedGate(stack, "run budget", "environment-run-budget.AGT-2839.log", TaskStates.AutoReview,
+            AcceptedIntegrationFailureCodes.GateEnvironmentFailure);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        var card = Card(stack, id);
+        Assert.Equal(TaskStates.Escalated, card.State);
+        Assert.Equal(GateFailureParkCategories.RunBudget, card.ParkedBlocker?.BlockerType);
+        Assert.Contains("gate-run budget of 30 min without a red test", card.ParkedBlocker!.Reason);
+        Assert.Contains("Retry integration", card.ParkedBlocker.Reason);
+        var receipt = GateFailureRouter.ReadReceipt(card.FolderPath)!;
+        Assert.Equal(GateFailureRouteAction.ParkExhausted, receipt.Route!.Action);
+        var status = stack.Integration.BuildLookup([card])[card.TaskKey];
+        Assert.Equal(status.TargetRefFingerprint, receipt.RunBudgetSubject?.TargetRefFingerprint);
+        Assert.Equal(GateRunBudgetDefaults.DefaultSeconds, receipt.RunBudgetSubject?.BudgetSeconds);
+        var step = stack.Integration.ReadLatestMergeStep(card)!;
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateEnvironmentFailure, step.FailureCode);
+        Assert.True(GateRunBudgetStops.Read(card.FolderPath, status, receipt.DeliverySha, step.CompletedAt).Stop);
         Assert.Empty(stack.Interventions.List(_watchPath));
     }
 

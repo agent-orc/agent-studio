@@ -65,7 +65,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     {
         var stack = Build();
         var delivery = SeedGateEnvironmentFailure(stack, "due", failedMinutesAgo: 6, state: state,
-            failureReason: "GateEnvironment: gate-run budget exceeded (limit=1800000ms, consumed=1800164ms); no failed tests.");
+            failureReason: "GateEnvironment: Worker exited unexpectedly before verification completed; no failed tests.");
         var reviewsBefore = stack.Authority.GetTaskProjection(stack.TaskKey("due")).ReviewAttempts.Count;
 
         var sweep = await stack.Retries.RunOnceAsync();
@@ -112,11 +112,11 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Sweep_AfterTheLastRung_ParksWithAReasonNamingTheEnvironmentFailure(bool budgetOverrun)
+    public async Task Sweep_AfterTheLastRung_ParksWithAReasonNamingTheEnvironmentFailure(bool workerCrash)
     {
         var stack = Build();
         var delivery = SeedGateEnvironmentFailure(stack, "spent", failedMinutesAgo: 600,
-            failureReason: budgetOverrun ? "GateEnvironment: gate-run budget exceeded limit=1800000ms consumed=1800164ms" : null);
+            failureReason: workerCrash ? "GateEnvironment: Worker exited unexpectedly before verification completed" : null);
         for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, "spent", delivery, rung);
 
         var sweep = await stack.Retries.RunOnceAsync();
@@ -133,7 +133,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             status.Failure.Reason,
             StringComparison.Ordinal);
         // The original gate evidence survives inside the parked reason.
-        Assert.Contains(budgetOverrun ? "gate-run budget exceeded" : "does not match .nvmrc", status.Failure.Reason, StringComparison.Ordinal);
+        Assert.Contains(workerCrash ? "Worker exited unexpectedly" : "does not match .nvmrc", status.Failure.Reason, StringComparison.Ordinal);
         Assert.Contains("Gate evidence:", status.Failure.Reason);
         Assert.Contains("No healthy alternative gate host is configured", status.Failure.Reason);
 
@@ -306,20 +306,20 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task CompletedRepairHoldsAndReplaysANewRunBudgetDelivery(bool byOperator, bool alreadyParked)
+    public async Task CompletedRepairHoldsAndReplaysANewHostFaultDelivery(bool byOperator, bool alreadyParked)
     {
-        const string id = "returning-budget-fault";
+        const string id = "returning-host-fault";
         const string hostName = "unidentified-gate-host";
-        const string fingerprint = "gate-environment:run-budget";
+        const string fingerprint = "gate-environment:worker-crash";
         GateEnvironmentHostRepair? atExecution = null;
         var stack = Build(onGateRun: () => atExecution = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint));
-        var repair = await ParkRunBudgetFailureAsync(stack);
-        var original = stack.Scanner.FindJob("run-budget", _watchPath)!;
+        var repair = await ParkHostFaultAsync(stack);
+        var original = stack.Scanner.FindJob("host-fault", _watchPath)!;
         TaskJsonFile.UpdateField(original.FolderPath, "state", TaskStates.Completed,
             NullLogger<GateEnvironmentRetryServiceTests>.Instance);
         CompleteRepair(stack, repair);
 
-        var delivery = SeedRunBudgetFailure(stack, id, "AGT-2816");
+        var delivery = SeedHostFaultFailure(stack, id, "AGT-2816");
         var job = stack.Scanner.FindJob(id, _watchPath)!;
         if (alreadyParked)
             GateEnvironmentRetryReceipts.RecordParked(stack.Timeline, job.FolderPath, delivery, 3, "Legacy park.");
@@ -364,11 +364,11 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     public async Task IndependentExecutedGateCanReleaseQuarantineWithoutAWaitingDelivery(string scenario, bool released)
     {
         const string hostName = "unidentified-gate-host";
-        const string fingerprint = "gate-environment:run-budget";
+        const string fingerprint = "gate-environment:worker-crash";
         const string proofId = "independent-proof";
         var stack = Build();
-        var repair = await ParkRunBudgetFailureAsync(stack);
-        var original = stack.Scanner.FindJob("run-budget", _watchPath)!;
+        var repair = await ParkHostFaultAsync(stack);
+        var original = stack.Scanner.FindJob("host-fault", _watchPath)!;
         TaskJsonFile.UpdateField(original.FolderPath, "state", TaskStates.Completed,
             NullLogger<GateEnvironmentRetryServiceTests>.Instance);
         var host = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
@@ -426,7 +426,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.True(before.Quarantined);
         Assert.Equal(3, before.AttemptsSpent);
         var held = Assert.Single(before.HeldDeliveries);
-        var otherFingerprint = GateEnvironmentHostRepairs.Read(_watchPath, hostName, "gate-environment:run-budget");
+        var otherFingerprint = GateEnvironmentHostRepairs.Read(_watchPath, hostName, "gate-environment:worker-crash");
         Assert.True(GateEnvironmentHostRepairs.TryWrite(_watchPath, otherFingerprint,
             otherFingerprint with { AttemptsSpent = 2, LastAttemptAt = before.LastAttemptAt }));
         var legacyQuarantine = GateEnvironmentHostRepairs.Read(_watchPath, hostName, "legacy-relocation");
@@ -544,14 +544,14 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SuccessfulRepairReplayStartsAFreshHostLadderForTheNextRunBudgetFailure()
+    public async Task SuccessfulRepairReplayStartsAFreshHostLadderForTheNextHostFaultFailure()
     {
         var stack = Build();
-        var repair = await ParkRunBudgetFailureAsync(stack);
-        var job = stack.Scanner.FindJob("run-budget", _watchPath)!;
+        var repair = await ParkHostFaultAsync(stack);
+        var job = stack.Scanner.FindJob("host-fault", _watchPath)!;
         var host = ReadHost(stack, job);
         Assert.True(GateEnvironmentHostRepairs.IsQuarantined(_watchPath, host.Host));
-        var otherHeld = SeedRunBudgetFailure(stack, "another-held-budget-fault", "AGT-2818");
+        var otherHeld = SeedHostFaultFailure(stack, "another-held-host-fault", "AGT-2818");
         Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
         CompleteRepair(stack, repair);
 
@@ -562,11 +562,11 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.False(GateEnvironmentHostRepairs.IsQuarantined(_watchPath, host.Host));
         Assert.Equal(1, (await restarted.Retries.RunOnceAsync()).Retried);
         Assert.True(IsAncestor(otherHeld, "develop"));
-        SeedRunBudgetFailure(restarted, "later-budget-fault", "AGT-2817");
+        SeedHostFaultFailure(restarted, "later-host-fault", "AGT-2817");
         var sweep = await restarted.Retries.RunOnceAsync();
         Assert.Equal(0, sweep.Parked);
         Assert.Equal(1, sweep.Retried);
-        var retry = Assert.Single(Receipts(restarted, "later-budget-fault"));
+        var retry = Assert.Single(Receipts(restarted, "later-host-fault"));
         Assert.Equal("1", retry.Details![GateEnvironmentRetryReceipts.RungKey]);
     }
 
@@ -575,10 +575,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     {
         GateEnvironmentHostRepair? pending = null;
         var stack = Build(onGateRun: () => pending =
-            GateEnvironmentHostRepairs.Read(_watchPath, "unidentified-gate-host", "gate-environment:run-budget"));
-        var repair = await ParkRunBudgetFailureAsync(stack);
+            GateEnvironmentHostRepairs.Read(_watchPath, "unidentified-gate-host", "gate-environment:worker-crash"));
+        var repair = await ParkHostFaultAsync(stack);
         CompleteRepair(stack, repair);
-        var job = stack.Scanner.FindJob("run-budget", _watchPath)!;
+        var job = stack.Scanner.FindJob("host-fault", _watchPath)!;
         var replay = await stack.Retries.RetryNowAsync(job);
         Assert.True(replay.Integrated, replay.Reason);
 
@@ -600,12 +600,12 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     public async Task QuarantineRefusalNamesTheRepairCardAndItsState()
     {
         var stack = Build();
-        var repair = await ParkRunBudgetFailureAsync(stack);
+        var repair = await ParkHostFaultAsync(stack);
         using var factory = RetryEndpointFactory(stack);
         using var client = CreateRetryEndpointClient(factory);
 
         using var response = await client.PostAsync(
-            $"/api/tasks/run-budget/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
+            $"/api/tasks/host-fault/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
 
         Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -633,26 +633,144 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         return delivery;
     }
 
-    private const string RunBudgetFailure = "The gate violated gate-run budget before verification completed.";
+    private const string HostFaultFailure = "A test worker crashed under the gate host: Worker exited unexpectedly.";
 
-    private string SeedRunBudgetFailure(Stack stack, string id, string key)
+    private string SeedHostFaultFailure(Stack stack, string id, string key)
     {
-        var delivery = SeedGateEnvironmentFailure(stack, id, 600, failureReason: RunBudgetFailure, key: key);
+        var delivery = SeedGateEnvironmentFailure(stack, id, 600, failureReason: HostFaultFailure, key: key);
         var job = stack.Scanner.FindJob(id, _watchPath)!;
         var evidence = Path.Combine(job.FolderPath, "post-steps");
         Directory.CreateDirectory(evidence);
-        var triage = GateFailureTriagePolicy.Classify($"verdict=Fail\nreason={RunBudgetFailure}");
-        Assert.Equal("gate-environment:run-budget", triage.Fingerprint);
+        var triage = GateFailureTriagePolicy.Classify($"verdict=Fail\nreason={HostFaultFailure}");
+        Assert.Equal("gate-environment:worker-crash", triage.Fingerprint);
         File.WriteAllText(Path.Combine(evidence, GateFailureTriageReceipt.FileName),
             JsonSerializer.Serialize(new GateFailureTriageReceipt { DeliverySha = delivery, Triage = triage },
                 new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         return delivery;
     }
 
-    private async Task<TaskInfo> ParkRunBudgetFailureAsync(Stack stack)
+    private const string RunBudgetStopReason =
+        "The build gate blocked the merge into develop: `dotnet test backend.Tests/OrchestratorApi.Tests.csproj` "
+        + "violated gate-run budget (limit=1500000ms, consumed=1500536ms, phase=verification); no failed tests.";
+
+    /// <summary>
+    /// AGT-5316: a card the router parked after its gate used up the gate-run
+    /// budget without a red test, with the subject pinned when it was routed.
+    /// </summary>
+    private string SeedRunBudgetStop(Stack stack, string id)
     {
-        const string id = "run-budget";
-        var delivery = SeedRunBudgetFailure(stack, id, "AGT-2815");
+        var delivery = SeedGateEnvironmentFailure(stack, id, 600, state: TaskStates.Escalated,
+            failureReason: RunBudgetStopReason);
+        var job = stack.Scanner.FindJob(id, _watchPath)!;
+        var status = stack.Integration.BuildLookup([job])[job.TaskKey];
+        var triage = GateFailureTriagePolicy.Classify("verdict=Fail exit=-1 failureKind=Environment\n"
+            + "reason=" + RunBudgetStopReason + "\n"
+            + "budget=gate-run limitMs=1500000 consumedMs=1500536 phase=verification\n--- last-300-lines ---\n");
+        Assert.NotNull(triage.RunBudget);
+        var route = GateFailureRoutingPolicy.Decide(triage, new GateFailureRoutingFacts(true, null, 0, true));
+        Assert.Equal(GateFailureParkCategories.RunBudget, route.Category);
+        var parkReason = GateFailureRoutingPolicy.ParkReason(triage, route);
+        Directory.CreateDirectory(Path.Combine(job.FolderPath, "post-steps"));
+        File.WriteAllText(Path.Combine(job.FolderPath, "post-steps", GateFailureTriageReceipt.FileName),
+            JsonSerializer.Serialize(new GateFailureTriageReceipt
+            {
+                LogName = "pre-develop-build-gate-1.log",
+                DeliverySha = delivery,
+                Triage = triage,
+                Route = route,
+                ParkReason = parkReason,
+                MergeCompletedAt = stack.Integration.ReadLatestMergeStep(job)?.CompletedAt,
+                RunBudgetSubject = GateRunBudgetStops.Current(status, null, null),
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        ParkedBlockerMarker.Write(job.FolderPath, ParkedBlockerCatalog.Build(TaskStates.Escalated, parkReason,
+            new DateTime(2026, 12, 22, 6, 43, 32, DateTimeKind.Utc), LaneChangeCauses.AcceptanceIntegrationFailed, GateFailureParkCategories.RunBudget)!);
+        Assert.Equal(GateFailureParkCategories.RunBudget, ParkedBlockerMarker.TryRead(job.FolderPath)!.BlockerType);
+        return delivery;
+    }
+
+    private void AdvanceDevelop(string name)
+    {
+        File.WriteAllText(Path.Combine(_repo, name + ".txt"), name + "\n");
+        Git(_repo, "add", "-A");
+        Git(_repo, "commit", "-q", "-m", "feat: " + name);
+    }
+
+    [Fact]
+    public async Task Sweep_DoesNotReplayARunBudgetStopOnAnUnchangedSubject_AndReplaysOnceAfterTheBranchMoved()
+    {
+        var stack = Build();
+        var delivery = SeedRunBudgetStop(stack, "budget-stop");
+        var job = stack.Scanner.FindJob("budget-stop", _watchPath)!;
+        var evaluation = stack.Retries.Evaluate(job, stack.Integration.BuildLookup([job])[job.TaskKey],
+            GateEnvironmentRetryOptions.Default);
+        Assert.True(evaluation.Facts.RunBudgetStop);
+        Assert.False(evaluation.Facts.HumanHold);
+        // A used-up budget is no host fault: no host custody, no repair card.
+        Assert.Null(evaluation.Host);
+
+        var unchanged = await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(0, unchanged.Retried);
+        Assert.Equal(0, unchanged.Parked);
+        Assert.Equal(0, stack.Gate.Invocations);
+        Assert.Empty(Receipts(stack, "budget-stop"));
+
+        AdvanceDevelop("next-delivery");
+        var changed = await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(1, changed.Retried);
+        Assert.Equal(1, stack.Gate.Invocations);
+        Assert.True(IsAncestor(delivery, "develop"));
+        // The parked card returns to its lane, where the merge verdict is taken.
+        Assert.NotEqual(TaskStates.Escalated, stack.Scanner.FindJob("budget-stop", _watchPath)!.State);
+        var receipt = Assert.Single(Receipts(stack, "budget-stop"));
+        Assert.Equal(GateEnvironmentRetrySources.Sweep, receipt.Details![GateEnvironmentRetryReceipts.SourceKey]);
+    }
+
+    [Fact]
+    public async Task Sweep_GivesAChangedRunBudgetSubjectOnlyOneAttempt()
+    {
+        var stack = Build();
+        var delivery = SeedRunBudgetStop(stack, "budget-spent");
+        SeedRetryReceipt(stack, "budget-spent", delivery, 1);
+        AdvanceDevelop("after-the-attempt");
+
+        var sweep = await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(0, sweep.Retried);
+        Assert.Equal(0, stack.Gate.Invocations);
+    }
+
+    [Fact]
+    public async Task RetryNow_OnAParkedRunBudgetStop_StartsExactlyOneAttempt()
+    {
+        var stack = Build(gateEnvironmentFails: true, environmentReason:
+            "`dotnet test backend.Tests/OrchestratorApi.Tests.csproj` violated gate-run budget "
+            + "(limit=1500000ms, consumed=1500212ms, phase=verification)");
+        SeedRunBudgetStop(stack, "budget-retry");
+        var job = stack.Scanner.FindJob("budget-retry", _watchPath)!;
+
+        var result = await stack.Retries.RetryNowAsync(job, operatorActor: "operator");
+
+        Assert.Equal(GateEnvironmentRetryStatus.Replayed, result.Status);
+        Assert.Equal(1, stack.Gate.Invocations);
+        var receipt = Assert.Single(Receipts(stack, "budget-retry"));
+        Assert.Equal(GateEnvironmentRetrySources.Operator, receipt.Details![GateEnvironmentRetryReceipts.SourceKey]);
+
+        // The operator attempt used up the budget again on the same subject:
+        // the ladder does not follow it with an automatic attempt.
+        var after = stack.Scanner.FindJob("budget-retry", _watchPath)!;
+        var status = stack.Integration.BuildLookup([after])[after.TaskKey];
+        Assert.Contains(GateFailureTriagePolicy.RunBudgetMarker, status.Failure!.Reason);
+        var sweep = await stack.Retries.RunOnceAsync();
+        Assert.Equal(0, sweep.Retried);
+        Assert.Equal(1, stack.Gate.Invocations);
+    }
+
+    private async Task<TaskInfo> ParkHostFaultAsync(Stack stack)
+    {
+        const string id = "host-fault";
+        var delivery = SeedHostFaultFailure(stack, id, "AGT-2815");
         MoveToFlatStore(stack, id, 2815);
         for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, id, delivery, rung);
         Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
@@ -1911,7 +2029,8 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Action? onGateRun = null,
         ILogger<GateEnvironmentRetryService>? logger = null,
         string? alternateHost = null,
-        string? secondAlternateHost = null, bool catalogReplay = false, string? gateHost = null, TimeProvider? time = null)
+        string? secondAlternateHost = null, bool catalogReplay = false, string? gateHost = null, TimeProvider? time = null,
+        string? environmentReason = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1938,7 +2057,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var integration = new TaskIntegrationStatusService(
             git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance);
-        var gate = new ScriptedBuildTestGateRunner(gateEnvironmentFails, onGateRun);
+        var gate = new ScriptedBuildTestGateRunner(gateEnvironmentFails, onGateRun, environmentReason);
         var runner = new MergeIntoDevelopRunner(
             git,
             pipeline,
@@ -2087,11 +2206,13 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     {
         private readonly bool _environmentFails;
         private readonly Action? _duringRun;
+        private readonly string _environmentReason;
 
-        public ScriptedBuildTestGateRunner(bool environmentFails, Action? duringRun)
+        public ScriptedBuildTestGateRunner(bool environmentFails, Action? duringRun, string? environmentReason = null)
         {
             _environmentFails = environmentFails;
             _duringRun = duringRun;
+            _environmentReason = environmentReason ?? "Tool 'node' version v24.18.0 does not match .nvmrc";
         }
 
         public int Invocations { get; private set; }
@@ -2114,7 +2235,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
                     1,
                     5,
                     string.Empty,
-                    "Tool 'node' version v24.18.0 does not match .nvmrc",
+                    _environmentReason,
                     false,
                     false)
                 {

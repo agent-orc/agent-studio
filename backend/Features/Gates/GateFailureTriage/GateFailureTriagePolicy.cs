@@ -93,6 +93,9 @@ public sealed record GateFailureTriage(
     public bool IsEnvironment => Class == GateFailureClasses.Environment;
     public bool AfterEvidenceReplay { get; init; }
 
+    /// <summary>For a <see cref="GateEnvironmentKinds.RunBudget"/> verdict: the limit and the suites it covered.</summary>
+    public GateRunBudgetEvidence? RunBudget { get; init; }
+
     public bool CanReplayEvidence => Class == GateFailureClasses.Undecidable
         && (AfterEvidenceReplay || Kind is GateUndecidableKinds.GreenLog or GateUndecidableKinds.MissingItems);
 }
@@ -129,9 +132,24 @@ public static partial class GateFailureTriagePolicy
         ("Remote gate transport failure", GateEnvironmentKinds.Transport),
         ("Worker exited unexpectedly", GateEnvironmentKinds.WorkerCrash),
         ("JavaScript heap out of memory", GateEnvironmentKinds.WorkerCrash),
-        ("violated gate-run budget", GateEnvironmentKinds.RunBudget),
+        (RunBudgetMarker, GateEnvironmentKinds.RunBudget),
         ("violated stage-stalled budget", GateEnvironmentKinds.StageStalled),
     ];
+
+    /// <summary>The text the gate writes when its own gate-run budget stopped it.</summary>
+    public const string RunBudgetMarker = "violated gate-run budget";
+
+    /// <summary>The triage sentence of a run-budget stop without a red test (<see cref="GateRunBudgetEvidence.Describe"/>).</summary>
+    internal const string RunBudgetStopSentence = "used up its gate-run budget";
+
+    /// <summary>
+    /// The failure reason records a stop by the gate-run budget (AGT-5316): the
+    /// gate's own text, or the triage line the router puts in front of it. The
+    /// gate types such a stop as an environment failure only when no test went red.
+    /// </summary>
+    public static bool NamesRunBudgetStop(string? reason)
+        => reason?.Contains(RunBudgetMarker, StringComparison.OrdinalIgnoreCase) == true
+           || reason?.Contains(RunBudgetStopSentence, StringComparison.Ordinal) == true;
 
     /// <summary>Network evidence that can be retried against the same exact gate subject.</summary>
     public static bool ContainsTransportMarker(string? evidence)
@@ -237,6 +255,15 @@ public static partial class GateFailureTriagePolicy
         if (environmentFailure && (RecordedOomKill(reason)
             || !failedTestsObserved && GateEnvironmentKinds.NamesOomKill(reason)))
             return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
+
+        // AGT-5316: the gate's own run budget stopped it before any test or
+        // build step went red. The termination is the gate's decision, so it
+        // outranks crash text in the killed output and a diagnosis whose
+        // baseline ran into the same budget. Without a named item it is no
+        // integration-branch cause and no inconclusive evidence either.
+        var budgetStop = log.Budget.StartsWith("gate-run", StringComparison.Ordinal) || NamesRunBudgetStop(log.Reason);
+        if (budgetStop && items.Count == 0 && !failedTestsObserved)
+            return RunBudgetStop(log);
 
         var diagnosis = Diagnosis(log.Reason);
         // The gate itself can kill a process at its budget. Its resulting
@@ -442,6 +469,15 @@ public static partial class GateFailureTriagePolicy
             ["definition-invalid"]);
     }
 
+    private static GateFailureTriage RunBudgetStop(GateLog log)
+    {
+        var marker = log.Reason.Contains(RunBudgetMarker, StringComparison.OrdinalIgnoreCase)
+            || log.Output.Contains(RunBudgetMarker, StringComparison.OrdinalIgnoreCase)
+            ? RunBudgetMarker : "budget=gate-run";
+        var evidence = GateRunBudgetEvidence.Read(log.Text, log.Reason);
+        return Environment(GateEnvironmentKinds.RunBudget, evidence.Describe(), [marker]) with { RunBudget = evidence };
+    }
+
     private static GateFailureTriage Environment(string kind, string reason, IReadOnlyList<string> markers)
         => new(GateFailureClasses.Environment, kind, "gate-environment:" + kind, [], reason, null, markers);
 
@@ -495,7 +531,8 @@ public static partial class GateFailureTriagePolicy
         bool RetryPerformed,
         string? FlakyClassification,
         IReadOnlyList<string> FlakyQuarantined,
-        string Output)
+        string Output,
+        string Text)
     {
         private const string OutputMarker = "--- last-300-lines ---";
 
@@ -522,7 +559,8 @@ public static partial class GateFailureTriagePolicy
                 string.IsNullOrWhiteSpace(quarantined) || quarantined == "none"
                     ? []
                     : quarantined.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-                output);
+                output,
+                text);
         }
 
         private static string? Header(string line, string key, bool toEnd = false)

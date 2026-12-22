@@ -2241,7 +2241,7 @@ the pure `GateFailureTriagePolicy` assigns one class:
 
 | Class | Decided by | Route |
 |---|---|---|
-| `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
+| `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. A used-up gate-run budget without a red test parks at once (see below). Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
 | `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
@@ -2316,6 +2316,31 @@ side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place
 for the next reconciler sweep, and a legacy receipt without a cause key is
 retried rather than treated as completed.
+
+**Used-up run budget (AGT-5316).** A gate stopped by its own gate-run budget
+(`violated gate-run budget` or `budget=gate-run`) before any test or build step
+went red is classified `environment/run-budget` ahead of crash text and of a
+diagnosis whose baseline ran into the same budget. It names no failing item,
+so it is never `undecidable/missing-items`. The same tree with the same limit
+cannot end differently, so the router parks the card at once with
+`[gate-run-budget]` instead of handing it to the replay ladder: the merge run
+has already released the merge lock and the batch reservation, the lane has
+concluded the delivery as `ejected`, and the members behind it integrate
+without it. The park reason names the limit, the time used, each suite that
+ran with its duration from `resource-evidence.json`, the selected suites that
+never started, and the next steps. The receipt pins the subject the first
+time the log is routed: the integration branch head
+(`TaskIntegrationStatus.TargetRefFingerprint`) and the configured budget
+(`PostSteps:build-test-gate:TimeoutSeconds`, then the project override, then
+the platform default). The test selection follows from the merged tree, so a
+moved head covers a changed selection. When either value changes, the ladder
+(decision reason `gate-run-budget-subject-changed`) or the router allows
+exactly one new attempt on a fresh ladder, and a parked card returns to the
+lane it was parked from to take that verdict; an unchanged subject is decision
+reason `gate-run-budget-unchanged-subject`. Retry integration stays available
+and starts one attempt. A run budget is not a host fault: it takes no host
+custody and opens no repair card. A budget stop with a red test keeps its
+existing class (`undecidable` when the test is named).
 
 When the gate-environment ladder quarantines a host, it records every parked
 delivery under the host and fault fingerprint. A completed repair permits one
