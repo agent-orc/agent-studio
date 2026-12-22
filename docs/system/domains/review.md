@@ -301,7 +301,17 @@ ReviewInfra successors bypass stored baseline results from their failed
 chain. Since AGT-4753, any review reuses green verification receipts of an
 identical command on an identical tree, toolchain and check definition (see
 [Verification receipts](../contracts/review-plane.md#verification-receipts-agt-4753)). Cached dependency preparation
-keeps its existing invalidation rules. Report replays and reattachment of the
+keeps its existing invalidation rules. Before dependency preparation and the first
+executed verification command, Remote Review runs the workspace's declared
+`commands.prepare` through the shared project preparation executor, with the
+declared timeout and isolated review environment. Each fresh baseline and
+clean control reads its own checkout's definition. An attempt with no executed
+verification command skips the project prepare step. A failed prepare ends
+the attempt as `ReviewInfra/ProjectPreparationFailed` with the workspace, command, exit code
+and output tail. The project preparation manifest is included in review
+artifacts and records its duration alongside the dependency preparation
+command evidence. Tracked changes remain subject to the existing clean-tree
+checks. Report replays and reattachment of the
 same live attempt retain their fencing and idempotency contract.
 
 Summary and admission text name the step and aspect, diagnosis or failed test,
