@@ -689,6 +689,7 @@
 /api/workspaces/{workspaceId}/skills/	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/deliveries	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-

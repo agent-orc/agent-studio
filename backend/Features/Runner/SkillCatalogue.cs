@@ -8,6 +8,9 @@ namespace AgentStudio.Runner;
 internal sealed record InstalledSkillPackage(string Package, SkillSidecarV1? Sidecar,
     string? MainText, string? Bundle, string? Error);
 
+/// <summary>A file of an installed package folder, with its path relative to the folder.</summary>
+internal sealed record SkillPackageFile(string Path, byte[] Content);
+
 /// <summary>Discovers and validates the packages embedded in this installation.</summary>
 internal static class SkillCatalogue
 {
@@ -137,6 +140,39 @@ internal static class SkillCatalogue
             bundle.Append("\n\n## ").Append(path).Append("\n\n").Append(reference);
         }
         return new(folder, sidecar, main, bundle.ToString(), null);
+    }
+
+    /// <summary>
+    /// The embedded files of one package folder, ordered by path. Files of a package folder
+    /// nested inside it belong to that package. <c>scripts/</c> and <c>tests/</c> subtrees
+    /// are never embedded.
+    /// </summary>
+    internal static IReadOnlyList<SkillPackageFile> PackageFiles(string package) =>
+        PackageFiles(typeof(SkillCatalogue).Assembly, package);
+
+    internal static IReadOnlyList<SkillPackageFile> PackageFiles(Assembly assembly, string package)
+    {
+        var resources = assembly.GetManifestResourceNames()
+            .Where(name => name.StartsWith(Prefix, StringComparison.Ordinal))
+            .ToDictionary(name => name[Prefix.Length..].Replace('\\', '/'), StringComparer.Ordinal);
+        var nested = resources.Keys.Where(path => path.EndsWith(SidecarSuffix, StringComparison.Ordinal))
+            .Select(path => path[..^SidecarSuffix.Length] + "/")
+            .Where(folder => folder != package + "/" && folder.StartsWith(package + "/", StringComparison.Ordinal))
+            .ToArray();
+        return resources.Where(pair => pair.Key.StartsWith(package + "/", StringComparison.Ordinal)
+                && !nested.Any(folder => pair.Key.StartsWith(folder, StringComparison.Ordinal)))
+            .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => new SkillPackageFile(pair.Key[(package.Length + 1)..], ReadBytes(assembly, pair.Value)))
+            .ToArray();
+    }
+
+    private static byte[] ReadBytes(Assembly assembly, string name)
+    {
+        using var stream = assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"Embedded skill resource is missing: {name}");
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     internal static string? ReadDesignRules() => ReadResource(typeof(SkillCatalogue).Assembly, Prefix + "DesignRules");
