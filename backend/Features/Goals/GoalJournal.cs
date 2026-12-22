@@ -56,7 +56,7 @@ public sealed partial class GoalJournal(GoalService goals, StudioDecisionStore d
             decisions.ListGoal(project, goal.Key).Where(canRead),
             milestones.List(project).Where(milestone => milestone.SourceKind == MilestoneSourceKinds.Goal
                 && string.Equals(milestone.SourceRef, goal.Key, StringComparison.OrdinalIgnoreCase)),
-            store.List(project, goal.Key));
+            store.List(StoreProject(project), goal.Key));
         return Page(entries, before, limit);
     }
 

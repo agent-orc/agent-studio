@@ -365,8 +365,40 @@ newest first; each has `id`, `at` (UTC), `author`, `authorKind`, `kind`,
 
 `authorKind` of a history entry is `owner` for a `human:` actor,
 `team-member` for a `@handle` and `operator` otherwise. A decision entry
-takes the kind of its last decider. Writing authored entries is not part of
-this route; it follows with AGT-5285.
+takes the kind of its last decider.
+
+### Writing a journal entry
+
+`POST /api/projects/{p}/goals/{key}/journal` (AGT-5285) takes
+`{ kind, text, refs }` and stores an authored entry. Studio sets `at` (UTC)
+and `author`; values for them in the body are ignored.
+
+- `text` is 1 to 4000 characters after trimming.
+- `refs` holds at most 20 entries, each a card key (`AGT-12`), a decision
+  record id (`DEC-AGT-5`), a goal milestone id (`M1`) or a chronicle
+  milestone id (`MS-31`). Repeats are dropped.
+- `kind` `operator` needs the operator role and `project.cards.write` on the
+  project; a team member service account is refused. `author` is the caller
+  (`human:<id>`, the service account actor or `client:<id>`), `authorKind`
+  is `operator`. Studio also appends the entry to the operator log as an
+  `observed` entry that names the goal key, with the card key refs as
+  `cardKeys`, so the Activity feed keeps it.
+- `kind` `team-lead-report` is refused with 403
+  `team-lead-report-platform-only`. Team-lead reports come only from the
+  platform's team member publication path: when a team member occurrence
+  report is published, each `goalReports` entry for a goal whose resolved
+  team lead (`teamLeadInstance`) is that team member becomes a
+  `team-lead-report` entry, author the member handle, `authorKind`
+  `team-member`, at the report's publication time. A resumed publication
+  adds no second entry. AGT-5286 (GS-15) lets the goal's team lead
+  (operation `goal.pursue`) write through the route.
+
+The answer is 200 `{ entry, activityLogged }`. `activityLogged` is false
+when the operator log could not take the copy; the journal entry is stored
+either way, so do not repeat the request. Another `kind` or invalid `text`
+or `refs` returns 400 `validation`, an unknown project or goal 404
+`not-found`. CLI: `studio-op goal journal add <key> --text <text> [--ref
+<ref>]...` ([studio-op](setup/studio-op.md#goals)).
 
 Paging: `limit` defaults to 50 and is capped at 200; a value below 1 or not
 a whole number returns 400 `validation`. `nextBefore` is null on the last
@@ -545,6 +577,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | GET | `/api/projects/{p}/goals/{key}/journal` | The goal journal, newest first, paged with `before` and `limit`. See [Journal](#journal). |
+| POST | `/api/projects/{p}/goals/{key}/journal` | Write an `operator` journal entry. Operator role and `project.cards.write`. See [Writing a journal entry](#writing-a-journal-entry). |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
 | PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, check, threshold, consequence, review date. A `health` value is refused with 400 `validation` (`health is computed`). |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |

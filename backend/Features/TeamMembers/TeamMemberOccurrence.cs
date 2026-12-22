@@ -1139,9 +1139,12 @@ public sealed partial class TeamMemberOccurrenceService
             if (TeamMemberDecisionV1.Includes(item)) memoryWrites.Add(item.Id);
             await PublishAsync(item, receipt.Key, ct, receipt.SessionId, replayable: true);
         }
+        var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
         var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
             _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
-            completionItems, now, TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached), publication.Response);
+            completionItems, now, goalReports, publication.Response);
+        // A resumed publication repeats this with the same time; the journal keeps one entry per report.
+        _goals?.JournalTeamLeadReports(activation, goalReports, now);
         await PublishReportAsync(report, ct, receipt.SessionId);
         await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
         _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
