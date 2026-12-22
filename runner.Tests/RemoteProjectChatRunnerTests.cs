@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 
 namespace AgentRunner.Tests;
 
-public sealed class RemoteProjectChatRunnerTests : IDisposable
+public sealed partial class RemoteProjectChatRunnerTests : IDisposable
 {
     private readonly ITestOutputHelper _output;
     private readonly string _root =

@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using AgentStudio.TaskServer.Contracts;
 using CodingAgentRunner;
 using CodingAgentRunner.Abstractions;
 using CodingAgentRunner.Delegation;
@@ -36,12 +37,17 @@ internal static class ReadOnlyCarTurn
         int? maxOutputTokens = null,
         int? maxInputTokens = null,
         int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null, Action<string>? observeOutput = null,
-        bool streamChat = false)
+        bool streamChat = false, string? artifactScratch = null)
     {
         var isAgy = cliType is "gemini" or "agy";
-        var checkout = isAgy ? new AgyReadOnlyCheckout(workingDirectory) : null;
+        if (artifactScratch is not null && !ChatArtifactSandbox.Supports(cliType))
+            throw new InvalidOperationException($"{cliType} turns cannot write artifacts.");
+        // AGT-5165: a turn with an artifact scratch folder may write there only. The CLI posture
+        // is narrowed to that folder, and the checkout is checked and restored after the turn.
+        var checkout = isAgy || artifactScratch is not null ? new AgyReadOnlyCheckout(workingDirectory) : null;
         if (checkout is not null && !await checkout.CaptureAsync(shutdown))
             throw new InvalidOperationException("A read-only turn requires a clean checkout.");
+        var cliDirectory = artifactScratch is not null && cliType == "codex" ? artifactScratch : workingDirectory;
         var logDirectory = Path.Combine(Path.GetTempPath(), logFolder, runId);
         var runner = new CliRunner(
             new CliOptions
@@ -58,6 +64,8 @@ internal static class ReadOnlyCarTurn
                         startInfo.ArgumentList.Add("--include-partial-messages");
                     if (isAgy)
                         startInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
+                    if (artifactScratch is not null)
+                        ChatArtifactSandbox.Narrow(cliType, startInfo.ArgumentList, artifactScratch, startInfo.WorkingDirectory);
                 }),
                 AllowAgentGitMutation = true,
                 Delegation = new DelegationOptions { Enabled = false },
@@ -98,7 +106,7 @@ internal static class ReadOnlyCarTurn
                 {
                     RunId = runId,
                     Prompt = prompt,
-                    WorkingDirectory = workingDirectory,
+                    WorkingDirectory = cliDirectory,
                     Model = model,
                     ThinkingLevel = thinkingLevel,
                     PermissionMode = CliPermissionModes.ReadOnly,

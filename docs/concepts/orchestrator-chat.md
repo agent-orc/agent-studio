@@ -352,6 +352,7 @@ events carry `status` and, when a reply was stored, `replyTurnId`.
 | process ended with an answer | `turn.finished` |
 | stop requested before the answer | `turn.stopped` |
 | CLI error, timeout or refused admission | `turn.failed` |
+| Studio committed an artifact version the turn wrote (AGT-5165) | `artifact.version` (label `wrote <name>/v<N>`, `kind` `artifact`, `stepId` `artifact:<name>/v<N>`) |
 
 Kinds are `command`, `read`, `search`, `file_change`, `web_search`,
 `tool_call`, `reasoning`, `plan`, `error` and `other`. Codex reports file
@@ -630,7 +631,10 @@ entry's `RootPath`, the project's registry `RepositoryPath`, then the operating
 system temporary directory. The final fallback emits a warning containing the
 project and the missing-path reason. Local Codex chat one-shots pass
 `--skip-git-repo-check` because the chat sandbox is read-only and a missing Git
-checkout must not block a Q&A turn.
+checkout must not block a Q&A turn. A project chat turn on Claude or Codex may
+write artifacts into one fresh scratch folder outside the checkout; nothing else
+becomes writable. The posture, validation, versions and routes are in
+[Chat artifacts](../system/contracts/studio-data-repository.md#chat-artifacts) (AGT-5165).
 
 Every side-sheet chat read and send response includes an `executionContext`
 with:
