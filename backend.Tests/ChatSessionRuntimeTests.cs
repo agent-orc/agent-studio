@@ -217,7 +217,8 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         using var factory = CreateFactory();
         using var client = CreateClient(factory);
         var turn = await StartTurnAsync(client, cli, "HOLD");
-        await WaitForTextAsync(client, turn);
+        // The fake streams its sentence in chunks; stop once all of it has streamed.
+        await WaitForTextAsync(client, turn, "Working on it.");
 
         var clock = Stopwatch.StartNew();
         using var stop = await client.PostAsync($"{TurnsRoute}/{turn}/stop", null);
@@ -553,14 +554,19 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         }
     }
 
-    private static async Task<OrchestratorChatTurnEvent> WaitForTextAsync(HttpClient client, string turnId)
+    /// <summary>Waits for the first text delta, or until the streamed text starts with <paramref name="streamed"/>.</summary>
+    private static async Task<OrchestratorChatTurnEvent> WaitForTextAsync(HttpClient client, string turnId,
+        string? streamed = null)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (true)
         {
             var page = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(
                 $"{TurnsRoute}/{turnId}/events", timeout.Token);
-            if (page!.Events.FirstOrDefault(item => item.Type == "text.delta") is { } text) return text;
+            var deltas = page!.Events.Where(item => item.Type == "text.delta").ToList();
+            if (deltas.Count > 0 && (streamed is null
+                    || string.Concat(deltas.Select(item => item.Text)).StartsWith(streamed, StringComparison.Ordinal)))
+                return deltas[0];
             Assert.True(page.Status == "running", JsonSerializer.Serialize(page));
             await Task.Delay(5, timeout.Token);
         }

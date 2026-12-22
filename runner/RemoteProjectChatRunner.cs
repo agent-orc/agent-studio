@@ -48,10 +48,10 @@ public sealed class RemoteProjectChatRunner
     public async Task<int> RunAsync(RemoteChatWorkItem work, CancellationToken shutdown)
     {
         _startedAt = DateTime.UtcNow;
+        // AGT-5165: as on the workstation, a session turn stays read-only and writes no
+        // artifacts; only the one-shot fallback gets the writable scratch folder.
         if (work.Kind == RemoteChatWorkKinds.Turn && work.Session is { } sessionTurn && _sessions is not null
             && _options.ChatSessions && RunnerChatSessions.Supports(CliTypeOf(work))
-            // AGT-5165: an artifact turn needs its writable scratch folder, which only the one-shot path grants.
-            && !(work.Artifacts && ChatArtifactSandbox.Supports(CliTypeOf(work)))
             && !string.IsNullOrWhiteSpace(work.Prompt) && !string.IsNullOrWhiteSpace(work.Model)
             && await RunInSessionAsync(work, sessionTurn, _sessions, shutdown) is { } exitCode)
             return exitCode;
@@ -141,7 +141,7 @@ public sealed class RemoteProjectChatRunner
             return await CompleteAsync(
                 work, parsed.Success, parsed.ReplyText, parsed.ErrorMessage,
                 parsed.TokenUsage?.Model ?? work.Model, parsed.TokenUsage, executionContext, shutdown,
-                parsed.ProviderThreadId, timing, artifacts);
+                parsed.ProviderThreadId, timing, artifacts: artifacts);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
