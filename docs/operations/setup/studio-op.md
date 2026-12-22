@@ -32,11 +32,13 @@ studio-op --version
 Without a global install, run `node tools/studio-op/studio-op.mjs` in
 place of `studio-op`. `studio-op --version` prints the version.
 
-To give an agent session the runbooks, make the skill folder
-`.agents/skills/operator/` visible to it: sessions started in this repository
-find it through `AGENTS.md`; for other working directories, copy or link the
-folder into the CLI's personal skills folder (for Claude Code
-`~/.claude/skills/operator/`, for Codex `~/.codex/skills/operator/`).
+To give an agent session the runbooks, make the skill folders
+`.agents/skills/operator/` and `.agents/skills/operator-*/` visible to it: the
+core `operator` package names the package for each command and runbook.
+Sessions started in this repository find them through `AGENTS.md`; for other
+working directories, copy or link each folder into the CLI's personal skills
+folder (for Claude Code `~/.claude/skills/<folder>/`, for Codex
+`~/.codex/skills/<folder>/`).
 
 ### Windows workstation
 
@@ -47,12 +49,12 @@ checks and the resident signer pipe.
 1. Install Node 22 or newer.
 2. Check out only what the operator workstation needs. A full checkout of the
    repository failed on Windows because of paths removed in AGT-4732; a sparse
-   checkout of three folders works:
+   checkout of the CLI, the operator skill packages and the operations docs works:
 
    ```powershell
    git clone --filter=blob:none --no-checkout <repository url> agent-studio
    cd agent-studio
-   git sparse-checkout set tools/studio-op .agents/skills/operator docs/operations
+   git sparse-checkout set tools/studio-op .agents/skills/operator .agents/skills/operator-guardrails .agents/skills/operator-cards .agents/skills/operator-routine .agents/skills/operator-deploy .agents/skills/operator-batch-gate .agents/skills/operator-ready-queue docs/operations
    git checkout <branch>
    ```
 
@@ -344,7 +346,7 @@ In reports to the Owner, make each card a Markdown link using the Studio URL
 printed by the CLI. Link each Dossier to its `docs/<name>/index.html` on the
 repository host at the project's integration branch, and link any other
 repository file using that same host and branch. A bare card key is a
-reporting defect. [Operator skill](../../../.agents/skills/operator/SKILL.md#reporting-to-the-owner)
+reporting defect. [Operator skill](../../../.agents/skills/operator-guardrails/SKILL.md#reporting-to-the-owner)
 
 Card commands that take `--project` use the Studio project display name to
 disambiguate a key. Bulk `create` uses display names from `/api/watch-paths`
