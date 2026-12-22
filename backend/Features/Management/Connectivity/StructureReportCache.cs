@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Management;
 
@@ -56,12 +57,10 @@ public sealed class StructureReportCache(IConfiguration configuration, ILogger<S
             _dirty |= _last.Remove(id);
         if (_dirty)
         {
-            var temporary = file + ".tmp";
             try
             {
-                Directory.CreateDirectory(directory);
-                File.WriteAllText(temporary, JsonSerializer.Serialize(_last.Values, _json));
-                File.Move(temporary, file, true);
+                // AGT-5348: flushed before the rename; this file was empty after the power loss of 2026-12-22.
+                DurableFile.WriteAllText(file, JsonSerializer.Serialize(_last.Values, _json));
                 _dirty = false;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
