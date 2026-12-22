@@ -96,16 +96,10 @@ public sealed partial class MergeIntoDevelopRunner
 
             var (preMainTimeout, preMainTimeoutSource) = ResolveGateTimeout(project, _preMainTimeout);
             gate = await _preMainTestGate!.RunAsync(
-                new BuildTestGateRequest(repoRoot, mergedSha, "merge-into-main")
+                IntegrationGateRequest(repoRoot, mergedSha, "merge-into-main", project, jobId,
+                    jobFolderPath, releaseBranch, preMainTimeoutSource) with
                 {
-                    Project = project,
-                    JobId = jobId,
-                    Lane = TaskStates.Completed,
                     TestExecution = settings.TestExecution,
-                    JobFolderPath = jobFolderPath,
-                    SubjectRef = releaseBranch,
-                    TimeoutBudgetSource = preMainTimeoutSource,
-                    InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 },
                 settings.BuildProfile,
                 preMainTimeout,

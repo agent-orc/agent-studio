@@ -456,16 +456,10 @@ public sealed partial class MergeIntoDevelopRunner
             var settings = _projectSettings.Get(project);
             var (timeout, timeoutSource) = ResolveGateTimeout(project, _preMainTimeout);
             return await _preMainTestGate.RunAsync(
-                new BuildTestGateRequest(repoRoot, sha, "merge-into-main")
+                IntegrationGateRequest(repoRoot, sha, "merge-into-main", project, jobId,
+                    jobFolderPath, branch, timeoutSource) with
                 {
-                    Project = project,
-                    JobId = jobId,
-                    Lane = TaskStates.Completed,
                     TestExecution = settings.TestExecution,
-                    JobFolderPath = jobFolderPath,
-                    SubjectRef = branch,
-                    TimeoutBudgetSource = timeoutSource,
-                    InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 },
                 settings.BuildProfile,
                 timeout,
@@ -483,16 +477,10 @@ public sealed partial class MergeIntoDevelopRunner
 
         var (preDevelopTimeout, preDevelopTimeoutSource) = ResolveGateTimeout(project, _preDevelopTimeout);
         return await _preDevelopBuildGate.RunAsync(
-            new BuildTestGateRequest(repoRoot, sha, "merge-into-develop-build-gate")
+            IntegrationGateRequest(repoRoot, sha, "merge-into-develop-build-gate", project, jobId,
+                jobFolderPath, branch, preDevelopTimeoutSource) with
             {
-                Project = project,
-                JobId = jobId,
-                Lane = TaskStates.Completed,
                 TestExecution = TestExecutionFor(project),
-                JobFolderPath = jobFolderPath,
-                SubjectRef = branch,
-                TimeoutBudgetSource = preDevelopTimeoutSource,
-                InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 BackendGuardTree = guardTree,
                 DiffBaseSha = guardPaths is null ? null : _git.GetFirstParent(repoRoot, sha),
                 OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),

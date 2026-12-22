@@ -81,16 +81,13 @@ public sealed partial class MergeIntoDevelopRunner
                     var changed = _git.ChangedPathsAgainstMergeBase(developerRoot, baseSha, sha) ?? [];
                     var captureBuild = IntegrationBackendGuardCheck.IsEnabled(_configuration)
                         && IntegrationBackendGuardCheck.AppliesTo(developerRoot, changed);
+                    // AGT-5337: the train holds the merge lock, so its compile
+                    // gets the integration gate's queue cap.
                     var gate = await compileGate.RunAsync(
-                        new BuildTestGateRequest(developerRoot, sha, IntegrationCompilePlan.TrainExecutor)
+                        IntegrationGateRequest(developerRoot, sha, IntegrationCompilePlan.TrainExecutor, project,
+                            members[0].JobId, null, branch, timeoutSource, holdsLane: true) with
                         {
-                            Project = project,
-                            JobId = members[0].JobId,
-                            Lane = TaskStates.Completed,
                             TestExecution = TestExecutionFor(project),
-                            SubjectRef = branch,
-                            TimeoutBudgetSource = timeoutSource,
-                            InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                             CaptureBackendGuardBuild = captureBuild,
                             DisableVerdictCache = captureBuild,
                         },
@@ -103,8 +100,7 @@ public sealed partial class MergeIntoDevelopRunner
                     _logger.LogInformation(
                         "post-merge-train compile project={Project} train={TrainId} sha={Sha} members={Members} verdict={Verdict} reason={Reason}",
                         project, trainId, sha, string.Join(",", jobIds), gate.Verdict, gate.Reason);
-                    return (PreDevelopBuildGate.IsGreen(gate), gate.Reason,
-                        gate.FailureKind == BuildTestGateFailureKind.Environment);
+                    return PostMergeTrainSearch.CompileOutcome(PreDevelopBuildGate.IsGreen(gate), gate);
                 },
                 startedAt).ConfigureAwait(false);
             foreach (var entry in plan.Entries)
