@@ -38,6 +38,8 @@ public static class RunnerEventIngestionEndpoints
             AgentStudio.Secrets.SecretValueScrubber secretValues,
             CancellationToken ct) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            request = request with { TaskKey = LeaseEndpoints.LeaseName(scanner, leases, request.TaskKey) };
             if (string.IsNullOrWhiteSpace(request.TaskKey) || string.IsNullOrWhiteSpace(request.Kind))
                 return Results.BadRequest(new { error = "taskKey-and-kind-required" });
             var kind = AgentStudio.Projection.RunnerEventSource.NormalizeKind(request.Kind);

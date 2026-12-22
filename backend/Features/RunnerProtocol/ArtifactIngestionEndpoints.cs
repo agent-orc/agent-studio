@@ -44,6 +44,8 @@ public static class ArtifactIngestionEndpoints
             RunLeaseService leases,
             AgentStudio.Tasks.TimelineLog timeline) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            req = req with { TaskKey = LeaseEndpoints.LeaseName(scanner, leases, req.TaskKey) };
             if (!RunnerLeaseAuthorization.IsCurrent(
                     context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
                 return Results.Conflict(new { error = "stale-runner-lease" });
@@ -89,6 +91,8 @@ public static class ArtifactIngestionEndpoints
             ArtifactUploadAfterSettlementSensor settlementRejections,
             ILoggerFactory loggerFactory) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            req = req with { TaskKey = LeaseEndpoints.LeaseName(scanner, leases, req.TaskKey) };
             var logger = loggerFactory.CreateLogger("AgentStudio.Diagnostics.ArtifactIngestionEndpoints");
             if (!RunnerLeaseAuthorization.IsCurrent(context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
             {

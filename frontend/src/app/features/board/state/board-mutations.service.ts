@@ -63,6 +63,8 @@ export class BoardMutationsService {
     // backend round-trip or a vanish-and-recover repaint.
     const moving = this.jobService.jobs().find((j) => j.id === event.jobId && j.watchPath === event.watchPath);
     if (moving && moving.state === event.targetState) return;
+    // AGT-5331: the drag names the lane this board shows. A card the claim
+    // just took answers lane-changed instead of losing its run unseen.
     // AGT-2795: the decision lane guard refuses this move server-side; say
     // why up front instead of painting the card and snapping it back.
     const refusal = moving ? laneMoveRefusal(moving, event.targetState) : null;
@@ -74,7 +76,7 @@ export class BoardMutationsService {
     this.jobService.beginOptimisticPersist();
     this.jobService.moveJob(event.jobId, event.targetState, event.watchPath, event.targetIndex,
       withdrawFromBatch ? `Operator withdrew the card to move it to ${laneName(event.targetState)}.` : undefined,
-      false, 'revoke', withdrawFromBatch).subscribe({
+      false, 'revoke', withdrawFromBatch, undefined, moving?.state).subscribe({
       next: () => this.jobService.endOptimisticPersist(),
       error: (err) => {
         this.jobService.endOptimisticPersist();

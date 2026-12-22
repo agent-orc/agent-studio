@@ -64,6 +64,182 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
     }
 
+    // AGT-5331 D1: a stale board moved AGT-5310 from Progress to Ready while
+    // its keyed run kept renewing under the visible card key.
+    [Fact]
+    public async Task Keyed_move_out_of_progress_with_revoke_supersedes_the_run_and_refuses_the_next_renewal()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-ready-revoke";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-9101");
+        Assert.NotEqual(taskKey, Current(factory, id).TaskKey);
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(taskKey),
+            new { targetState = TaskStates.Ready, runIntent = "revoke" });
+
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        Assert.Equal(TaskStates.Ready, Current(factory, id).State);
+        var run = factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, run.State);
+        Assert.Equal("operator-revoked", run.TerminalOutcome);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        Assert.Equal("Free", leases.Peek(taskKey).Outcome);
+        var renew = leases.Renew(new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest(
+            taskKey, attempt.Lease!.LeaseId, attempt.LastFence, "runner-a", 120,
+            attempt.AttemptId, attempt.AuthorityEpoch, "renew-after-revoke"));
+        Assert.False(renew.Granted);
+        Assert.Contains(factory.Services.GetRequiredService<TimelineLog>().ReadAll(Current(factory, id).FolderPath),
+            item => item.Kind == TimelineEventKinds.RunAttemptRevoked && item.RunId == attempt.AttemptId);
+    }
+
+    [Fact]
+    public async Task Keyed_move_out_of_progress_without_run_intent_is_refused()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-ready-no-intent";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-9105");
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(taskKey), new { targetState = TaskStates.Ready });
+
+        Assert.Equal(HttpStatusCode.BadRequest, moved.StatusCode);
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+        Assert.Equal(AttemptLifecycleState.Leased,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+    }
+
+    // AGT-5331: a board that still shows the card in Ready names that lane;
+    // the claimed card answers lane-changed and keeps its run.
+    [Fact]
+    public async Task Stale_board_move_of_a_just_claimed_card_is_refused_and_keeps_the_run()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-stale-board";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-9106");
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(taskKey),
+            new { targetState = TaskStates.Backlog, runIntent = "revoke", expectedSourceState = TaskStates.Ready });
+
+        Assert.Equal(HttpStatusCode.Conflict, moved.StatusCode);
+        Assert.Contains("lane-changed", await moved.Content.ReadAsStringAsync());
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+        Assert.Equal(AttemptLifecycleState.Leased,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+    }
+
+    [Fact]
+    public async Task Keyed_batch_move_out_of_progress_requires_intent_and_revokes_the_run()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-batch-ready";
+        var (_, attempt) = Claim(factory, id, referenceKey: "AGT-9107");
+        var executor = factory.Services.GetRequiredService<IBatchMoveItemExecutor>();
+        var item = new BatchMoveItem { JobId = id, WatchPath = WatchPath, TargetState = TaskStates.Ready };
+
+        var missing = await executor.ExecuteAsync(item, default, "human:owner");
+        Assert.Equal("run-intent-required", missing.Message);
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+
+        var moved = await executor.ExecuteAsync(item with { RunIntent = "revoke" }, default, "human:owner");
+        Assert.Equal("moved", moved.Status);
+        Assert.Equal(AttemptLifecycleState.Superseded,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+    }
+
+    // AGT-5331 D2: a second acquire under the folder id of a claimed card
+    // must not file a second live lease.
+    [Fact]
+    public async Task Lease_acquire_under_another_name_of_a_claimed_card_is_refused()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-second-name";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-9103");
+
+        var response = await http.PostAsJsonAsync("/api/runner/lease/acquire",
+            new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
+                id, "runner-b", "Runner B", "host-b", 4242, "codex", 120));
+
+        var body = await response.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse>();
+        Assert.False(body!.Granted);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        Assert.Equal("Free", leases.Peek(id).Outcome);
+        Assert.Equal("Free", leases.Peek(Current(factory, id).TaskKey).Outcome);
+        Assert.Equal(attempt.AttemptId, leases.Peek(taskKey).Lease!.AttemptId);
+    }
+
+    [Fact]
+    public async Task Lease_acquire_by_folder_id_files_the_run_under_the_visible_card_key()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-direct-start";
+        WriteCard(TaskStates.Progress, id, "AGT-9108");
+        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+
+        var response = await http.PostAsJsonAsync("/api/runner/lease/acquire",
+            new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
+                id, "runner-b", "Runner B", "host-b", 4242, "codex", 120));
+
+        var body = await response.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse>();
+        Assert.True(body!.Granted);
+        Assert.Equal("AGT-9108", body.Lease!.TaskKey);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek("AGT-9108").Outcome);
+        Assert.Equal("Free", factory.Services.GetRequiredService<RunLeaseService>().Peek(id).Outcome);
+    }
+
+    // An older runner keeps the name it typed for renewals; the server reads
+    // the lease under the card's one name.
+    [Fact]
+    public async Task Renewal_under_the_folder_id_reaches_the_lease_filed_under_the_visible_key()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-old-runner";
+        WriteCard(TaskStates.Progress, id, "AGT-9109");
+        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+        var acquired = await http.PostAsJsonAsync("/api/runner/lease/acquire",
+            new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
+                id, "runner-b", "Runner B", "host-b", 4242, "codex", 120));
+        var lease = (await acquired.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse>())!.Lease!;
+
+        var renewed = await http.PostAsJsonAsync("/api/runner/lease/renew",
+            new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest(
+                id, lease.LeaseId, lease.FencingToken, "runner-b", 120,
+                lease.AttemptId, lease.AuthorityEpoch, "renew-by-folder-id"));
+
+        var body = await renewed.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse>();
+        Assert.True(body!.Granted, body.Message);
+        Assert.Equal("AGT-9109", body.Lease!.TaskKey);
+        var peek = await http.GetFromJsonAsync<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse>(
+            $"/api/runner/lease/{id}");
+        Assert.Equal("Held", peek!.Outcome);
+    }
+
+    [Fact]
+    public async Task Lease_acquire_for_a_ready_card_is_refused_and_leaves_it_ready()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-ready-acquire";
+        WriteCard(TaskStates.Ready, id, "AGT-9104");
+        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+
+        var response = await http.PostAsJsonAsync("/api/runner/lease/acquire",
+            new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
+                "AGT-9104", "runner-b", "Runner B", "host-b", 4242, "codex", 120));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse>();
+        Assert.False(body!.Granted);
+        Assert.Equal("NotInProgress", body.Outcome);
+        Assert.Equal(TaskStates.Ready, Current(factory, id).State);
+        Assert.Equal("Free", factory.Services.GetRequiredService<RunLeaseService>().Peek("AGT-9104").Outcome);
+    }
+
     [Fact]
     public async Task Late_fenced_delivery_is_recorded_as_abandoned_and_keeps_its_ref()
     {
@@ -465,16 +641,22 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         }).Blocked);
     }
 
-    private (string TaskKey, RunAttemptDto Attempt) Claim(WebApplicationFactory<Program> factory, string id, string? referenceKey = null)
+    private string WriteCard(string lane, string id, string? referenceKey)
     {
-        var folder = Path.Combine(WatchPath, TaskStates.Progress, id);
+        var folder = Path.Combine(WatchPath, lane, id);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
-            id, key = referenceKey, title = "Disposition fixture", state = TaskStates.Progress, order = 1, agent = "codex",
+            id, key = referenceKey, title = "Disposition fixture", state = lane, order = 1, agent = "codex",
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Original brief");
         File.WriteAllText(Path.Combine(folder, "status.md"), "Result: pending.");
+        return folder;
+    }
+
+    private (string TaskKey, RunAttemptDto Attempt) Claim(WebApplicationFactory<Program> factory, string id, string? referenceKey = null)
+    {
+        var folder = WriteCard(TaskStates.Progress, id, referenceKey);
         factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
         var card = Current(factory, id);
         var taskKey = card.Key ?? card.TaskKey;

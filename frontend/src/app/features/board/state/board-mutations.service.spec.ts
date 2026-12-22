@@ -341,7 +341,27 @@ describe('BoardMutationsService active batch move', () => {
     await Promise.resolve();
     expect(moveJob).toHaveBeenCalledTimes(2);
     expect(moveJob).toHaveBeenLastCalledWith(job.id, '0-backlog', job.watchPath, undefined,
-      expect.stringContaining('withdrew'), false, 'revoke', true);
+      expect.stringContaining('withdrew'), false, 'revoke', true, undefined, '4-auto-review');
+  });
+
+  it('names the lane the board shows so a card claimed meanwhile is refused, not moved', () => {
+    const job = { id: 'AGT-5331', taskKey: 'AGT-5331', title: 'Stale board card',
+      watchPath: '/project', state: '2-ready' } as TaskInfo;
+    const moveJob = vi.fn(() => of({}));
+    const tasks = { jobs: signal([job]), moveJob, error: signal(''),
+      applyOptimisticMove: vi.fn(() => ({ fromLane: [], toLane: [] })),
+      revertOptimisticMove: vi.fn(), beginOptimisticPersist: vi.fn(), endOptimisticPersist: vi.fn() };
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), BoardMutationsService, NotificationService,
+      { provide: TaskService, useValue: tasks },
+      { provide: ConfirmDialogService, useValue: { confirm: vi.fn() } },
+      { provide: ErrorDialogService, useValue: { show: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+    ] });
+    TestBed.inject(BoardMutationsService).moveJob({ jobId: job.id, watchPath: job.watchPath, targetState: '0-backlog' });
+    expect(moveJob).toHaveBeenCalledWith(job.id, '0-backlog', job.watchPath, undefined,
+      undefined, false, 'revoke', false, undefined, '2-ready');
   });
 });
 

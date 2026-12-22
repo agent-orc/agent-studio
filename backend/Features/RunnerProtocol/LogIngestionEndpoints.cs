@@ -35,6 +35,8 @@ public static class LogIngestionEndpoints
             ResultPushJournal resultPushes,
             AgentStudio.Registry.ProjectRegistry projects) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            req = req with { TaskKey = LeaseEndpoints.LeaseName(scanner, leases, req.TaskKey) };
             if (req.ResultPush is { } receipt)
             {
                 if (req.AttemptId is not { Length: > 0 } attemptId || req.Fence != req.FencingToken

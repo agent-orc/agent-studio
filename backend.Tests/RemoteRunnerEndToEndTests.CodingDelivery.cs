@@ -82,7 +82,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal("Do the remote thing and stop.", prompt);
 
         // 1. Acquire the fenced lease → this runner may proceed, with a token.
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "claude"), ct);
         Assert.True(lease.Granted, $"lease not granted: {lease.Outcome} {lease.Message}");
         Assert.NotNull(lease.Lease);
@@ -234,7 +234,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
 
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -496,7 +496,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync("Token Economy", "service", CancellationToken.None);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(teKey, RunnerId, "Token Economy", "hetzner-test", 4242, "codex"),
             CancellationToken.None);
         Assert.True(lease.Granted);
@@ -671,7 +671,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -771,7 +771,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "claude"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -878,7 +878,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
 
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -961,7 +961,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
 
-        var firstLease = await client.AcquireLeaseAsync(
+        var firstLease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"),
             CancellationToken.None);
         Assert.True(firstLease.Granted);
@@ -1000,7 +1000,7 @@ public sealed partial class RemoteRunnerEndToEndTests
             "release-after-first-envelope-failure"), CancellationToken.None);
         Assert.Equal("Released", release.Outcome);
 
-        var secondLease = await client.AcquireLeaseAsync(
+        var secondLease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"),
             CancellationToken.None);
         Assert.True(secondLease.Granted);

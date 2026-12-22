@@ -27,9 +27,10 @@ public static partial class TaskCrudEndpoints
             if (approvalItemGuard?.Invoke(card) is { } batchRefusal) return batchRefusal;
             if (beforeMove is not null && await beforeMove(card) is { } refusal) return refusal;
             expectedState ??= request.ExpectedSourceState;
+            var authorityKey = TaskIdentity.AuthorityKey(card);
             if (request.RequireUnstarted && (card.ExecutionLocation?.StartedAt is not null || card.SessionChain.Count > 0
                 || card.SessionName is not null || card.LastUsage is not null || card.Commits.Count > 0
-                || authority.GetTaskProjection(card.Key ?? card.TaskKey).CurrentRunAttempt is not null))
+                || authority.GetTaskProjection(authorityKey).CurrentRunAttempt is not null))
                 return Results.Conflict(new { error = "card-started" });
             if (expectedState is not null && card.State != expectedState)
                 return Results.Json(new { error = "lane-changed", message = $"The card left {expectedState}.", state = card.State },
@@ -76,14 +77,14 @@ public static partial class TaskCrudEndpoints
             var intent = RunDispositionPolicy.ParseMoveIntent(request.RunIntent);
             var toBacklog = request.TargetState == TaskStates.Backlog;
             var revokeToBacklog = toBacklog && intent == RunMoveIntent.Revoke;
-            // Remote claims normally use the visible card key. Older callers
-            // can still hold a lease under the storage key.
-            var live = request.TargetState != card.State
-                ? (toBacklog && card.Key is { } key ? leases.Peek(key).Lease : null)
-                    ?? leases.Peek(card.TaskKey).Lease
-                : null;
-            var backlogRun = revokeToBacklog
-                ? authority.GetTaskProjection(live?.TaskKey ?? card.Key ?? card.TaskKey).CurrentRunAttempt
+            // AGT-5331: every target reads the lease under the card's authority
+            // key, so a keyed run cannot leave Progress unseen.
+            var live = request.TargetState != card.State ? leases.LiveLease(card) : null;
+            // Backlog abandons any current run; a move out of Progress ends
+            // the run that card holds.
+            var revokeTarget = revokeToBacklog
+                || (intent == RunMoveIntent.Revoke && card.State == TaskStates.Progress && request.TargetState != card.State)
+                ? authority.GetTaskProjection(live?.TaskKey ?? authorityKey).CurrentRunAttempt
                     ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
                 : null;
             if (live is not null && intent is null)
@@ -164,8 +165,8 @@ public static partial class TaskCrudEndpoints
             }
             // A lease can expire before the move while retaining finalization
             // custody. A settled run in Progress can still own the engine handoff.
-            var revokeRun = backlogRun is not null && (backlogRun.State == AttemptLifecycleState.Leased
-                || backlogRun.CompletionPending || card.State == TaskStates.Progress) ? backlogRun : null;
+            var revokeRun = revokeTarget is not null && (revokeTarget.State == AttemptLifecycleState.Leased
+                || revokeTarget.CompletionPending || card.State == TaskStates.Progress) ? revokeTarget : null;
             if (moved.Status == MoveJobStatus.Success && (revokeRun?.AttemptId ?? live?.AttemptId) is { } attemptId
                 && intent == RunMoveIntent.Revoke)
             {
@@ -187,7 +188,7 @@ public static partial class TaskCrudEndpoints
             if (moved.Status == MoveJobStatus.Success && owner)
                 await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
             if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
-                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
+                WarnReadyWithPendingCompletion(leases, timeline, authorityKey,
                     moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
                     OperatorActor(context));
             if (operatorArchive && moved.Status == MoveJobStatus.Success)

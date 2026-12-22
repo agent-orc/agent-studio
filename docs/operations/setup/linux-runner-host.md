@@ -4264,8 +4264,11 @@ Leave the knob unset for the default behaviour, which keeps today's throughput.
 
 ## 5. Run one task end-to-end for diagnostics
 
-1. On the **local board**, assign the ready task to project **`example-runner`**
-   (the project the remote runner serves) and note its task key.
+1. On the **local board**, assign the task to project **`example-runner`**
+   (the project the remote runner serves), move it to **In Progress** and note
+   its task key. The direct start refuses a card in any other lane
+   (409 `NotInProgress`). Pass the visible key, the storage key or
+   the folder id; the server runs the card under its visible key.
 2. On the **runner host**:
 
    ```bash

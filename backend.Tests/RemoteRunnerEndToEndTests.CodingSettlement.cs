@@ -61,7 +61,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
 
@@ -105,7 +105,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
 
@@ -156,7 +156,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var acquired = await client.AcquireLeaseAsync(
+        var acquired = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         var lease = Assert.IsType<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto>(acquired.Lease);
         var receipt = new Contract.ResultPushReceipt(lease.AttemptId!, "git.test/org/repo", "git.test/org/repo",
@@ -229,7 +229,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
 
@@ -273,7 +273,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -345,7 +345,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -450,7 +450,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
@@ -535,7 +535,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
-        var acquired = await client.AcquireLeaseAsync(
+        var acquired = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "host", 4242, "codex"), CancellationToken.None);
         Assert.True(acquired.Granted);
         var lease = acquired.Lease!;

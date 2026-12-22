@@ -509,7 +509,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.True(lease.Granted);
         var withoutEnvelope = scenario == "retry-no-envelope";
         var completion = await coding.CompleteRunAsync(new RRemoteComplete(
-            card, lease.Lease!.LeaseId, lease.Lease.FencingToken, runnerId,
+            lease.Lease!.TaskKey, lease.Lease.LeaseId, lease.Lease.FencingToken, runnerId,
             "Done",
             ResultSha: resultSha, AttemptChainId: lease.Lease.LeaseId,
             Repository: "https://example.invalid/agent-studio.git",
@@ -794,7 +794,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             new RAcquire(card, runnerId, project, "coding-host", 4242, "codex"), CancellationToken.None);
         Assert.True(lease.Granted);
         var completionRequest = new RRemoteComplete(
-            card, lease.Lease!.LeaseId, lease.Lease.FencingToken, runnerId, "Done",
+            lease.Lease!.TaskKey, lease.Lease.LeaseId, lease.Lease.FencingToken, runnerId, "Done",
             ResultSha: resultSha, AttemptChainId: lease.Lease.LeaseId,
             Repository: "https://example.invalid/agent-studio.git",
             AttemptId: lease.Lease.AttemptId, AuthorityEpoch: lease.Lease.AuthorityEpoch,
@@ -1140,7 +1140,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
                         new AdvertisedCapabilityDto("platform:linux", "platform")]));
             else
             {
-                var held = factory.Services.GetRequiredService<RunLeaseService>().TryAcquire(
+                var held = factory.Services.GetRequiredService<AgentStudio.RunnerProtocol.RunLeaseService>().TryAcquire(
                     new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
                         card, "coding-runner", "coding-runner", "host", 4242, "codex"));
                 Assert.True(held.Granted);
@@ -1212,8 +1212,10 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = factory.CreateClient();
         using var coding = new RClient(http, runnerId);
         await coding.RegisterAsync(project, "service", CancellationToken.None);
-        var lease = await coding.AcquireLeaseAsync(
-            new RAcquire(card, runnerId, project, "coding-host", 4242, "codex"), CancellationToken.None);
+        // Startup recovery may requeue the unleased card before a direct
+        // start, so the live run is filed straight through the lease service.
+        var lease = factory.Services.GetRequiredService<AgentStudio.RunnerProtocol.RunLeaseService>().TryAcquire(
+            new RAcquire(card, runnerId, project, "coding-host", 4242, "codex"));
         Assert.True(lease.Granted);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
         var input = Shadow("operator-active-stop");

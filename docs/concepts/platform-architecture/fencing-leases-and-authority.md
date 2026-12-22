@@ -116,6 +116,17 @@ Routes are asymmetric by history and worth knowing exactly:
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
 | Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
 
+Every route that looks up, takes or ends a card's run lease names it by
+`TaskIdentity.AuthorityKey`: the task.json `key`, else the composite storage
+key, else the folder id. `POST /api/runner/lease/acquire` accepts any of those
+identifiers. It files the lease under the authority key and returns that key
+as `lease.taskKey`. Renewal, release, completion, peek, logs, artifacts and
+runner events also accept any identifier of the card. They read the lease under
+the authority key unless a run is already filed under the sent name, so a lease
+taken before this rule still renews and settles. The acquire route is a direct start of a card that the claim has already moved. It answers
+409 `NotInProgress` for a card in any other lane and 409 `Held` while a live
+lease sits under another name of the same card.
+
 Monolith runners can send an optional `inventory` on
 `POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains
 `observedAt` and a list of `processes`, with optional `reports` and
@@ -143,7 +154,10 @@ lanes; the project-scoped routes have the same requirement. Task Server's
 `POST /api/v1/projects/{projectId}/tasks/{taskIdentity}/move` returns
 `run-intent-required` without that field. A steer requires a queued follow-up.
 An operator move after a steer still needs explicit intent while the lease is
-live. The legacy card detail includes an older-brief offer; Task Server also
+live. With `runIntent: revoke`, a move to Backlog and any move out of Progress
+supersede the current run, and the next renewal is refused. A board drag sends
+the lane the board showed as `expectedSourceState`. A card that the claim took
+in the meantime answers 409 `lane-changed` and keeps its run. The legacy card detail includes an older-brief offer; Task Server also
 exposes `GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/older-brief-delivery`.
 Legacy `POST /api/tasks/batch-move` applies the same rule per item and reports
 `run-intent-required` on an item whose live run has no explicit intent.

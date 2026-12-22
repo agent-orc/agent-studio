@@ -68,10 +68,10 @@ public sealed partial class LeasePlacementEndpointsTests
     [Fact]
     public async Task Park_refuses_a_live_run_a_closed_card_and_a_missing_reason()
     {
-        SeedTask(TaskStates.Ready, "LP-PARK-LIVE");
         SeedTask(TaskStates.Completed, "LP-PARK-DONE");
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
+        SeedStartedTask(factory, "LP-PARK-LIVE");
         using var client = new RClient(http, RunnerId);
         await RegisterCodingRunnerAsync(client, http, platformClass: null);
         await AssignAsync(http, ProjectName);

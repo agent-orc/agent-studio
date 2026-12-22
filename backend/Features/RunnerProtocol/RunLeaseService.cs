@@ -199,6 +199,32 @@ public sealed class RunLeaseService
     }
 
     /// <summary>
+    /// AGT-5331: the live lease of a card. Claims and acquires file the run
+    /// under <see cref="TaskIdentity.AuthorityKey(TaskInfo)"/>; an older lease
+    /// can still sit under the composite storage key.
+    /// </summary>
+    internal RunLeaseInfoDto? LiveLease(TaskInfo card)
+    {
+        var key = TaskIdentity.AuthorityKey(card);
+        return Peek(key).Lease
+            ?? (string.Equals(key, card.TaskKey, StringComparison.OrdinalIgnoreCase) ? null : Peek(card.TaskKey).Lease);
+    }
+
+    /// <summary>
+    /// AGT-5331: the lease name for a runner request that names
+    /// <paramref name="card"/> by <paramref name="taskKey"/>. A run already filed
+    /// under the sent name keeps it, so a lease taken before this rule still
+    /// renews and settles; any other request uses the card's authority key.
+    /// </summary>
+    internal string LeaseName(TaskInfo? card, string taskKey)
+    {
+        if (card is null || Blank(taskKey)) return taskKey;
+        var key = TaskIdentity.AuthorityKey(card);
+        return string.Equals(key, taskKey, StringComparison.OrdinalIgnoreCase) || Current(taskKey) is not null
+            ? taskKey : key;
+    }
+
+    /// <summary>
     /// Read-side inspection that retains the most recent expired or released
     /// owner for health and historical attribution. It never grants authority:
     /// only <see cref="Peek"/> and <see cref="IsCurrent"/> describe a live lease.

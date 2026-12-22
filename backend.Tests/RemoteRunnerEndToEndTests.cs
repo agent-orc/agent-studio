@@ -699,6 +699,28 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         PollSeconds = 1,
     };
 
+    /// <summary>
+    /// AGT-5331: a direct start needs a card in Progress. Boot adoption demotes
+    /// a seeded Progress card that holds no lease, so this moves it back the
+    /// way the claim does before the runner acquires.
+    /// </summary>
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseResponse> StartDirectAsync(
+        WebApplicationFactory<Program> factory, RClient runner, RAcquire request, CancellationToken ct)
+    {
+        factory.Services.GetRequiredService<AgentStudio.Tasks.TaskIndexCache>().ForceRefresh();
+        var task = factory.Services.GetRequiredService<AgentStudio.Tasks.TaskScannerService>().ScanAllJobs()
+            .First(job => !job.Fixture && new[] { job.Key, job.TaskKey, job.Id }
+                .Contains(request.TaskKey, StringComparer.OrdinalIgnoreCase));
+        if (task.State == TaskStates.Ready)
+        {
+            var moved = await factory.Services.GetRequiredService<AgentStudio.Tasks.TaskTransitionService>()
+                .MoveAsync(task.Id, TaskStates.Progress, task.WatchPath, ct, suppressProductExecution: true);
+            Assert.True(moved.Status == AgentStudio.Shared.MoveJobStatus.Success, moved.Message);
+            factory.Services.GetRequiredService<AgentStudio.Tasks.TaskIndexCache>().ForceRefresh();
+        }
+        return await runner.AcquireLeaseAsync(request, ct);
+    }
+
     private void SeedTask(
         string state, string key, string title, string promptBody,
         string kind = TaskKinds.Task, string? cliType = null, string? model = null,

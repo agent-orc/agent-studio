@@ -205,7 +205,7 @@ public sealed class BatchMoveItemExecutor(
                     Message = $"{AgentStudio.Gates.BatchIsolationGuardPolicy.Code}: flight {isolating.FlightId}",
                 };
             var live = card is not null && item.TargetState != card.State
-                ? leases.Peek(card.TaskKey).Lease : null;
+                ? leases.LiveLease(card) : null;
             var intent = RunDispositionPolicy.ParseMoveIntent(item.RunIntent);
             if (live is not null && intent is null)
                 return new BatchMoveItemResult { JobId = item.JobId, Status = "rejected", Message = "run-intent-required" };
@@ -216,10 +216,10 @@ public sealed class BatchMoveItemExecutor(
             var result = await transitions.MoveBatchItemAsync(item, cancellationToken, cause);
             if (result.Status == "moved" && card is not null && item.TargetState == TaskStates.Ready
                 && scanner.FindJob(item.JobId, item.WatchPath) is { } readied)
-                TaskCrudEndpoints.WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey, readied.FolderPath, cause);
+                TaskCrudEndpoints.WarnReadyWithPendingCompletion(leases, timeline, TaskIdentity.AuthorityKey(card), readied.FolderPath, cause);
             if (result.Status == "moved" && live?.AttemptId is { } attemptId
                 && intent == RunMoveIntent.Revoke
-                && authority.RevokeRunForOperatorMove(card!.TaskKey, attemptId,
+                && authority.RevokeRunForOperatorMove(live.TaskKey, attemptId,
                     item.Reason ?? "Operator batch move revoked the run."))
             {
                 var moved = scanner.FindJob(item.JobId, item.WatchPath);

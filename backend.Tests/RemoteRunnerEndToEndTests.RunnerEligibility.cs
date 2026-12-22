@@ -68,13 +68,13 @@ public sealed partial class RemoteRunnerEndToEndTests
         await runnerA.RegisterAsync("runner-a remote", "service", ct);
         await runnerB.RegisterAsync("runner-b remote", "service", ct);
 
-        var a = await runnerA.AcquireLeaseAsync(
+        var a = await StartDirectAsync(factory, runnerA, 
             new RAcquire(TaskKey, "runner-a", ProjectName, "host-a", 1, "claude"), ct);
         Assert.True(a.Granted);
 
         // §8.2C: the contender that loses the race is told the task is Held and
         // does not proceed — the split-brain guard the runner branches on.
-        var b = await runnerB.AcquireLeaseAsync(
+        var b = await StartDirectAsync(factory, runnerB, 
             new RAcquire(TaskKey, "runner-b", ProjectName, "host-b", 2, "claude"), ct);
         Assert.False(b.Granted);
         Assert.Equal("Held", b.Outcome);

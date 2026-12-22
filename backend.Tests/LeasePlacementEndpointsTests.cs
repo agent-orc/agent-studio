@@ -75,9 +75,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     [Fact]
     public async Task Direct_lease_on_a_class_project_requires_a_fresh_class_capability()
     {
-        SeedTask(TaskStates.Ready, "LP-CLASS-1");
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
+        SeedStartedTask(factory, "LP-CLASS-1");
         using var client = new RClient(http, RunnerId);
         await RegisterCodingRunnerAsync(client, http, platformClass: null);
         await AssignAsync(http, "class:linux");
@@ -97,7 +97,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     public async Task Direct_lease_is_refused_when_the_class_project_has_no_free_slot()
     {
         SeedTask(TaskStates.Ready, "LP-BUSY-1", order: 1);
-        SeedTask(TaskStates.Ready, "LP-NEXT-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -107,6 +106,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("busy"));
         Assert.Equal(RClaimStatus.Claimed, busy.Status);
 
+        // The claim took the busy card; this one was moved to Progress meanwhile.
+        SeedStartedTask(factory, "LP-NEXT-2", order: 2);
         var full = await AcquireAsync(http, client, "LP-NEXT-2");
         Assert.Equal(HttpStatusCode.Conflict, full.Status);
         Assert.Equal("ProjectCapacityFull", full.Body.Outcome);
@@ -122,7 +123,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     public async Task Direct_lease_on_a_pinned_project_keeps_its_host_slot_admission()
     {
         SeedTask(TaskStates.Ready, "LP-PIN-BUSY-1", order: 1);
-        SeedTask(TaskStates.Ready, "LP-PIN-NEXT-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -132,6 +132,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("pin-busy"));
         Assert.Equal(RClaimStatus.Claimed, busy.Status);
 
+        // The claim took the busy card; this one was moved to Progress meanwhile.
+        SeedStartedTask(factory, "LP-PIN-NEXT-2", order: 2);
         var next = await AcquireAsync(http, client, "LP-PIN-NEXT-2");
         Assert.Equal(HttpStatusCode.OK, next.Status);
         Assert.True(next.Body.Granted);
@@ -436,6 +438,14 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var response = await http.PostAsJsonAsync(
             "/api/projects/PROJ-001/urls", new { label = "repo", url = repositoryUrl });
         response.EnsureSuccessStatusCode();
+    }
+
+    // AGT-5331: a direct start needs a card in Progress. Boot recovery
+    // requeues an unleased Progress card, so seed it after the host started.
+    private void SeedStartedTask(WebApplicationFactory<Program> factory, string key, int order = 1)
+    {
+        SeedTask(TaskStates.Progress, key, order);
+        factory.Services.GetRequiredService<AgentStudio.Tasks.TaskIndexCache>().ForceRefresh();
     }
 
     private void SeedTask(

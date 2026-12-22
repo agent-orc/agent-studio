@@ -244,7 +244,7 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
         Assert.Equal(TaskStates.Progress, factory.Services.GetRequiredService<TaskScannerService>()
             .FindJob(card, projectPath)?.State);
         var completionRequest = new RRemoteComplete(
-            card, lease.Lease!.LeaseId, lease.Lease.FencingToken, runnerId, "Done",
+            lease.Lease!.TaskKey, lease.Lease.LeaseId, lease.Lease.FencingToken, runnerId, "Done",
             ResultSha: resultSha, AttemptChainId: lease.Lease.LeaseId,
             Repository: "https://example.invalid/agent-studio.git",
             AttemptId: lease.Lease.AttemptId, AuthorityEpoch: lease.Lease.AuthorityEpoch,

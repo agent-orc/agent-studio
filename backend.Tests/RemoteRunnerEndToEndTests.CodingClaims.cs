@@ -64,7 +64,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         _ = await client.RegisterAsync("artifact policy runner", "service", ct);
-        var lease = await client.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, client, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "artifact-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);
 

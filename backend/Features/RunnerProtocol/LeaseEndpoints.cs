@@ -243,6 +243,16 @@ public static partial class LeaseEndpoints
                 if (!projectSlot.HasSlot)
                     return Results.Conflict(new RunLeaseResponse(
                         "ProjectCapacityFull", false, null, projectSlot.Detail));
+                // AGT-5331: a direct start runs only a card the claim already
+                // moved to Progress, under the one name every lease route uses.
+                if (task.State != TaskStates.Progress)
+                    return Results.Conflict(new RunLeaseResponse("NotInProgress", false, null,
+                        $"Task '{req.TaskKey}' is in {task.State}; a direct start needs a card in {TaskStates.Progress}."));
+                var authorityKey = TaskIdentity.AuthorityKey(task);
+                if (leases.LiveLease(task) is { } held
+                    && !string.Equals(held.TaskKey, authorityKey, StringComparison.OrdinalIgnoreCase))
+                    return Results.Conflict(new RunLeaseResponse("Held", false, held,
+                        $"Task '{req.TaskKey}' already runs under '{held.TaskKey}'."));
                 var project = projects.FindByStorageLocation(task.WatchPath)
                               ?? projects.FindByIdOrDisplayName(task.ProjectName);
                 var repository = RemoteProjectRepositoryResolver.Resolve(
@@ -252,6 +262,7 @@ public static partial class LeaseEndpoints
                                ?? context.Request.Headers["X-Client-Id"].ToString();
                 var canonical = StampIdentity(req, identity) with
                 {
+                    TaskKey = authorityKey,
                     RepositoryId = repository?.RepositoryId
                                    ?? (string.IsNullOrWhiteSpace(project?.Id) ? task.ProjectName : project.Id),
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
@@ -260,7 +271,7 @@ public static partial class LeaseEndpoints
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch, () => leases.TryAcquire(canonical));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
-                        req.TaskKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
+                        authorityKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
                 return Results.Ok(acquired);
             }
             finally
@@ -283,6 +294,8 @@ public static partial class LeaseEndpoints
             TaskSessionLog sessions,
             CancellationToken ct) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            req = req with { TaskKey = LeaseName(scanner, leases, req.TaskKey) };
             if (!RunnerMatches(context, req.RunnerId)) return Results.Unauthorized();
             if (!CanonicalLeaseWritePresent(req.AttemptId, req.AuthorityEpoch, req.IdempotencyKey))
                 return Results.Conflict(new RunLeaseResponse(
@@ -385,6 +398,8 @@ public static partial class LeaseEndpoints
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            req = req with { TaskKey = LeaseName(scanner, leases, req.TaskKey) };
             if (!RunnerMatches(context, req.RunnerId)) return Results.Unauthorized();
             if (!CanonicalLeaseWritePresent(req.AttemptId, req.AuthorityEpoch, req.IdempotencyKey))
                 return Results.Conflict(new RunLeaseResponse(
@@ -533,8 +548,8 @@ public static partial class LeaseEndpoints
             }
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
-        group.MapGet("/{taskKey}", (string taskKey, RunLeaseService leases) =>
-            Results.Ok(leases.Peek(taskKey)));
+        group.MapGet("/{taskKey}", (string taskKey, ITaskScanner scanner, RunLeaseService leases) =>
+            Results.Ok(leases.Peek(LeaseName(scanner, leases, taskKey))));
 
         // Interactive project-chat work uses the same remote pull direction as
         // card runs. Studio queues an opaque request for the project's assigned
@@ -696,7 +711,7 @@ public static partial class LeaseEndpoints
                 // AGT-4780: every refusal of a claim tick, also an unchanged one the
                 // store skips, goes to the operator's claim decision record.
                 claimDecisions.Rejected(req.RunnerId?.Trim() ?? "", req.RunnerName?.Trim() ?? "", task.ProjectName,
-                    task.Key ?? (string.IsNullOrWhiteSpace(task.TaskKey) ? task.Id : task.TaskKey), code, reason, leaseRefused);
+                    TaskIdentity.AuthorityKey(task), code, reason, leaseRefused);
                 dispatchRejections.Record(
                     task,
                     req.RunnerId,
@@ -1025,7 +1040,7 @@ public static partial class LeaseEndpoints
                     .Where(t => !t.Fixture && t.State == TaskStates.Progress)
                     .ToList();
                 DeferredLeaseLogs.RetainProgressTasks(progressTasks
-                    .Select(t => t.Key ?? t.TaskKey ?? t.Id)
+                    .Select(t => TaskIdentity.AuthorityKey(t))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase));
                 foreach (var interrupted in progressTasks)
                 {
@@ -1034,7 +1049,7 @@ public static partial class LeaseEndpoints
                     if (!ProjectExecutionPolicy.AllowsAutomaticPickup(project)
                         || !ProjectExecutionPolicy.IsAssignedRemote(project, req.RunnerId, req.RunnerName))
                         continue;
-                    var interruptedKey = interrupted.Key ?? interrupted.TaskKey ?? interrupted.Id;
+                    var interruptedKey = TaskIdentity.AuthorityKey(interrupted);
                     if (leases.Peek(interruptedKey).Outcome != "Free") continue;
                     var inspection = leases.Inspect(interruptedKey);
                     var lastAuthorityActivity = inspection.Lease?.LastHeartbeatAt
@@ -1216,7 +1231,7 @@ public static partial class LeaseEndpoints
                     RemoteProjectRepository? repository = null;
                     foreach (var task in scanWindow.Skip(scanFrom))
                     {
-                        var readyKey = task.Key ?? task.TaskKey ?? task.Id;
+                        var readyKey = TaskIdentity.AuthorityKey(task);
                         // AGT-4774: the attempt authority refuses a new lease while
                         // the current attempt owns its completion. Skip the card
                         // instead of offering it and emptying the claim.
@@ -1253,7 +1268,7 @@ public static partial class LeaseEndpoints
                             logger.LogWarning(
                                 "remote-runner-coding-claim-skipped-build-profile-gate runner={Runner} task={TaskKey} reason={Reason}",
                                 req.RunnerName,
-                                task.Key ?? task.TaskKey ?? task.Id,
+                                TaskIdentity.AuthorityKey(task),
                                 buildProfileGate.Reason);
                             continue;
                         }
@@ -1291,7 +1306,7 @@ public static partial class LeaseEndpoints
                             {
                                 Consumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding,
                                 Project = task.ProjectName,
-                                TaskKey = task.Key ?? (string.IsNullOrEmpty(task.TaskKey) ? task.Id : task.TaskKey),
+                                TaskKey = TaskIdentity.AuthorityKey(task),
                                 Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
                                     cli,
                                     pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
@@ -1433,7 +1448,7 @@ public static partial class LeaseEndpoints
                             logger.LogInformation(
                                 "remote-runner-coding-claim-skipped-quota runner={Runner} task={TaskKey} outcome={Outcome} reason={Reason}",
                                 req.RunnerName,
-                                task.Key ?? task.TaskKey ?? task.Id,
+                                TaskIdentity.AuthorityKey(task),
                                 quotaPlan.Outcome,
                                 quotaPlan.Reason);
                             continue;
@@ -1465,7 +1480,7 @@ public static partial class LeaseEndpoints
                             logger.LogWarning(
                                 "remote-runner-coding-claim-skipped-model runner={Runner} task={TaskKey} cli={CliType} model={Model} reason={Reason}",
                                 req.RunnerName,
-                                task.Key ?? task.TaskKey ?? task.Id,
+                                TaskIdentity.AuthorityKey(task),
                                 cliType,
                                 quotaPlan.Model,
                                 modelAdmission.Reason);
@@ -1497,7 +1512,7 @@ public static partial class LeaseEndpoints
                             logger.LogInformation(
                                 "remote-runner-coding-claim-skipped-capability runner={Runner} task={TaskKey} cli={CliType} reason={Reason}",
                                 req.RunnerName,
-                                task.Key ?? task.TaskKey ?? task.Id,
+                                TaskIdentity.AuthorityKey(task),
                                 cliType,
                                 capabilityAdmission.Message);
                             continue;
@@ -1591,7 +1606,7 @@ public static partial class LeaseEndpoints
                         logger.LogWarning(
                             "remote-runner-project-not-remote-capable project={Project} task={TaskKey} reason=repository-url-not-configured",
                             task.ProjectName,
-                            task.Key ?? task.TaskKey ?? task.Id);
+                            TaskIdentity.AuthorityKey(task));
                     }
 
                     foreach (var group in eligible.GroupBy(task => task.ProjectName, StringComparer.OrdinalIgnoreCase))
@@ -1720,8 +1735,7 @@ public static partial class LeaseEndpoints
                             RegistrationFingerprint: registrationFingerprint)));
                     }
 
-                    var taskKey = candidate.Key ?? candidate.TaskKey;
-                    if (string.IsNullOrWhiteSpace(taskKey)) taskKey = candidate.Id;
+                    var taskKey = TaskIdentity.AuthorityKey(candidate);
                     // From here the claim writes into the candidate's folder and
                     // moves it to Progress. Hold this card's admission mark until the
                     // claim ends so a draft deletion of this card refuses at once.
@@ -2157,6 +2171,8 @@ public static partial class LeaseEndpoints
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            // AGT-5331: every lease route reads the one lease name of the card.
+            req = req with { TaskKey = LeaseName(scanner, leases, req.TaskKey) };
             if (!RunnerMatches(context, req.RunnerId)) return Results.Unauthorized();
             await ClaimGate.WaitAsync(ct);
             try
@@ -4034,7 +4050,7 @@ public static partial class LeaseEndpoints
         {
             if (task.Fixture) continue;
             if (task.State is not (TaskStates.Progress or TaskStates.Ready)) continue;
-            var key = task.Key ?? task.TaskKey ?? task.Id;
+            var key = TaskIdentity.AuthorityKey(task);
             if (string.IsNullOrWhiteSpace(key)) continue;
             var inspection = leases.Inspect(key);
             if (inspection.State != "active" || inspection.Lease is null) continue;
@@ -4476,6 +4492,10 @@ public static partial class LeaseEndpoints
             expectedSourceEnteredLaneAt: task.EnteredLaneAt,
             suppressProductExecution: true,
             transitionCause: LaneChangeCauses.ClaimEnvironmentRetry);
+
+    /// <inheritdoc cref="RunLeaseService.LeaseName(TaskInfo?, string)"/>
+    internal static string LeaseName(ITaskScanner scanner, RunLeaseService leases, string taskKey)
+        => leases.LeaseName(FindTask(scanner, taskKey), taskKey);
 
     private static TaskInfo? FindTask(ITaskScanner scanner, string taskKey)
     {

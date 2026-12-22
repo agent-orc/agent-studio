@@ -66,7 +66,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var coding = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await coding.RegisterAsync(ProjectName, "service", ct);
-        var lease = await coding.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, coding, 
             new RAcquire(TaskKey, RunnerId, ProjectName, "coding-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);
 
@@ -416,7 +416,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var coding = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await coding.RegisterAsync(deliveryProject, "service", ct);
-        var lease = await coding.AcquireLeaseAsync(
+        var lease = await StartDirectAsync(factory, coding, 
             new RAcquire(canonicalTaskKey, RunnerId, deliveryProject, "coding-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         var immutableRef = Contract.FencedGitRefs.ImmutableResult(
