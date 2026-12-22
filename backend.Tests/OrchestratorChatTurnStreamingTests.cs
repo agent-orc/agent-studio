@@ -704,6 +704,50 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
         Assert.True(stopPersisted < 1000, $"Partial reply persisted after {stopPersisted:F0} ms.");
     }
 
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Session_send_now_steers_or_starts_next_turn_when_provider_turn_ended(bool rejected)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
+        var (codex, home, admission) = CreateFakeAppServer();
+        using var factory = CreateFactory(codex, "codex-app-server", admission);
+        using var client = CreateClient(factory);
+        const string queue = $"/api/runner/project:{Project}/orchestrator-chat/follow-ups";
+        var running = await StartSessionTurnAsync(client, rejected ? "Reject steer" : "Hold");
+        await WaitForTextAsync(client, running);
+        using var queued = await client.PostAsJsonAsync(queue, new SendOrchestratorChatRequest("Steer this answer", null));
+        queued.EnsureSuccessStatusCode();
+        var item = (await queued.Content.ReadFromJsonAsync<OrchestratorChatFollowUpQueued>())!.Item;
+        using var response = await client.PostAsync($"{queue}/{item.Id}/send-now", null);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var accepted = (await response.Content.ReadFromJsonAsync<OrchestratorChatSendNowAccepted>())!;
+        Assert.Equal(!rejected, accepted.Steered);
+        Assert.Null(accepted.StoppedTurnId);
+        var terminal = await WaitForTerminalAsync(client, running);
+        Assert.Equal("completed", terminal.Status);
+        var requests = ReadRequests(home);
+        var steer = requests.Single(frame => IsMethod(frame, "turn/steer")).GetProperty("params");
+        Assert.Equal("Steer this answer", steer.GetProperty("input")[0].GetProperty("text").GetString());
+        Assert.False(string.IsNullOrEmpty(steer.GetProperty("expectedTurnId").GetString()));
+        Assert.DoesNotContain(requests, frame => IsMethod(frame, "turn/interrupt"));
+        if (rejected)
+        {
+            Assert.NotEqual(running, accepted.TurnId);
+            Assert.Equal("completed", (await WaitForTerminalAsync(client, accepted.TurnId)).Status);
+            Assert.DoesNotContain(terminal.Events, item => item.Type == "steering.message");
+            Assert.Equal(2, ReadRequests(home).Count(frame => IsMethod(frame, "turn/start")));
+        }
+        else
+        {
+            Assert.Equal(running, accepted.TurnId);
+            Assert.Equal("Steer this answer", terminal.Events.Single(item => item.Type == "steering.message").Text);
+            var reply = await ReadReplyAsync(client, terminal.Events[^1].ReplyTurnId!);
+            Assert.Equal("Steer this answer", reply.GetProperty("steeringMessages")[0].GetProperty("text").GetString());
+            Assert.Single(requests, frame => IsMethod(frame, "turn/start"));
+        }
+    }
+
     private (string Codex, string Home, SessionAdmission Admission) CreateFakeAppServer()
     {
         var path = Path.Combine(_root, "fake-app-server.py");

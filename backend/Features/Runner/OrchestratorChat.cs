@@ -317,12 +317,16 @@ public class OrchestratorChat
 /// replies; <see cref="ErrorMessage"/> is set on a failed turn so the
 /// frontend can surface what went wrong without losing the user's text.
 /// </summary>
+public sealed record ChatSteeringMessage(string Id, DateTime At, string Text);
+
 public record OrchestratorChatTurn
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..12];
     public DateTime Ts { get; init; } = DateTime.UtcNow;
     public string Role { get; init; } = OrchestratorChatRoles.User;
     public string Text { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatSteeringMessage>? SteeringMessages { get; init; }
     public string? Model { get; init; }
     public string? CliType { get; init; }
     public string? ConfiguredModel { get; init; }
@@ -1416,6 +1420,7 @@ public class OrchestratorChatService
     private static OrchestratorChatTurn WithOutputTimes(OrchestratorChatTurn turn, OrchestratorChatTurnStream timing)
         => turn with
         {
+            SteeringMessages = timing.SteeringMessages,
             FirstEventAt = timing.FirstEventAt,
             FirstTextAt = timing.FirstTextAt,
             Metadata = turn.Metadata is { } metadata ? metadata with
@@ -2354,6 +2359,8 @@ public class OrchestratorChatService
         var builder = new StringBuilder();
         foreach (var turn in turns)
         {
+            foreach (var steering in turn.SteeringMessages ?? [])
+                builder.Append("Operator (steering) [").Append(steering.Id).Append("]: ").AppendLf(steering.Text);
             if (string.IsNullOrWhiteSpace(turn.Text)) continue;
             builder.Append(turn.Role == OrchestratorChatRoles.User ? "Operator" : turn.MemberHandle ?? "Orchestrator")
                 .Append(" [").Append(turn.Id).Append("]: ")

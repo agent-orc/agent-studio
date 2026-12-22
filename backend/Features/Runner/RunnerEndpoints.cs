@@ -778,7 +778,7 @@ public static class RunnerEndpoints
             try
             {
                 var accepted = await turns.SendFollowUpNowAsync(key.ProjectId!, watchPath,
-                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5));
+                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5), ChatSender(ctx));
                 return accepted is null ? FollowUpGone() : Results.Accepted(value: accepted);
             }
             catch (OrchestratorContextEnvelopeException exception)

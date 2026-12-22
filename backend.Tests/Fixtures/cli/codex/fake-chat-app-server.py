@@ -11,6 +11,7 @@ home = Path(os.environ["CODEX_HOME"])
 home.mkdir(exist_ok=True)
 loaded = set()
 active = {}
+reject_steer = set()
 
 
 def send(frame):
@@ -61,6 +62,18 @@ for line in sys.stdin:
         active[thread] = turn_id
         result = {"turn": {"id": turn_id, "status": "inProgress"}}
 
+    if method == "turn/steer":
+        assert active[thread] == params["expectedTurnId"]
+        assert params["input"][0]["type"] == "text"
+        if thread in reject_steer:
+            reject_steer.remove(thread)
+            send({"id": frame["id"], "error": {"code": -32600, "message": "no active turn to steer"}})
+        else:
+            result = {"turnId": active[thread]}
+            send({"id": frame["id"], "result": result})
+        notify("turn/completed", threadId=thread, turn={"id": active.pop(thread), "status": "completed", "error": None})
+        continue
+
     send({"id": frame["id"], "result": result})
     if method == "turn/start":
         user_text = params["input"][0]["text"].split("\n")[-1]
@@ -75,7 +88,9 @@ for line in sys.stdin:
         notify("item/agentMessage/delta", threadId=thread, turnId=turn_id, itemId="answer", delta="action\nPrivate proposal")
         if user_text == "Crash":
             sys.exit(17)
-        if user_text in ("Hold", "Ignore stop"):
+        if user_text == "Reject steer":
+            reject_steer.add(thread)
+        if user_text in ("Hold", "Ignore stop", "Reject steer"):
             continue
         notify("item/completed", threadId=thread, turnId=turn_id,
                item={"id": "answer", "type": "agentMessage", "text": "Partial answer.\n```studio-action\n{}\n```"})

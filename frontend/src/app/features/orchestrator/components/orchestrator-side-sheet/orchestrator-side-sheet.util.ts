@@ -197,6 +197,12 @@ export function buildOrchestratorConversationEvents(
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
+    for (const [steeringIndex, message] of (turn.steeringMessages ?? []).entries()) {
+      projected.push({
+        inputIndex: index - 0.5 + steeringIndex / (2 * (turn.steeringMessages?.length ?? 1)),
+        event: steeringEvent(message, source, index),
+      });
+    }
     projected.push({
       inputIndex: index,
       event: {
@@ -295,7 +301,7 @@ function placeLiveTurns(
     if (turn.status !== 'running' && !turn.replyTurnId) continue;
     const replyIndex = turn.replyTurnId ? events.findIndex(event => event.id === turn.replyTurnId) : -1;
     if (replyIndex < 0) {
-      tail.push(...liveTurnEvents(turn, source));
+      tail.push(...liveTurnEvents(turn, source).filter(event => !events.some(stored => stored.id === event.id)));
       continue;
     }
     let after = replyIndex + 1;
@@ -315,6 +321,7 @@ function liveTurnEvents(turn: LiveChatTurn, source: string): ConversationEvent[]
   const text = liveTurnText(turn);
   return [
     ...turn.steps.map(step => liveStepEvent(turn, step, source)),
+    ...(turn.steeringMessages ?? []).map(message => steeringEvent(message, source, turn.lastSeq)),
     ...(text ? [{
       id: `live:${turn.turnId}:reply`,
       kind: 'message.orchestrator' as const,
@@ -326,6 +333,17 @@ function liveTurnEvents(turn: LiveChatTurn, source: string): ConversationEvent[]
     }] : []),
     ...(turn.status === 'stopped' ? [stoppedMarker(turn, source)] : []),
   ];
+}
+
+function steeringEvent(message: { id: string; at: string; text: string }, source: string, seq: number): ConversationEvent {
+  return {
+    id: `steering:${message.id}`,
+    kind: 'message.user',
+    timestamp: message.at,
+    rawRange: { source, start: seq, end: seq },
+    body: `**Steering**\n\n${message.text}`,
+    actor: 'You',
+  };
 }
 
 function liveStepEvent(turn: LiveChatTurn, step: LiveChatTurnStep, source: string): ConversationEvent {

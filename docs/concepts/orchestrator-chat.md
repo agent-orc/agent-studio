@@ -464,7 +464,10 @@ Routes, for the same `{contextKey}` forms as the turn routes:
 - `DELETE /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}`
   removes a message before it is sent and answers `204`.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}/send-now`
-  answers `202` with `{ contextKey, turnId, status, stoppedTurnId }`.
+  answers `202` with `{ contextKey, turnId, status, stoppedTurnId, steered }`.
+  For accepted session steering, `turnId` is the running Studio turn,
+  `stoppedTurnId` is null, and `steered` is true. Other responses have
+  `steered: false`; older responses may omit the field.
 
 Edit, remove and Send now answer `404` when the message was already sent
 or removed.
@@ -478,7 +481,7 @@ messages or sends one now. Host shutdown stops running turns without
 starting follow-ups; the stored queue waits for the next turn end, a new
 queued message or Send now.
 
-Send now stops the running turn through the CH-1 stop path (5 s wait),
+For one-shot turns, Send now stops the running turn through the CH-1 stop path (5 s wait),
 which stores the partial answer as that turn's reply. It then starts one
 turn whose text holds the stopped turn's answer text, its finished steps
 (`step.completed` labels, failed ones marked), the other messages still
@@ -487,6 +490,19 @@ turn starts no follow-up turn of its own: Send now consumes the whole
 queue. The transcript therefore shows the stopped turn with its partial
 answer followed by the Send now turn. Without a running turn, Send now
 sends the queue with the chosen message last.
+
+AGT-5106 implements the operator's 15 December 2026 session runtime choice.
+For an admitted Codex app-server turn, Send now sends only the chosen
+message and its images through `turn/steer { threadId, expectedTurnId, input }`
+using the provider turn id from `turn/start`. The running sender must own
+the steering request. The server records an accepted message as a
+`steering.message` event (message id in `stepId`, text in `text`) and removes
+that message from the queue. Remaining items wait for the turn to finish.
+The reply carries optional `steeringMessages: [{ id, at, text }]` so
+transcript reloads preserve the steering messages within the exchange.
+Legacy replies omit the field. If the provider reports that the turn has
+ended, the chosen message goes out in the next turn with the remaining
+queue. Other RPC failures restore the chosen message and report failure.
 
 The side sheet wires this through `coding-agent-chat` 0.7.0 (0.6.0 added
 the follow-up API; 0.7.0 keeps it unchanged and adds delivery states and

@@ -19,6 +19,7 @@ public static class OrchestratorChatTurnEventTypes
 {
     public const string StepStarted = "step.started";
     public const string StepCompleted = "step.completed";
+    public const string SteeringMessage = "steering.message";
     public const string TextDelta = "text.delta";
     public const string TextCompleted = "text.completed";
     public const string TurnFinished = "turn.finished";
@@ -91,6 +92,42 @@ public sealed class OrchestratorChatTurnStream
     private int _dropped;
     private string? _replyOpening;
     private bool _memberTurn;
+    private readonly List<ChatSteeringMessage> _steering = [];
+    private readonly SemaphoreSlim _steeringGate = new(1);
+    internal Func<SendOrchestratorChatRequest, Task<bool>>? SteerRuntime { get; set; }
+    internal ChatSessionSender? Sender { get; set; }
+
+    internal IReadOnlyList<ChatSteeringMessage>? SteeringMessages
+    {
+        get { lock (_gate) return _steering.Count == 0 ? null : _steering.ToArray(); }
+    }
+
+    internal async Task<bool> SteerAsync(OrchestratorChatFollowUp item)
+    {
+        await _steeringGate.WaitAsync();
+        try
+        {
+            if (SteerRuntime is null || !await SteerRuntime(item.Request)) return false;
+            lock (_gate)
+            {
+                var message = new ChatSteeringMessage(item.Id, DateTime.UtcNow, item.Request.Text);
+                _steering.Add(message);
+                Append(OrchestratorChatTurnEventTypes.SteeringMessage, "Steering", message.Id, null, null, message.Text, message.At);
+            }
+            return true;
+        }
+        finally { _steeringGate.Release(); }
+    }
+
+    internal async Task CloseSteeringAsync()
+    {
+        await _steeringGate.WaitAsync();
+        try { SteerRuntime = null; }
+        finally { _steeringGate.Release(); }
+    }
+
+    internal bool UsesSessionRuntime { get; set; }
+    internal void ReleaseFollowUps() => FollowUpsClaimed = false;
 
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
@@ -349,7 +386,7 @@ public sealed class OrchestratorChatTurnStream
             if (type is OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted
                 && !string.IsNullOrWhiteSpace(text))
                 FirstTextAt ??= at;
-            var keep = _events.Count < MaxEvents;
+            var keep = _events.Count < MaxEvents || type == OrchestratorChatTurnEventTypes.SteeringMessage;
             if (!keep)
             {
                 _dropped++;
@@ -437,7 +474,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
-            item => _outbox.Writer.TryWrite((projectName, item)));
+            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender };
         lock (_gate)
         {
             _turns[stream.TurnId] = stream;
@@ -506,15 +543,60 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string? clientId,
         OrchestratorContextKey context,
         string id,
-        TimeSpan wait)
+        TimeSpan wait, ChatSessionSender? sender = null)
     {
         var store = RequireFollowUps();
         OrchestratorChatTurnStream? running;
+        OrchestratorChatFollowUp? steering = null;
         lock (_followUpGate)
         {
             if (store.List(watchPath, context).All(item => item.Id != id)) return null;
             running = RunningTurn(context.Value);
+            if (running?.UsesSessionRuntime == true)
+            {
+                if (running.FollowUpsClaimed) throw new OrchestratorContextEnvelopeException("chat-steering-busy", "A Send now operation is already in progress.");
+                if (running.Sender != sender) throw new OrchestratorContextEnvelopeException("chat-steering-sender", "Only the sender of the running turn can steer it.");
+                steering = store.List(watchPath, context).Single(item => item.Id == id);
+                store.Remove(watchPath, context, id);
+            }
             running?.ClaimFollowUps();
+        }
+        if (steering is not null)
+        {
+            try
+            {
+                if (await running!.SteerAsync(steering))
+                    return new OrchestratorChatSendNowAccepted(context.Value, running.TurnId, running.Status, null, true);
+                await running.Finished;
+                lock (_followUpGate)
+                {
+                    var others = store.TakeAll(watchPath, context);
+                    try
+                    {
+                        var accepted = Start(projectName, watchPath,
+                            OrchestratorChatFollowUpPrompt.Combine(others.Append(steering).ToList()), clientId, context, sender);
+                        return new OrchestratorChatSendNowAccepted(accepted.ContextKey, accepted.TurnId, accepted.Status, null);
+                    }
+                    catch
+                    {
+                        store.Restore(watchPath, context, others);
+                        throw;
+                    }
+                }
+            }
+            catch
+            {
+                lock (_followUpGate) store.Restore(watchPath, context, [steering]);
+                throw;
+            }
+            finally
+            {
+                lock (_followUpGate)
+                {
+                    running!.ReleaseFollowUps();
+                    StartFollowUpsAfter(running, projectName, watchPath, clientId, context);
+                }
+            }
         }
         if (running is not null)
             await StopAsync(running.ContextKey, running.TurnId, wait).ConfigureAwait(false);
@@ -577,7 +659,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         lock (_gate)
         {
             return _turns.Values.FirstOrDefault(stream =>
-                stream.Status == OrchestratorChatTurnStatus.Running
+                (stream.Status == OrchestratorChatTurnStatus.Running || stream.UsesSessionRuntime && stream.FollowUpsClaimed)
                 && string.Equals(stream.ContextKey, contextKey, StringComparison.Ordinal));
         }
     }

@@ -81,9 +81,21 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         var key = new SessionKey(signIn, turn.ContextKey, turn.Member?.InstanceId);
-        var session = await AcquireAsync(key, turn, lifetime.Token);
+        var ready = new TaskCompletionSource<Func<SendOrchestratorChatRequest, Task<bool>>?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        turn.Stream!.SteerRuntime = async request => await ready.Task is { } steer && await steer(request);
+        turn.Stream.UsesSessionRuntime = true;
+        Session session;
+        try { session = await AcquireAsync(key, turn, lifetime.Token); }
+        catch
+        {
+            ready.TrySetResult(null);
+            await turn.Stream.CloseSteeringAsync();
+            throw;
+        }
         var connection = session.Server.Connection;
         var observer = new CodexAppServerTurn(turn);
+
         session.Server.Turns[session.ThreadId] = observer;
         try
         {
@@ -107,6 +119,29 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
                 sandboxPolicy = new { type = "readOnly", networkAccess = false },
             }, deadline.Token);
 
+            ready.TrySetResult(async request =>
+            {
+                var started = await starting;
+                if (observer.Completed.IsCompleted) return false;
+                var expectedTurnId = started.GetProperty("turn").GetProperty("id").GetString();
+                var steerInput = new List<object> { new { type = "text", text = request.Text, text_elements = Array.Empty<object>() } };
+                AddImages(steerInput, turn with { Attachments = request.Attachments });
+                try
+                {
+                    await connection.RequestAsync("turn/steer", new
+                    {
+                        threadId = session.ThreadId, expectedTurnId, input = steerInput,
+                    }, deadline.Token);
+                    return true;
+                }
+                catch (CodexAppServerRequestException ex) when (observer.Completed.IsCompleted
+                    || ex.Detail?.Contains("no active turn", StringComparison.OrdinalIgnoreCase) == true
+                    || ex.Detail?.Contains("turn is not active", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    return false;
+                }
+            });
+
             JsonElement terminal;
             try
             {
@@ -121,6 +156,7 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
             {
                 terminal = await InterruptAsync(connection, observer, starting, session.ThreadId);
             }
+            await turn.Stream.CloseSteeringAsync();
             return observer.Result(terminal, session.ThreadId);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
@@ -130,6 +166,8 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
         }
         finally
         {
+            ready.TrySetResult(null);
+            await turn.Stream.CloseSteeringAsync();
             session.Server.Turns.TryRemove(session.ThreadId, out _);
             _ = ReleaseAsync(session);
         }

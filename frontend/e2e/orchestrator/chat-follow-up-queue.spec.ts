@@ -51,6 +51,59 @@ test('a message typed during a turn is queued, survives a reload and goes out as
   }
 });
 
+// The demo profile cannot admit a real sender-owned Codex session. Exercise
+// the side sheet against the session wire contract; the backend integration
+// tests exercise the real app-server RPC with the scripted provider.
+test('Send now shows an accepted steering message while its turn remains running', async ({ page }) => {
+  const turnId = 'session-steering-turn';
+  const at = new Date().toISOString();
+  let contextKey = '';
+  let queued: { id: string; queuedAt: string; request: { text: string } }[] = [];
+  let steered = false;
+  await page.route('**/orchestrator-chat/turns', async route => {
+    const segment = new URL(route.request().url()).pathname.split('/runner/')[1].split('/orchestrator-chat')[0];
+    contextKey = decodeURIComponent(segment);
+    await route.fulfill({ status: 202, json: { contextKey, turnId, status: 'running' } });
+  });
+  await page.route('**/orchestrator-chat/turns/*/events*', route => {
+    const base = { contextKey, turnId, at };
+    const events = [
+      { ...base, seq: 1, type: 'text.delta', label: 'Answer', text: 'Checking the release notes.' },
+      ...(steered ? [{ ...base, seq: 2, type: 'steering.message', label: 'Steering',
+        stepId: 'steer-1', text: 'Check the migration first.' }] : []),
+    ];
+    return route.fulfill({ json: { contextKey, turnId, status: 'running', lastSeq: events.length,
+      droppedEvents: 0, events } });
+  });
+  await page.route('**/orchestrator-chat/follow-ups', async route => {
+    if (route.request().method() === 'POST') {
+      const item = { id: 'steer-1', queuedAt: at, request: route.request().postDataJSON() };
+      queued = [item];
+      await route.fulfill({ json: { contextKey, item, startedTurnId: null } });
+    } else {
+      await route.fulfill({ json: { contextKey, items: queued, runningTurnId: contextKey ? turnId : null } });
+    }
+  });
+  await page.route('**/orchestrator-chat/follow-ups/*/send-now', async route => {
+    steered = true;
+    queued = [];
+    await route.fulfill({ status: 202, json: { contextKey, turnId, status: 'running', stoppedTurnId: null, steered: true } });
+  });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openChat(page);
+  const sheet = page.getByTestId('orch-side-sheet');
+  const conversation = sheet.getByTestId('conversation-view');
+  await send(page, 'Review the release notes.');
+  await expect(conversation).toContainText('Checking the release notes.');
+  await send(page, 'Check the migration first.');
+  await sheet.getByTestId('chat-queue-send-now').click();
+  await expect(conversation.getByTestId('conversation-message-item').filter({ hasText: 'Check the migration first.' }))
+    .toContainText('Steering');
+  await expect(conversation).toHaveAttribute('data-running', 'true');
+  await expect(sheet.getByTestId('chat-queue')).toHaveCount(0);
+  await capture(page, '04-session-steering');
+});
+
 async function queueAndSendNow(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 960 });
   page.on('request', request => {

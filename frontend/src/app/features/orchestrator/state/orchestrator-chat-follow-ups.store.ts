@@ -131,8 +131,13 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
     this.set(contextKey, setFollowUpDelivery(before, id, 'waiting'));
     this.tasks.sendOrchestratorChatFollowUpNow(contextKey, id).subscribe({
       next: accepted => {
-        this.set(contextKey, this.itemsFor(contextKey).filter(item => this.unsent.has(item.id)));
+        this.set(contextKey, this.itemsFor(contextKey).filter(item =>
+          accepted.steered ? item.id !== id : this.unsent.has(item.id)));
         this.follow(contextKey, accepted.turnId);
+        if (accepted.steered) {
+          this.turnStream.replayRunning();
+          this.load(contextKey);
+        }
       },
       error: () => this.load(contextKey),
     });

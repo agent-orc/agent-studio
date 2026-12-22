@@ -4,6 +4,7 @@ import { Subject } from 'rxjs';
 import { TaskService } from '../../../services/task.service';
 import { JobsHubClient } from '../../../services/jobs-hub-client.service';
 import type {
+  ChatSteeringMessage,
   OrchestratorChatTurnEventPage,
   OrchestratorChatTurnStatus,
   OrchestratorChatTurnStreamEvent,
@@ -35,6 +36,7 @@ export interface LiveChatTurn {
   /** Browser time of the 202, so live rows never sort above the user's message. */
   acceptedAt: string;
   steps: readonly LiveChatTurnStep[];
+  steeringMessages?: readonly ChatSteeringMessage[];
   /** Completed agent messages, joined the way the backend joins a partial answer. */
   messages: readonly string[];
   /** Text of `text.delta` events since the last completed message. */
@@ -254,6 +256,10 @@ export function reduceTurnEvent(turn: LiveChatTurn, event: OrchestratorChatTurnS
           : step),
       };
     }
+    case 'steering.message':
+      return { ...base, steeringMessages: [...(turn.steeringMessages ?? []), {
+        id: event.stepId ?? `seq-${event.seq}`, at: event.at, text: event.text ?? '',
+      }] };
     case 'text.delta':
       return { ...base, draft: turn.draft + (event.text ?? ''), textAt: turn.textAt ?? event.at };
     case 'text.completed':

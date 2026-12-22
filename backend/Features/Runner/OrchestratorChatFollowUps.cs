@@ -27,7 +27,7 @@ public sealed record EditOrchestratorChatFollowUpRequest(string Text);
 public sealed record OrchestratorChatFollowUpQueued(string ContextKey, OrchestratorChatFollowUp Item, string? StartedTurnId);
 
 /// <summary>Answer of Send now: the new turn and the turn it stopped, if one ran.</summary>
-public sealed record OrchestratorChatSendNowAccepted(string ContextKey, string TurnId, string Status, string? StoppedTurnId);
+public sealed record OrchestratorChatSendNowAccepted(string ContextKey, string TurnId, string Status, string? StoppedTurnId, bool Steered = false);
 
 /// <summary>The queue of one context is full.</summary>
 public sealed class OrchestratorChatFollowUpQueueFullException()
