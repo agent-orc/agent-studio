@@ -1,0 +1,33 @@
+@use '../../../../styles/work-panel' as work;
+
+// Hard-limit escalations (AGT-5289): the one acute item of the goal; a quiet
+// full-surface danger tint with one border, no coloured edge (DR-1).
+:host { display: block; min-width: 0; }
+
+.escalations { display: flex; flex-direction: column; gap: var(--studio-spacing-2); min-width: 0; }
+.escalations h3 { margin: 0; }
+
+.escalations__list { display: flex; flex-direction: column; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
+
+.escalations__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid color-mix(in srgb, var(--studio-status-danger) 35%, var(--studio-border));
+  border-radius: var(--studio-compat-radius-3);
+  background: color-mix(in srgb, var(--studio-status-danger) 6%, var(--studio-bg-surface));
+}
+
+.escalations__line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-2); min-width: 0; }
+
+.escalations__id { color: var(--studio-fg-muted); font-family: var(--font-mono); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+.escalations__question { color: var(--studio-fg-strong); font-weight: 600; overflow-wrap: anywhere; }
+
+.escalations__recommendation { margin: 0; color: var(--studio-fg); font-size: var(--studio-font-size-sm); }
+.escalations__recommendation strong { color: var(--studio-fg-strong); font-weight: 600; }
+
+.escalations__fine { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+
+.escalations__link { @include work.link; align-self: flex-start; }

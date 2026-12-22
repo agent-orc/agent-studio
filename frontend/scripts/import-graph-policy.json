@@ -15,6 +15,7 @@
       "features/access/index.ts"
     ],
     "goals": [
+      "features/goals/index.ts",
       "features/goals/lazy.ts"
     ],
     "board": [
