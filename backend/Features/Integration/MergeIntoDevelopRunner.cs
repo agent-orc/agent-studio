@@ -448,6 +448,17 @@ public sealed partial class MergeIntoDevelopRunner
                 : await _refMutationLeases.AcquireAsync(
                     project, developerRoot, branch, ct, handoffOwner).ConfigureAwait(false);
 
+            var checkoutDamage = _git.RepairCheckoutIntegrity(developerRoot, ct,
+                damage => _laneStallAlarm?.CheckoutIntegrityObserved(project, watchPath, damage, DateTime.UtcNow));
+            _laneStallAlarm?.CheckoutIntegrityObserved(project, watchPath, checkoutDamage, DateTime.UtcNow);
+            if (checkoutDamage is not null)
+            {
+                return await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, UnresolvedDelivery, branch, strategy,
+                    MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ServerCheckoutDamaged, checkoutDamage),
+                    null, null, startedAt, ct).ConfigureAwait(false);
+            }
+
             if (_interruptedGateRecovery is not null && refMutationLease is not null)
                 _interruptedGateRecovery.ReconcileBeforeMerge(
                     developerRoot, branch, refMutationLease, ct, handoffOwner);
