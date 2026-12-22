@@ -1885,14 +1885,42 @@ describe('ProjectWikiSectionComponent', () => {
     http.verify();
   });
 
+  it('opens the chat artifacts in place of the page viewer from the Artifacts node (AGT-5178)', async () => {
+    const { fixture, http } = await setup();
+    const root = el(fixture);
+    const node = root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-artifacts-node"]')!;
+    expect(node.getAttribute('aria-pressed')).toBe('false');
+
+    node.click();
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Demo/artifacts').flush({ project: 'Demo', folder: 'artifacts', items: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(node.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('[data-testid="project-wiki-overview-node"]')!
+      .classList.contains('pwiki__overview-node--active')).toBe(false);
+    expect(root.querySelector('[data-testid="wiki-artifacts-empty"]')).toBeTruthy();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-overview-node"]')!.click();
+    fixture.detectChanges();
+    http.match('/api/projects/Demo/style-guides').forEach(r => r.flush(STYLE_GUIDES));
+    http.match('/api/projects/Demo/wiki/home').forEach(r => r.flush(HOME));
+    fixture.detectChanges();
+    expect(root.querySelector('app-wiki-artifacts')).toBeNull();
+    expect(node.getAttribute('aria-pressed')).toBe('false');
+    http.verify();
+  });
+
   it('pins an Overview node above the categories that reopens the dashboard landing', async () => {
     const { fixture, http } = await setup();
     const root = el(fixture);
 
     const node = root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-overview-node"]')!;
     expect(node).toBeTruthy();
-    // It sits directly above the sortable category rows and is not draggable.
-    expect(node.nextElementSibling?.classList.contains('pwiki__rows')).toBe(true);
+    // It sits above the sortable category rows, after it only the Artifacts node (AGT-5178), and is not draggable.
+    expect(node.nextElementSibling?.getAttribute('data-testid')).toBe('project-wiki-artifacts-node');
+    expect(node.nextElementSibling?.nextElementSibling?.classList.contains('pwiki__rows')).toBe(true);
     expect(node.getAttribute('draggable')).toBeNull();
     // The landing is the initial view, so the pinned node starts active.
     expect(node.classList.contains('pwiki__overview-node--active')).toBe(true);

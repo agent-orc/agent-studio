@@ -961,7 +961,8 @@ reply with its proposals. Transcripts written before CH-7 load unchanged.
 - `POST /api/runner/{contextKey}/orchestrator-chat/actions` with
   `{ kind: "card.create", args, rationale }` runs a composer directive the
   person typed. The side sheet's `/bug` directive uses it, so chat has one
-  card-creation path. It only creates a card in `0-backlog`. With
+  card-creation path. The Wiki's "Take into docs" on a chat artifact
+  (AGT-5178) sends its confirmed card proposal through the same route. It only creates a card in `0-backlog`. With
   `{ kind: "document.publish", args: { document }, turnId, rationale }` it is
   the Publish button of an inline Draft (CH-8): it stores a
   `document.publish` proposal with origin `person` on reply turn `turnId`
