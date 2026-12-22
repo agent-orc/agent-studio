@@ -22,7 +22,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -473,8 +473,11 @@ public sealed partial class TeamMemberEndpointsTests
         static bool HasItems(JsonElement element, string property) =>
             element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
     }
+}
 
-    private sealed class ChatDecisionFake(string? mode, TeamDecisionCoordinator real) : ITeamChatDecisionCoordinator
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class ChatDecisionFake(string? mode, TeamDecisionCoordinator real) : ITeamChatDecisionCoordinator
     {
         public List<TeamChatProposalRequest> Requests { get; } = [];
 
@@ -494,7 +497,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class RouteRecordingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
+    private protected sealed class RouteRecordingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
     {
         public (string Cli, string? Model, string? Thinking)? LastCall { get; private set; }
 
@@ -520,7 +523,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class MemberChatRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
+    private protected sealed class MemberChatRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
     {
         public string Prompt { get; private set; } = "";
         public string Reply { get; set; } = "Here is my answer.";

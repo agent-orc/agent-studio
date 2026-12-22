@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Owner_override_of_a_team_decision_writes_one_lesson_per_member_involved_across_retries()
@@ -57,8 +57,11 @@ public sealed partial class TeamMemberEndpointsTests
             Assert.Equal((id, overrideRequest.Reason), (lesson.Source, lesson.Text));
         }
     }
+}
 
-    private sealed class AnsweringRunner(Dictionary<string, string> answers) : ITeamVerdictRunner
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class AnsweringRunner(Dictionary<string, string> answers) : ITeamVerdictRunner
     {
         public TeamVerdictRun Start(TeamVerdictInput input, CancellationToken ct)
         {

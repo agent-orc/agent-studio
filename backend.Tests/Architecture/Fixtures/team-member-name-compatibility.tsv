@@ -20,14 +20,14 @@ backend.Tests/TeamMemberEndpointsTests.Compatibility.cs	"/" + path.Replace("team
 backend.Tests/TeamMemberEndpointsTests.Compatibility.cs	legacyList.GetProperty("personas").EnumerateArray().Select(entry => entry.GetProperty("id").GetString()));
 backend.Tests/TeamMemberEndpointsTests.Compatibility.cs	using var legacyResponse = await owner.GetAsync($"/api/workspaces/{workspace}/personas");
 backend.Tests/TeamMemberEndpointsTests.SteeringCards.cs	Assert.StartsWith("persona:steering/session:steer-", card.CreatedBy);
-backend.Tests/TeamMemberEndpointsTests.cs	$"persona:operations-warden/session:{session.Session.Id}" && entry.Operation.EndsWith("/team-member.item.publish", StringComparison.Ordinal), 5));
-backend.Tests/TeamMemberEndpointsTests.cs	Assert.Equal("persona:" + teamMemberId, usage.ParticipantId);
-backend.Tests/TeamMemberEndpointsTests.cs	Assert.Equal($"persona:operations-warden/session:{session.Session.Id}",
-backend.Tests/TeamMemberEndpointsTests.cs	Assert.StartsWith("opa_persona_", warden.Id);
-backend.Tests/TeamMemberEndpointsTests.cs	CreationSource = $"installation-persona:{receipt.Key}",
-backend.Tests/TeamMemberEndpointsTests.cs	[InlineData("/api/runner/personas/claim", "personaId", true)]
-backend.Tests/TeamMemberEndpointsTests.cs	using var factory = BuildFactory("persona-proposal:pit_one");
-backend.Tests/TeamMemberEndpointsTests.cs	using var legacy = await owner.GetAsync("/api/personas/installation/assignments?persona=review-lead");
+backend.Tests/TeamMemberEndpointsTests.Installation.cs	$"persona:operations-warden/session:{session.Session.Id}" && entry.Operation.EndsWith("/team-member.item.publish", StringComparison.Ordinal), 5));
+backend.Tests/TeamMemberEndpointsTests.Occurrence.cs	Assert.Equal("persona:" + teamMemberId, usage.ParticipantId);
+backend.Tests/TeamMemberEndpointsTests.Installation.cs	Assert.Equal($"persona:operations-warden/session:{session.Session.Id}",
+backend.Tests/TeamMemberEndpointsTests.Installation.cs	Assert.StartsWith("opa_persona_", warden.Id);
+backend.Tests/TeamMemberEndpointsTests.Installation.cs	CreationSource = $"installation-persona:{receipt.Key}",
+backend.Tests/TeamMemberEndpointsTests.Occurrence.cs	[InlineData("/api/runner/personas/claim", "personaId", true)]
+backend.Tests/TeamMemberEndpointsTests.Installation.cs	using var factory = BuildFactory("persona-proposal:pit_one");
+backend.Tests/TeamMemberEndpointsTests.Installation.cs	using var legacy = await owner.GetAsync("/api/personas/installation/assignments?persona=review-lead");
 backend.Tests/TeamMemberManagerPolicyTests.cs	Assert.Null(attention.Acquire("card-one", "persona:chief/session:one", false));
 backend.Tests/TeamMemberManagerPolicyTests.cs	CreationSource = "persona-proposal:pit_one", Tags = [] };
 backend.Tests/TeamMemberOccurrenceTests.cs	var participant = new AgentParticipant { Id = "persona:prs_one", Kind = "TeamMember",

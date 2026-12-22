@@ -8,19 +8,8 @@ namespace AgentRunner.Tests;
 /// AGT-5335: the host-failure checks of the first run also cover the baseline
 /// run, the missing-report retry and the baseline store.
 /// </summary>
-public sealed partial class RemoteReviewWorkspaceTests
+public sealed partial class RemoteReviewWorkspaceBaselineCacheTests : RemoteReviewWorkspaceTests
 {
-    private const string TmpTeardownSignature =
-        // No apostrophe: the signature is printed inside single shell quotes.
-        "MSB1025: Startup of the MSBuild node communication pipe failed: " +
-        "SocketException (99): Cannot assign requested address";
-
-    private static ReviewCommandDto ExitStatusBuild(string baselineScript)
-        => new("verify-build", "build", PosixShell.RequirePath(),
-            ["-c", $"case \"$PWD\" in *baseline-*) {baselineScript};; esac; " +
-                   "if grep -q subject product.txt; then echo 'error CS1002: ; expected'; exit 1; fi"],
-            CompareToBaseline: true, BaselineMode: ReviewBaselineModes.ExitStatus);
-
     [Fact]
     public async Task Baseline_that_loses_its_tmp_mount_is_a_host_failure_and_is_not_stored()
     {
@@ -135,4 +124,18 @@ public sealed partial class RemoteReviewWorkspaceTests
         Assert.Equal("block", Assert.Single(evidence.Verdicts).Status);
         Assert.Single(Directory.EnumerateFiles(workspace.BaselineCacheRoot, "*.json", SearchOption.AllDirectories));
     }
+}
+
+public abstract partial class RemoteReviewWorkspaceTests
+{
+    private protected const string TmpTeardownSignature =
+        // No apostrophe: the signature is printed inside single shell quotes.
+        "MSB1025: Startup of the MSBuild node communication pipe failed: " +
+        "SocketException (99): Cannot assign requested address";
+
+    private protected static ReviewCommandDto ExitStatusBuild(string baselineScript)
+        => new("verify-build", "build", PosixShell.RequirePath(),
+            ["-c", $"case \"$PWD\" in *baseline-*) {baselineScript};; esac; " +
+                   "if grep -q subject product.txt; then echo 'error CS1002: ; expected'; exit 1; fi"],
+            CompareToBaseline: true, BaselineMode: ReviewBaselineModes.ExitStatus);
 }

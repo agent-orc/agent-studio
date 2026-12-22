@@ -12,10 +12,8 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock), which each test moves past its change.
 
 /// <summary>AGT-4978: the effect of a watched change over the runs and change records the Studio keeps.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions EffectJson = new(JsonSerializerDefaults.Web);
-
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Two_changes_on_one_team_member_inside_one_window_are_not_attributable()
@@ -124,4 +122,9 @@ public sealed partial class TeamMemberEndpointsTests
             row => row.InstanceId == organisation.InstanceId);
         Assert.Contains(report.OpenItems, item => item.ItemId == "still-measuring:" + decision);
     }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions EffectJson = new(JsonSerializerDefaults.Web);
 }
