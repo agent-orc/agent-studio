@@ -273,6 +273,52 @@ that recorded the skill. An empty `usage` shows as "Not used yet".
 The detail also returns `findings`, described in
 [Skill review findings](#skill-review-findings).
 
+## Skill export
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/export?version=<version>`
+(AGT-5268) requires `workspace.read` and changes nothing. It answers
+`application/zip` with the file name `<namespace>-<name>-<version>.zip`. The
+archive holds the package of `<namespace>/<name>` and every package it requires,
+directly or through another requirement (the `requires` closure). An omitted
+or empty `version` exports the installed version; a value that is not a
+concrete semantic version answers 400 `invalid-skill-version`. An unknown workspace answers
+404 `unknown-workspace`. An id without a valid, unique installed package, a
+version other than the installed one, or a requirement with no valid package
+in range answers 404 `unknown-skill`.
+
+Each package folder appears under its package name, for example
+`studio-dotnet/SKILL.md`, with every embedded file of the folder: `skill.json`,
+`SKILL.md`, delivery files and any other file. `scripts/` and `tests/` subtrees
+are never embedded and never exported; a nested folder with its own
+`skill.json` belongs to that package. `manifest.json` sits at the root. The
+archive holds nothing else: no usage, delivery events, receipts, pins, card
+content, findings or credentials. Entries are sorted by ordinal path
+and carry the fixed time 1980-01-01 00:00, so two
+exports of the same package versions by the same build return identical bytes.
+
+`manifest.json` is a JSON object (camelCase):
+
+| Field | Meaning |
+|---|---|
+| `formatVersion` | Integer `1` |
+| `skill`, `version` | The exported skill id and version |
+| `skills` | One entry per package of the closure, ordered by id |
+
+Each `skills` entry has `id`, `version`, `package` (the folder name in the
+archive), `contentDigest`, `requires` (the sidecar `requires` entries with
+`id` and `version`), `source`, `changeRecordIds` and `files`.
+`contentDigest` is `sha256:<hex>` over the delivered UTF-8 text (`SKILL.md`
+and delivery files), the version identity of the skill in version sets and
+change records. `source` has `kind` and `commit`: installed packages ship with
+the product, so `kind` is `product` and `commit` is the build commit of the
+installation. Workspace packages will use `kind` `workspace` with
+`workspaceId`. `changeRecordIds` lists, in ordinal order, the ids of the
+[change records](decision-record-changes.md) of object kind `skill` whose after
+version is `contentDigest`; it is empty when none was recorded. `files` lists
+each exported file of the package in ordinal path order with `path` (relative
+to the package folder), `sha256` (lowercase hexadecimal of the file bytes) and
+`size` in bytes. Import and trust follow in AGT-5269.
+
 ## Skill review findings
 
 A review finding can name the skill it concerns with `skillId` and
