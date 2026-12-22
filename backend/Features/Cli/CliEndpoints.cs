@@ -68,6 +68,7 @@ public static class CliEndpoints
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
         app.MapCardMoveEndpoints();
+        app.MapFitOutcomeEndpoints();
         cliGroup.MapQuotaChanges();
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
