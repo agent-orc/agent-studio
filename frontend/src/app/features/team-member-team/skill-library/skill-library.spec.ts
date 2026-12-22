@@ -11,13 +11,14 @@ const list = '/api/workspaces/ws-1/skills';
 function skill(id: string, overrides: Partial<SkillLibraryEntry> = {}): SkillLibraryEntry {
   return {
     package: id.replace('/', '-'), id, kind: 'area-best-practice', version: '1.0.0', ownerRoleId: 'quality-lead',
-    roles: ['developer'], paths: ['backend/**'], modes: ['coding'], error: null, ...overrides,
+    roles: ['developer'], paths: ['backend/**'], modes: ['coding'], error: null,
+    scope: 'product', replaces: null, ...overrides,
   };
 }
 
 const broken: SkillLibraryEntry = {
   package: 'studio-broken', id: null, kind: null, version: null, ownerRoleId: null, roles: [], paths: [], modes: [],
-  error: 'schemaVersion must be 1.',
+  error: 'schemaVersion must be 1.', scope: 'product', replaces: null,
 };
 
 function setup(): { fixture: ComponentFixture<SkillLibraryComponent>; http: HttpTestingController; element: HTMLElement } {

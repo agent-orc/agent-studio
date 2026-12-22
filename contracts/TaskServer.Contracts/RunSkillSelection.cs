@@ -25,6 +25,12 @@ public sealed record RunSkillPackage(
 
     /// <summary>Ids that conflict with this package in either direction. Null in selections frozen before AGT-5254.</summary>
     public IReadOnlyList<string>? ConflictsWith { get; init; }
+
+    /// <summary>
+    /// The product skill id a workspace package is delivered instead of (AGT-5259). It fills
+    /// the role's declaration of that id. Null for product packages and older selections.
+    /// </summary>
+    public string? Replaces { get; init; }
 }
 
 /// <summary>Frozen instruction bundle for a single role skill selection and its delivery check.</summary>
