@@ -488,6 +488,14 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     private readonly int _localGateSlots;
     private static readonly AsyncLocal<int?> ActiveSlot = new();
     private static readonly AsyncLocal<int?> ActiveProcessors = new();
+
+    /// <summary>Recorded suite wall times on this host that order the full check's lanes (AGT-5342).</summary>
+    private GateSuiteDurationHistory _suiteDurations = new();
+
+    /// <summary>One command of a full-check phase, with its lane and wall clock for the check report.</summary>
+    private sealed record ScheduledStep(int Index, BuildTestGateResult Step, int Lane, int? Processors,
+        DateTimeOffset StartedAt, DateTimeOffset CompletedAt);
+
     private static readonly AsyncLocal<TestEnvelopeWorkspace?> ActiveTestWorkspace = new();
     private readonly Func<int, IGateProcessResources> _resourceFactory = pid => new GateProcessResources(pid);
     private readonly Func<CancellationToken, Task<bool>> _composeRenderHost = ComposeRenderHostProbe.IsAvailableAsync;
@@ -532,7 +540,10 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         if (!string.IsNullOrWhiteSpace(preparationCacheRoot))
             _preparationCacheRoot = preparationCacheRoot;
         if (!string.IsNullOrWhiteSpace(preparationCacheRoot))
+        {
             _verdictCache = new GateResultCache(Path.Combine(preparationCacheRoot, "gate-results"));
+            _suiteDurations = new GateSuiteDurationHistory(Path.Combine(preparationCacheRoot, "suite-durations"));
+        }
     }
 
     internal BuildTestGateRunner(
@@ -2064,6 +2075,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var shardSuites = sharding is null ? [] : stageContext?.Plan.Definition?.TestSuites ?? [];
         var testShards = new List<GateShardSuiteEvidence>();
         int? grantedProcessors = null;
+        var suiteHistory = accelerateFullSuite && stageContext is not null
+            ? _suiteDurations.Read(stageContext.Project)
+            : null;
 
         foreach (var command in preparation)
         {
@@ -2162,26 +2176,34 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 : null;
             if (capacity?.Processors is { } granted)
                 grantedProcessors = Math.Max(grantedProcessors ?? 0, granted);
-            // Keep at least one slot's CPU allocation per active lane. With
-            // three or more slots, leave one share to accelerate the longest
-            // lane. Shorter lanes start their next independent command as
-            // soon as the preceding command settles.
-            var slots = capacity?.Count ?? 1;
-            var concurrency = capacity?.Processors is { } cores
-                ? Math.Min(cores, slots >= 3 ? slots - 1 : slots)
-                : slots;
-            var weights = group.Select(Weight).ToArray();
+            // AGT-5342: the share sets the lane count, at least three lanes
+            // once each gets three processors. Remaining processors go beside
+            // the longest lane. Shorter lanes start their next independent
+            // command as soon as the preceding command settles.
+            var concurrency = capacity?.Share?.Lanes ?? capacity?.Count ?? 1;
+            var estimates = group.Select(Estimate).ToArray();
+            var weights = estimates.Select(estimate => estimate.Seconds).ToArray();
             var lanes = GateFullSuiteSchedule.Lanes(weights, Math.Min(group.Count, concurrency));
-            var allocations = capacity?.Processors is { } processors
-                ? GateFullSuiteSchedule.Allocate(processors,
-                    lanes.Select(lane => lane.Sum(index => weights[index])).ToArray(),
-                    Math.Max(1, processors / slots))
+            var allocations = capacity?.Share is { } share
+                ? GateFullSuiteSchedule.Allocate(share.Processors,
+                    lanes.Select(lane => lane.Sum(index => weights[index])).ToArray(), share.LaneMinimum)
                 : null;
             var priorFindings = findings.Count > 0;
             var blocked = 0;
-            var runs = await Task.WhenAll(lanes.Select((lane, index) => RunLaneAsync(lane, allocations?[index])))
+            var runs = await Task.WhenAll(lanes.Select((lane, index) => RunLaneAsync(lane, index, allocations?[index])))
                 .ConfigureAwait(false);
-            var steps = runs.SelectMany(run => run).OrderBy(item => item.Index).Select(item => item.Step).ToArray();
+            var timeline = runs.SelectMany(run => run).OrderBy(item => item.Index).ToArray();
+            var steps = timeline.Select(item => item.Step).ToArray();
+            if (accelerateFullSuite && sharding?.Part is null && suiteHistory is not null)
+            {
+                var green = timeline
+                    .Where(item => item.Step.FailureKind == BuildTestGateFailureKind.None && item.Step.Findings.Count == 0)
+                    .Select(item => (Suite: SuiteFor(group[item.Index]), Seconds: (item.CompletedAt - item.StartedAt).TotalSeconds))
+                    .Where(item => item.Suite is not null)
+                    .GroupBy(item => item.Suite!.Id, StringComparer.Ordinal)
+                    .ToDictionary(item => item.Key, item => item.Sum(run => run.Seconds), StringComparer.Ordinal);
+                await _suiteDurations.RecordAsync(stageContext!.Project, green, ct).ConfigureAwait(false);
+            }
             foreach (var step in steps)
             {
                 if (step.Output.Length > 0)
@@ -2194,6 +2216,23 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 retryPerformed |= step.RetryPerformed;
                 ranBackend |= step.RanBackendBuild;
                 ranFrontend |= step.RanFrontendBuild;
+            }
+            // The plan and timeline follow the commands' own output so the
+            // bounded output ring keeps them.
+            if (group.Count > 1)
+            {
+                output.AppendLine($"# full-check plan: group={group[0].Stage?.ParallelGroup ?? "none"} " +
+                    $"{capacity?.Share?.Describe() ?? $"lanes={lanes.Count} processors=n/a"} " +
+                    $"modelled-ms={GateFullSuiteSchedule.ModelledMs(lanes, weights)}");
+                foreach (var item in timeline.OrderBy(item => item.StartedAt))
+                    output.AppendLine($"# full-check suite: {Label(group[item.Index])} lane={item.Lane + 1} " +
+                        $"processors={item.Processors?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "n/a"} " +
+                        $"estimate={estimates[item.Index].Seconds}s source={estimates[item.Index].Source} " +
+                        $"start={item.StartedAt:HH:mm:ss} end={item.CompletedAt:HH:mm:ss} " +
+                        $"durationMs={(long)(item.CompletedAt - item.StartedAt).TotalMilliseconds} " +
+                        $"result={(item.Step.FailureKind == BuildTestGateFailureKind.None ? "passed" : item.Step.FailureKind.ToString())}");
+                foreach (var index in Enumerable.Range(0, group.Count).Except(timeline.Select(item => item.Index)))
+                    output.AppendLine($"# full-check suite: {Label(group[index])} not started after a red lane");
             }
 
             // All started commands are awaited and their evidence retained.
@@ -2228,15 +2267,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 }, failed.FailureKind);
             }
 
-            async Task<IReadOnlyList<(int Index, BuildTestGateResult Step)>> RunLaneAsync(
-                IReadOnlyList<int> lane, int? processorCount)
+            async Task<IReadOnlyList<ScheduledStep>> RunLaneAsync(
+                IReadOnlyList<int> lane, int laneIndex, int? processorCount)
             {
-                var results = new List<(int, BuildTestGateResult)>();
+                var results = new List<ScheduledStep>();
                 foreach (var index in lane)
                 {
                     if (Volatile.Read(ref blocked) != 0) break;
+                    var startedAt = DateTimeOffset.UtcNow;
                     var step = await RunScheduledStepAsync(group[index], processorCount, priorFindings).ConfigureAwait(false);
-                    results.Add((index, step));
+                    results.Add(new(index, step, laneIndex, processorCount, startedAt, DateTimeOffset.UtcNow));
                     if (step.FailureKind != BuildTestGateFailureKind.None)
                         Interlocked.Exchange(ref blocked, 1);
                 }
@@ -2244,8 +2284,18 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
         }
 
-        int Weight(VerifyCommand command) => shardSuites.FirstOrDefault(suite =>
-            suite.Command == command.Command)?.ExpectedDurationSeconds ?? 60;
+        ProjectTestSuite? SuiteFor(VerifyCommand command) => shardSuites.FirstOrDefault(suite =>
+            string.Equals(suite.Command.Trim(), command.Command.Trim(), StringComparison.Ordinal));
+
+        // AGT-5342: the recorded median of a suite outranks its declared time.
+        GateSuiteEstimate Estimate(VerifyCommand command)
+        {
+            var suite = SuiteFor(command);
+            return GateFullSuiteSchedule.Estimate(suite?.ExpectedDurationSeconds,
+                suite is not null && suiteHistory?.TryGetValue(suite.Id, out var recorded) == true ? recorded : null);
+        }
+
+        static string Label(VerifyCommand command) => command.Stage?.Id ?? command.Command;
 
         async Task<BuildTestGateResult> RunScheduledStepAsync(VerifyCommand command, int? processors, bool priorFindings)
         {
