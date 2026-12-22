@@ -125,6 +125,68 @@
                     <p class="muted" data-testid="skill-unpinned">No project pins this skill. Runs deliver the package text of this installation.</p>
                   }
                 </div>
+                <div class="detail-section" data-testid="skill-findings">
+                  <h3>Review findings</h3>
+                  @for (group of data.findings; track group.version) {
+                    <div class="finding-version" [attr.data-testid]="'skill-findings-' + (group.version ?? 'unknown')">
+                      <div class="finding-version__head">
+                        <h4>{{ group.version ? 'v' + group.version : 'Unknown version' }} · {{ group.findings.length }} {{ group.findings.length === 1 ? 'finding' : 'findings' }}</h4>
+                        <button type="button" class="btn btn--ghost" [disabled]="proposalBusy()" (click)="proposeRevision(group)"
+                          [attr.data-testid]="'skill-propose-revision-' + (group.version ?? 'unknown')">Propose revision</button>
+                      </div>
+                      <ul class="findings">
+                        @for (finding of group.findings; track finding.projectId + finding.cardKey + finding.aspect + finding.subject + finding.violation + finding.atUtc) {
+                          <li>
+                            <div class="finding-text"><strong>{{ finding.section ?? 'No section named' }}</strong><span>{{ finding.violation }}</span></div>
+                            <div class="usage-meta muted">
+                              <span>{{ finding.cardKey }}</span>
+                              <span>{{ finding.projectName }}</span>
+                              <span>{{ finding.aspect }}</span>
+                              <code>{{ finding.evidence }}</code>
+                              <time [attr.datetime]="finding.atUtc">{{ finding.atUtc | date: 'dd.MM. HH:mm' }}</time>
+                            </div>
+                          </li>
+                        }
+                      </ul>
+                    </div>
+                  } @empty {
+                    <p class="muted" data-testid="skill-no-findings">No review finding names this skill yet.</p>
+                  }
+                  @if (proposalError()) {
+                    <p class="request-error" role="alert">{{ proposalError() }}</p>
+                  }
+                  @if (createdCard(); as card) {
+                    <p role="status" data-testid="skill-revision-created">Revision card created in Backlog.
+                      @if (card.href) { <a [href]="card.href">Open card</a> }
+                    </p>
+                  }
+                  @if (proposal(); as draft) {
+                    <section class="proposal" aria-labelledby="skill-proposal-heading" data-testid="skill-revision-preview">
+                      <h4 id="skill-proposal-heading" tabindex="-1" #proposalHeading>Revision card preview</h4>
+                      <dl class="facts">
+                        <div><dt>Skill</dt><dd>{{ draft.skillId }}</dd></div>
+                        <div><dt>Version</dt><dd>{{ draft.version ?? 'Unknown' }}</dd></div>
+                        <div><dt>Owner role</dt><dd>{{ draft.ownerRoleId }}</dd></div>
+                        <div><dt>Findings</dt><dd>{{ draft.findings }}</dd></div>
+                      </dl>
+                      <label class="proposal-project">Project
+                        <select [value]="proposalProject()" (change)="proposalProject.set($any($event.target).value)" data-testid="skill-revision-project">
+                          @for (target of draft.projects; track target.id) {
+                            <option [value]="target.id">{{ target.name }} · {{ target.findings }} {{ target.findings === 1 ? 'finding' : 'findings' }}</option>
+                          }
+                        </select>
+                      </label>
+                      <p><strong>{{ draft.title }}</strong></p>
+                      <pre class="proposal-brief">{{ draft.promptMarkdown }}</pre>
+                      <p class="muted">The card lands in Backlog. The skill package stays unchanged; the revision publishes a new version.</p>
+                      <div class="proposal-actions">
+                        <button type="button" class="btn btn--primary" [disabled]="proposalBusy() || !proposalProject()" (click)="confirmRevision()"
+                          data-testid="skill-revision-confirm">{{ proposalBusy() ? 'Creating…' : 'Create card' }}</button>
+                        <button type="button" class="btn btn--ghost" [disabled]="proposalBusy()" (click)="cancelRevision()">Cancel</button>
+                      </div>
+                    </section>
+                  }
+                </div>
               }
             }
           </section>

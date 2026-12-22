@@ -36,10 +36,51 @@ interface SkillLibraryPin {
   setAtUtc: string;
 }
 
+/** A review finding that names the skill, on the card it was raised for (AGT-5267). */
+interface SkillFindingView {
+  projectId: string;
+  projectName: string;
+  cardKey: string;
+  aspect: string;
+  section: string | null;
+  subject: string;
+  contract: string;
+  violation: string;
+  evidence: string;
+  atUtc: string;
+}
+
+/** The findings raised against one skill version, newest first. */
+export interface SkillVersionFindings {
+  version: string | null;
+  digests: string[];
+  findings: SkillFindingView[];
+}
+
 export interface SkillLibraryDetail {
   skill: SkillLibraryEntry;
   usage: SkillUsageCard[];
   pins: SkillLibraryPin[];
+  findings: SkillVersionFindings[];
+}
+
+/** A project the revision card can be created in, with its findings on the version. */
+interface SkillRevisionProject {
+  id: string;
+  name: string;
+  findings: number;
+}
+
+/** Preview of a revision card for the owner role; the card itself is created through `POST /api/tasks`. */
+export interface SkillRevisionProposal {
+  skillId: string;
+  version: string | null;
+  ownerRoleId: string;
+  title: string;
+  summary: string;
+  promptMarkdown: string;
+  findings: number;
+  projects: SkillRevisionProject[];
 }
 
 export const skillLibraryPath = (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/skills`;
@@ -47,6 +88,12 @@ export const skillLibraryPath = (workspaceId: string) => `/api/workspaces/${enco
 /** The detail route takes the two parts of `namespace/name` as separate segments. */
 export function skillDetailPath(workspaceId: string, skillId: string): string {
   return skillLibraryPath(workspaceId) + '/' + skillId.split('/').map(encodeURIComponent).join('/');
+}
+
+/** The revision card preview of one version's findings. */
+export function skillRevisionProposalPath(workspaceId: string, skillId: string, version: string | null): string {
+  const query = version === null ? '' : '?version=' + encodeURIComponent(version);
+  return skillDetailPath(workspaceId, skillId) + '/revision-proposal' + query;
 }
 
 /**
