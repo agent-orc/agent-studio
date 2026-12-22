@@ -957,6 +957,9 @@ public class OrchestratorChatService
                         }
 
                         RecordSelectedModel(effectiveCli, effectiveModel, effectiveThinking);
+                        // AGT-5165: a session turn stays read-only like a local one, so only a
+                        // one-shot remote turn is offered the artifact scratch folder.
+                        var sessionTurn = RemoteSessionTurn(stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd());
                         try
                         {
                             var remote = await _remoteWork.EnqueueTurnAsync(
@@ -970,8 +973,8 @@ public class OrchestratorChatService
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
                                 invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing,
-                                RemoteSessionTurn(stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd()),
-                                artifacts: artifactProject is not null).ConfigureAwait(false);
+                                sessionTurn,
+                                artifacts: artifactProject is not null && sessionTurn is null).ConfigureAwait(false);
                             remoteResult = remote;
                             timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(

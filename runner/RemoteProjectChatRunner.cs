@@ -48,8 +48,11 @@ public sealed class RemoteProjectChatRunner
     public async Task<int> RunAsync(RemoteChatWorkItem work, CancellationToken shutdown)
     {
         _startedAt = DateTime.UtcNow;
+        // AGT-5165: a session stays read-only. Studio offers artifacts only on one-shot turns; should
+        // a turn carry both, it runs one-shot so it still gets its scratch folder.
         if (work.Kind == RemoteChatWorkKinds.Turn && work.Session is { } sessionTurn && _sessions is not null
             && _options.ChatSessions && RunnerChatSessions.Supports(CliTypeOf(work))
+            && !(work.Artifacts && ChatArtifactSandbox.Supports(CliTypeOf(work)))
             && !string.IsNullOrWhiteSpace(work.Prompt) && !string.IsNullOrWhiteSpace(work.Model)
             && await RunInSessionAsync(work, sessionTurn, _sessions, shutdown) is { } exitCode)
             return exitCode;

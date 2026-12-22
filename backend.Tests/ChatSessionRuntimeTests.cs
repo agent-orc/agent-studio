@@ -217,7 +217,9 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         using var factory = CreateFactory();
         using var client = CreateClient(factory);
         var turn = await StartTurnAsync(client, cli, "HOLD");
-        await WaitForTextAsync(client, turn);
+        // The fake streams "Working on it." in two deltas and then starts its tool: wait for the
+        // tool so the whole partial answer is in before the stop.
+        await WaitForTextAsync(client, turn, "step.started");
 
         var clock = Stopwatch.StartNew();
         using var stop = await client.PostAsync($"{TurnsRoute}/{turn}/stop", null);
@@ -553,14 +555,15 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         }
     }
 
-    private static async Task<OrchestratorChatTurnEvent> WaitForTextAsync(HttpClient client, string turnId)
+    private static async Task<OrchestratorChatTurnEvent> WaitForTextAsync(HttpClient client, string turnId,
+        string type = "text.delta")
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (true)
         {
             var page = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(
                 $"{TurnsRoute}/{turnId}/events", timeout.Token);
-            if (page!.Events.FirstOrDefault(item => item.Type == "text.delta") is { } text) return text;
+            if (page!.Events.FirstOrDefault(item => item.Type == type) is { } text) return text;
             Assert.True(page.Status == "running", JsonSerializer.Serialize(page));
             await Task.Delay(5, timeout.Token);
         }

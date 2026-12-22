@@ -82,6 +82,36 @@ public sealed partial class RemoteProjectChatRunnerTests
     }
 
     [Fact]
+    public async Task Artifact_turn_addressed_to_a_session_runs_one_shot_and_hands_in_the_artifact()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var args = Path.Combine(_root, "claude-args.txt");
+        var cli = await WriteFixtureAsync("fake-claude-session-artifacts", $$$"""
+            if [ "$1" = "--version" ]; then echo "2.1.269 (Claude Code)"; exit 0; fi
+            printf '%s\n' "$@" > '{{{args}}}'
+            scratch=""
+            previous=""
+            for argument in "$@"; do
+              if [ "$previous" = "--add-dir" ]; then scratch="$argument"; fi
+              previous="$argument"
+            done
+            mkdir -p "$scratch/report"
+            printf '%s' '{{{ArtifactHtml}}}' > "$scratch/report/index.html"
+            printf '%s\n' '{"type":"result","result":"Report ready","is_error":false,"usage":{"input_tokens":7,"output_tokens":2}}'
+            """);
+
+        // The session stays read-only, so the runner takes the one-shot path with the scratch folder.
+        var (exitCode, completion, _) = await RunArtifactTurnAsync(cli, "claude",
+            new RemoteChatSessionTurn("project:demo", "hash", "Refresh", "Write a report"));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal("-p", (await File.ReadAllLinesAsync(args))[0]);
+        Assert.Equal("report", Assert.Single(completion.GetProperty("artifacts").EnumerateArray()).GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task Artifact_turn_that_writes_into_the_checkout_fails_and_the_checkout_is_restored()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -163,7 +193,8 @@ public sealed partial class RemoteProjectChatRunnerTests
         printf '{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2,"cached_input_tokens":1}}\n'
         """;
 
-    private async Task<(int ExitCode, JsonElement Completion, CompletionHandler Handler)> RunArtifactTurnAsync(string cli, string cliType)
+    private async Task<(int ExitCode, JsonElement Completion, CompletionHandler Handler)> RunArtifactTurnAsync(string cli, string cliType,
+        RemoteChatSessionTurn? session = null)
     {
         var options = Options(cli);
         var handler = new CompletionHandler();
@@ -174,9 +205,11 @@ public sealed partial class RemoteProjectChatRunnerTests
             CliType = cliType,
             Model = cliType == "claude" ? "claude-opus-5" : "gpt-5.5",
             Artifacts = true,
+            Session = session,
         };
+        await using var sessions = session is null ? null : new RunnerChatSessions(options, _output.WriteLine);
 
-        var exitCode = await new RemoteProjectChatRunner(options, client, _output.WriteLine).RunAsync(work, CancellationToken.None);
+        var exitCode = await new RemoteProjectChatRunner(options, client, _output.WriteLine, sessions).RunAsync(work, CancellationToken.None);
 
         Assert.NotNull(handler.CompletionJson);
         return (exitCode, JsonDocument.Parse(handler.CompletionJson!).RootElement.Clone(), handler);

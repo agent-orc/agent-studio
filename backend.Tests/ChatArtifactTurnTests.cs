@@ -167,6 +167,33 @@ public sealed class ChatArtifactTurnTests : IDisposable
     [Fact]
     public async Task A_remote_turn_offers_a_scratch_folder_and_stores_what_the_runner_hands_in()
     {
+        // A one-shot remote turn; session turns stay read-only (see the next test).
+        _config["Orchestrator:ChatSessionRuntime"] = ChatSessionPolicy.Off;
+        var (claimed, reply, events) = await RemoteArtifactTurnAsync();
+
+        Assert.Null(claimed.Session);
+        Assert.True(claimed.Artifacts);
+        Assert.StartsWith("remote reply\n\nWrote pomodoro/v1.\n", reply.Text);
+        Assert.Contains("huge was not saved: index.html is 6.0 MB and the limit is 5 MB.", reply.Text);
+        Assert.Equal(["wrote pomodoro/v1"], events.Where(item => item.Type == OrchestratorChatTurnEventTypes.ArtifactVersion).Select(item => item.Label));
+        Assert.Equal(1, _store.Versions(_project, "pomodoro")!.Items.Single().Version);
+    }
+
+    [Fact]
+    public async Task A_remote_session_turn_is_not_offered_a_scratch_folder_and_stores_nothing()
+    {
+        var (claimed, reply, events) = await RemoteArtifactTurnAsync();
+
+        Assert.NotNull(claimed.Session);
+        Assert.False(claimed.Artifacts);
+        Assert.Equal("remote reply", reply.Text);
+        Assert.Null(reply.Artifacts);
+        Assert.DoesNotContain(events, item => item.Type == OrchestratorChatTurnEventTypes.ArtifactVersion);
+    }
+
+    private async Task<(RemoteChatWorkItem Claimed, OrchestratorChatTurn Reply, IReadOnlyList<OrchestratorChatTurnEvent> Events)>
+        RemoteArtifactTurnAsync()
+    {
         _settings.SetExecutionRunner(ProjectName, "runner-1", remoteExecutionEnabled: true);
         var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance,
             TimeSpan.FromSeconds(30));
@@ -196,12 +223,7 @@ public sealed class ChatArtifactTurnTests : IDisposable
 
         var (reply, events) = await SendAsync(service, "Build a pomodoro timer.");
         await host;
-
-        Assert.True(claimed!.Artifacts);
-        Assert.StartsWith("remote reply\n\nWrote pomodoro/v1.\n", reply.Text);
-        Assert.Contains("huge was not saved: index.html is 6.0 MB and the limit is 5 MB.", reply.Text);
-        Assert.Equal(["wrote pomodoro/v1"], events.Where(item => item.Type == OrchestratorChatTurnEventTypes.ArtifactVersion).Select(item => item.Label));
-        Assert.Equal(1, _store.Versions(_project, "pomodoro")!.Items.Single().Version);
+        return (claimed!, reply, events);
     }
 
     [Fact]
