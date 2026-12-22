@@ -2729,6 +2729,25 @@ Studio's declaration groups the solution and frontend builds, the lint commands,
 and the full test suites. The release build check follows both builds as a
 barrier, and the backend routine suite runs as a single process.
 
+Processor share and lanes (AGT-5342): the host divides its online cores into
+one equal part per regular slot plus one for the integration lane. A phase
+gets every processor except the parts that other admitted checks hold, so the
+parts of slots it may not borrow (the short slot, the reserved batch slot) and
+the remainder of the division count for it too. A check never counts its own
+or its borrowed slots against itself, so a check that starts later still gets
+at least its own part; until the earlier phase ends, both can run on the same
+cores. Each lane needs three processors. The phase runs at least three lanes
+when the share and the commands allow them, and no more lanes than shorten the
+estimated phase; the processors beyond each lane's baseline go to the longest
+lanes. A suite's expected time is the median of its last ten green full-check
+runs on the gate host once there are three
+(`agentstudio/gate-suite-durations` under the local state root), otherwise its
+declared `expectedDurationSeconds`. The check report lists the plan of each
+phase (`# full-check plan`: share, cores, partitions, borrowed slots, slots
+held by others, estimate), each lane with its processors and suites and the
+source of each time (`# full-check lane`), and the start, end and outcome of
+each suite (`# full-check suite`). Memory admission is unchanged.
+
 ## Sharded test suites in the gate (AGT-3232)
 
 The gate splits a declared `.NET` suite into class partitions and runs them in

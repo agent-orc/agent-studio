@@ -145,6 +145,23 @@ public sealed class MachineGateSlotsTests : IDisposable
     }
 
     [Fact]
+    public async Task Busy_count_includes_the_integration_lane_and_leaves_free_slots_free()
+    {
+        var slots = Slots();
+        using var regular = await slots.AcquireAsync(4, TimeSpan.FromMinutes(1), null, CancellationToken.None);
+        using var integration = await slots.AcquireAsync(4, TimeSpan.FromMinutes(1), null, CancellationToken.None,
+            integrationPriority: true);
+        Assert.Equal(4, integration!.Slot);
+
+        Assert.Equal(2, await slots.CountBusyAsync(4, includeIntegrationLane: true, CancellationToken.None));
+        Assert.Equal(1, await slots.CountBusyAsync(4, includeIntegrationLane: false, CancellationToken.None));
+        // The probe released every slot it took.
+        var free = await slots.TryAcquireFreeAsync(4, 4, CancellationToken.None);
+        try { Assert.Equal([1, 2, 3], free.Select(lease => lease.Slot).ToArray()); }
+        finally { foreach (var lease in free) lease.Dispose(); }
+    }
+
+    [Fact]
     public async Task Short_gate_takes_a_shared_slot_when_the_short_slot_is_busy()
     {
         var slots = Slots();

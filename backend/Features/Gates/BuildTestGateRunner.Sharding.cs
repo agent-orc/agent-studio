@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Gates;
@@ -19,6 +20,9 @@ internal sealed class GateShardLanes(int count, IReadOnlyList<IDisposable> borro
 {
     public int Count { get; } = count;
     public int? Processors { get; } = processors;
+
+    /// <summary>How a full-check phase arrived at <see cref="Processors"/>; null for shard lanes and hermetic runs.</summary>
+    public GateFullCheckShare? Share { get; init; }
 
     public void Dispose()
     {
@@ -95,6 +99,51 @@ public sealed partial class BuildTestGateRunner
         IReadOnlyList<TestQuarantineHit> QuarantineHits,
         IReadOnlyDictionary<string, double> ClassDurationsMs);
 
+    /// <summary>One command of a full-check phase with its lane, processors and wall-clock window.</summary>
+    private sealed record FullCheckStep(
+        int Index, BuildTestGateResult Step, int Lane, int? Processors,
+        DateTimeOffset StartedAtUtc, DateTimeOffset CompletedAtUtc);
+
+    /// <summary>
+    /// AGT-5342: the plan of one full-check phase in the check report: the
+    /// processor share and how it was found, each lane with its processors and
+    /// suites, and the start and end of each suite.
+    /// </summary>
+    private static void AppendFullCheckPlan(
+        RingOutput output,
+        GateShardLanes capacity,
+        IReadOnlyList<VerifyCommand> group,
+        IReadOnlyList<(int Seconds, string Source)> weights,
+        IReadOnlyList<IReadOnlyList<int>> lanes,
+        IReadOnlyList<int>? allocations,
+        IReadOnlyList<FullCheckStep> steps)
+    {
+        string Name(int index) => group[index].Stage?.Id ?? group[index].Command;
+        var share = capacity.Share;
+        output.AppendLine(
+            $"# full-check plan: suites={group.Count} lanes={lanes.Count} slots={capacity.Count} " +
+            (share is null
+                ? $"processors={capacity.Processors?.ToString(CultureInfo.InvariantCulture) ?? "unbounded"}"
+                : $"processors={share.Processors} cores={share.Cores} partitions={share.Partitions} " +
+                  $"per-partition={share.PerPartition} borrowed={share.Borrowed} held-by-others={share.HeldByOthers}") +
+            $" estimate={GateFullSuiteSchedule.Makespan(weights.Select(item => item.Seconds).ToArray(), lanes.Count)}s");
+        for (var lane = 0; lane < lanes.Count; lane++)
+            output.AppendLine(
+                $"# full-check lane {lane + 1}/{lanes.Count}: " +
+                $"processors={allocations?[lane].ToString(CultureInfo.InvariantCulture) ?? "unbounded"} " +
+                $"estimate={lanes[lane].Sum(index => weights[index].Seconds)}s suites=" +
+                string.Join(",", lanes[lane].Select(index => $"{Name(index)}({weights[index].Seconds}s {weights[index].Source})")));
+        var ran = steps.ToDictionary(step => step.Index);
+        for (var index = 0; index < group.Count; index++)
+            output.AppendLine(ran.TryGetValue(index, out var step)
+                ? $"# full-check suite {Name(index)}: lane={step.Lane + 1} " +
+                  $"processors={step.Processors?.ToString(CultureInfo.InvariantCulture) ?? "unbounded"} " +
+                  $"start={step.StartedAtUtc:O} end={step.CompletedAtUtc:O} " +
+                  $"durationMs={(long)(step.CompletedAtUtc - step.StartedAtUtc).TotalMilliseconds} " +
+                  $"outcome={(step.Step.FailureKind == BuildTestGateFailureKind.None ? "passed" : "failed")}"
+                : $"# full-check suite {Name(index)}: outcome=not-run");
+    }
+
     private GateShardContext ShardContext(BuildTestGateRequest request)
     {
         var slots = request.GateSlots == 1 ? _localGateSlots : request.GateSlots;
@@ -108,6 +157,8 @@ public sealed partial class BuildTestGateRunner
     // A gate owns its admission slot for the whole run. Borrow only slots
     // that are free now, and release them at the next phase boundary. Include
     // the dedicated integration lane in the host-wide processor partition.
+    // AGT-5342: the phase gets every processor that no other admitted check
+    // holds, not only the parts of the slots it could borrow.
     private async Task<GateShardLanes> AcquireFullGateCapacityAsync(
         int slots, BuildTestGateRequest request, CancellationToken ct)
     {
@@ -115,11 +166,20 @@ public sealed partial class BuildTestGateRunner
             return new GateShardLanes(_hermeticShardLanes, [], null);
 
         var cores = GateHostCapacity.OnlineCores();
-        var perSlot = Math.Max(1, cores / (slots + 1));
         var borrowed = await _machineSlots.TryAcquireFreeAsync(slots, slots, ct,
             request.DurationClass, request.ReserveBatchSlot).ConfigureAwait(false);
-        var count = 1 + borrowed.Count;
-        return new GateShardLanes(count, borrowed, Math.Min(cores, count * perSlot));
+        try
+        {
+            // The busy count includes this check's own slot and its borrowed slots.
+            var busy = await _machineSlots.CountBusyAsync(slots, includeIntegrationLane: true, ct).ConfigureAwait(false);
+            var share = GateFullSuiteSchedule.Share(cores, slots + 1, borrowed.Count, busy - 1 - borrowed.Count);
+            return new GateShardLanes(1 + borrowed.Count, borrowed, share.Processors) { Share = share };
+        }
+        catch
+        {
+            foreach (var lease in borrowed) lease.Dispose();
+            throw;
+        }
     }
 
     private async Task<GateShardLanes> AcquireShardLanesAsync(int slots, int runnable,

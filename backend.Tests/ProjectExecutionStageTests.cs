@@ -139,6 +139,79 @@ public sealed class ProjectExecutionStageTests : IDisposable
     }
 
     [Fact]
+    public async Task Full_check_orders_suites_by_recorded_times_records_them_and_reports_its_plan()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var studio = Directory.CreateDirectory(Path.Combine(_root, ".agent-studio")).FullName;
+        File.WriteAllText(Path.Combine(studio, "prepare"), "#!/bin/sh\ntrue\n");
+        File.WriteAllText(Path.Combine(studio, "project.yml"), """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+              test:
+                - echo runner >> order
+                - echo task-server >> order
+            testSuites:
+              - id: runner-routine
+                category: routine
+                expectedDurationSeconds: 90
+                command: echo runner >> order
+              - id: task-server-routine
+                category: routine
+                expectedDurationSeconds: 150
+                command: echo task-server >> order
+            stages:
+              - id: runner-tests
+                kind: test
+                command: echo runner >> order
+                memory: 1 GiB
+                parallelGroup: suites
+              - id: task-server-tests
+                kind: test
+                command: echo task-server >> order
+                memory: 1 GiB
+                parallelGroup: suites
+            """);
+        var cache = Path.Combine(_root, "cache");
+        var history = new GateSuiteDurationHistory(Path.Combine(cache, "gate-suite-durations"));
+
+        // Declared times: the longer task server suite starts the only lane.
+        var declared = await RunFullCheck();
+        Assert.Equal(BuildTestGateVerdict.Ok, declared.Verdict);
+        Assert.Equal(["task-server", "runner"], File.ReadAllLines(Path.Combine(_root, "order")));
+        Assert.Contains("suites=task-server-tests(150s declared),runner-tests(90s declared)", declared.Output);
+        Assert.Contains("# full-check plan: suites=2 lanes=1 slots=1 processors=unbounded", declared.Output);
+        Assert.Matches(@"# full-check suite runner-tests: lane=1 processors=unbounded start=\S+ end=\S+ durationMs=\d+ outcome=passed",
+            declared.Output);
+        Assert.Single(history.Read("stage-order")["runner-routine"]);
+
+        // Recorded runs of the runner suite now outweigh the declared task server time.
+        foreach (var seconds in new[] { 420, 430 })
+            await history.RecordAsync("stage-order", "runner-routine", TimeSpan.FromSeconds(seconds), CancellationToken.None);
+        File.Delete(Path.Combine(_root, "order"));
+        var recorded = await RunFullCheck();
+        Assert.Equal(BuildTestGateVerdict.Ok, recorded.Verdict);
+        Assert.Equal(["runner", "task-server"], File.ReadAllLines(Path.Combine(_root, "order")));
+        Assert.Contains("suites=runner-tests(420s recorded),task-server-tests(150s declared)", recorded.Output);
+        Assert.Equal(4, history.Read("stage-order")["runner-routine"].Count);
+
+        Task<BuildTestGateResult> RunFullCheck()
+        {
+            var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+                BuildTestMachineGateMode.BypassForHermeticTest, cache, shardLanes: 1)
+            {
+                HostMemory = new(Path.Combine(_root, "memory"), 10 * GateHostMemory.GiB, [], _ => []),
+            };
+            return runner.RunAsync(new BuildTestGateRequest(_root, null, "local", RequireExactSubject: false)
+            {
+                Project = "stage-order",
+                RequiredTestLevel = TestExecutionLevels.Full,
+            }, null, null, PostStepMode.Fail, TimeSpan.FromSeconds(20), CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public void Grouped_full_suite_includes_its_guards_without_a_repeated_invocation()
     {
         const string text = "dotnet test Product.Tests.csproj --no-build --filter Category!=MachineBound";

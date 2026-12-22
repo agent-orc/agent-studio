@@ -99,6 +99,29 @@ internal sealed class MachineGateSlots
         }
     }
 
+    /// <summary>
+    /// AGT-5342: how many of <paramref name="count"/> slots, plus the
+    /// integration lane when <paramref name="includeIntegrationLane"/>, some
+    /// gate holds right now, including the caller's own leases. Each free slot
+    /// is taken and released at once; a gate that collides with the probe
+    /// retries on its next pass.
+    /// </summary>
+    internal async Task<int> CountBusyAsync(int count, bool includeIntegrationLane, CancellationToken ct)
+    {
+        if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(count));
+        var started = _clock.GetTimestamp();
+        var busy = 0;
+        for (var slot = 0; slot < count; slot++)
+        {
+            using var lease = await TryTakeAsync(slot, count, started, collision: false, ct).ConfigureAwait(false);
+            if (lease is null) busy++;
+        }
+        if (includeIntegrationLane)
+            busy += await new MachineGateSlots(_lockPrefix + ".integration", _clock)
+                .CountBusyAsync(1, includeIntegrationLane: false, ct).ConfigureAwait(false);
+        return busy;
+    }
+
     private async Task<Lease?> TryTakeAsync(int slot, int count, long started, bool collision, CancellationToken ct)
     {
         var path = SlotPath(slot);
