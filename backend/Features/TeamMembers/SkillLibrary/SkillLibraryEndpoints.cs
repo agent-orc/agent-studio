@@ -7,7 +7,7 @@ namespace AgentStudio.TeamMembers;
 /// <summary>
 /// AGT-5076: Skill library routes of a workspace. The list answers every skill package runs
 /// in the workspace can receive, product and workspace packages (AGT-5259); the detail adds the cards whose runs recorded the
-/// skill and the review findings that name it (AGT-5267). A skill id has the form <c>namespace/name</c>, so the detail route takes both parts.
+/// skill and the review findings that name it (AGT-5267). The export answers the skill version and its required skills as a zip (AGT-5268). A skill id has the form <c>namespace/name</c>, so the detail route takes both parts.
 /// Workspace administrators add immutable workspace package versions and retire them (AGT-5259).
 /// </summary>
 internal static class SkillLibraryEndpoints
@@ -66,6 +66,20 @@ internal static class SkillLibraryEndpoints
                 return proposal.Findings == 0
                     ? Results.NotFound(new { error = "no-skill-findings", message = "No visible review finding names this skill version." })
                     : Results.Ok(proposal);
+            }));
+        // AGT-5268: the package version and its requires closure as a deterministic zip.
+        group.MapGet("/{skillNamespace}/{skillName}/export", (string workspaceId, string skillNamespace,
+            string skillName, string? version, WorkspaceRegistry workspaces, SkillLibraryService library) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                if (workspaces.Find(workspaceId) is null) return UnknownWorkspace();
+                var requested = string.IsNullOrWhiteSpace(version) ? null : version;
+                if (requested is not null && !RoleSkillValidator.IsVersion(requested))
+                    return Results.BadRequest(new { error = "invalid-skill-version", message = "The version must be a semantic version, such as 1.0.0." });
+                if (library.Export(skillNamespace + "/" + skillName, requested) is not { } export)
+                    return Results.NotFound(new { error = "unknown-skill", message = "This installation delivers no valid skill with that id and version." });
+                return Results.File(export.Archive, SkillExport.ContentType,
+                    $"{skillNamespace}-{skillName}-{export.Manifest.Version}.zip");
             }));
         group.MapGet("/{skillNamespace}/{skillName}", (string workspaceId, string skillNamespace, string skillName,
             HttpContext context, WorkspaceRegistry workspaces, ProjectRegistry projects, SkillLibraryService library) =>

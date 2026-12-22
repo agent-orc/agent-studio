@@ -146,6 +146,7 @@
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
 /api/model-selection/policy/provider-preference	free	-	-	-
+/api/model-selection/policy/quota-distribution	free	-	-	-
 /api/quota-distribution/active	free	-	-	-
 /api/quota-distribution/step-moves	free	-	-	-
 /api/quota-distribution/allowances	free	-	-	-
@@ -209,6 +210,7 @@
 /api/orchestrator/context/task:{projectId}/{taskKey}	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/orchestrator/context/workbench:{projectId}/{workbenchKey}	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/orchestrator/sessions/	free	-	-	-
+/api/orchestrator/sessions/chat-model	free	-	-	-
 /api/orchestrator/sessions/{**contextKey}	free	-	-	-
 /api/parked-cards	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
 /api/team-members/installation/assignments/	free	-	-	-
@@ -689,6 +691,7 @@
 /api/workspaces/{workspaceId}/skills/	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/deliveries	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-

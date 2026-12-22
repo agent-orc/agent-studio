@@ -12,8 +12,24 @@ namespace AgentStudio.TeamMembers;
 /// through the sidecar validator, and per skill the cards of the workspace whose runs recorded it in their version set.
 /// </summary>
 internal sealed class SkillLibraryService(StudioDecisionStore decisions, ProjectRegistry projects, ITaskScanner scanner,
-    WorkspaceSkillStore workspaceSkills)
+    AgentStudio.Runtime.BuildIdentity build, WorkspaceSkillStore workspaceSkills)
 {
+    /// <summary>
+    /// AGT-5268: the export archive of one installed skill version and the skills it requires,
+    /// or null when the installation has no valid package of that id and version. Installed
+    /// packages ship with the product, so their source is the build commit. Change record ids
+    /// are the <c>skill</c> change records whose after version is the package's content digest.
+    /// </summary>
+    internal (byte[] Archive, SkillExportManifest Manifest)? Export(string skillId, string? version)
+    {
+        if (SkillExport.Closure(RunSkillSelector.InstalledPackages(), skillId, version) is not { } closure) return null;
+        return SkillExport.Build(skillId, closure, SkillCatalogue.PackageFiles,
+            new SkillExportSource(SkillExportSource.Product, build.Commit),
+            (id, digest) => decisions.ChangeHistory(StudioVersionKinds.Skill, id)
+                .Where(entry => entry.Change is { ObjectKind: StudioVersionKinds.Skill } change && change.AfterVersion == digest)
+                .Select(entry => entry.DecisionId).Distinct(StringComparer.Ordinal).ToArray());
+    }
+
     internal IReadOnlyList<SkillLibraryEntry> List(string workspaceId) =>
         SkillLibrary.Entries(workspaceSkills.Catalogue(workspaceId));
 

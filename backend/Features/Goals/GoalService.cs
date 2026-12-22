@@ -126,6 +126,10 @@ public sealed partial class GoalService
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
 
+    /// <summary>The registered project id a route name, id or short code resolves to; null for an unknown project.</summary>
+    internal string? ProjectId(string projectName) =>
+        ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry)?.Id;
+
     /// <summary>
     /// AGT-5281: the paused Outcomes of a project for the pickup paths, read from the
     /// published data snapshot so a board or status read starts no Git. A pause is a data

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
 
@@ -31,6 +32,18 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             .Where(path => Matches(path) && candidate.GetValueOrDefault(path) != previous.GetValueOrDefault(path))
             .Select(path => TeamScope.FromPath(path)!).ToHashSet();
         if (changed.Count == 0) return null;
+
+        // The allow-list is configuration and can shrink later, so it checks only chat models this
+        // commit sets. A snapshot load re-runs Error on every file and must not reject a published team.
+        var chatModels = services.GetService<IConfiguration>() is { } config
+            ? ChatModelAllowList.FromConfiguration(config) : ChatModelAllowList.Builtin;
+        foreach (var scope in changed)
+        {
+            if (!candidate.TryGetValue(scope.Path, out var changedContent)) continue;
+            var before = previous.TryGetValue(scope.Path, out var previousContent) ? TeamDefinition.Parse(previousContent) : null;
+            if (CheckChatModels(TeamDefinition.Parse(changedContent), before, chatModels).FirstOrDefault() is { } chatIssue)
+                return new(scope.Path, chatIssue.Message);
+        }
 
         var affected = candidate.Keys.Select(TeamScope.FromPath).OfType<TeamScope>()
             .Where(scope => changed.Contains(scope) || changed.Contains(scope.Workspace));
@@ -81,6 +94,14 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                 issues.Add(ValidationError("member-id-required", "Every team member needs an instance ID."));
             else if (!members.Add(member))
                 issues.Add(ValidationError("duplicate-member", $"Team member '{member}' is listed more than once.", member));
+        }
+
+        foreach (var (member, settings) in team.MemberSettings ?? new Dictionary<string, TeamMemberSettings>())
+        {
+            if (string.IsNullOrWhiteSpace(member))
+                issues.Add(ValidationError("member-settings-id", "Member settings need a team member instance ID."));
+            else if (settings.Chat is { } chat && (string.IsNullOrWhiteSpace(chat.Cli) || string.IsNullOrWhiteSpace(chat.Model)))
+                issues.Add(ValidationError("member-chat-model", $"The chat model of team member '{member}' needs a CLI and a model.", member));
         }
 
         var relations = new List<TeamRelation>();
@@ -144,6 +165,24 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             }
             else if (right.Mode is not null || right.OwnerKeptCardKinds is not null)
                 issues.Add(ValidationError("right-format", "Acceptance mode and owner-kept card kinds apply only to card.acceptance."));
+        }
+        return issues;
+    }
+
+    /// <summary>
+    /// Member chat models this team sets that the chat model allow-list refuses (AGT-5166).
+    /// A chat model unchanged since <paramref name="previous"/> was accepted before and stays.
+    /// </summary>
+    internal static IReadOnlyList<TeamDefinitionIssue> CheckChatModels(TeamDefinition team, TeamDefinition? previous,
+        ChatModelAllowList chatModels)
+    {
+        var issues = new List<TeamDefinitionIssue>();
+        foreach (var (member, settings) in team.MemberSettings ?? new Dictionary<string, TeamMemberSettings>())
+        {
+            if (settings.Chat is not { } chat || string.IsNullOrWhiteSpace(chat.Cli) || string.IsNullOrWhiteSpace(chat.Model)
+                || previous?.MemberSettings?.GetValueOrDefault(member)?.Chat == chat) continue;
+            if (ChatModelPolicy.Resolve(chatModels, chat.Cli, chat.Model, chat.Effort).Refusal is { } refusal)
+                issues.Add(ValidationError("member-chat-model", $"The chat model of team member '{member}' is not allowed. {refusal}", member));
         }
         return issues;
     }

@@ -866,6 +866,7 @@ AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMe
 AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
 AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
 AgentStudio.TeamMembers.ITeamChatDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.ITeamChatDecisionCoordinator
+AgentStudio.TeamMembers.ITeamMemberChatModels | Singleton | AgentStudio.TeamMembers.TeamMemberChatModels
 AgentStudio.TeamMembers.InstallationAssignmentFacts | Singleton | AgentStudio.TeamMembers.InstallationAssignmentFacts
 AgentStudio.TeamMembers.InstallationAssignmentModel | Singleton | AgentStudio.TeamMembers.InstallationAssignmentModel
 AgentStudio.TeamMembers.InstallationAssignments | Singleton | AgentStudio.TeamMembers.InstallationAssignments
@@ -886,6 +887,7 @@ AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMe
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
+AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds
 AgentStudio.TeamMembers.SkillLibraryService | Singleton | AgentStudio.TeamMembers.SkillLibraryService
 AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
 AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger

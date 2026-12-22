@@ -10,6 +10,8 @@ const enc = encodeURIComponent;
 const TYPES = ['outcome', 'guardrail'];
 const STATES = ['proposed', 'active', 'achieved', 'closed', 'dropped', 'defined', 'healthy', 'at-risk', 'breached'];
 const REASON = { min: 1, max: 500 };
+// AGT-5285: a goal journal entry is 1 to 4000 characters with up to 20 refs; Studio sets time and author.
+const JOURNAL = { maxText: 4000, maxRefs: 20 };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const GOAL_KEY = /^([A-Za-z0-9]+)-G\d+$/i;
 const DOSSIER_KEY = /^([A-Za-z0-9]+)-W\d+$/i;
@@ -209,6 +211,27 @@ export const goalCommands = {
   'goal milestone reach': milestoneCommand('reach', {}, 2, () => ({})),
   'goal milestone miss': milestoneCommand('miss', { reason: 'string' }, 2,
     options => ({ reason: reasonOf(options, 'goal milestone miss') })),
+
+  'goal journal add': {
+    summary: 'goal journal add KEY --text TEXT [--ref REF ...] [--project P]: write an operator entry in the goal journal.',
+    spec: { project: 'string', text: 'string', ref: 'list' },
+    async run(ctx, positionals, options) {
+      const key = one(positionals, 'goal journal add KEY --text TEXT [--ref REF ...] [--project NAME]');
+      if (options.text === undefined) throw usage('missing-option', '--text is required.');
+      const text = checkedText(String(options.text), 'text').trim();
+      if (!text || text.length > JOURNAL.maxText) throw usage('invalid-option', `--text is 1 to ${JOURNAL.maxText} characters.`);
+      const refs = (options.ref ?? []).map(value => field(value, 'ref'));
+      if (refs.length > JOURNAL.maxRefs) throw usage('invalid-option', `Give at most ${JOURNAL.maxRefs} --ref values.`);
+      const project = projectOf(options, key);
+      const answer = await ctx.client.request('POST', goalPath(project, key, '/journal'),
+        { body: { kind: 'operator', text, refs } });
+      const entry = answer?.entry ?? null;
+      const activityLogged = answer?.activityLogged !== false;
+      return { data: { entry, activityLogged },
+        text: `Added ${entry?.id ?? 'an entry'} to the journal of ${key} at ${entry?.at ?? '-'}.`
+          + (activityLogged ? '' : ' The entry is stored; its copy in the operator log failed.') };
+    },
+  },
 
   'goal list': {
     summary: 'goal list --project P [--type outcome|guardrail]: Guardrails by rank, then Outcomes, with state and owner.',

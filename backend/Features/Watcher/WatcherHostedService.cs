@@ -27,8 +27,9 @@ public sealed record WatcherRunSnapshot
 /// <see cref="WatcherOptions.PersistenceSweepsBeforeProposal"/> sweeps, drafts
 /// a ticket proposal (§10.3) subject to the contingent (§10.4). Shadow mode
 /// by construction: the only mutation authority this service ever exercises
-/// is <see cref="WatcherProposalDraftingService"/> creating a proposal card
-/// or appending a comment - never a lane move, a merge, or a Git operation.
+/// is <see cref="WatcherProposalDraftingService"/> creating a proposal card,
+/// appending a comment, or archiving its own untouched draft once the finding
+/// no longer applies - never another lane move, a merge, or a Git operation.
 /// Kill switch: <c>Watcher:Enabled</c>, re-read every tick like
 /// <c>AcceptanceRail:Enabled</c>.
 /// </summary>
@@ -140,6 +141,7 @@ public sealed class WatcherHostedService : BackgroundService
 
         var observations = new List<WatcherSignalObservation>();
         var operationalProbeSucceeded = false;
+        var contradictionProbeSucceeded = false;
         foreach (var probe in _probes.Where(p => options.Enabled
             || options.OperationalMonitoringEnabled && p is OperationalStallProbe))
         {
@@ -147,6 +149,7 @@ public sealed class WatcherHostedService : BackgroundService
             {
                 observations.AddRange(probe.Collect(workspaceRoot, nowUtc));
                 if (probe is OperationalStallProbe) operationalProbeSucceeded = true;
+                if (probe.Name == TaskLaneIntegrationContradictionProbe.ProbeName) contradictionProbeSucceeded = true;
             }
             catch (Exception ex)
             {
@@ -193,8 +196,11 @@ public sealed class WatcherHostedService : BackgroundService
             try { await _presenterDecks.ComposeDueAllAsync(nowUtc, ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "Presenter deck composition failed"); }
 
-        var previouslyResolved = observations.Where(x => x.Subject is not null)
-            .Where(x => _caseStore.Find(workspaceRoot, WatcherFingerprint.Compute(x))?.State == WatcherCaseStates.Resolved)
+        var previouslyResolved = observations
+            .Select(x => (Observation: x, Case: _caseStore.Find(workspaceRoot, WatcherFingerprint.Compute(x))))
+            .Where(x => x.Case?.State == WatcherCaseStates.Resolved
+                && (x.Observation.Subject is not null || x.Case.ClearedReason is not null))
+            .Select(x => x.Observation)
             .Select(WatcherFingerprint.Compute).ToHashSet(StringComparer.Ordinal);
         var ingest = _engine.Ingest(workspaceRoot, observations, sweepId, options, nowUtc);
 
@@ -207,6 +213,25 @@ public sealed class WatcherHostedService : BackgroundService
         if (operationalProbeSucceeded)
             foreach (var cleared in _engine.ResolveClearedOperationalCases(workspaceRoot, observations, nowUtc))
                 _activity.ProjectResolved(cleared);
+
+        if (contradictionProbeSucceeded)
+        {
+            foreach (var cleared in _engine.ResolveClearedContradictionCases(workspaceRoot, observations, nowUtc))
+                _activity.ProjectResolved(cleared);
+            // Every sweep retries the withdrawal, so a draft whose archive move
+            // failed or was interrupted by a restart is withdrawn later.
+            foreach (var cleared in _caseStore.All(workspaceRoot).Where(x => x.State == WatcherCaseStates.Resolved
+                && x.ClearedReason is not null && x.ProposalId is not null))
+            {
+                try
+                {
+                    var withdrawn = await _drafting.WithdrawUntouchedDraftAsync(workspaceRoot, cleared, nowUtc, ct);
+                    if (!ReferenceEquals(withdrawn, cleared)) _caseStore.Save(workspaceRoot, withdrawn);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                { _logger.LogWarning(ex, "Withdrawing the draft of Watcher case {CaseId} failed", cleared.Id); }
+            }
+        }
 
         var proposalsCreated = 0;
         var commentsAppended = 0;

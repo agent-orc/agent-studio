@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TIMELINE_KIND, type TaskTimelineEvent } from '../models/task-timeline.model';
 import {
   executionContextDisclosure,
+  timelineDecisionRecordLink,
   timelineDetailEntries,
   timelineEventReason,
   timelineEventSummary,
@@ -35,6 +36,26 @@ describe('task timeline presentation', () => {
     expect(timelineDetailEntries(refused).map(entry => entry.label)).toContain('Refusal code');
     expect(timelineDetailEntries(refused).map(entry => entry.label)).toContain('Current brief');
     expect(timelineDetailEntries(refused).some(entry => entry.key === 'text')).toBe(false);
+  });
+  it('names a distribution move by operation and providers and links its decision record', () => {
+    const undo = event({
+      kind: TIMELINE_KIND.distributionMove,
+      actor: 'human:owner',
+      summary: 'Distribution move undo: undone',
+      details: { moveId: 'move-1', operation: 'undo', reason: 'undone', from: 'claude/claude-opus-5/high',
+        to: 'codex/gpt-6.2-sol/high', decisionRecordId: 'dec-inst-12' },
+    });
+    expect(timelineEventTitle(undo)).toBe('Distribution move undone · Claude to Codex');
+    expect(timelineEventSummary(undo)).toBeNull();
+    expect(timelineEventReason(undo)).toBeNull();
+    expect(timelineDetailEntries(undo).map(entry => [entry.label, entry.value])).toEqual([
+      ['Move', 'move-1'], ['From', 'claude/claude-opus-5/high'], ['To', 'codex/gpt-6.2-sol/high'],
+    ]);
+    expect(timelineDecisionRecordLink(undo)).toEqual({ id: 'dec-inst-12', href: '#/decisions/DEC-INST-12' });
+    expect(timelineDecisionRecordLink({ ...undo, details: { ...undo.details, decisionRecordId: '../x' } })).toBeNull();
+    expect(timelineDecisionRecordLink(event({ details: { decisionRecordId: 'DEC-INST-1' } }))).toBeNull();
+    expect(timelineEventTitle(event({ kind: TIMELINE_KIND.distributionMove, details: { operation: 'end' } })))
+      .toBe('Distribution move ended');
   });
   it('provides a quiet human label for every closed event kind', () => {
     for (const kind of Object.values(TIMELINE_KIND)) {

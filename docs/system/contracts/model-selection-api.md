@@ -285,8 +285,13 @@ The workspace policy (`model-selection-policy.json`) holds
 `quotaDistribution.mode`: `off` (default), `shadow`, `rules` or `team`
 (QD-D8 option B). A policy written before this field reads as `off`. The
 Owner sets it with `PUT /api/model-selection/policy/quota-distribution`
-(`workspace.settings.write`, body `{ "mode": "rules" }`). Only the backend
-reads it; there is no UI for it.
+(`workspace.settings.write`, body `{ "mode": "rules" }`).
+`GET /api/model-selection/policy/quota-distribution` (`workspace.read`,
+AGT-5248) returns `{ "mode": string, "canChange": boolean }`; `canChange`
+is true when the session holds `workspace.settings.write` workspace-wide
+(always on the local profile). The Operations Distribution view
+(`#/operations/distribution`) shows the switch only when `canChange` is
+true and the mode read-only otherwise.
 
 `DistributionRoundHostedService` ticks every minute outside the public demo
 profile. A tick reads the quota outlook, refreshes the `quota.reset-headroom`
@@ -310,9 +315,10 @@ and allowances. A round moves at most 10 routes. It evaluates
   file and count `repeats`.
 - `shadow` writes the decision record with `applied: false` and applies
   nothing.
-- `rules` applies the default plan (QD-D1 option C). `team` applies the
-  default plan as well, with chooser `rules-default`, until the Quota steward
-  (AGT-5247) chooses within the allowed moves.
+- `rules` applies the default plan (QD-D1 option C).
+- `team` lets the Quota steward choose within the allowed moves
+  ([Quota steward](#quota-steward-in-team-mode-agt-5247)). A team round
+  without allowed moves applies its empty default plan at once.
 
 Each recorded round is one decision record (QD-D6 option B) with source
 `quota-distribution-round` and the round id. The record is an installation
@@ -334,8 +340,9 @@ actions have no applier. Each chosen move records `project`, `moveId` and
 `result` (`applied` or the applier's refusal code). When every move has an
 answer, the round appends `distribution-round-applied` (`decided`,
 `applied: true`). A round is saved before its record and after each answer.
-A restart therefore resumes a `recording` or `applying` round. The appliers
-return the existing move for a replay of the same round and record.
+A restart therefore resumes a `recording`, `awaiting-member` or `applying`
+round. The appliers return the existing move for a replay of the same round
+and record.
 
 Rounds live in `.runtime/quota-distribution/rounds/<id>.json`, one file per
 round with a sortable id (`<UTC time>-<hex>`). Files older than 8 days are
@@ -365,4 +372,67 @@ Dispatch reads the order and hold actions of the latest recorded round. The
 dispatcher's `DispatchFacts` and the `GET /api/tasks/ready-queue` view fill
 `QuotaOrderHints` and `QuotaHolds` from it when the round applied its moves,
 was not undone and the mode is `rules` or `team`. A shadow round fills
-nothing and ends the terms of an earlier round.
+nothing and ends the terms of an earlier round. A team round that still waits
+for its member leaves the terms of the earlier round in place.
+
+### Quota steward in team mode (AGT-5247)
+
+QD-D1 option C and QD-D7 option A. In `team` mode a round with allowed moves
+is saved with `status: awaiting-member`, `memberDeadline` (round time plus 10
+minutes), `rulePlan` (the rule-only plan, equal to the chosen moves at that
+point) and `moveNotes`. Every allowed move has the id `m<n>`, its position in
+`allowedMoves` counted from 1. Each note holds `moveId`, `project`, the card
+`title` and the card's `fit` with `fitRuleIds`. Each chosen move of the rule
+plan carries its `allowedId`. The first record step is `distribution-round`
+(choice `default-plan`, `open`). No new round starts while one waits.
+
+The waiting round raises a `manual.run` trigger with reference
+`distribution.round:<round id>` for the workspace's Quota steward
+(`backend/Policies/team-members/quota-steward.team-member.json`). Admission,
+budget and grants still decide whether the occurrence runs. The steward's
+grounds carry `distributionRound`: `roundId`, `mode`, `ruleRevision`,
+`deadlineUtc`, `windows` (provider, window, state, used and projected percent,
+reset, ceiling and move limit), `allowedMoves` (id, kind, subject, project,
+title, step, window, target provider, distribution rule, expiry, fit and fit
+rule ids), `rulePlan` (move ids) and `omittedMoves`. The round's share is at
+most 8,000 bytes and the steward's other sources at most 6,000 bytes, so the
+prompt stays within the 12,000-token member lease. Moves past the share are
+left out and counted.
+
+The steward answers with the typed proposal `distributionPlan` (kind
+`distribution.plan`): `{ "roundId": "...", "moves": [{ "moveId": "m2",
+"reason": "..." }] }`, ordered, each with a one-line reason of at most 300
+characters. An empty `moves` applies no move. A plan without
+`distributionRound` in the grounds, or for another round, fails the
+occurrence (`distribution-plan-not-granted`, `distribution-plan-invalid`).
+`TeamDecisionCoordinator.ProposeDistributionPlan` accepts it only from an
+Active or Shadow Quota steward holding `routing.distribution.apply`, with a
+live principal and no kill switch. The round then checks it under its lock:
+
+- `move-not-allowed` for any id outside the round's allowed set (the ids are
+  listed), `move-duplicate`, `reason-invalid` or `round-mismatch` reject the
+  whole plan. The record receives one open `distribution-plan-rejected` step
+  per distinct plan and the round keeps waiting.
+- A valid plan from a Shadow steward, or from an occurrence inside the
+  activation's shadow period, adds a shadow
+  `distribution-member-shadow-plan` step; the round keeps waiting.
+- An accepted plan replaces `chosenMoves` with the member's moves in its
+  order, each with `allowedId` and `reason`. It sets `chooser` to the member
+  id and `member` (`memberId`, `at`, `moves`), keeps `rulePlan`, and appends
+  `distribution-member-plan` with both plans before the moves apply. A replay
+  of the accepted plan changes nothing.
+- A plan after the deadline or for a round that no longer waits returns
+  `member-timeout` or `round-not-awaiting-member`.
+
+When the deadline passes without an accepted plan, the next tick applies the
+rule-only plan with `chooser: rules-default` and `fallbackReason:
+member-timeout`. It first appends `distribution-member-timeout` (choice
+`member-timeout`). When the Owner switches the mode away from `team` while a
+round waits, the round ends as `recorded` with `applies: false` and
+`fallbackReason: mode-changed`. Its record receives `distribution-round-ended`,
+and a later plan for it returns `round-not-awaiting-member`. Moves outside the allowed set, tier increases and cap
+changes beyond the reset-tail allowance are never applied by the member. It
+refers them to the Owner as decision requests (`routing.distribution.escalate`,
+T2). The steward's standing grant leaves out `routing.distribution.apply`, so
+the member never reaches the operator move routes. It applies only through
+the coordinator.

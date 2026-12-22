@@ -4,10 +4,10 @@
   "handled": [
     {
       "path": ".agents/skills/operator/SKILL.md",
-      "status": "measured-backlog",
-      "strategy": "Split feature runbooks into linked files for role changes, batch recovery, deployment, and routing. Keep authentication, shared guardrails, and the watch loop in SKILL.md, with links to the runbooks from their existing headings.",
-      "lines": 598,
-      "bytes": 37002
+      "status": "split-by-feature",
+      "strategy": "AGT-5255: keep when to invoke, the package and command overview and the watch loop in the core package. Put guardrails, card work, routine commands and runbooks in operator-* packages that require the core, each within the SL-D6 size class.",
+      "lines": 85,
+      "bytes": 7122
     },
     {
       "path": "runner/TaskServerClient.cs",

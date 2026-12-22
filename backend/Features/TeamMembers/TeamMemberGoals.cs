@@ -28,7 +28,7 @@ public sealed record TeamMemberGoalReport(string Key, string State, string Trend
 public sealed record TeamMemberGuardrailBreach(string Key, string Reason, string EvidenceRef);
 
 public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards, TaskStateMachine states,
-    TaskMutationService tasks, ProjectRegistry projects, RunLeaseService leases)
+    TaskMutationService tasks, ProjectRegistry projects, RunLeaseService leases, GoalJournal journal)
 {
     internal const string BreachSourcePrefix = "persona-goal-breach:";
 
@@ -241,6 +241,28 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         (response.GoalReports ?? []).Select(report => new TeamMemberPublishedGoalReport(
             grounds.Goals!.Single(goal => goal.Key == report.Key).ProjectId, report.Key,
             breached.Contains(report.Key) ? "breached" : report.State, report.Trend)).ToArray();
+
+    /// <summary>
+    /// AGT-5285: the goal reports of a goal's team lead become team-lead reports
+    /// in that goal's journal, at the publication time. Reports for goals the
+    /// member does not lead stay in the team member report only.
+    /// </summary>
+    internal void JournalTeamLeadReports(TeamMemberActivationV1 activation,
+        IReadOnlyList<TeamMemberPublishedGoalReport> reports, DateTime publishedAtUtc)
+    {
+        if (activation.Handle is not { } handle) return;
+        foreach (var report in reports)
+            try
+            {
+                journal.AppendTeamLeadReport(report.ProjectId, report.Key, handle, publishedAtUtc,
+                    $"Goal report: state {report.State}, trend {report.Trend}.", []);
+            }
+            // The team member report is authoritative; a journal that cannot take the copy must not undo it.
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                SilentCatch.Warn(error, $"Team-lead report for {report.Key} was not written to the goal journal");
+            }
+    }
 
     internal IReadOnlySet<string> ApplyBreaches(TeamMemberOccurrenceResponseV1 response, TeamMemberGroundsV1 grounds,
         TeamMemberActivationV1 activation, string occurrence)
