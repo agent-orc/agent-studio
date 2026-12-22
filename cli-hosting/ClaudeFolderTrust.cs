@@ -5,7 +5,7 @@ namespace AgentStudio.CliHosting;
 /// <summary>Answers Claude's startup trust dialog in the directory chosen by the caller.</summary>
 internal static class ClaudeFolderTrust
 {
-    private static readonly Regex Prompt = new(
+    internal static readonly Regex Prompt = new(
         @"trust\s*this\s*folder\?|Quick\s*safety\s*check|do\s*you\s*want\s*to\s*proceed",
         RegexOptions.IgnoreCase);
     private static readonly Regex NumberedYes = new(
@@ -17,6 +17,16 @@ internal static class ClaudeFolderTrust
     private static readonly Regex Yes = new(
         @"Yes,?\s*I\s*trust\s*this\s*folder", RegexOptions.IgnoreCase);
 
+    // Claude 2.1.305 redraws only the two marker cells after Down. The
+    // recorded sequence erases the old marker, then draws it one row below.
+    private static readonly Regex AdjacentOptions = new(
+        @"[❯>]\s*No,\s*exit[^\S\r\n]*[\r\n]+[^\S\r\n]*Yes,?\s*I\s*trust\s*this\s*folder",
+        RegexOptions.IgnoreCase);
+    private static readonly Regex DownMarkerRedraw = new(
+        @" \r\x1b\[1C\x1b\[1B❯");
+    private static readonly Regex Ansi = new(
+        @"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]");
+
     internal static async Task<bool> AcceptAsync(
         Func<string> snapshot, Action clear, Func<string, CancellationToken, Task> send,
         Func<int?> exitCode, CancellationToken ct, int timeoutMs = 4000)
@@ -24,11 +34,13 @@ internal static class ClaudeFolderTrust
         var deadline = Environment.TickCount64 + timeoutMs;
         bool sawPrompt = false;
         bool moved = false;
+        bool adjacentOptions = false;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             ThrowIfExited(exitCode());
-            var screen = snapshot();
+            var raw = snapshot();
+            var screen = Ansi.Replace(raw, "");
             sawPrompt |= Prompt.IsMatch(screen);
             if (sawPrompt)
             {
@@ -41,7 +53,8 @@ internal static class ClaudeFolderTrust
 
                 // The PTY buffer contains a transcript. After moving, only a fresh
                 // selection marker is evidence that the trust option is selected.
-                if (SelectedYes.IsMatch(screen) && !SelectedNo.IsMatch(screen))
+                if (!SelectedNo.IsMatch(screen) && (SelectedYes.IsMatch(screen)
+                    || (moved && adjacentOptions && DownMarkerRedraw.IsMatch(raw))))
                 {
                     clear();
                     await send("\r", ct);
@@ -49,6 +62,7 @@ internal static class ClaudeFolderTrust
                 }
                 if (!moved && SelectedNo.IsMatch(screen) && Yes.IsMatch(screen))
                 {
+                    adjacentOptions = AdjacentOptions.IsMatch(screen);
                     clear();
                     await send("\x1b[B", ct);
                     moved = true;

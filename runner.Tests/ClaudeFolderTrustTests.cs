@@ -43,6 +43,29 @@ public sealed class ClaudeFolderTrustTests
     }
 
     [Fact]
+    public async Task RecordedPartialMarkerRedrawConfirmsTrust()
+    {
+        var terminal = new RecordedTerminal("Trust this folder?\r\r\n❯No,exit\r\r\nYes,Itrustthisfolder")
+        {
+            // Claude Code 2.1.305, captured after one Down key.
+            AfterDown = "\x1b(B\x0f\x1b[?2004h\x1b[1D\x1b[4B\r\x1b[1C\x1b[4A \r\x1b[1C\x1b[1B❯\r\r\n\r\n\r\n\x1b[1C\x1b[3A"
+        };
+        Assert.True(await terminal.AcceptAsync());
+        Assert.Equal(["\x1b[B", "\r"], terminal.Keys);
+    }
+
+    [Theory]
+    [InlineData("❯")]
+    [InlineData(" \r\x1b[1C❯")]
+    [InlineData(" \r\x1b[1C\x1b[1A❯")]
+    public async Task AmbiguousMarkerRedrawNeverReceivesEnter(string redraw)
+    {
+        var terminal = new RecordedTerminal(NewScreen) { AfterDown = redraw };
+        await Assert.ThrowsAsync<ClaudeStartupException>(terminal.AcceptAsync);
+        Assert.Equal(["\x1b[B"], terminal.Keys);
+    }
+
+    [Fact]
     public async Task UnchangedSelectionNeverReceivesEnter()
     {
         var terminal = new RecordedTerminal(NewScreen) { AfterDown = NewScreen };
@@ -65,6 +88,17 @@ public sealed class ClaudeFolderTrustTests
         var terminal = new RecordedTerminal("Claude Code v2.1.327\r\n❯ Try refactoring\r\n? for shortcuts");
         Assert.False(await terminal.AcceptAsync());
         Assert.Empty(terminal.Keys);
+    }
+
+    [Theory]
+    [InlineData("Claude Code v2.1.354\r\nunknown footer", true)]
+    [InlineData("Trust this folder?", false)]
+    [InlineData("Choose the text style", false)]
+    [InlineData("Try the new fullscreen renderer?", false)]
+    [InlineData("Select login method", false)]
+    public void FallbackRequiresNoStartupDialog(string screen, bool expected)
+    {
+        Assert.Equal(expected, ClaudeInteractiveStartup.CanSendCommand(screen));
     }
 
     private sealed class RecordedTerminal(string screen)
