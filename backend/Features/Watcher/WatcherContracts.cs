@@ -112,6 +112,9 @@ public sealed record WatcherCase
     public string? ProposalJobId { get; init; }
     public bool IsCommentOnly { get; init; }
     public string? GaveUpReason { get; init; }
+
+    /// <summary>Why the Watcher closed the case itself because its detector no longer reports it; null otherwise.</summary>
+    public string? ClearedReason { get; init; }
     public string? Subject { get; init; }
     public string? Severity { get; init; }
     public DateTime? SinceUtc { get; init; }
@@ -204,6 +207,12 @@ public static class WatcherProposalOutcomes
     public const string Rejected = "rejected";
 
     public static readonly string[] All = [Approved, Edited, Merged, Rejected];
+
+    /// <summary>
+    /// Recorded by the Watcher itself when the finding no longer applies and
+    /// its untouched draft was archived. Not an operator outcome.
+    /// </summary>
+    public const string Withdrawn = "withdrawn";
 }
 
 /// <summary>A rejected fingerprint's expiring suppression entry (§10.4).</summary>
