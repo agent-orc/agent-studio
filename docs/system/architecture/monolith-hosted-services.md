@@ -82,6 +82,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | HostQuotaSyncService | always | infra | Authority host. Imports parsed subscription readings from Task Server when the networked profile uses the remote task plane. |
 | CardMoveExpiryService | !PD | apply-recover | Backend selection authority. Ends time-boxed card distribution moves and reconciles timeline receipts through the persisted move store. |
 | DistributionRoundHostedService | !PD | apply-recover | Backend selection authority. Ticks every minute: refreshes the quota distribution signals, finishes rounds a restart interrupted and runs a distribution round every 15 minutes or on a new signal, in the mode the workspace policy sets (AGT-5246). |
+| FitOutcomeHostedService | !PD | report | Authority host. Checks every hour and, once per finished month, opens an Owner decision record for each provider fit table change the fit outcomes support (AGT-5249, QD-D5 option B); it never edits the table file. |
 | EngineApplierCanaryService | always | apply-recover | Authority. Probes the effects of the first engine decisions after a rollout switch (AGT-3218), passes the applier canary, or rolls the profile back to the monolith and raises an operator alert with the card and its manual redrive when an effect is missing after its deadline (apply deadline while the applier runs, effect window after completion). |
 | LinkSupervisor | always | infra | Authority host |
 | GitHubAppHostCredentialService | !PD | infra | Authority host |

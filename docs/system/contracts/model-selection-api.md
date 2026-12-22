@@ -366,3 +366,81 @@ dispatcher's `DispatchFacts` and the `GET /api/tasks/ready-queue` view fill
 `QuotaOrderHints` and `QuotaHolds` from it when the round applied its moves,
 was not undone and the mode is `rules` or `team`. A shadow round fills
 nothing and ends the terms of an earlier round.
+
+## Fit outcomes and fit table proposals (AGT-5249)
+
+QD-D5 option B: `backend/Policies/provider-fit.v1.json` (AGT-5241) starts from
+current practice and changes only through recorded Owner decisions backed by
+measured outcomes. No service edits the file. An accepted proposal creates a
+coding card that edits it.
+
+`FitOutcomeSource` collects the coding cards finished in a period. A card
+counts in the month of its completion from the project cycle-time rows;
+backfilled rows without stage evidence are left out. For each card it reads:
+
+- the fit rules that match it, classified with the current table as
+  `GET /api/projects/{project}/distribution/fit` does. A card that matches no
+  rule counts under rule id `unmatched`; a card that matches several counts
+  under each.
+- its provider: the CLI of the card's first run. A card without a run record
+  is left out.
+- first-round acceptance: at most one review round and no bounce back to a
+  work lane. It also reads the number of review rounds (entries into
+  `5-auto-review`).
+- whether it moved: a `distribution_move` timeline event with operation
+  `apply`. The `decisionRecordId` of that event names the round decision
+  record, and the `distributionRound.id` of that record names the round.
+- the points it drew: the sum of the draws of its runs, measured like the
+  AGT-5240 `medianPointsPerCard` in the provider's longest window. Quota
+  readings are kept for 14 days, so older cards have no draw.
+
+`ProviderFitOutcomePolicy` aggregates the cards per rule, provider and month
+and over the whole period.
+
+- `GET /api/quota-distribution/fit-outcomes?from=&to=` (`workspace.operate`)
+  takes ISO dates or times in UTC, `from` inclusive and `to` exclusive, at
+  most 400 days apart. Without `to` the period ends now. Without `from` it
+  starts on the first day of the month two months before `to`. An invalid
+  or reversed range returns 400 `invalid-fit-outcome-range`. The response
+  holds `from`, `to`, `tableRevision`, `months` (one row per rule, provider
+  and `month` as `yyyy-MM`), `totals` (the same rows over the period with
+  `month: null`) and `proposals`. Each row holds `ruleId`, `provider`,
+  `all`, `moved` and `unmoved` stats, plus `rounds`, the number of distinct
+  rounds that moved its cards. Each stats object holds `cards`,
+  `firstRoundAccepted`, `firstRoundAcceptance` (0 to 1),
+  `meanReviewRounds`, `medianPointsPerCard` and `pointsSampleCards`. A rate
+  or median is null without cards.
+- `proposals` lists the table changes the period's totals support. A rule
+  needs at least 20 finished cards on both `claude` and `codex`, and their
+  first-round acceptance must differ by at least 15 percentage points. The
+  better provider must not already be the rule's `fit`. Each proposal holds
+  `ruleId`, `currentFit`, `proposedFit`, `from`, `to`, `tableRevision`, the
+  `claude` and `codex` stats and `differencePoints` (positive in favour of
+  Claude). The report itself opens no record.
+
+`FitOutcomeHostedService` checks every hour outside the public demo profile.
+Once per finished calendar month it opens one Owner decision record per
+proposal of that month. Each record is an installation record with source
+`provider-fit-proposal`, the rule id, month and table revision. A repeated
+pass or a restart therefore finds the same record. Its first step,
+`provider-fit-proposal`, is `open` with the engine decider
+`system:fit-outcomes` and carries `fitProposal`, with the numbers as reasons.
+The options are `accept` and `decline`.
+
+- `POST /api/quota-distribution/fit-proposals/{id}/accept`
+  (`workspace.administer`, active human Owner session) takes body
+  `{ "project": "<project>" }`, the project whose repository holds the
+  table. It creates a Ready coding card with id `provider-fit-<record id in lower case>`
+  and creation source `provider-fit-proposal:<record id>`. The card's brief
+  sets the rule's fit and raises the table revision. The record then
+  receives `provider-fit-proposal-accepted` (choice `accept`, Owner decider)
+  and the card as a place. The response holds `record` and `cardKey`. A
+  retry after a failed record write finds the card instead of creating
+  another, and a repeated acceptance returns the same card.
+- `POST /api/quota-distribution/fit-proposals/{id}/decline` (same access)
+  takes body `{ "reason": "..." }` of at most 1,600 characters and appends
+  `provider-fit-proposal-declined` (choice `decline`).
+- Both return 403 `fit-proposal-owner` without the Owner and 404
+  `proposal-not-found` for a record without `fitProposal`. Acceptance
+  returns 404 `project-not-found` for an unknown project. Both return 409
+  `proposal-decided` once the other answer is recorded.

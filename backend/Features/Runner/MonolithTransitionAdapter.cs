@@ -255,6 +255,10 @@ public static class MonolithTransitionAdapter
         IReadOnlyList<string> declaredScope, DispatchForecast forecast, string taskType, string title)
         => ProviderFitPolicy.Classify(table, cardKey, declaredScope, forecast, taskType, title);
 
+    /// <summary>AGT-5249: fit outcomes per rule, provider and month, and the table changes they support.</summary>
+    public static FitOutcomeReport FitOutcomes(ProviderFitTable table, IReadOnlyList<FitOutcomeCard> cards,
+        DateTime from, DateTime to) => ProviderFitOutcomePolicy.Report(table, cards, from, to);
+
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
 

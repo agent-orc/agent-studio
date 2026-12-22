@@ -32,6 +32,7 @@ AgentStudio.Cli.CodexOneShot | Singleton | AgentStudio.Cli.CodexOneShot
 AgentStudio.Cli.CombinedOneShotJobs | Singleton | AgentStudio.Cli.CombinedOneShotJobs
 AgentStudio.Cli.DistributionFeed | Singleton | AgentStudio.Cli.DistributionFeed
 AgentStudio.Cli.DistributionRoundService | Singleton | AgentStudio.Cli.DistributionRoundService
+AgentStudio.Cli.FitOutcomeService | Singleton | AgentStudio.Cli.FitOutcomeService
 AgentStudio.Cli.GenericCliExecutionService [key: claude] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: codex] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: gemini] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
@@ -42,6 +43,7 @@ AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.ClaudeUsageParser
 AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.CodexUsageParser
 AgentStudio.Cli.IDistributionMoveApplier | Singleton | AgentStudio.Cli.DistributionMoveApplier
 AgentStudio.Cli.IDistributionRoundInputs | Singleton | AgentStudio.Cli.DistributionRoundInputs
+AgentStudio.Cli.IFitOutcomeSource | Singleton | AgentStudio.Cli.FitOutcomeSource
 AgentStudio.Cli.IMarkdownRenderer | Singleton | AgentStudio.Cli.MarkdigRenderer
 AgentStudio.Cli.IModelEquivalenceCatalog | Singleton | AgentStudio.Cli.ModelEquivalenceCatalog
 AgentStudio.Cli.IModelSelectionLedger | Singleton | factory -> AgentStudio.Cli.IModelSelectionLedger

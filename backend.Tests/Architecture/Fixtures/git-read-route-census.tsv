@@ -150,6 +150,7 @@
 /api/quota-distribution/step-moves	free	-	-	-
 /api/quota-distribution/allowances	free	-	-	-
 /api/quota-distribution/rounds	free	-	-	-
+/api/quota-distribution/fit-outcomes	free	-	-	-
 /api/model-selection/events	free	-	-	-
 /api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-

@@ -115,6 +115,15 @@ AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
   applies stores the record ID as its `decisionRecordId`. See
   [Distribution rounds](model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
 
+- A fit table proposal (AGT-5249, QD-D5 option B) is an installation record
+  with source `provider-fit-proposal`, the rule id, month and table revision.
+  Its `provider-fit-proposal` step is `open` and carries `fitProposal` with
+  the rule, current and proposed fit and the measured stats of both
+  providers. The Owner's answer appends `provider-fit-proposal-accepted`,
+  which links the card that edits the table, or
+  `provider-fit-proposal-declined`. See
+  [Fit outcomes](model-selection-api.md#fit-outcomes-and-fit-table-proposals-agt-5249).
+
 Existing entries can lack `decisionId`. Historical entries are retained
 without a migration.
 
