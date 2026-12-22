@@ -96,14 +96,9 @@ internal static class BuiltInCliBehaviors
     {
         if (line.Stream != "stdout") return Array.Empty<CliRunEvent>();
 
-        // Keep the rate-limit path local and forgiving. The packaged adapter
-        // pins the original camelCase schema; this shim also accepts the
-        // snake_case/string variants observed on adjacent Claude surfaces and
-        // prevents an optional field type from breaking the read loop.
-        if (ClaudeRateLimitEventParser.TryMap(line.Text, jobKey, out var rateLimit)
-            && rateLimit != null)
-            return [rateLimit];
-
+        // The packaged adapter reads rate_limit_event frames tolerantly
+        // (camelCase or snake_case, string values) and, since CAR 0.10.0,
+        // folds millisecond and fractional reset times to seconds.
         return ClaudeEventAdapter.Map(line.Text, jobKey);
     }
 

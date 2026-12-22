@@ -247,6 +247,93 @@ public sealed class RunUsageCompletenessTests : IDisposable
     }
 
     [Fact]
+    public void Claude_run_with_cache_write_tokens_shows_them_in_usage_and_cost()
+    {
+        // CodingAgentRunner 0.10.0 counts cache writes (CAR-48). The run receipt
+        // keeps Claude's cache_creation_input_tokens as their own dimension and
+        // prices them at the cache-write rate.
+        const string model = "claude-sonnet-5-5";
+        var (scanner, receipts) = BuildServices();
+        WriteTask(tokenSummary: null, cliType: "claude", model: model);
+        AppendRun(scanner, Attempt, StartedAt, FinishedAt, model);
+        var frame = "{\"type\":\"result\",\"subtype\":\"success\",\"model\":\"" + model + "\","
+                    + "\"usage\":{\"input_tokens\":1200,\"output_tokens\":800,"
+                    + "\"cache_read_input_tokens\":50000,\"cache_creation_input_tokens\":30000}}";
+        WriteCliLog($"[{Stamp(StartedAt.AddMinutes(5))}] [stdout] {frame}");
+
+        var result = receipts.PersistFromLog(scanner.FindJob(JobId, _watchPath)!, Attempt, "runner-1");
+
+        Assert.True(result.Persisted);
+        var summary = ReadReceipt();
+        var usage = Assert.Single(summary.Entries);
+        Assert.Equal(1_200, usage.InputTokens);
+        Assert.Equal(50_000, usage.CacheReadTokens);
+        Assert.Equal(30_000, usage.CacheCreationTokens);
+        Assert.Equal(30_000, summary.CacheCreationTokens);
+        Assert.Equal(82_000, summary.TotalTokens);
+        Assert.True(usage.ModelPriced);
+
+        var at = StartedAt.AddMinutes(5);
+        var withWrite = TokenTestServices.Pricing().Estimate(model, 1_200, 800, 50_000, 30_000, at);
+        var withoutWrite = TokenTestServices.Pricing().Estimate(model, 1_200, 800, 50_000, 0, at);
+        Assert.True(withWrite.CacheWriteUsd > 0m);
+        Assert.Equal(withWrite.Total, usage.EstimatedApiCostUsd, 6);
+        Assert.Equal(withWrite.Total, summary.EstimatedApiCostUsd, 6);
+        Assert.True(summary.EstimatedApiCostUsd > withoutWrite.Total);
+    }
+
+    [Fact]
+    public void Codex_run_with_several_requests_shows_their_sum_once()
+    {
+        // A Codex turn reports the sum over its model requests in turn.completed;
+        // CodingAgentRunner 0.10.0 reports the same sum (CAR-48). The per-request
+        // token_count frames before it must not be counted a second time.
+        var (scanner, receipts) = BuildServices();
+        WriteTask(tokenSummary: null);
+        AppendRun(scanner, Attempt, StartedAt, FinishedAt);
+        string[] requests =
+        [
+            TokenCount(input: 40_000, cached: 30_000, output: 1_000, written: 4_000),
+            TokenCount(input: 50_000, cached: 41_000, output: 2_000, written: 3_000),
+            TokenCount(input: 60_000, cached: 52_000, output: 3_000, written: 2_000),
+        ];
+        const string turnCompleted = "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":150000,"
+                                     + "\"cached_input_tokens\":123000,\"output_tokens\":6000,"
+                                     + "\"reasoning_output_tokens\":1500,\"cache_write_input_tokens\":9000}}";
+        WriteCliLog(
+            $"[{Stamp(StartedAt.AddMinutes(1))}] [stdout] {requests[0]}",
+            $"[{Stamp(StartedAt.AddMinutes(2))}] [stdout] {requests[1]}",
+            $"[{Stamp(StartedAt.AddMinutes(3))}] [stdout] {requests[2]}",
+            $"[{Stamp(StartedAt.AddMinutes(4))}] [stdout] {turnCompleted}");
+
+        Assert.True(receipts.PersistFromLog(scanner.FindJob(JobId, _watchPath)!, Attempt, "runner-1").Persisted);
+
+        var summary = ReadReceipt();
+        var usage = Assert.Single(summary.Entries);
+        // Fresh input excludes the cached and the newly written prompt tokens.
+        Assert.Equal(150_000 - 123_000 - 9_000, usage.InputTokens);
+        Assert.Equal(123_000, usage.CacheReadTokens);
+        Assert.Equal(9_000, usage.CacheCreationTokens);
+        Assert.Equal(6_000, usage.OutputTokens);
+        Assert.Equal(150_000 + 6_000, summary.TotalTokens);
+        var expected = TokenTestServices.Pricing().Estimate("gpt-6.2-sol", 18_000, 6_000, 123_000, 9_000,
+            StartedAt.AddMinutes(4));
+        Assert.Equal(expected.Total, summary.EstimatedApiCostUsd, 6);
+
+        // The package's own turn summary carries the same sum.
+        var completed = Assert.IsType<CliRunEvent.TurnCompleted>(
+            Assert.Single(CodexEventAdapter.Map(turnCompleted, "::codex-sum")));
+        Assert.Contains("input=150000", completed.UsageSummary);
+        Assert.Contains("cached=123000", completed.UsageSummary);
+        Assert.Contains("cache_write=9000", completed.UsageSummary);
+    }
+
+    private static string TokenCount(long input, long cached, long output, long written)
+        => "{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{"
+           + $"\"input_tokens\":{input},\"cached_input_tokens\":{cached},\"output_tokens\":{output},"
+           + $"\"cache_write_input_tokens\":{written}}}}}}}";
+
+    [Fact]
     public void Gpt61Sol_codex_turn_above_the_long_context_threshold_is_priced()
     {
         // 330 of 360 GPT-6.1 Sol rows of 27-30 November were saved unpriced:
@@ -290,7 +377,7 @@ public sealed class RunUsageCompletenessTests : IDisposable
 
     private string TaskJsonPath() => Path.Combine(_watchPath, "6-completed", JobId, "task.json");
 
-    private void WriteTask(object? tokenSummary)
+    private void WriteTask(object? tokenSummary, string cliType = "codex", string model = "gpt-6.2-sol")
     {
         Directory.CreateDirectory(Path.GetDirectoryName(TaskJsonPath())!);
         File.WriteAllText(TaskJsonPath(), JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -300,9 +387,9 @@ public sealed class RunUsageCompletenessTests : IDisposable
             ["title"] = "Open the accepted decision desk",
             ["state"] = "6-completed",
             ["order"] = 1,
-            ["agent"] = "codex",
-            ["cliType"] = "codex",
-            ["model"] = "gpt-6.2-sol",
+            ["agent"] = cliType,
+            ["cliType"] = cliType,
+            ["model"] = model,
             ["tokenSummary"] = tokenSummary,
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
@@ -314,12 +401,13 @@ public sealed class RunUsageCompletenessTests : IDisposable
         File.WriteAllLines(path, lines);
     }
 
-    private void AppendRun(TaskScannerService scanner, string attemptId, DateTime startedAt, DateTime? finishedAt)
+    private void AppendRun(TaskScannerService scanner, string attemptId, DateTime startedAt, DateTime? finishedAt,
+        string model = "gpt-6.2-sol")
         => Assert.True(new TaskSessionLog(scanner, NullLogger<TaskSessionLog>.Instance).AppendSessionEvent(JobId,
             new SessionEvent
             {
                 Ts = startedAt, Kind = "start", FinishedAt = finishedAt, RunAttemptId = attemptId,
-                Cli = "remote-runner", Model = "gpt-6.2-sol", ThinkingLevel = "high",
+                Cli = "remote-runner", Model = model, ThinkingLevel = "high",
                 Result = finishedAt is null ? null : "mechanicalfallback",
             }, _watchPath));
 

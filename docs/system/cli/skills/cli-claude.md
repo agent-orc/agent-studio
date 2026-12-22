@@ -184,6 +184,11 @@ aliases. Optional fields with an unknown type degrade to null/zero. Unknown
 fields are ignored. The stable marker tail remains camelCase-compatible so
 older downstream consumers continue to work.
 
+The typed `RateLimitObserved` event comes from CAR's `ClaudeEventAdapter`, which
+reads the same forms and, since CodingAgentRunner 0.10.0, folds a reset time in
+milliseconds or fractional seconds to unix seconds. Studio's
+`ClaudeRateLimitEventParser` only feeds the marker above.
+
 ## Model handling
 
 Claude has no machine-readable model-list command. Studio opens the interactive

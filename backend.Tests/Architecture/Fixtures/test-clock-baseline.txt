@@ -356,7 +356,6 @@ fixed-date backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs
 fixed-date backend.Tests/FollowUpAdmissionPolicyTests.cs
 fixed-date backend.Tests/GateEnvironmentReviewLookupTests.cs
 fixed-date backend.Tests/GateResultCachePolicyTests.cs
-fixed-date backend.Tests/GeminiEventAdapterTests.cs
 fixed-date backend.Tests/GitBranchRetentionTests.cs
 fixed-date backend.Tests/GitHygieneTests.cs
 fixed-date backend.Tests/GitServiceShaRangeCacheTests.cs

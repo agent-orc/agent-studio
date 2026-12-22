@@ -1764,7 +1764,7 @@ public partial class ProjectSettingsService
                 CliType = cli,
                 Mode = mode,
                 Source = CliPermissionSources.Project,
-                Args = CliPermissionFlags.For(cli, mode),
+                Args = CliPermissionFlags.For(GenericCliExecutionService.CarCliTypeFor(cli), mode),
             };
         }
 
@@ -1776,7 +1776,7 @@ public partial class ProjectSettingsService
                 CliType = cli,
                 Mode = global,
                 Source = CliPermissionSources.Global,
-                Args = CliPermissionFlags.For(cli, global),
+                Args = CliPermissionFlags.For(GenericCliExecutionService.CarCliTypeFor(cli), global),
             };
         }
 
@@ -1785,7 +1785,7 @@ public partial class ProjectSettingsService
             CliType = cli,
             Mode = CliPermissionModes.Yolo,
             Source = CliPermissionSources.Default,
-            Args = CliPermissionFlags.For(cli, CliPermissionModes.Yolo),
+            Args = CliPermissionFlags.For(GenericCliExecutionService.CarCliTypeFor(cli), CliPermissionModes.Yolo),
         };
     }
 
@@ -1833,7 +1833,9 @@ public partial class ProjectSettingsService
     public CliContextModeResolution ResolveContextMode(string projectName, string? cliType, string? taskOverride = null)
     {
         var cli = CliTypes.Normalize(cliType);
-        var supported = CliContextModes.SupportsClean(cli);
+        // Ask CAR about the descriptor that launches the CLI: since CAR 0.9.0
+        // an unknown "gemini" reads as Claude there.
+        var supported = CliContextModes.SupportsClean(GenericCliExecutionService.CarCliTypeFor(cli));
 
         if (!string.IsNullOrWhiteSpace(taskOverride) && CliContextModes.IsValid(taskOverride))
             return new CliContextModeResolution

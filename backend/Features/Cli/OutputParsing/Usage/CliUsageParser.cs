@@ -221,8 +221,10 @@ public sealed class ClaudeUsageParser : ICliUsageParser
 /// <summary>
 /// Codex's usage extractor for <c>turn.completed</c> frames in
 /// <c>codex exec --json</c> output. OpenAI's <c>input_tokens</c> includes
-/// <c>cached_input_tokens</c>; the parser stores only uncached input alongside
-/// the cache-read dimension so downstream pricing never counts cache hits twice.
+/// <c>cached_input_tokens</c> and <c>cache_write_input_tokens</c>; the parser
+/// stores only fresh input alongside the cache-read and cache-write dimensions so
+/// downstream pricing never counts cached tokens twice. One frame is the turn's
+/// sum over all its model requests.
 /// </summary>
 public sealed class CodexUsageParser : ICliUsageParser
 {
@@ -244,7 +246,8 @@ public sealed class CodexUsageParser : ICliUsageParser
 
         var normalized = ProviderUsageNormalization.OpenAi(
             GetLong(u, "input_tokens"),
-            GetLong(u, "cached_input_tokens"));
+            GetLong(u, "cached_input_tokens"),
+            GetLong(u, "cache_write_input_tokens"));
         var output    = GetLong(u, "output_tokens");
         var reasoning = GetLong(u, "reasoning_output_tokens");
 
@@ -255,7 +258,7 @@ public sealed class CodexUsageParser : ICliUsageParser
             Input: normalized.InputTokens,
             Output: output,
             CacheRead: normalized.CacheReadTokens,
-            CacheWrite: 0,
+            CacheWrite: normalized.CacheWriteTokens,
             ReasoningOutput: reasoning,
             ContextWindow: contextWindow,
             InputIncludesCached: normalized.InputIncludesCached,

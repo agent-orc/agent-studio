@@ -56,22 +56,17 @@ public sealed class CliPermissionFlagsTests
         => Assert.Empty(CliPermissionFlags.For(CliTypes.Codex, CliPermissionModes.Custom));
 
     [Fact]
-    public void Gemini_Yolo_MatchesHistoricSkipTrustY()
-        => Assert.Equal(
-            ["--skip-trust", "-y"],
-            CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.Yolo));
+    public void Gemini_ResolvesTheAgyDescriptorFlags()
+    {
+        // CodingAgentRunner 0.9.0 removed the Gemini CLI. Studio's persisted
+        // "gemini" id launches Antigravity through the agy descriptor, so its
+        // flags come from that descriptor and never from a Claude fallback.
+        var flags = CliPermissionFlags.For(
+            GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini), CliPermissionModes.Yolo);
 
-    [Fact]
-    public void Gemini_WorkspaceWrite_AutoEditAndKeepsSkipTrust()
-        => Assert.Equal(
-            ["--skip-trust", "--approval-mode", "auto_edit"],
-            CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.WorkspaceWrite));
-
-    [Fact]
-    public void Gemini_Custom_StillSkipsTrustToAvoidHang()
-        => Assert.Equal(
-            ["--skip-trust"],
-            CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.Custom));
+        Assert.Equal(["--dangerously-skip-permissions"], flags);
+        Assert.Equal(CliTypes.Agy, GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini));
+    }
 
     [Fact]
     public void NullMode_NormalizesToYolo_PreservingHistoricBehaviour()

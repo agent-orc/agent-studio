@@ -258,6 +258,8 @@ Context mode resolution remains task override, then project setting, then the `c
 
 CAR raises typed events before the matching raw-output callback. Studio must parse raw usage and session metadata before subscribers handle `TurnCompleted`, so [`CarCallbackBridge`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) buffers each typed batch, handles the raw line, and then publishes its events. This ordering is part of the token and cost ledger contract.
 
+Studio does not enable CAR's `WaitOnQuota` policy; its own quota admission holds a card instead. If a host enables it, CAR stops the CLI before the wait, so the run has no live process while CAR reports it as `waiting`. `CliExecutionServiceBase.Stop` forwards a Stop to CAR in that state. Since CodingAgentRunner 0.10.0 this ends the run as stopped, does not start the CLI again, and frees the job key. CAR 0.10.0 also refuses a second start with a run id that is still starting, running or waiting. Studio builds one `CliRunner` per start, so that refusal applies only within one attempt.
+
 The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-shim healing for agent launches. Studio's `NpmShimHealer` remains only for the bounded non-card `ClaudeOneShot` utility. Studio uses the public `ICliProcessSpawner` seam only to attach host bookkeeping and the Claude rules-file overlay. The remaining public API gaps are tracked in PROJ-011 as `public-clean-context-lease`, `public-hardened-spawner-composition`, `public-cli-launch-overlay`, and `public-pre-spawn-health`. Do not solve CAR's internal Windows process helpers by copying them back into this repository.
 
 ---
@@ -268,7 +270,7 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CAR 0.8.0 only |
+| Execution engine | CAR 0.10.0 only |
 | Process lifecycle | CAR Claude descriptor through `ICliDriver`; stream-json output; permission mode supplied from Studio's resolved local run configuration |
 | Session model | UUIDs only; resume through the CAR request; the CLI assigns the fresh session id |
 | Model selection | Studio catalog and qualification, then CAR model and thinking normalization |
@@ -283,13 +285,14 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 - CAR performs its built-in npm-shim healing before a Claude agent launch. The non-card one-shot path retains the pre-existing Studio healer because CAR exposes no public repair API.
 - Studio adds its centrally managed rules file through the narrow launch decorator until PROJ-011 `public-cli-launch-overlay` is available.
 - Claude Code 2.1.202 renders `/usage` as a tabbed `Settings / Status / Config / Usage / Stats` view. API-billed accounts can show only session cost and token counts there, with no subscription utilization percentage. The probe recognizes that exact PTY shape and returns `Quota: Unknown` instead of an empty/error snapshot. Older `Current session` and `Current week` text remains supported.
-- Rate-limit frames accept both the original camelCase keys and forgiving snake_case aliases. Unknown fields and optional fields with unexpected types are ignored so telemetry drift cannot break the CLI output loop.
+- CAR's `ClaudeEventAdapter` maps rate-limit frames to `RateLimitObserved`. It accepts the original camelCase keys and snake_case aliases, ignores unknown fields and unexpected types, and since CodingAgentRunner 0.10.0 reads a reset time in milliseconds or fractional seconds as the same moment. Studio keeps `ClaudeRateLimitEventParser` only for the Activity Log marker.
+- `cache_creation_input_tokens` is the run's cache-write dimension in its token usage and cost.
 
 ### 3.2 Codex CLI (`codex`)
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CAR 0.8.0 only |
+| Execution engine | CAR 0.10.0 only |
 | Process lifecycle | CAR Codex descriptor through `ICliDriver`; JSON event stream with prompt on stdin |
 | Session model | UUIDs only; captured from `thread.started`, with legacy `session_meta` accepted; resume through the CAR request |
 | Model selection | Live `CodexModelDiscovery`, Studio qualification, then CAR model and thinking normalization |
@@ -303,12 +306,13 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 - Codex's trust prompt has "1. Yes, continue" pre-selected and accepts a bare Enter. Sending `1<Enter>` leaves a stray `1` that prefixes the next slash command, so use `<Enter>` alone.
 - Trust, welcome, and `/status` form a fragile multi-step probe. See [`CodexQuotaProbe`](../../../backend/Features/Cli/Quota/CodexQuotaProbe.cs).
 - The CAR callback bridge must capture raw usage before publishing the matching `TurnCompleted` event.
+- `turn.completed` carries the sum over all model requests of the turn; Studio counts that frame once and ignores per-request `token_count` frames. `input_tokens` includes `cached_input_tokens` and `cache_write_input_tokens`. Studio stores fresh input as `input - cached - written`, cache reads as `cached_input_tokens` and cache writes as `cache_write_input_tokens`, so each token is priced once.
 
 ### 3.3 Antigravity (`agy`, persisted as `gemini`)
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CodingAgentRunner 0.8.0, using the `agy` descriptor only |
+| Execution engine | CodingAgentRunner 0.10.0, using the `agy` descriptor only |
 | Process lifecycle | `agy -p= --input-format stream-json --output-format stream-json`. CAR writes the prompt as a user event on stdin and adds the permission flags for the run mode. |
 | Session model | Studio captures the conversation UUID from CAR's `SessionStarted` event. CAR resumes with `--conversation <uuid>`. |
 | Model selection | agy default or an explicit agy model ID. Studio model discovery is pending. |
@@ -322,7 +326,7 @@ Put `agy` on PATH or set `AntigravityCli:Path` to its executable. The default ex
 
 The stored CLI type remains `gemini`. Existing UUIDs remain valid resume inputs. The normal session-loss recovery applies if agy cannot open an old conversation. Replace any stored model tier such as `flash`, `pro`, or `flash_lite` with an agy model ID, or clear the setting to use the agy default.
 
-[`CarCliTypeFor`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) selects the descriptor for local card runs. [`AntigravityCarLaunchTests`](../../../backend.Tests/AntigravityCarLaunchTests.cs) covers new and resumed argv, stdin transport, session capture, and availability reporting. Remote execution host support is tracked by AGT-5064.
+CodingAgentRunner 0.9.0 removed `gemini` from its `CliTypes` and reads it as `claude`. Studio therefore owns its CLI type vocabulary in [`StudioCliTypes`](../../../backend/Features/Cli/StudioCliTypes.cs), aliased as `CliTypes`, with the 0.8.0 values and rules. [`CarCliTypeFor`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) selects the descriptor for local card runs. Pass that descriptor id, never `gemini`, to CAR's per-CLI helpers such as `CliPermissionFlags.For` and `CliContextModes.SupportsClean`. [`AntigravityCarLaunchTests`](../../../backend.Tests/AntigravityCarLaunchTests.cs) covers new and resumed argv, stdin transport, session capture, and availability reporting. Remote execution host support is tracked by AGT-5064.
 
 ---
 

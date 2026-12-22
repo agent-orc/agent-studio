@@ -159,6 +159,13 @@ AGT-2089 diagnostic caused noisy activity parser rows but could not remove
 recorded model usage. A missing usage entry must be investigated in raw
 `turn.completed` capture, parser registration, or bus emission instead.
 
+One `turn.completed` frame carries the sum over all model requests of the turn,
+which CodingAgentRunner 0.10.0 also reports. Studio counts that frame once and
+never adds per-request `token_count` frames to it. `CodexUsageParser` stores
+fresh input as `input_tokens - cached_input_tokens - cache_write_input_tokens`
+and keeps cache reads and cache writes as their own priced dimensions
+(`RunUsageCompletenessTests`).
+
 **Deliberate equivalences (not byte-identical to Claude).** Codex's frame catalogue
 differs from Claude's, so the marker *text* differs, but each maps to a verb the
 frontend `classifyAction` already buckets: `● Session` (vs Claude `● Session init`),

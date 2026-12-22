@@ -73,6 +73,20 @@ public sealed class ReviewUsageAuditTests
         Assert.True(usage.ModelMismatch);
     }
 
+    [Fact]
+    public void CodexCacheWrite_IsItsOwnDimensionAndLeavesFreshInputOnce()
+    {
+        var frame = "{\"type\":\"turn.completed\",\"model\":\"gpt-6-sol\",\"usage\":{\"input_tokens\":1000,\"cached_input_tokens\":600,"
+                    + "\"cache_write_input_tokens\":300,\"output_tokens\":20}}";
+
+        var usage = RemoteReviewAgentCommandRunner.ParseUsage(frame, "gpt-6-sol", "codex");
+
+        Assert.Equal(100, usage.InputTokens);
+        Assert.Equal(600, usage.CacheReadTokens);
+        Assert.Equal(300, usage.CacheCreationTokens);
+        Assert.Equal(1000, usage.InputTokens + usage.CacheReadTokens + usage.CacheCreationTokens);
+    }
+
     [Theory]
     [InlineData("0", 1000, 0)]
     [InlineData("900", 100, 900)]
