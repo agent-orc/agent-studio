@@ -1779,22 +1779,18 @@ public static partial class LeaseEndpoints
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
-                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
+                        && AiOperatorDecisionGateway.AdmitSkills(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
                     {
                         RunSkillSelector.Bind(candidate, preparedSkills,
-                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
-                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
+                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure.Code, taskKey,
+                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), skillFailure);
                         context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
-                        var skillMessage = skillFailure == AgentStudio.TaskServer.Contracts.RunSkillSelection.PinMissing
-                            ? "The version store no longer keeps the text of a required pinned Developer skill."
-                            : "The required Developer skills exceed 6,000 estimated tokens.";
-                        RecordRejection(candidate, skillFailure, skillMessage);
+                        RecordRejection(candidate, skillFailure.Code, skillFailure.Detail);
                         await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
-                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
-                            expectedSourceState: candidate.State);
+                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked,
+                            $"{skillFailure.Code}: {skillFailure.Detail}", ct, expectedSourceState: candidate.State);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                            Message: skillMessage,
-                            AdmissionReason: skillFailure)));
+                            Message: skillFailure.Detail, AdmissionReason: skillFailure.Code)));
                     }
                     runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
                     preparationHolds.PrepareForClaim(candidate);

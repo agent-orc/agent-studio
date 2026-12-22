@@ -61,7 +61,11 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
         }));
     }
 
-    internal QuotaChangeReceipt PreviewRestore(Guid id, QuotaRestoreInput input, string actor)
+    /// <summary>
+    /// Prepares the restore of an applied change. <paramref name="early"/> allows it before the change's
+    /// deadline, for a system actor that undoes its own change (AGT-5246 round undo).
+    /// </summary>
+    internal QuotaChangeReceipt PreviewRestore(Guid id, QuotaRestoreInput input, string actor, bool early = false)
     {
         var reason = Reason(input.RequestId, input.Reason);
         var record = evidence.WithReport(report => store.Transact<QuotaChangeRecord?>(policy =>
@@ -79,7 +83,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
             if (original.Applied is null || plan.Restores is not null)
                 throw Error(409, "quota-change-not-restorable");
             if (RestoredBy(policy, id) is not null) return (null, null);
-            if (now < plan.Deadline) throw Error(409, "quota-restore-not-due");
+            if (!early && now < plan.Deadline) throw Error(409, "quota-restore-not-due");
             var reading = ReadWindow(report, plan.Window, plan.Field, now);
             if (RestoreRefusal(policy, original, reading) is not null) return (null, null);
 

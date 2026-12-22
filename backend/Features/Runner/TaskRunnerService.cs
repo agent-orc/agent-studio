@@ -1119,9 +1119,8 @@ public class TaskRunnerService : BackgroundService
             throw new TaskOperationException(rej.Message ?? "Quota cap exceeded", 429);
 
         // CliUnavailable, None, or anything else: 400 with the message.
-        if (rej.Reason == RunRejectReason.SkillAdmissionRefused)
-            throw new TaskOperationException(rej.Message ?? RunSkillSelection.Overflow, 400,
-                rej.Message ?? RunSkillSelection.Overflow);
+        if (rej.Reason == RunRejectReason.SkillContextOverflow)
+            throw new TaskOperationException(rej.Message ?? RunSkillSelection.Overflow, 400, rej.Code ?? RunSkillSelection.Overflow);
 
         throw new TaskOperationException(rej.Message ?? "Cannot start job", 400);
     }

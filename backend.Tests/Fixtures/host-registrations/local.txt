@@ -31,6 +31,7 @@ AgentStudio.Cli.CodexModelDiscovery | Singleton | AgentStudio.Cli.CodexModelDisc
 AgentStudio.Cli.CodexOneShot | Singleton | AgentStudio.Cli.CodexOneShot
 AgentStudio.Cli.CombinedOneShotJobs | Singleton | AgentStudio.Cli.CombinedOneShotJobs
 AgentStudio.Cli.DistributionFeed | Singleton | AgentStudio.Cli.DistributionFeed
+AgentStudio.Cli.DistributionRoundService | Singleton | AgentStudio.Cli.DistributionRoundService
 AgentStudio.Cli.GenericCliExecutionService [key: claude] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: codex] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: gemini] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
@@ -39,6 +40,8 @@ AgentStudio.Cli.ICliOneShot | Singleton | factory -> AgentStudio.Cli.ICliOneShot
 AgentStudio.Cli.ICliOneShot | Singleton | factory -> AgentStudio.Cli.ICliOneShot
 AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.ClaudeUsageParser
 AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.CodexUsageParser
+AgentStudio.Cli.IDistributionMoveApplier | Singleton | AgentStudio.Cli.DistributionMoveApplier
+AgentStudio.Cli.IDistributionRoundInputs | Singleton | AgentStudio.Cli.DistributionRoundInputs
 AgentStudio.Cli.IMarkdownRenderer | Singleton | AgentStudio.Cli.MarkdigRenderer
 AgentStudio.Cli.IModelEquivalenceCatalog | Singleton | AgentStudio.Cli.ModelEquivalenceCatalog
 AgentStudio.Cli.IModelSelectionLedger | Singleton | factory -> AgentStudio.Cli.IModelSelectionLedger
@@ -380,6 +383,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Opera
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorServerCheckoutFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Tasks.ArchiveRequestFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Cli.QuotaDistributionSignalSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
@@ -1363,6 +1367,7 @@ System.Diagnostics.DiagnosticSource | Singleton | factory -> System.Diagnostics.
 System.Diagnostics.DistributedContextPropagator | Singleton | System.Diagnostics.W3CPropagator
 System.Diagnostics.Metrics.IMeterFactory | Singleton | Microsoft.Extensions.Diagnostics.Metrics.DefaultMeterFactory
 System.Func`1<AgentStudio.Cli.CardMoveService> | Singleton | factory -> System.Func`1<AgentStudio.Cli.CardMoveService>
+System.Func`1<AgentStudio.Cli.DistributionRoundService> | Singleton | factory -> System.Func`1<AgentStudio.Cli.DistributionRoundService>
 System.Net.Http.HttpClient | Transient | factory -> System.Net.Http.HttpClient
 System.Net.Http.IHttpClientFactory | Singleton | factory -> System.Net.Http.IHttpClientFactory
 System.Net.Http.IHttpMessageHandlerFactory | Singleton | factory -> System.Net.Http.IHttpMessageHandlerFactory

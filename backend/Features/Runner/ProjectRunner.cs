@@ -3154,15 +3154,15 @@ public partial class ProjectRunner
             }
             if (preparedPromptEnrichment?.Skills is { } skills)
             {
-                var failure = AiOperatorDecisionGateway.AdmitSkillContext(skills, skills.Receipt.Candidates);
-                var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"),
-                    pin: failure is null);
+                var failure = AiOperatorDecisionGateway.AdmitSkills(skills, skills.Receipt.Candidates);
+                var selection = RunSkillSelector.Bind(info, skills, skillAttemptId ?? Guid.NewGuid().ToString("N"), failure);
                 _versions?.TryImportSkillReceipts(info);
                 if (failure is not null)
                 {
-                    await FailSkillRunAsync(info, failure);
+                    await FailSkillRunAsync(info, $"{failure.Code}: {failure.Detail}");
                     ReleaseRun(jobId);
-                    return RunOutcome.Reject(new RunRejection(RunRejectReason.SkillAdmissionRefused, failure));
+                    return RunOutcome.Reject(new RunRejection(RunRejectReason.SkillContextOverflow, failure.Detail,
+                        Code: failure.Code));
                 }
                 preparedPromptEnrichment = preparedPromptEnrichment with { Skills = selection };
             }

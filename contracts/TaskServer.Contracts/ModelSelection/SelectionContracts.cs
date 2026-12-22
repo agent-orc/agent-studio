@@ -208,6 +208,12 @@ public sealed record SelectionFacts
     public Func<string, string?, bool>? HostAccepts { get; init; }
     /// <summary>Host acceptance of a fallback route; defaults to <see cref="HostAccepts"/>.</summary>
     public Func<string, string?, bool>? HostAcceptsFallback { get; init; }
+    /// <summary>
+    /// The declared same-provider sibling (CLI, model) that an older CLI release
+    /// already offers, or null. A host that does not accept the requested model
+    /// runs a non-hard route on it at the same thinking level.
+    /// </summary>
+    public Func<string, string, string?>? OlderReleaseSibling { get; init; }
     /// <summary>Policy tiers for the correctness-floor rule.</summary>
     public IReadOnlyList<ModelRoutingTier> Tiers { get; init; } = [];
     public Func<string?, string> NormalizeModelId { get; init; } = id => id?.Trim() ?? "";

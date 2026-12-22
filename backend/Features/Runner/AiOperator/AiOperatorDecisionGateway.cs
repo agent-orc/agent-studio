@@ -152,6 +152,9 @@ public sealed class AiOperatorDecisionGateway
         => MonolithTransitionAdapter.FailureRecovery(facts);
 
     internal static string? AdmitSkillContext(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
+        => AdmitSkills(selection, candidates)?.Code;
+
+    internal static RunSkillAdmissionFailure? AdmitSkills(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
         => MonolithTransitionAdapter.SkillContextAdmission(selection, candidates);
 
     internal OperatorAdmissionDecision AdmitOperatorRequest(OperatorAdmissionFacts facts)

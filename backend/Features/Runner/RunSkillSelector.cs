@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Reflection;
 using System.Text.Json;
 using AgentStudio.Dispatch;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TeamMembers;
 
@@ -75,34 +76,44 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         IReadOnlyDictionary<string, PinnedSkillText>? pinned)
     {
         var paths = runPaths?.Distinct(StringComparer.Ordinal).ToArray();
+        var installed = (catalogue ?? InstalledPackages())
+            .Where(package => package.Sidecar is not null && !SkillCatalogue.IsRejected(package))
+            .OrderBy(package => package.Sidecar!.Id, StringComparer.Ordinal).ToArray();
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
         var pinnedIds = new List<string>();
-        foreach (var installed in (catalogue ?? InstalledPackages()).OrderBy(package => package.Sidecar?.Id, StringComparer.Ordinal))
+        foreach (var package in installed)
         {
-            if (installed.Sidecar is not { } sidecar || installed.Error == "duplicate-skill-id"
-                || !sidecar.Roles.Contains(role.Id)) continue;
-            var id = sidecar.Id;
-            var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == id);
+            var sidecar = package.Sidecar!;
+            if (!sidecar.Roles.Contains(role.Id)) continue;
+            var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == sidecar.Id);
             if (declaration is null) continue;
-            var pin = pinned?.GetValueOrDefault(id);
-            if (pin is not null) pinnedIds.Add(id);
-            var text = pin is null ? installed.Bundle : pin.Text;
-            var package = new RunSkillPackage(id, text, sidecar.Triggers.Modes,
-                sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray());
-            // The build's design rule revision describes only the build's own design skill text.
-            if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath && (pin is null || pin.Text == installed.Bundle))
-                package = package with
-                {
-                    RuleVersion = DesignRulesRevision(),
-                    RuleContent = SkillCatalogue.ReadDesignRules(),
-                };
-            packages.Add(package);
-            var reason = Reason(declaration, package, sidecar, mode, paths);
-            // A pin whose kept text is gone still names its version and digest beside source-missing.
-            candidates.Add(new(id, pin?.Version ?? sidecar.Version, pin?.Digest ?? (text is null ? null : Digest(text)),
-                text is null ? null : IntakeRunner.EstimateTokens(text.Length), reason));
+            var pin = pinned?.GetValueOrDefault(sidecar.Id);
+            if (pin is not null) pinnedIds.Add(sidecar.Id);
+            var (frozen, candidate) = Freeze(package, installed, "", pin);
+            packages.Add(frozen);
+            candidates.Add(candidate with { Reason = Reason(declaration, frozen, sidecar, mode, paths) });
         }
+
+        // Required skills need no role declaration. Freeze the whole closure so
+        // a delivery extension can bring a requirement along; requirement
+        // expansion below marks the ones an included skill needs.
+        var pending = new Queue<RunSkillPackage>(packages);
+        while (pending.TryDequeue(out var dependent))
+        {
+            foreach (var id in dependent.Requires ?? [])
+            {
+                if (packages.Any(package => package.SkillId == id)
+                    || installed.FirstOrDefault(package => package.Sidecar!.Id == id
+                        && package.Sidecar.Roles.Contains(role.Id)) is not { } required) continue;
+                var (frozen, candidate) = Freeze(required, installed, RunSkillSelection.ExcludedDependency);
+                packages.Add(frozen);
+                candidates.Add(candidate);
+                pending.Enqueue(frozen);
+            }
+        }
+        packages.Sort((left, right) => string.CompareOrdinal(left.SkillId, right.SkillId));
+        candidates.Sort((left, right) => string.CompareOrdinal(left.SkillId, right.SkillId));
 
         // Old forecasts have no independent ID. These immutable forecast facts
         // identify the exact dispatcher snapshot without including its deliveries.
@@ -117,7 +128,31 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
                 RoleContent = role.Content,
                 PinnedSkillIds = pinnedIds,
             };
+        selection = selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.RequireSkills(selection) } };
         return selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.BudgetSkills(selection) } };
+    }
+
+    private static (RunSkillPackage Package, RunSkillCandidate Candidate) Freeze(InstalledSkillPackage installed,
+        IReadOnlyList<InstalledSkillPackage> catalogue, string reason, PinnedSkillText? pin = null)
+    {
+        var sidecar = installed.Sidecar!;
+        var text = pin is null ? installed.Bundle : pin.Text;
+        var package = new RunSkillPackage(sidecar.Id, text, sidecar.Triggers.Modes,
+            sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray())
+        {
+            Requires = sidecar.RequiredSkills.Select(requirement => requirement.Id).ToArray(),
+            ConflictsWith = SkillCatalogue.ConflictsOf(catalogue, sidecar.Id),
+        };
+        // The build's design rule revision describes only the build's own design skill text.
+        if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath && (pin is null || pin.Text == installed.Bundle))
+            package = package with
+            {
+                RuleVersion = DesignRulesRevision(),
+                RuleContent = SkillCatalogue.ReadDesignRules(),
+            };
+        // A pin whose kept text is gone still names its version and digest beside source-missing.
+        return (package, new(sidecar.Id, pin?.Version ?? sidecar.Version, pin?.Digest ?? (text is null ? null : Digest(text)),
+            text is null ? null : IntakeRunner.EstimateTokens(text.Length), reason));
     }
 
     private static string Reason(RoleSkillDeclaration declaration, RunSkillPackage package,
@@ -130,9 +165,16 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
             ? RunSkillSelection.Included : "excluded-trigger";
     }
 
-    internal static RunSkillSelection Bind(TaskInfo task, RunSkillSelection selection, string attemptId, bool pin = true)
+    /// <summary>
+    /// Binds the selection to an attempt and writes its receipt. An admitted
+    /// selection is pinned; a refused one records failed delivery evidence for
+    /// the skills that caused <paramref name="failure"/>.
+    /// </summary>
+    internal static RunSkillSelection Bind(TaskInfo task, RunSkillSelection selection, string attemptId,
+        RunSkillAdmissionFailure? failure = null)
     {
         var bound = selection with { Receipt = selection.Receipt with { AttemptId = attemptId } };
+        var pin = failure is null;
         if (pin)
         {
             var existing = ReadPin(task);
@@ -142,12 +184,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
                 throw new InvalidOperationException("Developer skill selection changed during admission. Retry the claim.");
         }
         bound.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath));
-        if (!pin)
-            foreach (var refused in bound.Receipt.Candidates
-                .Select(entry => (Entry: entry, Failure: AiOperatorDecisionGateway.AdmitSkillContext(bound, [entry])))
-                .Where(pair => pair.Failure is not null).GroupBy(pair => pair.Failure!))
-                bound.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", refused.Key,
-                    refused.Select(pair => pair.Entry).ToArray());
+        if (failure is not null)
+            bound.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", failure.Code, failure.Skills);
         return bound;
     }
 

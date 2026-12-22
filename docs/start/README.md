@@ -146,6 +146,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |
 | Orchestration decision library, action vocabulary and architecture guard | [contracts/orchestration-decisions.md](../system/contracts/orchestration-decisions.md) |
 | Agent role skill declarations and skill package sidecar validation | [contracts/role-skills.md](../system/contracts/role-skills.md) |
+| Skill package sidecar schema with `requires` and `conflictsWith` relations (AGT-5254) | [schemas/skill-sidecar.schema.json](../app/schemas/skill-sidecar.schema.json) |
 | Skill library view on the Team page: installed skill packages with kind, version, owner role, roles and triggers, invalid sidecars as error rows, and the cards whose runs used each skill (AGT-5076); review findings per skill version and the revision card proposal for the owner role (AGT-5267) | [contracts/role-skills.md#skill-library](../system/contracts/role-skills.md#skill-library) |
 | Project skill pins: pin a skill id to a retained version and digest per project, pin API, admission with `skill-pin-missing` (AGT-5258) | [contracts/role-skills.md#pins](../system/contracts/role-skills.md#pins) |
 | Monolith hosted services: decide / apply-recover inventory, the per-transition switch that selects who decides, AI Operator deciders and the monolith decision guard (AGT-3060) | [architecture/monolith-hosted-services.md](../system/architecture/monolith-hosted-services.md) |

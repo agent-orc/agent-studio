@@ -28,9 +28,9 @@ public enum RunRejectReason
     UiIterationCapReached,
     /// <summary>The orchestrator cannot run coding work locally.</summary>
     RemoteExecutionRequired,
-    /// <summary>Developer skill admission refused the run; the message is the refusal code,
-    /// <c>skill-context-overflow</c> or <c>skill-pin-missing</c>.</summary>
-    SkillAdmissionRefused
+    /// <summary>The Developer skill selection failed admission: overflow, a
+    /// missing pinned or required skill or a conflict. <see cref="RunRejection.Code"/> names which.</summary>
+    SkillContextOverflow
 }
 
 /// <summary>
@@ -43,7 +43,8 @@ public sealed record RunRejection(
     RunRejectReason Reason,
     string? Message,
     string? BusyJobId = null,
-    string? BusyJobTitle = null);
+    string? BusyJobTitle = null,
+    string? Code = null);
 
 /// <summary>
 /// Thrown by <c>AgentStudio.Runner.TaskRunnerService</c> when a

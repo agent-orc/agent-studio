@@ -255,7 +255,7 @@ pinned `ORCHESTRATOR_ENGINE_IMAGE_REF`. The review Compose file must read
 curl with CA certificates, tar, core utilities including `sha512sum`, the
 review tools, and an `agent` runtime user. The repository-owned
 `review_dockerfile()` in `deploy/networked/remote_host.py` installs Codex
-0.177.4, Claude 2.1.332 and the [pinned agy release](../../../deploy/agy/agy-release.json)
+0.177.4, Claude 2.1.354 and the [pinned agy release](../../../deploy/agy/agy-release.json)
 as root, verifies their versions, then returns to `agent`. The adapter reads
 the agy pin and installer from the candidate commit. The generated recipe
 includes both in the build-plan digest. The installer verifies the archive's

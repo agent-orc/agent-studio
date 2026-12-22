@@ -106,7 +106,7 @@ public sealed class TaskServerOptions
     public string InstallationEnvironment { get; set; } = InstallationEnvironments.Prod;
     public DevLiveProbeCapOptions DevLiveProbeCap { get; set; } = new();
     public string CodexCliTargetVersion { get; set; } = "0.177.4";
-    public string ClaudeCliTargetVersion { get; set; } = "2.1.332";
+    public string ClaudeCliTargetVersion { get; set; } = "2.1.354";
     public string AgyCliTargetVersion { get; set; } = "1.5.30";
 
     internal void ValidateModelRouteAdmission()

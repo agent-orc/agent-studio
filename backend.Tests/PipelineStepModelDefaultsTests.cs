@@ -103,7 +103,7 @@ public class PipelineStepModelDefaultsTests
         Assert.Equal("high", PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(step, enabled));
         Assert.False(verifier.DefaultEnabled);
         Assert.Equal(CliTypes.Claude, PipelineStepModelDefaults.RuntimeDefaultCliFor(verifier));
-        Assert.Equal(ModelIds.ClaudeOpus55, PipelineStepModelDefaults.RuntimeDefaultFor(verifier));
+        Assert.Equal(ModelIds.ClaudeOpus56, PipelineStepModelDefaults.RuntimeDefaultFor(verifier));
         Assert.Equal("medium", PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(verifier));
     }
 

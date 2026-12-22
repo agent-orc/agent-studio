@@ -194,13 +194,17 @@ public static class HostQuotaReader
             await session.IdleAsync(1500, 8000, ct);
             if (provider == "claude")
             {
-                await session.SendIfAsync(@"trust\s*this\s*folder|Quick\s*safety\s*check", "1\r", 4000, ct);
+                if (await ClaudeFolderTrust.AcceptAsync(session.Snapshot, session.Clear, session.SendAsync,
+                    () => session.ExitCode, ct))
+                    await session.IdleAsync(800, 5000, ct);
                 await session.SendIfAsync(@"Choose\s*the\s*text\s*style|match\s*terminal", "\r", 3500, ct);
                 await session.SendIfAsync(@"fullscreen\s*renderer|Flicker-?free|What'?s\s*new", "\x1b", 3500, ct);
                 await session.SendIfAsync(@"fullscreen\s*renderer|Flicker-?free|What'?s\s*new", "\x1b", 2500, ct);
-                await session.WaitAsync(ClaudeReady, 10000, ct);
-                await session.SendAsync("/usage\r", ct);
-                await session.WaitAsync(ClaudeUsage, 8000, ct);
+                if (await session.WaitAsync(ClaudeReady, 10000, ct) && session.ExitCode is null)
+                {
+                    await session.SendAsync("/usage\r", ct);
+                    await session.WaitAsync(ClaudeUsage, 8000, ct);
+                }
             }
             else
             {
@@ -215,6 +219,8 @@ public static class HostQuotaReader
             }
             await session.IdleAsync(1200, 6000, ct);
             var output = session.Snapshot();
+            if (provider == "claude" && !ClaudeUsage.IsMatch(output))
+                ClaudeFolderTrust.ThrowIfExited(session.ExitCode);
             var observed = DateTime.UtcNow;
             var parsed = provider == "claude"
                 ? SubscriptionQuotaParser.ParseClaude(output, observed)
@@ -234,6 +240,11 @@ public static class HostQuotaReader
             return new(observed, version, plan, windows, error, TimeZoneInfo.Local.Id);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (ClaudeStartupException exception)
+        {
+            warn?.Invoke($"host quota {provider}: {exception.Message}");
+            return new(DateTime.UtcNow, null, null, [], exception.Message, TimeZoneInfo.Local.Id);
+        }
         catch (Exception exception)
         {
             return new(DateTime.UtcNow, null, null, [],
@@ -255,17 +266,23 @@ public static class HostQuotaReader
         private readonly object _gate = new();
         private readonly CancellationTokenSource _stop = new();
         private readonly Task _reader;
+        private readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int? ExitCode => _exited.Task.IsCompletedSuccessfully ? _exited.Task.Result : null;
         private DateTime _lastByte = DateTime.UtcNow;
 
         public QuotaTerminal(IPtyConnection connection)
         {
             _connection = connection;
+            connection.ProcessExited += (_, e) => _exited.TrySetResult(e.ExitCode);
+            if (connection.WaitForExit(0)) _exited.TrySetResult(connection.ExitCode);
             _reader = Task.Run(ReadAsync);
         }
 
         private async Task ReadAsync()
         {
             var bytes = new byte[4096];
+            var decoder = Encoding.UTF8.GetDecoder();
+            var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
             try
             {
                 while (!_stop.IsCancellationRequested)
@@ -274,7 +291,8 @@ public static class HostQuotaReader
                     if (count <= 0) break;
                     lock (_gate)
                     {
-                        _buffer.Append(Encoding.UTF8.GetString(bytes, 0, count));
+                        var decoded = decoder.GetChars(bytes, 0, count, chars, 0);
+                        _buffer.Append(chars, 0, decoded);
                         if (_buffer.Length > 64 * 1024) _buffer.Remove(0, _buffer.Length - 64 * 1024);
                         _lastByte = DateTime.UtcNow;
                     }
@@ -288,13 +306,20 @@ public static class HostQuotaReader
             lock (_gate) return Ansi.Replace(_buffer.ToString(), "");
         }
 
+        public void Clear()
+        {
+            lock (_gate) _buffer.Clear();
+        }
+
         public async Task<bool> WaitAsync(Regex pattern, int timeoutMs, CancellationToken ct)
         {
             var until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (DateTime.UtcNow < until)
             {
                 ct.ThrowIfCancellationRequested();
+                var ended = _reader.IsCompleted && ExitCode is not null;
                 if (pattern.IsMatch(Snapshot())) return true;
+                if (ended) return false;
                 await Task.Delay(100, ct);
             }
             return false;
@@ -302,7 +327,7 @@ public static class HostQuotaReader
 
         public async Task SendIfAsync(string pattern, string keys, int timeoutMs, CancellationToken ct)
         {
-            if (await WaitAsync(new Regex(pattern, RegexOptions.IgnoreCase), timeoutMs, ct))
+            if (await WaitAsync(new Regex(pattern, RegexOptions.IgnoreCase), timeoutMs, ct) && ExitCode is null)
             {
                 await SendAsync(keys, ct);
                 await IdleAsync(800, 5000, ct);
@@ -311,8 +336,15 @@ public static class HostQuotaReader
 
         public async Task SendAsync(string keys, CancellationToken ct)
         {
-            await _connection.WriterStream.WriteAsync(Encoding.UTF8.GetBytes(keys), ct);
-            await _connection.WriterStream.FlushAsync(ct);
+            try
+            {
+                await _connection.WriterStream.WriteAsync(Encoding.UTF8.GetBytes(keys), ct);
+                await _connection.WriterStream.FlushAsync(ct);
+            }
+            catch (IOException) when (ExitCode is not null)
+            {
+                throw new ClaudeStartupException($"Provider CLI exited before the requested panel appeared (exit code {ExitCode}).");
+            }
         }
 
         public async Task IdleAsync(int idleMs, int timeoutMs, CancellationToken ct)
@@ -321,6 +353,7 @@ public static class HostQuotaReader
             while (DateTime.UtcNow < until)
             {
                 ct.ThrowIfCancellationRequested();
+                if (_reader.IsCompleted && ExitCode is not null) return;
                 lock (_gate) if ((DateTime.UtcNow - _lastByte).TotalMilliseconds >= idleMs) return;
                 await Task.Delay(75, ct);
             }

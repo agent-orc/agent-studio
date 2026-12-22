@@ -19,6 +19,8 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
     V1ReviewExecutorRegistry hosts, ProviderFitRegistry fitRegistry, DispatchStore dispatch, TimeProvider clock,
     LaneMutexRegistry? lanes = null, QuotaHistoryStore? history = null)
 {
+    /// <summary>The route-move budget of one round (QD-D2 option B).</summary>
+    internal const int MaxMoves = 10;
     private readonly object _receiptGate = new();
 
     private TaskInfo? Find(string project, string key) => scanner.GetWatchPaths()
@@ -36,7 +38,52 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
         return new(key, card.State, claimed || pickup.HasLiveOwner(card.FolderPath) || card.Phase is LifecyclePhases.ExecutionRunning or LifecyclePhases.ExecutionStalled or LifecyclePhases.IntakeRunning or LifecyclePhases.PostProcessingRunning, source,
             card.PinMode == "hard" ? SelectionPinMode.Hard : SelectionPinMode.Preference,
             timeline.ReadHistory(card.FolderPath, e => e.Kind == TimelineEventKinds.RouteChanged).LastOrDefault()?.Actor,
-            fit, equivalents, card.EnteredLaneAt, Continuation: CodingSelectionCalls.ContinuationFor(card) is not null);
+            fit, equivalents, card.EnteredLaneAt, OwnerOrderPinned: card.Order != DispatchReadyCard.UnpinnedOrder,
+            Urgent: card.Tags.Contains("urgent", StringComparer.OrdinalIgnoreCase),
+            Continuation: CodingSelectionCalls.ContinuationFor(card) is not null);
+    }
+
+    /// <summary>
+    /// The distribution facts of one Ready card for a round (AGT-5246): its stored route and the
+    /// published equivalent on every other provider.
+    /// </summary>
+    internal DistributionCard RoundCard(TaskInfo card)
+    {
+        var from = StoredRoute(card);
+        var options = CliTypes.All.Where(cli => !string.Equals(cli, from.CliType, StringComparison.OrdinalIgnoreCase))
+            .Select(cli => Equivalent(from, cli, CapabilityProtocol.CodingExecutor)).ToArray();
+        var source = options.Select(option => option.Source).OfType<DistributionRoute>().FirstOrDefault()
+            ?? new(from, null, 0, 0, "", null);
+        return CardFacts(card, false, options.Select(option => option.Equivalent).OfType<DistributionEquivalent>().ToArray(), source);
+    }
+
+    /// <summary>The distribution facts of one review step route of a project for a round (AGT-5246).</summary>
+    internal DistributionReviewStep RoundStep(string project, string pipelineType, string stepId, SelectionRoute route, bool hardPin)
+    {
+        var options = CliTypes.All.Where(cli => !string.Equals(cli, route.CliType, StringComparison.OrdinalIgnoreCase))
+            .Select(cli => Equivalent(route, cli, CapabilityProtocol.ReviewExecutor)).ToArray();
+        var source = options.Select(option => option.Source).OfType<DistributionRoute>().FirstOrDefault()
+            ?? new(route, null, 0, 0, "", null);
+        return new(project, pipelineType, stepId, source, hardPin ? SelectionPinMode.Hard : SelectionPinMode.Preference,
+            options.Select(option => option.Equivalent).OfType<DistributionEquivalent>().ToArray());
+    }
+
+    /// <summary>
+    /// The source route and its published equivalent on <paramref name="targetCli"/>, with whether a fresh
+    /// host of <paramref name="executor"/> accepts the target model.
+    /// </summary>
+    private (DistributionRoute? Source, DistributionEquivalent? Equivalent) Equivalent(SelectionRoute from, string targetCli,
+        string executor)
+    {
+        var pair = fallback.RoutingFacts().Equivalence?.TryGetRoute(from.CliType, from.Model, from.ThinkingLevel, targetCli);
+        var source = Resolve(from, pair?.CapabilityClass ?? "", pair is null ? null : pair.FromInputPerMTok + pair.FromOutputPerMTok);
+        if (pair is null) return (source, null);
+        var target = new SelectionRoute(targetCli, pair.ToModel, pair.ToThinkingLevel);
+        var destination = Resolve(target, pair.CapabilityClass, pair.ToInputPerMTok + pair.ToOutputPerMTok);
+        return (source, destination is null ? null : new DistributionEquivalent(destination, hosts.ListCapabilitySnapshots().Any(host =>
+                hosts.EvaluateCodingAdmission(host.RunnerId, host.InstanceId, [executor]).Eligible
+                && hosts.ModelAdmission(host.RunnerId, host.InstanceId, target.CliType, target.Model) == ModelAcceptanceAdmission.Accepted),
+            Metered: !ProviderPreferencePolicy.Providers.Contains(target.CliType)));
     }
 
     private static SelectionRoute StoredRoute(TaskInfo card) => new(card.CliType ?? CliTypes.Claude,
@@ -46,8 +93,11 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
     private DistributionRoute? Resolve(SelectionRoute route, string capability, decimal? price)
     {
         var vendorKey = route.CliType == CliTypes.Claude ? "anthropic" : "openai";
+        // Older generations count as their current family, so a card still stored on
+        // Sonnet 5.5 resolves to the tier that now names Sonnet 5.6.
+        static string Family(string? model) => ModelSelectionPlanner.NormalizeModelForFloor(ModelMetadataRegistry.NormalizeId(model));
         var tier = routing.Policy.Tiers.OrderByDescending(t => t.Rank).FirstOrDefault(t =>
-            (t.VendorOverrides.TryGetValue(vendorKey, out var vendor) ? vendor.Model : t.Model) == route.Model &&
+            Family(t.VendorOverrides.TryGetValue(vendorKey, out var vendor) ? vendor.Model : t.Model) == Family(route.Model) &&
             (t.VendorOverrides.TryGetValue(vendorKey, out vendor) ? vendor.ThinkingLevel : t.ThinkingLevel) == route.ThinkingLevel);
         var thinking = Array.IndexOf(new[] { "minimal", "low", "medium", "high", "xhigh", "max", "ultra" }, route.ThinkingLevel);
         return tier is null || thinking < 0 ? null : new(route, quota.GetRoutingEvidence(route.CliType).Snapshot?.SubscriptionKey,
@@ -73,14 +123,8 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
             if (card is null) return new(null, "card-not-found");
             var from = StoredRoute(card);
             var target = new SelectionRoute(request.TargetCli, request.Model, request.ThinkingLevel);
-            var pair = fallback.RoutingFacts().Equivalence?.TryGetRoute(from.CliType, from.Model, from.ThinkingLevel, target.CliType);
-            var source = Resolve(from, pair?.CapabilityClass ?? "", pair is null ? null : pair.FromInputPerMTok + pair.FromOutputPerMTok);
-            var destination = Resolve(target, pair?.CapabilityClass ?? "", pair is null ? null : pair.ToInputPerMTok + pair.ToOutputPerMTok);
-            var equivalents = pair is not null && destination is not null && pair.ToModel == target.Model && pair.ToThinkingLevel == target.ThinkingLevel
-                ? new[] { new DistributionEquivalent(destination, hosts.ListCapabilitySnapshots().Any(host =>
-                    hosts.EvaluateCodingAdmission(host.RunnerId, host.InstanceId, [CapabilityProtocol.CodingExecutor]).Eligible
-                    && hosts.ModelAdmission(host.RunnerId, host.InstanceId, target.CliType, target.Model) == ModelAcceptanceAdmission.Accepted),
-                    Metered: !ProviderPreferencePolicy.Providers.Contains(target.CliType)) } : [];
+            var (source, equivalent) = Equivalent(from, target.CliType, CapabilityProtocol.CodingExecutor);
+            var equivalents = equivalent is not null && equivalent.Target.Route == target ? new[] { equivalent } : [];
             var facts = CardFacts(card, claimed, equivalents, source ?? new(from, null, 0, 0, "", null));
             var guard = MonolithTransitionAdapter.DistributionCardGuard(facts);
             if (guard is not null) return new(null, guard);
@@ -99,7 +143,7 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
                 var existing = rows.FirstOrDefault(m => m.Project == card.ProjectName && m.CardKey == facts.CardKey && m.EndReason is null && m.Until > now);
                 if (existing is not null) return (null, new(null, "active-move"));
                 var decision = MonolithTransitionAdapter.QuotaDistribution(new(windows, [facts], [],
-                    rows.Where(m => m.EndReason is null && m.Until > now).Select(m => m.Action).ToArray(), new(10), now));
+                    rows.Where(m => m.EndReason is null && m.Until > now).Select(m => m.Action).ToArray(), new(MaxMoves), now));
                 var allowed = decision.AllowedMoves.FirstOrDefault(m => m.Kind == "card-move" && m.Target?.Route == target);
                 if (allowed is null) return (null, new(null, decision.RefusedCandidates.FirstOrDefault()?.Reason ?? "not-allowed"));
                 if (request.Until > allowed.Until) return (null, new(null, "beyond-reset"));

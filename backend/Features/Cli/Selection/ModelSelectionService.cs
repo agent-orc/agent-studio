@@ -343,6 +343,7 @@ public sealed class ModelSelectionService : IModelSelectionService
             FallbackProviderAllowed = cli => _preference?.Get(cli).Active != true,
             HostAccepts = call.HostAccepts,
             HostAcceptsFallback = call.HostAcceptsFallback,
+            OlderReleaseSibling = _routing is null ? null : _routing.OlderReleaseSibling,
             Tiers = _routing?.Policy.Tiers ?? [],
             NormalizeModelId = ModelMetadataRegistry.NormalizeId,
             CorrectnessFloor = call.CorrectnessFloor,

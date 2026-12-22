@@ -1943,8 +1943,10 @@ public sealed class RemoteReviewCheckoutAuthorityTests(InitializedStoreFixture f
 
 public sealed class RemoteReviewOutcomeAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
 {
-    [Fact]
-    public async Task Tool_unavailable_is_retained_as_a_typed_infrastructure_outcome()
+    [Theory]
+    [InlineData("ToolUnavailable")]
+    [InlineData("ProjectPreparationFailed")]
+    public async Task Tool_unavailable_is_retained_as_a_typed_infrastructure_outcome(string classification)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
@@ -1956,7 +1958,7 @@ public sealed class RemoteReviewOutcomeAuthorityTests(InitializedStoreFixture fi
         var unavailable = PassingReport(claim) with
         {
             Outcome = "ReviewInfra",
-            FailureClassification = "ToolUnavailable",
+            FailureClassification = classification,
             Summary = "The declared review tool could not be started.",
             Commands = [],
             Artifacts = [],
@@ -1967,7 +1969,7 @@ public sealed class RemoteReviewOutcomeAuthorityTests(InitializedStoreFixture fi
             claim.Attempt!.AttemptId, unavailable, "review-a", default);
 
         Assert.Equal("ReviewInfra", report.Outcome);
-        Assert.Equal("ToolUnavailable", report.FailureClassification);
+        Assert.Equal(classification, report.FailureClassification);
         Assert.True(report.RetryScheduled);
         Assert.Equal("4-auto-review", (await TaskAsync(store, subject.TaskId)).State);
     }

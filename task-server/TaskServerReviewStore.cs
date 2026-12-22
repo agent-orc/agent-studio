@@ -1617,7 +1617,7 @@ public sealed partial class TaskServerStore
             return (ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
                 ReviewOutcomeKinds.DeliveryPredatesReviewPlan);
         if (string.Equals(request.Outcome, "ReviewInfra", StringComparison.Ordinal)
-            && request.FailureClassification is "ToolUnavailable" or ReviewModelConfigurationPolicy.Classification)
+            && request.FailureClassification is "ToolUnavailable" or "ProjectPreparationFailed" or ReviewModelConfigurationPolicy.Classification)
             return ("ReviewInfra", request.FailureClassification);
         if (request.Commands.Any(command =>
                 !string.Equals(command.ExpectedResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)

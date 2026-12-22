@@ -49,7 +49,8 @@ public sealed record TailAllowance(string Id, string Project, string Provider, s
 
 /// <summary>
 /// The quota distribution move store under <c>.runtime/quota-distribution/</c>: card moves
-/// (AGT-5243), review step moves and reset-tail allowances (AGT-5244), one file per kind.
+/// (AGT-5243), review step moves and reset-tail allowances (AGT-5244), one file per kind, and
+/// distribution rounds (AGT-5246), one file per round under <c>rounds/</c>.
 /// </summary>
 public sealed class CardMoveStore(IConfiguration configuration, IAtomicJsonFileWriter writer)
 {
@@ -70,6 +71,75 @@ public sealed class CardMoveStore(IConfiguration configuration, IAtomicJsonFileW
 
     internal T TransactAllowances<T>(Func<TailAllowance[], (TailAllowance[]? Update, T Result)> change) =>
         Transact("allowances.json", change);
+
+    // Distribution rounds (AGT-5246): one file per round, named by the sortable round id.
+    private string RoundDirectory => Path.Combine(Directory, "rounds");
+
+    public DistributionRound? ReadRound(string id)
+    {
+        if (!ValidRoundId(id)) return null;
+        lock (_gate) return ReadRoundFile(Path.Combine(RoundDirectory, id + ".json"));
+    }
+
+    /// <summary>Rounds newest first.</summary>
+    public IReadOnlyList<DistributionRound> ReadRounds(int limit = int.MaxValue)
+    {
+        lock (_gate)
+        {
+            if (!System.IO.Directory.Exists(RoundDirectory)) return [];
+            return System.IO.Directory.EnumerateFiles(RoundDirectory, "*.json")
+                .Where(path => ValidRoundId(Path.GetFileNameWithoutExtension(path)))
+                .OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal).Take(limit)
+                .Select(ReadRoundFile).OfType<DistributionRound>().ToArray();
+        }
+    }
+
+    internal void WriteRound(DistributionRound round)
+    {
+        if (!ValidRoundId(round.Id)) throw new ArgumentException("Invalid distribution round id.", nameof(round));
+        lock (_gate) writer.WriteJson(Path.Combine(RoundDirectory, round.Id + ".json"), round, Json);
+    }
+
+    internal DistributionRound TransactRound(string id, Func<DistributionRound, DistributionRound> change)
+    {
+        lock (_gate)
+        {
+            var path = Path.Combine(RoundDirectory, id + ".json");
+            var current = ReadRoundFile(path) ?? throw new InvalidDataException($"Unknown distribution round {id}.");
+            var updated = change(current);
+            if (updated != current) writer.WriteJson(path, updated, Json);
+            return updated;
+        }
+    }
+
+    /// <summary>
+    /// Deletes round files whose id was created before <paramref name="before"/>; their moves have expired
+    /// at the reset. The id starts with its UTC creation time, so pruning reads no round.
+    /// </summary>
+    internal void PruneRounds(DateTime before)
+    {
+        lock (_gate)
+        {
+            if (!System.IO.Directory.Exists(RoundDirectory)) return;
+            foreach (var path in System.IO.Directory.EnumerateFiles(RoundDirectory, "*.json"))
+            {
+                var name = Path.GetFileNameWithoutExtension(path);
+                if (name.Length >= 16 && DateTime.TryParseExact(name[..16], "yyyyMMdd'T'HHmmss'Z'",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                        out var created) && created < before)
+                    File.Delete(path);
+            }
+        }
+    }
+
+    internal static bool ValidRoundId(string? id) => id is { Length: > 0 and <= 80 }
+        && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+
+    private static DistributionRound? ReadRoundFile(string path) => File.Exists(path)
+        ? JsonSerializer.Deserialize<DistributionRound>(File.ReadAllText(path), Json)
+            ?? throw new InvalidDataException($"Invalid distribution round {Path.GetFileName(path)}.")
+        : null;
 
     private T Transact<TRow, T>(string file, Func<TRow[], (TRow[]? Update, T Result)> change)
     {

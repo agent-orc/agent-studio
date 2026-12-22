@@ -130,6 +130,32 @@ public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService 
         }
     }
 
+    /// <summary>
+    /// Undoes an active step move before its expiry, for a round undo (AGT-5246). The writer's undo
+    /// restores the replaced route; a later write to the step ends the move as superseded and stays.
+    /// Returns null for an unknown id and the ended or unchanged record otherwise.
+    /// </summary>
+    public StepMove? Undo(string id, string actor)
+    {
+        lock (_gate)
+        {
+            var move = store.ReadStepMoves().FirstOrDefault(row => row.Id == id);
+            if (move is null) return null;
+            if (move.Status == Active && move.ChangeId is null) move = Confirm(move);
+            if (move.Status == Active)
+            {
+                var undo = writer.Undo(move.Project, move.ChangeId!, actor, clock.GetUtcNow());
+                move = undo.Status switch
+                {
+                    StepRouteUndoStatus.Undone or StepRouteUndoStatus.AlreadyUndone => End(move, Restored, "undone", actor),
+                    StepRouteUndoStatus.TargetChanged => End(move, Superseded, "target-changed", actor),
+                    _ => End(move, Failed, "change-not-found", actor),
+                };
+            }
+            return RecordEvents(move);
+        }
+    }
+
     private static string WriterReason(StepMove move)
     {
         var reason = $"quota-distribution step move {move.Id}: round {move.RoundId}, decision record {move.DecisionRecordId}: {move.Reason}";

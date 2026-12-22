@@ -90,6 +90,23 @@ public sealed class ModelQualificationTests
         }
     }
 
+    [Theory]
+    [InlineData("Add a bounded settings panel.", ModelIds.ClaudeSonnet56, "medium")]
+    [InlineData("Prevent a stale-write data-loss race.", ModelIds.ClaudeOpus56, "high")]
+    public void ClaudeFeatureCardIsRecommendedA56ModelAtTheUnchangedEffort(string prompt, string model, string effort)
+    {
+        var task = Task("claude-feature", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false) with
+        { CliType = CliTypes.Claude, Model = null, ThinkingLevel = null };
+
+        var result = Service(economyMode: false).Qualify(task, prompt,
+            ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true), []);
+
+        Assert.Equal(model, result.RecommendedModel);
+        Assert.Equal(effort, result.RecommendedThinkingLevel);
+        Assert.Equal(model, result.SelectedModel);
+        Assert.Equal("policy", result.SelectionSource);
+    }
+
     [Fact]
     public void SolIsRecommendedAndAstraRequiresAnExplicitPin()
     {
@@ -110,7 +127,7 @@ public sealed class ModelQualificationTests
 
         var result = service.Qualify(task, "Add a bounded settings panel.", Catalogue, []);
 
-        Assert.Equal("2026-12-01", result.PolicyVersion);
+        Assert.Equal("2026-12-21", result.PolicyVersion);
         Assert.Equal("sol-medium", result.PolicyTier);
         Assert.Equal(ModelIds.Gpt62Sol, result.RecommendedModel);
         Assert.Equal("medium", result.RecommendedThinkingLevel);

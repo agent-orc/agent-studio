@@ -20,6 +20,8 @@ public sealed partial class TaskServerStore
         (CodexCliRelease.Gpt62Astra, "codex", CodexCliRelease.Gpt62MinimumVersion),
         (CodexCliRelease.Gpt63Astra, "codex", CodexCliRelease.Gpt63MinimumVersion),
         ("claude-opus-5", "claude", "2.1.281"),
+        (ClaudeCliRelease.Opus56, "claude", ClaudeCliRelease.Release56MinimumVersion),
+        (ClaudeCliRelease.Sonnet56, "claude", ClaudeCliRelease.Release56MinimumVersion),
     ];
 
     private async Task EvaluateHostCliPolicyAsync(string runnerId, string actorId, CancellationToken ct)

@@ -31,6 +31,8 @@ public sealed class CliVersionPolicyTests
     }
 
     [Theory]
+    [InlineData(ModelIds.ClaudeOpus56, "claude-code", "2.1.353", "2.1.354")]
+    [InlineData(ModelIds.ClaudeSonnet56, "claude-code", "2.1.332", "2.1.354")]
     [InlineData(ModelIds.ClaudeOpus55, "claude-code", "2.1.270", "2.1.281")]
     [InlineData(ModelIds.Gpt6Sol, "codex-cli", "0.154.0", "0.155.0")]
     [InlineData(ModelIds.Gpt6Luna, "codex-cli", "0.154.0", "0.155.0")]

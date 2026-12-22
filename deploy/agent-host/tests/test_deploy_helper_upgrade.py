@@ -49,7 +49,7 @@ class DeployHelperUpgradeTests(unittest.TestCase):
             else:
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn('update-clis', installed.read_text())
-                self.assertIn('update-clis 0.177.4 2.1.332 agy=1.5.30', policy.read_text())
+                self.assertIn('update-clis 0.177.4 2.1.354 agy=1.5.30', policy.read_text())
                 self.assertEqual((ROOT / 'deploy/agy/agy-release.json').read_bytes(), pin.read_bytes())
                 self.assertIn('AGY_CLI_DISABLE_AUTO_UPDATE=true', drop_in.read_text())
                 self.assertEqual(0o440, policy.stat().st_mode & 0o777)
