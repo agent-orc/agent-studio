@@ -24,6 +24,7 @@ public static class PipelineHealthConventions
     public const string ArtifactUploadAfterSettlementKind = "artifact-upload-after-settlement";
     public const int ArtifactUploadAfterSettlementAttempts = 3;
     public static readonly TimeSpan ArtifactUploadAfterSettlementWindow = TimeSpan.FromHours(1);
+    public const string ServerCheckoutDamagedKind = "server-checkout-damaged";
     public const string IntegrationLaneDivergedKind = "integration-lane-diverged";
     public const string BatchAdmissionFailedKind = "batch-admission-failed";
     public const string GateHostUnreachableKind = "gate-host-unreachable";
@@ -382,6 +383,7 @@ public sealed partial class PipelineHealthService
             || lanes.Any(lane => lane.IsStalled)
             || alerts.Any(alert => alert.Kind is PipelineHealthConventions.EvidenceFlushStalledKind
                 or PipelineHealthConventions.ArtifactUploadAfterSettlementKind
+                or PipelineHealthConventions.ServerCheckoutDamagedKind
                 or PipelineHealthConventions.IntegrationLaneDivergedKind
                 or PipelineHealthConventions.IntegrationConflictHoldKind
                 or PipelineHealthConventions.BatchAdmissionFailedKind
@@ -605,6 +607,25 @@ public sealed partial class PipelineHealthService
             stall.JobId);
         EmitAlert(stall.Project, stall.WatchPath, alert, identity);
     }
+
+    public void CheckoutIntegrityObserved(string project, string? watchPath, string? damage, DateTime atUtc)
+    {
+        const string identity = PipelineHealthConventions.ServerCheckoutDamagedKind;
+        var key = project + "\0" + identity;
+        if (damage is null)
+        {
+            _currentAlerts.TryRemove(key, out _);
+            _lastAlertAt.TryRemove(key, out _);
+            return;
+        }
+        var alert = new PipelineHealthAlert(identity, "high", "Server checkout damaged", damage, atUtc);
+        if (_currentAlerts.TryAdd(key, alert))
+            EmitAlert(project, watchPath, alert, identity);
+    }
+
+    internal IEnumerable<(string Project, PipelineHealthAlert Alert)> ReadCheckoutDamageAlerts()
+        => _currentAlerts.Where(pair => pair.Value.Kind == PipelineHealthConventions.ServerCheckoutDamagedKind)
+            .Select(pair => (pair.Key.Split('\0')[0], pair.Value));
 
     public void IntegrationLaneRecovered(string project, string branch, DateTime recoveredAtUtc)
     {

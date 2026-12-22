@@ -27,6 +27,10 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
     private readonly AcceptedIntegrationInventorySweep? _historicalInventory;
     private readonly GitService? _git;
     private readonly AgentMessageBusBridge? _bus;
+    private readonly IIntegrationLaneStallAlarm? _checkoutAlarm;
+    private readonly TaskStateMachine? _states;
+    private const string CheckoutRecoveryEvidence =
+        "Restored the earlier acceptance after the 2026-12-22 server checkout damage was repaired.";
     private readonly object _alertGate = new();
     private readonly AcceptedIntegrationAlertLogState _alertLog = new();
     private AcceptedIntegrationAlertSnapshot _currentAlert = new()
@@ -49,7 +53,9 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
         HistoricalIntegrationVerificationSweep? historicalSweep = null,
         AcceptedIntegrationInventorySweep? historicalInventory = null,
         GitService? git = null,
-        AgentMessageBusBridge? bus = null)
+        AgentMessageBusBridge? bus = null,
+        IIntegrationLaneStallAlarm? checkoutAlarm = null,
+        TaskStateMachine? states = null)
     {
         _scanner = scanner;
         _settings = settings;
@@ -65,6 +71,8 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
         _historicalInventory = historicalInventory;
         _git = git;
         _bus = bus;
+        _checkoutAlarm = checkoutAlarm;
+        _states = states;
     }
 
     public AcceptedIntegrationAlertSnapshot CurrentAlert
@@ -77,8 +85,13 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
         // AGT-2480: the automation scanner excludes fixture cards. Keep the
         // acceptedJobs name from AGT-2428 because it describes the recovery set.
         var scanned = _scanner.ScanAllAutomationJobsWithArchive();
+        var damaged = CheckServerCheckouts();
+        var restored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var job in scanned.Where(job => !damaged.Contains(job.ProjectName)))
+            if (RestoreCheckoutIncidentAcceptance(job)) restored.Add(job.TaskKey);
         ClearPromotionPhases(scanned);
         var acceptedJobs = scanned
+            .Where(job => !damaged.Contains(job.ProjectName) && !restored.Contains(job.TaskKey))
             .Where(AcceptedIntegrationBackstopPolicy.IsRecoveryCandidate)
             .OrderBy(job => job.ProjectName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(DeliveryOrder)
@@ -93,7 +106,8 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
             try
             {
                 var branch = _settings.Get(job.ProjectName).IntegrationBranch;
-                if (AcceptedIntegrationPublishedDeliveryGuard.HasPublishedCurrentAcceptance(job, branch, _git, polling: true))
+                if (HasRestoredCheckoutAcceptance(job, branch) ||
+                    AcceptedIntegrationPublishedDeliveryGuard.HasPublishedCurrentAcceptance(job, branch, _git, polling: true))
                     continue;
                 if (AcceptedIntegrationPublishedDeliveryGuard.CarriesNetChangePublication(job, branch, _git))
                 {
@@ -364,6 +378,7 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
         // from being mistaken for live acceptance transactions.
         await Task.Yield();
         await _scanner.WaitForFirstPublicationAsync(stoppingToken).ConfigureAwait(false);
+        CheckServerCheckouts();
         if (_historicalSweep is not null)
         {
             try
@@ -481,6 +496,113 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
             "accepted-integration-backstop recorded acceptance without run attempt project={Project} job={JobId}",
             job.ProjectName,
             job.Id);
+    }
+
+    private HashSet<string> CheckServerCheckouts()
+    {
+        var damaged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_git is null) return damaged;
+        foreach (var entry in _scanner.GetWatchPaths())
+        {
+            var root = _git.ResolveRepoRootForWatchPath(entry.Path);
+            if (root is null) continue;
+            var damage = _git.RepairCheckoutIntegrity(root, observedDamage: detail =>
+                _checkoutAlarm?.CheckoutIntegrityObserved(entry.Name, entry.Path, detail, DateTime.UtcNow));
+            _checkoutAlarm?.CheckoutIntegrityObserved(entry.Name, entry.Path, damage, DateTime.UtcNow);
+            if (damage is not null) damaged.Add(entry.Name);
+        }
+        return damaged;
+    }
+
+    private bool RestoreCheckoutIncidentAcceptance(TaskInfo job)
+    {
+        if (_git is null || _timeline is null || _states is null ||
+            job.State != TaskStates.HumanReview ||
+            !string.Equals(job.ProjectName, "Coding Agent Runner", StringComparison.OrdinalIgnoreCase)) return false;
+        var acceptance = CheckoutIncidentAcceptance(job, _timeline);
+        if (acceptance is null) return false;
+
+        var branch = _settings.Get(job.ProjectName).IntegrationBranch;
+        var delivery = CheckoutIncidentDeliverySha(job);
+        var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
+        if (root is null || delivery is null ||
+            _git.CheckPublishedDelivery(root, branch, delivery) != PublishedDeliveryContainment.Contained) return false;
+
+        var subject = TaskIntegrationStatusService.CurrentReviewSubject(job);
+        if (subject is not null && subject.CompletedAtUtc.UtcDateTime > acceptance.Ts.ToUniversalTime()) return false;
+        var record = job.IntegrationRecords.LastOrDefault(item =>
+            string.Equals(item.SourceSha, delivery, StringComparison.OrdinalIgnoreCase)
+            && item.AcceptedAtUtc is not null);
+        var latestCommit = job.Commits.Where(TaskCommitSupersession.IsEffectiveDelivery)
+            .OrderBy(commit => commit.DeliveryGeneration ?? 0).ThenBy(commit => commit.At).LastOrDefault();
+        var claim = new TaskCompletionClaim
+        {
+            Basis = CompletionClaimBases.IntegratedDelivery,
+            Evidence = CheckoutRecoveryEvidence,
+            Actor = record?.Actor ?? acceptance.Actor,
+            RecordedAtUtc = record?.AcceptedAtUtc ?? acceptance.Ts,
+            CommitSha = delivery,
+            ResultSha = delivery,
+            DeliveryEpoch = subject?.RunAttemptId ?? latestCommit?.RunAttemptId
+                ?? latestCommit?.DeliveryGeneration?.ToString() ?? latestCommit?.Sha
+                ?? record?.DeliveryEpoch ?? delivery,
+            IntegrationBranch = branch,
+        };
+        var moved = _states.MoveJob(job.Id, TaskStates.Completed, job.WatchPath,
+            cause: TimelineActors.System, expectedSourceState: TaskStates.HumanReview,
+            reason: claim.Evidence, transitionCause: LaneChangeCauses.Accepted,
+            transitionDetail: "server-checkout-damage-repair-2026-12-22",
+            expectedSourceEnteredLaneAt: job.EnteredLaneAt,
+            expectedSourceTaskJsonWriteTicks: job.TaskJsonWriteTicks,
+            checkoutIncidentAcceptance: claim);
+        if (moved.Status != MoveJobStatus.Success) return false;
+        var completed = _scanner.FindJob(job.Id, job.WatchPath) ?? job;
+        TryClearAcceptanceIntegrationStatus(completed);
+        ClearPendingTag(completed);
+        _logger.LogInformation("Restored checkout incident acceptance {CardKey} to Completed", job.TaskKey);
+        return true;
+    }
+
+    private bool HasRestoredCheckoutAcceptance(TaskInfo job, string branch)
+    {
+        if (job.State != TaskStates.Completed || _git is null ||
+            job.CompletionClaim is not { Evidence: CheckoutRecoveryEvidence } claim ||
+            !IntegrationVerificationProjection.SameBranch(claim.IntegrationBranch, branch) ||
+            !ReviewSubjectStore.IsValidResultSha(claim.ResultSha) ||
+            !string.Equals(claim.ResultSha, CheckoutIncidentDeliverySha(job), StringComparison.OrdinalIgnoreCase))
+            return false;
+        var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
+        return root is not null && _git.CheckPublishedDelivery(root, branch, claim.ResultSha!)
+            == PublishedDeliveryContainment.Contained;
+    }
+
+    internal static string? CheckoutIncidentDeliverySha(TaskInfo job)
+        => AcceptedIntegrationPublishedDeliveryGuard.CurrentDeliverySha(job)
+            ?? job.Commits.Where(TaskCommitSupersession.IsEffectiveDelivery)
+                .OrderBy(commit => commit.DeliveryGeneration ?? 0).ThenBy(commit => commit.At)
+                .Select(commit => commit.ResultSha ?? commit.Sha)
+                .LastOrDefault();
+
+    internal static TimelineEvent? CheckoutIncidentAcceptance(TaskInfo job, TimelineLog timeline)
+    {
+        if (job.State != TaskStates.HumanReview ||
+            !string.Equals(job.ProjectName, "Coding Agent Runner", StringComparison.OrdinalIgnoreCase)) return null;
+        var laneHistory = timeline.ReadLaneHistory(job.FolderPath)
+            .Where(item => item.Kind == TimelineEventKinds.LaneChanged).ToArray();
+        if (laneHistory.Length < 2) return null;
+        var move = laneHistory[^1];
+        var acceptance = laneHistory[^2];
+        if (move.Details is not { } details ||
+            details.GetValueOrDefault("from") != TaskStates.Completed ||
+            details.GetValueOrDefault("to") != TaskStates.HumanReview ||
+            details.GetValueOrDefault(LaneChangeCauses.DetailKey) != LaneChangeCauses.AcceptanceIntegrationFailed ||
+            move.Ts.ToUniversalTime() < new DateTime(2026, 12, 22, 12, 33, 16, DateTimeKind.Utc) ||
+            move.Ts.ToUniversalTime() > new DateTime(2026, 12, 22, 12, 35, 39, DateTimeKind.Utc) ||
+            details.GetValueOrDefault("reason") is not { } reason ||
+            !reason.Contains("diverged from origin", StringComparison.Ordinal) ||
+            !reason.Contains("a645c0e", StringComparison.Ordinal) ||
+            acceptance.Details?.GetValueOrDefault("to") != TaskStates.Completed) return null;
+        return acceptance;
     }
 
     private void FinalizeTransactionalAccept(TaskInfo job)
