@@ -586,8 +586,25 @@ Outcome and **Resume goal** on a paused one; both post
 optional resume date after today. The milestone timeline (U2) lists the
 milestones by due date with their display state and criteria done of total;
 opening a milestone shows its criteria and its moves with their reasons.
-Cards by milestone, problems and decisions, journal, team and costs follow in
-AGT-5289 and AGT-5290.
+
+**Cards by milestone** (U3, AGT-5289) lists the cards whose `goal.key` names
+the goal, read from the full board, under their `goal.milestone` in due-date
+order, then any milestone id the goal does not hold, then **No milestone**.
+Each row shows the card key, title, lane and time in lane and opens the card.
+Cards linked only through a Dossier are not listed until their `goal.key` is
+filled in.
+
+**Problems and decisions** (U4, AGT-5289) starts with the open owner
+escalations of hard-limit conflicts: decision records naming the goal whose
+open recommendation is "Hold the hard limit" (the request a team member's
+`hardLimitConflict` becomes, see `TeamMemberGoals.PrepareDecisions`). Each
+shows its question, the recommended option and a link to the record in the
+Decision Desk, which answers it. Then come the `problems` of the status route
+with their since-time and who is on it, the other open decisions of
+`GET /api/projects/{p}/goals/{key}/decisions`, and the five most recent
+decided or overridden ones. The Goals page selection panel shows the same
+escalation list for the selected goal. The journal, team and costs follow in
+AGT-5290.
 
 A grey Stale indicator
 appears when the last owner report, or the goal's creation time before its
