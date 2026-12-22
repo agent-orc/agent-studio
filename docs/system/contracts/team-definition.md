@@ -4,7 +4,7 @@ A team describes the owner’s choice of members, hierarchy, communication and d
 
 ## File format
 
-Save a UTF-8 JSON object at `workspaces/<workspaceId>/projects/<projectId>/team.json` or `workspaces/<workspaceId>/team.json`. Use stable registry IDs in the path. Set `schemaVersion` to `1`. All three arrays are required. Empty arrays are valid.
+Save a UTF-8 JSON object at `workspaces/<workspaceId>/projects/<projectId>/team.json` or `workspaces/<workspaceId>/team.json`. Use stable registry IDs in the path. Set `schemaVersion` to `1`. All three arrays are required. Empty arrays are valid. The optional `memberSettings` object is described under [Member chat model](#member-chat-model).
 
 - `members` lists distinct, stable team member instance IDs from the workspace. Use the instance ID from the team member record.
 - Each entry in `relations` has `kind`, `from` and `to`. Both ends use instance IDs. `reports-to` points from the member to the person they report to. `escalates-to` points from the member to the next escalation destination. `second-opinion-for` and `decides-disputes-of` point from the giver or decider to the member they serve. `hands-off-to` points from sender to recipient. `informs` also provides `what` (`report`, `handoff` or `alarm`) and `when` (nonblank text).
@@ -115,6 +115,42 @@ run or disabled setting produces no new cards. The member's `card.plan` log
 event records created card keys in `outputIds` and a refusal or no-work reason
 in `reason` when applicable. An interrupted publication resumes its durable
 prefix, subject to the live grant and the same stop checks.
+
+## Member chat model
+
+An optional `memberSettings` object holds settings per listed member, keyed by
+instance ID (AGT-5166, owner decision E2 of 19 December 2026). Its `chat`
+object sets the model a chat with that member runs on: `cli` (`claude`,
+`codex`, or `agy` for the `gemini` CLI type) and `model` are required,
+`effort` is optional. A missing effort takes the list default's effort when
+the CLI matches, otherwise the CLI's first listed effort; agy models carry
+their effort in the model id. Settings of an instance ID the file does not
+list are ignored. A file without `memberSettings` is valid, and its members
+use the [chat model allow-list](../domains/runner.md) default
+(`claude` / `claude-opus-5-6` / `low` without configuration; Opus 5.5 until
+21 December 2026).
+
+```json
+"memberSettings": {
+  "prs_11111111111111111111111111111111": {
+    "chat": { "cli": "claude", "model": "claude-sonnet-5-5", "effort": "medium" }
+  }
+}
+```
+
+A chat with a member takes the project team file's value, else the workspace
+team file's. The person can switch the model of one conversation in the
+composer; that switch is stored with the conversation and wins over the
+member's value, and the next conversation starts on the member's value again.
+
+The validator rejects a `chat` without `cli` or `model`, unknown fields, and,
+in a commit that sets or changes a member's chat model, a value the configured
+allow-list (`Orchestrator:ChatModelAllowList`) does not include. The allow-list
+is configuration and may shrink later: a published value it no longer
+includes stays valid in the file, does not block other edits of the team, and
+the chat then runs on the default. Studio releases before AGT-5166 reject the
+`memberSettings` field, so write it only after every host runs a release that
+reads it.
 
 ## Naming strategy
 

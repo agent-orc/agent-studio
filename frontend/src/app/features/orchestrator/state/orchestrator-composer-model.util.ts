@@ -2,7 +2,7 @@ import type { ChatCliOption, ChatModelSelection } from 'coding-agent-chat/core';
 import type { CliModelInfo } from '../../cli';
 import { CLI_TYPES, type CliType } from '../../../models/task.model';
 import { cliTypeIcon, cliTypeLabel } from '../../../services/format.util';
-import type { ChatModelAllowList, ChatModelAllowListEntry } from '../models/orchestrator.model';
+import type { ChatModelAllowList, ChatModelAllowListEntry, ChatModelRoute } from '../models/orchestrator.model';
 
 export const NOT_ALLOWED_REASON = 'Not on the chat model allow-list';
 
@@ -12,14 +12,14 @@ export function normalizeChatCli(cliType: string | null | undefined): string {
   return cli === 'agy' ? 'gemini' : cli;
 }
 
-export function allowListEntry(list: ChatModelAllowList | null, cliType: string | null | undefined):
+function allowListEntry(list: ChatModelAllowList | null, cliType: string | null | undefined):
   ChatModelAllowListEntry | null {
   const cli = normalizeChatCli(cliType);
   return list?.entries.find(entry => normalizeChatCli(entry.cliType) === cli) ?? null;
 }
 
 /** Same matching as the backend `ChatModelPolicy`: exact ids, or a prefix ending in `*`. */
-export function modelAllowed(entry: ChatModelAllowListEntry | null, model: string): boolean {
+function modelAllowed(entry: ChatModelAllowListEntry | null, model: string): boolean {
   const id = model.toLowerCase();
   return !!entry?.models.some(allowed => allowed.endsWith('*')
     ? id.startsWith(allowed.slice(0, -1).toLowerCase())
@@ -76,20 +76,27 @@ export function allowedCatalog(
   return [...rows.values()];
 }
 
+/** Where the composer's model comes from (AGT-5166): the conversation's switch, the member, or the list default. */
+export type ComposerModelSource = 'conversation' | 'member' | 'default';
+
 /**
- * The selection a send carries. An explicit choice stays while the list
- * allows it; otherwise the list default applies. Before the list is read
- * the selection is empty, so the backend applies its default.
+ * The selection the composer shows, in the backend's order (`ChatModelPolicy.ResolveConversation`):
+ * the conversation's switch while the list allows it, then the addressed
+ * member's chat model, then the list default. Before the list is read the
+ * selection is empty, so the backend resolves the route.
  */
 export function resolveComposerSelection(
   list: ChatModelAllowList | null,
   explicit: ChatModelSelection | null,
+  member: ChatModelRoute | null = null,
 ): ChatModelSelection {
   if (!list) return { cliType: '', model: '', thinkingLevel: null };
-  const explicitEntry = explicit ? allowListEntry(list, explicit.cliType) : null;
-  const requested = explicit && explicitEntry && modelAllowed(explicitEntry, explicit.model)
-    ? { ...explicit, cliType: explicitEntry.cliType }
-    : { ...list.default, cliType: normalizeChatCli(list.default.cliType) };
+  const allowed = (choice: ChatModelSelection | ChatModelRoute | null) => {
+    const entry = choice ? allowListEntry(list, choice.cliType) : null;
+    return choice && entry && modelAllowed(entry, choice.model) ? { ...choice, cliType: entry.cliType } : null;
+  };
+  const requested = allowed(explicit) ?? allowed(member)
+    ?? { ...list.default, cliType: normalizeChatCli(list.default.cliType) };
   const entry = allowListEntry(list, requested.cliType);
   const levels = entry?.thinkingLevels ?? [];
   const defaultThinking = requested.cliType === normalizeChatCli(list.default.cliType) ? list.default.thinkingLevel : null;
@@ -100,6 +107,38 @@ export function resolveComposerSelection(
       : requested.thinkingLevel && levels.includes(requested.thinkingLevel) ? requested.thinkingLevel
         : defaultLevel(levels, defaultThinking),
   };
+}
+
+/** Which source {@link resolveComposerSelection} took the selection from. */
+export function composerModelSource(
+  list: ChatModelAllowList | null,
+  explicit: ChatModelSelection | null,
+  member: ChatModelRoute | null,
+): ComposerModelSource {
+  const allowed = (choice: { cliType: string; model: string } | null) =>
+    !!choice && modelAllowed(allowListEntry(list, choice.cliType), choice.model);
+  return allowed(explicit) ? 'conversation' : allowed(member) ? 'member' : 'default';
+}
+
+/**
+ * The line under the composer (AGT-5166): the model and effort the next
+ * message runs on and where they come from. Null before the list is read.
+ */
+export function composerModelHint(
+  selection: ChatModelSelection,
+  source: ComposerModelSource,
+  memberName: string | null,
+): string | null {
+  if (!selection.model) return null;
+  const model = [selection.model, selection.thinkingLevel].filter(Boolean).join(' · ');
+  if (source === 'conversation') return `${model} · switched for this conversation`;
+  return source === 'member' && memberName ? `${model} · ${memberName}'s chat model` : `${model} · default chat model`;
+}
+
+/** True when both selections run the same CLI, model and effort. */
+export function sameSelection(a: ChatModelSelection, b: ChatModelSelection): boolean {
+  return normalizeChatCli(a.cliType) === normalizeChatCli(b.cliType) && a.model.toLowerCase() === b.model.toLowerCase()
+    && (a.thinkingLevel ?? null) === (b.thinkingLevel ?? null);
 }
 
 /** True when the CLI type is one the Studio catalogue store knows. */
