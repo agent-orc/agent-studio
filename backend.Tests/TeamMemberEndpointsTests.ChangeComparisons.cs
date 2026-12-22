@@ -17,7 +17,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock); every time is taken from it.
 
 /// <summary>AGT-4979: the optional comparison run of a prompt change on recent cases with stored inputs.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     private static readonly JsonSerializerOptions ComparisonJson = new(JsonSerializerDefaults.Web);
 

@@ -17,7 +17,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Exact_promotion_runs_one_team_decision_and_honors_owner_hold_and_override()

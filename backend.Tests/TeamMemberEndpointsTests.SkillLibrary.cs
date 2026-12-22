@@ -15,7 +15,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5076: the Skill library lists the installed skill packages and the cards whose runs used them.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     private static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
 

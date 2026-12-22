@@ -15,7 +15,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock), which the fixture moves past these dates.
 
 /// <summary>AGT-4965: figures per team version, the evaluation page and the Organisation department.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     private static readonly DateTime EvaluationStart = new(2026, 11, 10, 10, 0, 0, DateTimeKind.Utc);
 

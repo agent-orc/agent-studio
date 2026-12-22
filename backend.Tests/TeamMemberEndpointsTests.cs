@@ -36,15 +36,21 @@ namespace AgentStudio.Tests;
 /// networked profile (team member team PT-1): activation without a step-up answers
 /// <c>403 step-up-required</c>; after <c>POST /api/auth/step-up</c> it records
 /// the descriptor revision, digest and shadow state; pause and deactivation
-/// need no step-up; every change is in the IAM audit.
+/// need no step-up; every change is in the IAM audit. The base class holds the
+/// shared host, Owner session and workspace fixtures; the tests live in four
+/// derived TeamMemberEndpoints*Tests classes that run side by side (AGT-5343).
 /// </summary>
-public sealed partial class TeamMemberEndpointsTests : IDisposable
+public abstract partial class TeamMemberEndpointsTests : IDisposable
 {
-    private const string Password = "correct horse battery staple!";
-    private readonly string _workspace = Path.Combine(Path.GetTempPath(), "team-member-endpoints-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 9, 9, 0, 0, TimeSpan.Zero));
-    private string _ownerTotpSecret = string.Empty;
+    private protected const string Password = "correct horse battery staple!";
+    private protected readonly string _workspace = Path.Combine(Path.GetTempPath(), "team-member-endpoints-" + Guid.NewGuid().ToString("N"));
+    private protected readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 9, 9, 0, 0, TimeSpan.Zero));
+    private protected string _ownerTotpSecret = string.Empty;
+}
 
+/// <summary>Scheduled occurrences, host claims, fleet recovery and activation (AGT-5343 split).</summary>
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
+{
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -345,9 +351,6 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         Assert.Contains(issue.Colophon, line => line.Contains("workspace-quota-warning", StringComparison.Ordinal));
         Assert.Equal(usedTokens, issue.Trends.Sum(week => week.TokensUsed));
     }
-
-    private static async Task<TeamMemberReportRecordV1[]> ReadReportsAsync(HttpClient owner, string path) =>
-        (await owner.GetFromJsonAsync<TeamMemberReportRecordV1[]>($"{path}/reports"))!;
 
     [Fact]
     public async Task Idle_runner_teamMember_claim_returns_no_content()
@@ -860,7 +863,11 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             security.ControlPlaneAudit.Read(auditStart + 1, 100)
                 .Where(entry => entry.Target == $"team-member:{workspaceId}/operations-warden").Select(entry => entry.Operation));
     }
+}
 
+/// <summary>Installation assignments, receipts, team sessions and owner undo (AGT-5343 split).</summary>
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
+{
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Installation_assignment_confirmations_and_sweeps_replay_without_duplicate_cards()
@@ -2012,8 +2019,14 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             Assert.Equal("team-member-item-already-decided", (await Body(again)).GetProperty("error").GetString());
         }
     }
+}
 
-    private static HttpClient BearerClient(WebApplicationFactory<Program> factory, string token, string occurrenceId)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static async Task<TeamMemberReportRecordV1[]> ReadReportsAsync(HttpClient owner, string path) =>
+        (await owner.GetFromJsonAsync<TeamMemberReportRecordV1[]>($"{path}/reports"))!;
+
+    private protected static HttpClient BearerClient(WebApplicationFactory<Program> factory, string token, string occurrenceId)
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
@@ -2022,7 +2035,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         return client;
     }
 
-    private static Task<HttpResponseMessage> PostWithSource(HttpClient client, string path, string source,
+    private protected static Task<HttpResponseMessage> PostWithSource(HttpClient client, string path, string source,
         object? body = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body ?? new { }) };
@@ -2030,7 +2043,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         return client.SendAsync(request);
     }
 
-    private static async Task<JsonElement> ReadOk(Task<HttpResponseMessage> request)
+    private protected static async Task<JsonElement> ReadOk(Task<HttpResponseMessage> request)
     {
         using var response = await request;
         var body = await response.Content.ReadAsStringAsync();
@@ -2038,16 +2051,16 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         return body.Length == 0 ? default : JsonDocument.Parse(body).RootElement.Clone();
     }
 
-    private static async Task<JsonElement> Body(HttpResponseMessage response)
+    private protected static async Task<JsonElement> Body(HttpResponseMessage response)
         => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
-    private string CurrentCode()
+    private protected string CurrentCode()
     {
         _clock.Advance(TimeSpan.FromSeconds(30));
         return SecondFactorCodes.CurrentTotp(_ownerTotpSecret, _clock.GetUtcNow().UtcDateTime);
     }
 
-    private async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
+    private protected async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
@@ -2061,11 +2074,11 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         return client;
     }
 
-    private ProjectRecord RegisterAlpha(WebApplicationFactory<Program> factory) =>
+    private protected ProjectRecord RegisterAlpha(WebApplicationFactory<Program> factory) =>
         factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
             Path.Combine(_workspace, "projects", "alpha"), "alpha", DefaultWorkspace.Id, _clock);
 
-    private sealed class WaitCountHandler : HttpMessageHandler
+    private protected sealed class WaitCountHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -2082,7 +2095,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         }
     }
 
-    private sealed class HostInventoryHandler(RunnerCapabilitySnapshotDto host) : HttpMessageHandler
+    private protected sealed class HostInventoryHandler(RunnerCapabilitySnapshotDto host) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => Task.FromResult(request.RequestUri?.AbsolutePath == "/api/v1/management/remote-hosts"
@@ -2090,7 +2103,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
-    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
+    private protected WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
         Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
         string? maintenanceProject = null, bool bootstrapOwner = true, Action<IServiceCollection>? configureServices = null,
         string? studioDataRemote = null, string? hiringTrialEndpoint = null)

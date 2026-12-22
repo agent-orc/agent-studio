@@ -12,7 +12,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Theory]
     [InlineData("act", "accept", "accept", TaskStates.Completed, null)]

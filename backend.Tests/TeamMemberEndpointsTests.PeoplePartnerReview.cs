@@ -12,7 +12,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-4984 (owner decisions X8, X9, E59): People partner monthly review and retirement with handover.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]

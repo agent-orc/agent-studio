@@ -10,7 +10,7 @@ using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Theory]
     [InlineData("AGT", "run-anyway")]

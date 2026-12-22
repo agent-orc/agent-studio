@@ -10,7 +10,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Deployment_hosting_starts_active_with_an_AGT_scoped_proposal_grant()

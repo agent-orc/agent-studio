@@ -12,7 +12,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock), which each test moves past its change.
 
 /// <summary>AGT-4978: the effect of a watched change over the runs and change records the Studio keeps.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     private static readonly JsonSerializerOptions EffectJson = new(JsonSerializerDefaults.Web);
 

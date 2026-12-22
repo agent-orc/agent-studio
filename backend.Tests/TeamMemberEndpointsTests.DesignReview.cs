@@ -12,7 +12,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     public void Design_verdict_prompt_preserves_the_inline_instructions_and_evidence()

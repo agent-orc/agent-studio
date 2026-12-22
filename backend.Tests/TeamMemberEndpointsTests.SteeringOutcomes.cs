@@ -15,7 +15,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     private static readonly string Green = new('a', 40), Trial = new('b', 40), Restored = new('d', 40), HumanEdit = new('e', 40);
 

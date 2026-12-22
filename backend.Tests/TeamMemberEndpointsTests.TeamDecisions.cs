@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Owner_override_of_a_team_decision_writes_one_lesson_per_member_involved_across_retries()

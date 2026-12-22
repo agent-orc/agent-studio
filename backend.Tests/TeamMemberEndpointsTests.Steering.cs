@@ -11,7 +11,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Steering_requires_a_current_owner_preview_and_live_scoped_grant()

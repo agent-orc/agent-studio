@@ -4,7 +4,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed partial class RemoteReviewWorkspaceTests
+public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWorkspaceTests
 {
     [Theory]
     [InlineData("requirement-fit", "pass; summary=Checked.", "pass", "Checked.")]

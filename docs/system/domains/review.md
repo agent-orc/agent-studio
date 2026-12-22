@@ -1825,7 +1825,7 @@ time inside the attempt's slot.
   one reported. `RUNNER_REVIEW_TOOL_STEP_PARALLELISM=1` restores the serial
   loop and runs every filter on its own.
 - **Guard.** `ReviewToolStepSchedulerTests` and
-  `RemoteReviewWorkspaceTests.Independent_tool_steps_overlap_with_their_own_temp_path_and_port_range`
+  `RemoteReviewWorkspaceExecutionTests.Independent_tool_steps_overlap_with_their_own_temp_path_and_port_range`
   (category `Guard`) fail when two concurrent steps share a port range or a
   temp path.
 
@@ -2786,7 +2786,7 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `backend.Tests/ReviewPackageFormationServiceTests.cs`,
   `task-server.Tests/ReviewPackageStoreTests.cs` and
   `runner.Tests/PackageReviewExecutorTests.cs`.
-- `runner.Tests/RemoteReviewWorkspaceTests.cs`: exact docs-diff visibility and
+- `runner.Tests/RemoteReviewWorkspaceTests.Execution.cs`: exact docs-diff visibility and
   explicit truncation coverage.
 - `runner.Tests/ReviewConcurrentWorkspaceIsolationTests.cs`: four concurrent
   attempts of one subject, and the reap-and-classify path for a command blocked
@@ -2838,7 +2838,7 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `backend/Features/Review/ReviewProjection.cs`: the grade's baseline-reuse
   citation and the card projection that reads it back, covered by
   `backend.Tests/RemoteReviewReportEvidenceTests.cs`.
-- `runner.Tests/RemoteReviewWorkspaceTests.cs`: baseline cache hit, miss,
+- `runner.Tests/RemoteReviewWorkspaceTests.BaselineCache.cs`: baseline cache hit, miss,
   expiry, pruning, and a new-failure classification against a reused baseline.
 - `contracts/TaskServer.Contracts/ReviewFailureAttributionPolicy.cs` and
   `backend.Tests/ReviewFailureAttributionPolicyTests.cs`: the attribution matrix.
@@ -2862,7 +2862,7 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `IntegrationBranchGateHealthStore.cs`, `IntegrationBranchGateReporter.cs` with
   `backend.Tests/IntegrationBranchGateHealthPolicyTests.cs` and
   `backend.Tests/IntegrationBranchGateReporterTests.cs`: red-transition alerting.
-- `runner.Tests/RemoteReviewWorkspaceTests.cs` and
+- `runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs` and
   `task-server.Tests/RemoteReviewAuthorityTests.cs`: a lint gate red on the merge
   base settles as `IntegrationBranchDefect`; red only on the delivery still
   settles as `ProductFailure`.

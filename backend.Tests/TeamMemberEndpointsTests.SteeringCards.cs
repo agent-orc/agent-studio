@@ -19,7 +19,7 @@ using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     private const string SteeringDeclaration = ".agent-studio/project.yml";
     private const string SteeringScript = ".agent-studio/build/canary.sh";

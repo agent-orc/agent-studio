@@ -18,7 +18,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-4975: version sets of team member runs and the decisions they make.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]

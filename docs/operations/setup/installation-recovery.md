@@ -208,8 +208,8 @@ hosts, passes the resume gate, serves the restored store and completes a canary
 run with a published immutable Git ref. The report gives the measured recovery
 point (loss instant minus capture time), the measured recovery time to the
 completed canary, the identity comparisons and
-the tasks lost after capture. `RecoveryDrillTests` in `task-server.Tests` runs
-the full sequence in process. It covers cold evidence, a bare Git origin with
+the tasks lost after capture. The `RecoveryDrill*Tests` classes in `task-server.Tests`
+(shared fixture `RecoveryDrillTests`) run the full sequence in process. It covers cold evidence, a bare Git origin with
 sampled refs, credential fencing, obsolete-replay rejection, re-enrolment and
 a completed canary run with an immutable result handoff. It also injects each fault in the table above (including a
 copy replaced by another set, a manifest rewritten together with its copy receipt, a copy changed during restore and a

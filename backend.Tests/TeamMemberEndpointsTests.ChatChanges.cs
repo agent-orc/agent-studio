@@ -15,7 +15,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     private const string ChangeChatContext = "project:alpha";
     private const string ChangeChat = "/api/runner/" + ChangeChatContext + "/orchestrator-chat";

@@ -13,7 +13,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock), which each test moves past its change.
 
 /// <summary>AGT-4980: the Organisation department watches its team's changes.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
