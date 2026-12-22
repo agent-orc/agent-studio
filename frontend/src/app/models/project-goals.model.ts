@@ -1,6 +1,6 @@
 /** Goal API shapes (AGT-4768). The backend serves exactly these; JSON is camelCase. */
 export type GoalType = 'outcome' | 'guardrail';
-type OutcomeState = 'proposed' | 'active' | 'achieved' | 'closed' | 'dropped';
+type OutcomeState = 'proposed' | 'active' | 'paused' | 'achieved' | 'closed' | 'dropped';
 type GuardrailState = 'defined' | 'healthy' | 'at-risk' | 'breached';
 export type OutcomeHealth = 'on-track' | 'at-risk' | 'off-track';
 
@@ -12,6 +12,48 @@ export interface GoalHistoryEntry {
   to: string;
   field?: string | null;
 }
+
+/** One criterion of a milestone (AGT-5277). */
+interface GoalMilestoneCriterion { id: string; text: string; done: boolean; evidenceRef?: string | null; checkedBy?: string | null; checkedAt?: string | null }
+
+/** A due-date move of a milestone; the reason is required by the move route. */
+interface GoalMilestoneMove { at: string; actor: string; fromDue: string; toDue: string; reason: string }
+
+/** The server's display state: the stored planned, reached or missed, with planned shown as moved or overdue. */
+export type GoalMilestoneDisplayState = 'planned' | 'moved' | 'overdue' | 'reached' | 'missed';
+
+export interface GoalMilestone {
+  id: string;
+  title: string;
+  due: string;
+  state: 'planned' | 'reached' | 'missed';
+  displayState: GoalMilestoneDisplayState;
+  criteria: GoalMilestoneCriterion[];
+  moves: GoalMilestoneMove[];
+  reachedAt?: string | null;
+  reachedBy?: string | null;
+}
+
+/** Computed state of an active or paused Outcome (AGT-5282, owner decision E3). */
+export type GoalComputedState = 'running' | 'waiting-for-owner' | 'at-risk' | 'stalled' | 'paused';
+
+export interface GoalMilestoneForecast {
+  milestoneId: string; title: string; due: string; openCards: number;
+  forecastDate: string | null; late: boolean;
+}
+
+/** `GET /api/projects/{p}/goals/{key}/status`; `state` is null for a goal that is not an active or paused Outcome. */
+export interface GoalStatus {
+  key: string;
+  state: GoalComputedState | null;
+  rule: string | null;
+  forecast: GoalMilestoneForecast | null;
+  continuesWhen: string | null;
+  evaluatedAtUtc: string;
+}
+
+/** Result of a goal write such as the move route. */
+export interface GoalWriteResult { success: boolean; errorCode: string | null; error: string | null; goal: GoalView | null }
 
 export interface GoalDocument { id: string; key: string | null; title: string; status: string; entryPath: string }
 
@@ -28,6 +70,14 @@ export interface GoalView {
   targetDate: string | null;
   health: OutcomeHealth | null;
   heldAs: string | null;
+  /** Outcome team (AGT-5286); absent on older goals. */
+  humanOwner?: string | null;
+  team?: 'workspace' | 'project' | null;
+  teamLeadRole?: string | null;
+  teamLeadInstance?: string | null;
+  pausedUntil?: string | null;
+  computedState?: GoalComputedState | null;
+  milestones?: GoalMilestone[];
   check: { what: string; frequency: string } | null;
   threshold: { value: string; status: 'proposed' | 'confirmed' } | null;
   consequence: string | null;

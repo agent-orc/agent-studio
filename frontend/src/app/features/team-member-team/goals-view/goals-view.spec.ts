@@ -55,6 +55,24 @@ describe('GoalsViewComponent', () => {
 
   beforeEach(() => open.mockReset());
 
+  it('links each goal of the list and the board to its page (AGT-5288)', async () => {
+    const { fixture, http, host } = setup('PROJ-002');
+    http.expectOne('/api/projects/PROJ-002/goals').flush(list);
+    await fixture.whenStable();
+    flushLinks(http);
+    const link = host.querySelector<HTMLAnchorElement>('[data-testid="goal-page-link-AGT-G4"]')!;
+    expect(link.getAttribute('href')).toBe('#/goals/PROJ-002/AGT-G4');
+    expect(host.querySelectorAll('[data-testid^="goal-page-link-"]')).toHaveLength(list.items.length);
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    expect(open).toHaveBeenLastCalledWith({ kind: 'goal', projectName: 'PROJ-002', goalKey: 'AGT-G4' });
+    showBoard(host);
+    await fixture.whenStable();
+    flushLinks(http);
+    const openGoal = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="goal-AGT-G1"] button')].find(button => button.textContent?.includes('Open goal'))!;
+    openGoal.click();
+    expect(open).toHaveBeenLastCalledWith({ kind: 'goal', projectName: 'PROJ-002', goalKey: 'AGT-G1' });
+  });
+
   it('renders Guardrails by rank beside Outcomes with markers and documents', async () => {
     const { fixture, http, host } = setup('PROJ-002');
     http.expectOne('/api/projects/PROJ-002/goals').flush(list);

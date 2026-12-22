@@ -524,7 +524,26 @@ the [Focus Graph permission and report visibility rules](../system/contracts/foc
 **Trace on System Canvas** opens the selected goal in the graph within the
 Goals view. The **Goal board** groups Guardrails and Outcomes by lifecycle
 state and keeps rank or key order within each state. Existing `?focus=<goal>`
-links open the table with the named goal selected.
+links open the table with the named goal selected. The Goals item sits in the
+Work navigation group (AGT-5288).
+
+## Goal page
+
+**Open page** in the table and **Open goal** on the Goal board open the page
+of one goal at `#/goals/<project>/<goal-key>` (AGT-5288, owner decision E8).
+Its header (U1) shows the title, the stored lifecycle state (a proposed
+Outcome reads as Draft), the computed state and the continues-when sentence
+from `GET /api/projects/{p}/goals/{key}/status`, the measure, the next
+milestone, the owner (`humanOwner`, else the answering team member) and the
+team lead (`teamLeadInstance`, else its role, else the answering team
+member). Only a session with the Owner role sees **Pause goal** on an active
+Outcome and **Resume goal** on a paused one; both post
+`/api/projects/{p}/goals/{key}/move` with a reason, and Pause takes an
+optional resume date after today. The milestone timeline (U2) lists the
+milestones by due date with their display state and criteria done of total;
+opening a milestone shows its criteria and its moves with their reasons.
+Cards by milestone, problems and decisions, journal, team and costs follow in
+AGT-5289 and AGT-5290.
 
 A grey Stale indicator
 appears when the last owner report, or the goal's creation time before its
