@@ -281,6 +281,15 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS skill_delivery_lookup
                     ON skill_delivery_events(skill_id, project_id, at_utc);
+                CREATE TABLE IF NOT EXISTS skill_review_findings (
+                    project_id TEXT NOT NULL, task_key TEXT NOT NULL, review_attempt TEXT NOT NULL,
+                    aspect TEXT NOT NULL, skill_id TEXT NOT NULL, version TEXT, digest TEXT NOT NULL,
+                    section TEXT, subject TEXT NOT NULL, contract TEXT NOT NULL, violation TEXT NOT NULL,
+                    evidence TEXT NOT NULL, at_utc TEXT NOT NULL,
+                    PRIMARY KEY(review_attempt, aspect, skill_id, subject, contract, violation)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS skill_review_findings_lookup
+                    ON skill_review_findings(skill_id, project_id, at_utc);
                 CREATE TABLE IF NOT EXISTS design_review_rollout (
                     id INTEGER PRIMARY KEY CHECK(id = 1), started_at TEXT NOT NULL
                 );

@@ -568,6 +568,10 @@ public sealed partial class AspectRunnerService
                 }
             }
 
+            if (skillPrompt.Versions.Count > 0 && !verdict.IsInfraFailure)
+                RecordReviewSkillFindings(inputs.Project, inputs.JobId, inputs.JobId, reviewAttempt, def.Id,
+                    AgentStudio.TaskServer.Contracts.ReviewFindingIdentity.ReadSkillFindings(response));
+
             if (def.Id == "visual-review" && !LocalVisualScreenshotEvidence.HasAfterScreenshot(inputs.JobFolderPath)
                 && verdict.Status != AspectStatus.Block)
             {
