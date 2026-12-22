@@ -586,8 +586,25 @@ Outcome and **Resume goal** on a paused one; both post
 optional resume date after today. The milestone timeline (U2) lists the
 milestones by due date with their display state and criteria done of total;
 opening a milestone shows its criteria and its moves with their reasons.
-Cards by milestone, problems and decisions, journal, team and costs follow in
-AGT-5289 and AGT-5290.
+Cards by milestone, problems and decisions follow in AGT-5289.
+
+The journal (U5, AGT-5290) reads
+`GET /api/projects/{p}/goals/{key}/journal?before=&limit=50`, newest first;
+**Load older** passes the page's `nextBefore` (the `at` of the last entry with
+its id as tie-break) as `before` and disappears on the last page. The kind
+filter (All, Reports, Decisions, Milestones) narrows the loaded entries, since
+the route has no kind parameter. The team area (U6) shows `humanOwner`,
+`team`, `teamLeadRole`, `teamLeadInstance` and `mode` (a missing mode reads
+Shadow) with the cadence "daily 08:00 and on goal events"; without a
+`teamLeadInstance` mode and cadence read "not running". The costs area (U7,
+owner decision E7) reads the goal cost account
+`GET /api/workspaces/{w}/projects/{p}/quota/goals/{goalKey}` of AGT-5014 T5,
+resolving workspace and registry id from the project registry. On 404 it says
+"Cost account not available yet" and shows no figures; when the route answers
+it shows spent (`totalPricedUsd`), as "at least" with the count when
+`unpricedEntryCount` is above zero, and a ledger note when `freshness.status`
+is not `complete`. Budget and share read "No budget set" until the goal budget
+of AGT-5014 T6 has a route.
 
 A grey Stale indicator
 appears when the last owner report, or the goal's creation time before its

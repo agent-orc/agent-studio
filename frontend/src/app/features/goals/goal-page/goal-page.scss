@@ -62,6 +62,25 @@
 .goal-page__facts dd { margin: 0; color: var(--studio-fg-strong); font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .goal-page__fine { display: block; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 400; }
 
+// U5 beside U6 and U7: the journal takes the wide column, team and costs
+// stack in a narrow one. Below 1100px the compact team and costs come first
+// (their DOM order), so a long journal does not push them off the page.
+.goal-page__lower {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+  align-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+.goal-page__journal { grid-row: 1; grid-column: 1; }
+.goal-page__side { display: flex; flex-direction: column; grid-row: 1; grid-column: 2; gap: var(--studio-spacing-4); min-width: 0; }
+
+@media (width < 1100px) {
+  .goal-page__lower { grid-template-columns: minmax(0, 1fr); }
+  .goal-page__journal,
+  .goal-page__side { grid-row: auto; grid-column: auto; }
+}
+
 @media (width < 720px) {
   .goal-page__header { grid-template-columns: minmax(0, 1fr); }
   .goal-page__continues p { font-size: var(--studio-font-size-lg); }

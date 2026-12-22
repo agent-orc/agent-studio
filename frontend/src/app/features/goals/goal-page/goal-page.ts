@@ -8,8 +8,11 @@ import { StudioTabStateService } from '../../../core/navigation/studio-tab-state
 import type { GoalStatus, GoalView } from '../../../models/project-goals.model';
 import { AuthService } from '../../../services/auth.service';
 import { ProjectGoalsService } from '../../../services/project-goals.service';
+import { GoalCostsComponent } from '../goal-costs/goal-costs';
+import { GoalJournalComponent } from '../goal-journal/goal-journal';
 import { GoalMilestonesComponent } from '../goal-milestones/goal-milestones';
 import { GoalPauseComponent } from '../goal-pause/goal-pause';
+import { GoalTeamComponent } from '../goal-team/goal-team';
 import {
   computedStatePresentation, criteriaDone, goalOwnerLabel, goalTeamLeadLabel, lifecycleLabel, nextMilestone,
 } from '../goal-page.model';
@@ -18,11 +21,14 @@ import {
  * The page of one goal (AGT-5288, owner decision E8 of 21 December 2026):
  * U1, the header with title, lifecycle, computed state, continues-when,
  * owner, team lead and the Owner's Pause or Resume; U2, the milestone
- * timeline. U3 to U7 follow in AGT-5289 and AGT-5290.
+ * timeline (AGT-5288); U5, the journal, U6, the team, and U7, the costs
+ * (AGT-5290). U3 and U4 follow in AGT-5289.
  */
 @Component({
   selector: 'app-goal-page',
-  imports: [DatePipe, GoalMilestonesComponent, GoalPauseComponent, LoadingSurfaceComponent, OfflineBannerComponent, StatusIndicatorComponent],
+  imports: [
+    DatePipe, GoalCostsComponent, GoalJournalComponent, GoalMilestonesComponent, GoalPauseComponent, GoalTeamComponent,
+    LoadingSurfaceComponent, OfflineBannerComponent, StatusIndicatorComponent],
   templateUrl: './goal-page.html',
   styleUrl: './goal-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

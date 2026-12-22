@@ -75,6 +75,8 @@ export interface GoalView {
   team?: 'workspace' | 'project' | null;
   teamLeadRole?: string | null;
   teamLeadInstance?: string | null;
+  /** Team-lead mode (AGT-5291); a missing mode means shadow. */
+  mode?: GoalMode | null;
   pausedUntil?: string | null;
   computedState?: GoalComputedState | null;
   milestones?: GoalMilestone[];
@@ -92,6 +94,40 @@ export interface GoalView {
   documents: GoalDocument[];
   path: string;
   revision: string;
+}
+
+/** Team-lead mode of an Outcome (AGT-5291, GS-20): shadow proposes, active acts. */
+type GoalMode = 'shadow' | 'active';
+
+/** Journal entry kinds (AGT-5284). */
+type GoalJournalKind = 'state' | 'milestone' | 'governance' | 'decision' | 'team-lead-report' | 'operator';
+
+/** One entry of `GET /api/projects/{p}/goals/{key}/journal`, newest first. */
+export interface GoalJournalEntry {
+  id: string;
+  at: string;
+  author: string;
+  authorKind: string;
+  kind: GoalJournalKind | string;
+  text: string;
+  refs: string[];
+}
+
+/** A journal page; `nextBefore` reads the next older page and is null on the last one. */
+export interface GoalJournalPage { entries: GoalJournalEntry[]; nextBefore: string | null }
+
+/**
+ * The goal cost account of AGT-5014 T5,
+ * `GET /api/workspaces/{w}/projects/{p}/quota/goals/{goalKey}`: priced spend
+ * of the goal's cards, entries without a price counted apart, and the
+ * read health of the token ledger.
+ */
+export interface GoalCostAccount {
+  goalKey: string;
+  cards?: { cardKey: string; pricedUsd: number }[];
+  totalPricedUsd: number;
+  unpricedEntryCount: number;
+  freshness?: { status: 'complete' | 'partial' | 'unavailable' | string; asOf?: string | null; warning?: string | null } | null;
 }
 
 export interface GoalList {

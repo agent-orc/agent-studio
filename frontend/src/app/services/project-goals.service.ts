@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import type { GoalList, GoalStatus, GoalView, GoalWriteResult } from '../models/project-goals.model';
+import type { GoalCostAccount, GoalJournalPage, GoalList, GoalStatus, GoalView, GoalWriteResult } from '../models/project-goals.model';
 
 /** A lifecycle move of a goal; `pausedUntil` only when pausing an Outcome. */
 export interface GoalMove { to: string; reason: string; pausedUntil?: string; expectedRevision?: string }
@@ -19,6 +19,18 @@ export class ProjectGoalsService {
 
   status(project: string, key: string) {
     return this.http.get<GoalStatus>(`${this.goalUrl(project, key)}/status`);
+  }
+
+  /** One journal page, newest first (AGT-5284); `before` is the previous page's `nextBefore`. */
+  journal(project: string, key: string, before: string | null, limit: number) {
+    const params: Record<string, string> = { limit: String(limit) };
+    if (before) params['before'] = before;
+    return this.http.get<GoalJournalPage>(`${this.goalUrl(project, key)}/journal`, { params });
+  }
+
+  /** The goal cost account (AGT-5014 T5); 404 while the route does not exist. */
+  costAccount(workspaceId: string, projectId: string, key: string) {
+    return this.http.get<GoalCostAccount>(`/api/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/quota/goals/${encodeURIComponent(key)}`);
   }
 
   /** Pausing and resuming need the Owner role; the server refuses others with 403. */
