@@ -2167,27 +2167,43 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return new RunLeaseResponse("Released", false, null, "Run already completed and closed by Task Server.");
         }
         var authority = cached;
-        var response = await PostJsonAsync<Contract.LeaseReleaseRequest, Contract.LeaseResponse>(
-            $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/lease/release",
-            new Contract.LeaseReleaseRequest(
-                req.RunnerId,
-                authority.InstanceId,
-                req.LeaseId,
-                req.FencingToken,
-                req.Outcome ?? "runner-process-missing",
-                string.IsNullOrWhiteSpace(req.SalvageBranch)
-                || string.IsNullOrWhiteSpace(req.SalvageCommitSha)
-                    ? null
-                    : new Contract.LeaseReleaseSalvage(
-                        req.SalvageBranch,
-                        req.SalvageCommitSha,
-                        req.Detail),
-                req.Detail),
-            ct);
-        _v1Leases.TryRemove(req.TaskKey, out _);
-        _v1TaskBodies.TryRemove(req.TaskKey, out _);
-        _hostAcceptedWork.TryRemove(req.TaskKey, out _);
+        Contract.LeaseResponse? response;
+        try
+        {
+            response = await PostJsonAsync<Contract.LeaseReleaseRequest, Contract.LeaseResponse>(
+                $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/lease/release",
+                new Contract.LeaseReleaseRequest(
+                    req.RunnerId,
+                    authority.InstanceId,
+                    req.LeaseId,
+                    req.FencingToken,
+                    req.Outcome ?? "runner-process-missing",
+                    string.IsNullOrWhiteSpace(req.SalvageBranch)
+                    || string.IsNullOrWhiteSpace(req.SalvageCommitSha)
+                        ? null
+                        : new Contract.LeaseReleaseSalvage(
+                            req.SalvageBranch,
+                            req.SalvageCommitSha,
+                            req.Detail),
+                    req.Detail),
+                ct);
+        }
+        catch (TaskServerException ex) when (RemoteTaskRunner.IsSettledReleaseRefusal(ex))
+        {
+            // The server holds no lease for this runner any more; drop the cached
+            // authority as a settled release would, and let the caller settle.
+            ForgetReleasedLease(req.TaskKey);
+            throw;
+        }
+        ForgetReleasedLease(req.TaskKey);
         return new RunLeaseResponse(response?.Status ?? "Released", false, authority.Lease, response?.Message);
+    }
+
+    private void ForgetReleasedLease(string taskKey)
+    {
+        _v1Leases.TryRemove(taskKey, out _);
+        _v1TaskBodies.TryRemove(taskKey, out _);
+        _hostAcceptedWork.TryRemove(taskKey, out _);
     }
 
     internal void ForgetCompletedLease(string taskKey, string leaseId)

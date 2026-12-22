@@ -1,0 +1,53 @@
+<section class="journal" aria-labelledby="goal-journal-title" data-testid="goal-journal" [attr.aria-busy]="loading() || loadingOlder()">
+  <header class="journal__head">
+    <div>
+      <h2 id="goal-journal-title">Journal</h2>
+      <p class="journal__meta" data-testid="goal-journal-count">
+        @if (filter() === 'all') { {{ entries().length }} entries loaded } @else { {{ shown().length }} of {{ entries().length }} loaded entries }
+      </p>
+    </div>
+    <app-segmented-control [options]="filters" [value]="filter()" ariaLabel="Journal kind" (valueChange)="filter.set($event)" />
+  </header>
+
+  @if (loading()) {
+    <app-loading-surface kind="list" label="Loading journal…" />
+  } @else if (error()) {
+    <div class="journal__notice" role="alert" data-testid="goal-journal-error">
+      <p>{{ error() }}</p>
+      <div><button type="button" class="studio-button studio-button--secondary" (click)="load()">Reload journal</button></div>
+    </div>
+  } @else {
+    @if (shown().length) {
+      <ol class="journal__list" data-testid="goal-journal-list">
+        @for (entry of shown(); track entry.id) {
+          <li class="journal__entry" [attr.data-testid]="'goal-journal-entry-' + entry.id" [attr.data-kind]="entry.kind">
+            <div class="journal__line">
+              <span class="journal__kind">{{ kindLabel(entry.kind) }}</span>
+              <span class="journal__author">{{ authorLabel(entry) }}</span>
+              <time class="journal__time" [attr.datetime]="entry.at">{{ entry.at | date: 'd MMM y, HH:mm' }}</time>
+            </div>
+            <p class="journal__text">{{ entry.text }}</p>
+            @if (entry.refs.length) {
+              <p class="journal__refs">@for (ref of entry.refs; track ref) { <span>{{ ref }}</span> }</p>
+            }
+          </li>
+        }
+      </ol>
+    } @else {
+      <p class="journal__quiet" data-testid="goal-journal-empty">
+        @if (filter() === 'all') { The journal has no entries yet. } @else { No {{ filterLabel() }} among the loaded entries. }
+      </p>
+    }
+    @if (olderError()) {
+      <p class="journal__quiet" role="alert" data-testid="goal-journal-older-error">{{ olderError() }}</p>
+    }
+    @if (nextBefore()) {
+      <div>
+        <button type="button" class="studio-button studio-button--secondary" data-testid="goal-journal-older"
+          [disabled]="loadingOlder()" (click)="loadOlder()">{{ loadingOlder() ? 'Loading older…' : 'Load older' }}</button>
+      </div>
+    } @else if (entries().length) {
+      <p class="journal__quiet" data-testid="goal-journal-end">Start of the journal.</p>
+    }
+  }
+</section>

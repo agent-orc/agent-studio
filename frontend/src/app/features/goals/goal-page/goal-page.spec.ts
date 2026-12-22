@@ -36,6 +36,8 @@ describe('GoalPageComponent', () => {
     context.http.expectOne(`${GOAL_URL}/status`).flush(status);
     context.http.expectOne(`${GOAL_URL}/decisions`).flush(decisions);
     await context.fixture.whenStable();
+    context.http.expectOne(request => request.url === `${GOAL_URL}/journal`).flush({ entries: [], nextBefore: null });
+    await context.fixture.whenStable();
     return context;
   }
 
@@ -67,6 +69,13 @@ describe('GoalPageComponent', () => {
     expect(text(host, 'goal-page-owner')).toBe('Deployment and hosting');
     expect(text(host, 'goal-page-team-lead')).toContain('Deployment and hosting');
     expect(host.querySelector('[data-testid="goal-page-pause"]')).toBeNull();
+  });
+
+  it('renders U5, U6 and U7 below the milestones of an Outcome', async () => {
+    const { host } = await loaded();
+    expect(host.querySelector('[data-testid="goal-journal"]')).not.toBeNull();
+    expect(text(host, 'goal-team-lead')).toContain('hosting-lead');
+    expect(host.querySelector('[data-testid="goal-costs"]')).not.toBeNull();
   });
 
   it('renders U2 with the milestones by due date', async () => {
@@ -120,6 +129,7 @@ describe('GoalPageComponent', () => {
     active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11/status').flush(exampleStatus({ key: 'MEMO-G11', state: 'paused' }));
     active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11/decisions').flush([]);
     await active.fixture.whenStable();
+    active.http.expectOne(request => request.url === '/api/projects/PROJ-002/goals/MEMO-G11/journal').flush({ entries: [], nextBefore: null });
     expect(text(active.host, 'goal-page-lifecycle')).toBe('Paused');
     expect(active.host.querySelector('[data-testid="goal-page-resume"]')).toBeNull();
   });
@@ -137,6 +147,8 @@ describe('GoalPageComponent', () => {
     move.flush({ success: true, errorCode: null, error: null, goal: exampleGoal({ state: 'paused', pausedUntil: '2099-02-01', revision: 'r8' }) });
     http.expectOne(`${GOAL_URL}/status`).flush(exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.' }));
     await fixture.whenStable();
+    // The pause wrote a state entry; the journal reads its first page again.
+    http.expectOne(request => request.url === `${GOAL_URL}/journal` && !request.params.has('before')).flush({ entries: [], nextBefore: null });
     expect(text(host, 'goal-page-lifecycle')).toBe('Paused');
     expect(text(host, 'goal-page-state')).toBe('Paused');
     expect(text(host, 'goal-page-paused-until')).toContain('2099');

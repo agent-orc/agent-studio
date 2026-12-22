@@ -343,9 +343,99 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             .ReattachAsync(slot, CancellationToken.None);
 
         Assert.Equal(3, exitCode);
-        Assert.Equal(2, handler.Reports.Count);
-        Assert.Equal(0, handler.CleanupAttempts);
+        Assert.Equal(3, handler.Reports.Count);
+        AssertSettlement(handler.Reports[^1], "ReportRejected", "status=413");
+        Assert.Equal(1, handler.CleanupAttempts);
         Assert.Empty(state.LoadAll());
+    }
+
+    [Fact]
+    public async Task A_report_refused_for_good_is_settled_with_a_short_report_rejected_report()
+    {
+        var handler = new ReducedReportHandler(HttpStatusCode.UnprocessableEntity, failures: 1);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        var options = Options();
+        using var client = new TaskServerClient(http, options.RunnerId,
+            usesDurableTaskServer: true, options: options);
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = await CreateCompletedSlotAsync(state);
+        var logs = new List<string>();
+
+        var exitCode = await new RemoteReviewExecutor(options, client, state, logs.Add)
+            .ReattachAsync(slot, CancellationToken.None);
+
+        Assert.Equal(3, exitCode);
+        Assert.Equal(2, handler.Reports.Count);
+        var settlement = AssertSettlement(handler.Reports[1], "ReportRejected", "status=422");
+        Assert.Equal(handler.Reports[0].Fence, settlement.Fence);
+        Assert.Equal(handler.Reports[0].LeaseId, settlement.LeaseId);
+        Assert.Equal(1, handler.CleanupAttempts);
+        Assert.Contains(logs, line => line.Contains("review-report-settled", StringComparison.Ordinal)
+            && line.Contains("classification=ReportRejected", StringComparison.Ordinal));
+        Assert.Empty(state.LoadAll());
+    }
+
+    [Fact]
+    public async Task A_refused_settlement_report_still_ends_the_attempt_locally()
+    {
+        var handler = new ReducedReportHandler(HttpStatusCode.UnprocessableEntity, failures: 2);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        var options = Options();
+        using var client = new TaskServerClient(http, options.RunnerId,
+            usesDurableTaskServer: true, options: options);
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = await CreateCompletedSlotAsync(state);
+        var logs = new List<string>();
+
+        var exitCode = await new RemoteReviewExecutor(options, client, state, logs.Add)
+            .ReattachAsync(slot, CancellationToken.None);
+
+        Assert.Equal(3, exitCode);
+        Assert.Equal(2, handler.Reports.Count);
+        AssertSettlement(handler.Reports[1], "ReportRejected", "status=422");
+        Assert.Equal(0, handler.CleanupAttempts);
+        Assert.Contains(logs, line => line.Contains("review-report-settlement-failed", StringComparison.Ordinal));
+        Assert.Contains(logs, line => line.Contains("review-report-terminal", StringComparison.Ordinal)
+            && line.Contains("settled=false", StringComparison.Ordinal));
+        Assert.Empty(state.LoadAll());
+    }
+
+    [Fact]
+    public async Task A_settlement_report_survives_a_transient_server_failure()
+    {
+        var handler = new ReducedReportHandler(HttpStatusCode.UnprocessableEntity, 1,
+            [HttpStatusCode.ServiceUnavailable]);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        var options = Options();
+        using var client = new TaskServerClient(http, options.RunnerId,
+            usesDurableTaskServer: true, options: options);
+        var state = new ReviewStateStore(options.StateDir);
+        var slot = await CreateCompletedSlotAsync(state);
+        var executor = new RemoteReviewExecutor(options, client, state, _ => { })
+        {
+            ReportRetryDelayOverride = _ => TimeSpan.Zero,
+        };
+
+        Assert.Equal(3, await executor.ReattachAsync(slot, CancellationToken.None));
+
+        Assert.Equal(3, handler.Reports.Count);
+        Assert.Equal(handler.Reports[1].IdempotencyKey,
+            AssertSettlement(handler.Reports[2], "ReportRejected", "status=422").IdempotencyKey);
+        Assert.Equal(1, handler.CleanupAttempts);
+        Assert.Empty(state.LoadAll());
+    }
+
+    private static ReviewReportRequest AssertSettlement(
+        ReviewReportRequest report, string classification, string status)
+    {
+        Assert.Equal("ReviewInfra", report.Outcome);
+        Assert.Equal(classification, report.FailureClassification);
+        Assert.StartsWith("review-report-settlement:", report.IdempotencyKey, StringComparison.Ordinal);
+        Assert.Contains(status, report.Summary, StringComparison.Ordinal);
+        Assert.Empty(report.Commands);
+        Assert.Empty(report.Artifacts);
+        Assert.Empty(report.Verdicts);
+        return report;
     }
 
     [Fact]
@@ -405,10 +495,12 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         var exitCode = await executor.ReattachAsync(slot, CancellationToken.None);
 
         Assert.Equal(3, exitCode);
-        Assert.Equal(1 + ReviewReportSubmissionPolicy.MaxReducedReportTransientFailures,
+        Assert.Equal(2 + ReviewReportSubmissionPolicy.MaxReducedReportTransientFailures,
             handler.Reports.Count);
-        Assert.All(handler.Reports.Skip(1), report => Assert.True(report.ArtifactsReduced));
-        Assert.Equal(0, handler.CleanupAttempts);
+        Assert.All(handler.Reports.Skip(1).Take(ReviewReportSubmissionPolicy.MaxReducedReportTransientFailures),
+            report => Assert.True(report.ArtifactsReduced));
+        AssertSettlement(handler.Reports[^1], "ReportDeliveryExhausted", "status=502");
+        Assert.Equal(1, handler.CleanupAttempts);
         Assert.Contains(logs, line => line.Contains(
             "classification=ReportDeliveryExhausted", StringComparison.Ordinal));
         Assert.Empty(state.LoadAll());

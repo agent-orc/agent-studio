@@ -1597,8 +1597,11 @@ public sealed partial class TaskServerStore
                 || (!string.IsNullOrWhiteSpace(command.AttemptId)
                     && !string.Equals(command.AttemptId, attempt.AttemptId, StringComparison.Ordinal))))
             return ("ReviewInfra", "CommandAttributionMismatch");
+        // AGT-5336: the runner settles an attempt whose own report was refused
+        // for good, or never delivered, with a report that carries no evidence.
         if (string.Equals(request.Outcome, "ReviewInfra", StringComparison.Ordinal)
-            && request.FailureClassification is "SnapshotUnavailable" or "SourceBundleDigestMismatch")
+            && request.FailureClassification is "SnapshotUnavailable" or "SourceBundleDigestMismatch"
+                or "ReportRejected" or "ReportDeliveryExhausted")
             return ("ReviewInfra", request.FailureClassification);
         if (!string.Equals(subject.RepositoryId, request.Workspace.RepositoryId, StringComparison.Ordinal))
             return ("ReviewInfra", "RepositoryMismatch");

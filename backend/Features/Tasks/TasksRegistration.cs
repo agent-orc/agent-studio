@@ -50,6 +50,11 @@ internal static class TasksRegistration
         // re-parsing the same files independently.
         registrations.AddSingleton<TaskReader>();
         registrations.AddSingleton<TaskProvenanceService>();
+        // AGT-5318: provenance and branch reclaim of a lane move run after the
+        // answer, from durable files, in move order.
+        registrations.AddSingleton<TaskMoveFollowUpQueue>();
+        registrations.AddSingleton<TaskMoveFollowUpHandler>();
+        registrationOrder.Add(495, () => registrations.AddHostedService<TaskMoveFollowUpWorker>());
         registrations.AddSingleton<BoardMergeStatusService>();
         registrations.AddSingleton<TaskIntegrationStatusService>();
         registrations.AddSingleton<TaskIntegrationRecoveryService>();

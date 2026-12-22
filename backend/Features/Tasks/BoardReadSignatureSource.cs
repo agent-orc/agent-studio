@@ -215,6 +215,20 @@ public sealed class BoardReadSignatureSource(
             hash.Add(status.ActiveJobId);
             hash.Add(status.QueuedJobIds.Count);
             foreach (var queued in status.QueuedJobIds) hash.Add(queued);
+            // The waiting reason of a Ready card comes from the breaker, the
+            // pickup gate and the per-card skips. Pickup ticks change them in
+            // memory, so no file or index generation moves with them (AGT-5341).
+            hash.Add(status.BreakerCooldownUntil);
+            hash.Add(status.BreakerReason);
+            hash.Add(status.PickupGate?.Code);
+            hash.Add(status.PickupGate?.Detail);
+            hash.Add(status.PickupSkips.Count);
+            foreach (var skip in status.PickupSkips)
+            {
+                hash.Add(skip.JobId);
+                hash.Add(skip.Code);
+                hash.Add(skip.Detail);
+            }
         }
 
         using var cardTrace = TaskSwitchTrace.Span("compose.cards");

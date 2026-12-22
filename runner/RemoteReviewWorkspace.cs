@@ -402,7 +402,12 @@ public sealed partial class RemoteReviewWorkspace
         var verdicts = resume?.Verdicts?.ToList()
                        ?? _subject.Plan.CarriedVerdicts?.ToList()
                        ?? [];
-        IReadOnlyList<ReviewCommandDto> plannedCommands = _subject.Plan.Commands;
+        // AGT-5334: a resumed attempt keeps the scoped plan its first worker
+        // derived, so carried aspects stay carried and finding aspects keep
+        // their previous-finding prompt.
+        IReadOnlyList<ReviewCommandDto> plannedCommands = resume?.ScopedCommands
+            ?? (resume is null ? _subject.Plan.Commands : WithoutCarriedAspects(_subject.Plan.Commands, verdicts));
+        var scopedCommands = resume?.ScopedCommands;
         var artifacts = resume?.Artifacts?.ToList() ?? [];
         DependencyCacheSession? candidateCache = null;
         var candidateScopes = (_subject.Plan.Preparation ?? [])
@@ -448,6 +453,7 @@ public sealed partial class RemoteReviewWorkspace
             {
                 var scoped = await PlanScopedReviewAsync(_subject.Plan.ScopedReview, plannedCommands, ct);
                 plannedCommands = scoped.Commands;
+                scopedCommands = scoped.Commands;
                 verdicts.AddRange(scoped.CarriedVerdicts);
             }
 
@@ -473,6 +479,11 @@ public sealed partial class RemoteReviewWorkspace
             if (ReviewVerifyReceiptReuse.MaySkipPreparation(pendingTools, reusableVerify.Keys.ToArray()))
                 _log($"review preparation skipped: every pending tool step ({pendingTools.Length}) is reused from a receipt");
             else
+            {
+                // AGT-5334: preparation runs again on a resumed attempt; its
+                // new evidence replaces the checkpointed one instead of
+                // reporting the step twice.
+                if (resume is not null) RemoveCandidatePreparationEvidence(commands, artifacts);
                 candidateCache = await ExecutePreparationAsync(
                     RepositoryPath,
                     "candidate",
@@ -481,6 +492,7 @@ public sealed partial class RemoteReviewWorkspace
                     commands,
                     artifacts,
                     ct, runProjectPrepare: pendingTools.Length > 0);
+            }
 
             // AGT-3424 (AGT-3400 PK7, option X-B): tool commands run first.
             // Whatever stops the attempt here stops it before any agent aspect
@@ -1078,6 +1090,17 @@ public sealed partial class RemoteReviewWorkspace
                 retryPerformed = true;
                 await EnsureRetryDependenciesAsync(
                     RepositoryPath, "candidate", command.StepId, commands, artifacts, ct);
+                if (ReviewHostFailurePolicy.Classify(command, execution.Process, execution.AgentUsage is not null) is not null)
+                {
+                    commands.Add(await AddCommandEvidenceAsync(
+                        command.StepId, command.Aspect, command.FileName, command.Arguments,
+                        headBefore, treeBefore, execution.Process, execution.StartedAt,
+                        execution.FinishedAt, execution.Signal, command.TimeoutSeconds,
+                        "verification", "candidate", null, null, true, false, null,
+                        artifacts, ct, command, envelope: execution.Envelope));
+                    await ThrowIfHostFailureAsync(
+                        "Review report retry", command, execution, candidateCache, commands, artifacts, ct);
+                }
                 if (execution.Signal is null
                     && ReviewTestReportPolicy.Missing(command, execution.Process, setupChangeReason is not null))
                 {
@@ -1763,7 +1786,8 @@ public sealed partial class RemoteReviewWorkspace
                     verdicts.ToArray(),
                     containedDeliveryPaths,
                     reviewedTargetPaths,
-                    reviewedTargetMergeBaseSha),
+                    reviewedTargetMergeBaseSha,
+                    scopedCommands),
                 ct);
         }
 
@@ -2006,6 +2030,50 @@ public sealed partial class RemoteReviewWorkspace
             .ToArray();
         for (var index = 0; index < positions.Length; index++)
             ledger[positions[index]] = ordered[index];
+    }
+
+    /// <summary>
+    /// AGT-5334: a checkpoint written before the scoped plan was persisted
+    /// still holds the carried verdicts; their aspects are not run again.
+    /// </summary>
+    private IReadOnlyList<ReviewCommandDto> WithoutCarriedAspects(
+        IReadOnlyList<ReviewCommandDto> commands,
+        IReadOnlyList<ReviewVerdictDto> verdicts)
+    {
+        if (_subject.Plan.ScopedReview is null || (_subject.Plan.CarriedVerdicts?.Count ?? 0) > 0) return commands;
+        var carried = verdicts
+            .Where(verdict => verdict.CarriedOverFrom is not null)
+            .Select(verdict => verdict.Aspect)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return carried.Count == 0
+            ? commands
+            : commands.Where(command => !ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                                        || !carried.Contains(command.Aspect)).ToArray();
+    }
+
+    /// <summary>
+    /// AGT-5334: drops the candidate preparation evidence and its output
+    /// artifacts that a checkpoint carried over, before preparation runs again.
+    /// </summary>
+    private static void RemoveCandidatePreparationEvidence(
+        List<ReviewCommandEvidenceDto> commands,
+        List<ReviewArtifactEvidenceDto> artifacts)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var timingPrefixes = new List<string>();
+        foreach (var item in commands.Where(IsCandidatePreparation))
+        {
+            names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stdout"));
+            names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stderr"));
+            timingPrefixes.Add($"{SafeSegment(item.WorkspaceRole)}.{SafeSegment(item.StepId)}.timing.");
+        }
+        if (names.Count == 0) return;
+        commands.RemoveAll(IsCandidatePreparation);
+        artifacts.RemoveAll(artifact => names.Contains(artifact.Name)
+            || timingPrefixes.Any(prefix => artifact.Name.StartsWith(prefix, StringComparison.Ordinal)));
+
+        static bool IsCandidatePreparation(ReviewCommandEvidenceDto item)
+            => item.Phase == "preparation" && item.WorkspaceRole == "candidate";
     }
 
     private static bool CanResumeCommand(
@@ -2554,6 +2622,43 @@ public sealed partial class RemoteReviewWorkspace
         return cache;
     }
 
+    private async Task ThrowIfHostFailureAsync(
+        string run,
+        ReviewCommandDto command,
+        CommandExecution execution,
+        DependencyCacheSession? cache,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        CancellationToken ct)
+    {
+        // AGT-5335: every execution passes the same host checks before its
+        // result may grade the delivery or enter the baseline store.
+        var classification = ReviewHostFailurePolicy.Classify(
+            command, execution.Process, execution.AgentUsage is not null);
+        if (classification is null) return;
+        var budget = BudgetSummary(command.TimeoutSeconds, execution, command.Model);
+        if (classification == ReviewHostFailurePolicy.ToolUnavailableClassification)
+        {
+            var quarantined = QuarantineRestoredCache(cache, command.StepId, execution.Process);
+            throw await InfrastructureFailureAsync(
+                classification,
+                $"{run} '{command.StepId}' could not use its declared toolchain: " +
+                $"{CommandLine(command)}; exit={execution.Process.ExitCode}; budget={budget}." +
+                (quarantined is null ? "" : $" quarantinedCacheEntry={quarantined}."),
+                commands, artifacts, ct);
+        }
+        throw await InfrastructureFailureAsync(
+            classification,
+            classification == ReviewInfraAttributionPolicy.TmpMountTornDownClassification
+                ? $"{run} '{command.StepId}' failed with a torn-down-/tmp signature " +
+                  "(MSB1025, SocketException (99), or a NuGet mkdtemp ENOENT), not a product failure: " +
+                  $"{CommandLine(command)}; exit={execution.Process.ExitCode}; budget={budget}."
+                : $"{run} '{command.StepId}' was refused by its CLI before grading: " +
+                  $"{CommandLine(command)}; exit={execution.Process.ExitCode}; cause={classification}; " +
+                  $"detail={FailureDetail(execution.Process)}; budget={budget}.",
+            commands, artifacts, ct);
+    }
+
     /// <summary>
     /// AGT-3748: quarantines the entry this workspace restored when a review
     /// command then misses a declared tool or module. Returns the quarantine
@@ -2683,8 +2788,8 @@ public sealed partial class RemoteReviewWorkspace
             repeatObservation,
             ParsedTestFailures(process).Concat(comparison?.NewFailures ?? []).Concat(comparison?.PreExistingFailures ?? [])
                 .Concat(comparison?.InitialFailures ?? []).Distinct(StringComparer.Ordinal)
-                .ToDictionary(test => test, test => ReviewCommandExitDiagnosis.OutputTail(
-                    TestFailureMessages.FirstError(process.StdOut + "\n" + process.StdErr, test), "").Stdout,
+                .ToDictionary(test => test, test => ReviewCommandExitDiagnosis.FailureMessage(
+                    TestFailureMessages.FirstError(process.StdOut + "\n" + process.StdErr, test)),
                     StringComparer.Ordinal),
             plannedCommand?.CliType,
             plannedCommand?.ModelSelection)
@@ -2827,11 +2932,7 @@ public sealed partial class RemoteReviewWorkspace
     }
 
     private static bool MissingToolchain(ProcessResult process)
-        => process.ExitCode == 127
-           || (process.ExitCode != 0
-               && (process.StdOut + "\n" + process.StdErr).Contains(
-                   "node_modules/@angular/cli/bin/ng.js",
-                   StringComparison.OrdinalIgnoreCase));
+        => ReviewHostFailurePolicy.MissingToolchain(process);
 
     /// <summary>
     /// AGT-2750: a <c>PrivateTmp=true</c> unit restart deletes the detached
@@ -2848,10 +2949,9 @@ public sealed partial class RemoteReviewWorkspace
     /// process-level evidence only (AGT-2857).
     /// </summary>
     private static bool TmpMountTornDownDuringBuild(ProcessResult process)
-        => ReviewInfraAttributionPolicy.Attribute(process)
-           == ReviewInfraAttribution.TmpMountTornDown;
+        => ReviewHostFailurePolicy.TmpMountTornDown(process);
 
-    private static string FailureDetail(ProcessResult process)
+    internal static string FailureDetail(ProcessResult process)
     {
         var source = !string.IsNullOrWhiteSpace(process.StdErr)
             ? process.StdErr
@@ -2863,8 +2963,7 @@ public sealed partial class RemoteReviewWorkspace
                 "Dependency preparation directory is missing:",
                 StringComparison.Ordinal))
             return detail;
-        const int maximumLength = 1_000;
-        return detail.Length <= maximumLength ? detail : detail[..maximumLength];
+        return ReviewFailureText.Shorten(detail, 1_000);
     }
 
     /// <summary>
@@ -3006,6 +3105,29 @@ public sealed partial class RemoteReviewWorkspace
         return candidate;
     }
 
+    /// <summary>
+    /// AGT-5334: the baseline path depends only on the command, so a worker
+    /// that died while measuring it left the worktree that a relaunched worker
+    /// would add again. The prune also clears a registration whose folder is
+    /// already gone, as after the AGT-5326 restart sweep.
+    /// </summary>
+    private async Task RemoveLeftoverBaselineWorktreeAsync(string baselinePath, CancellationToken ct)
+    {
+        if (Directory.Exists(baselinePath))
+        {
+            _log($"review baseline worktree left by an earlier worker, removing path={baselinePath}");
+            var removed = await ProcessRunner.RunAsync(
+                "git", ["worktree", "remove", "--force", baselinePath], RepositoryPath,
+                environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            if (!removed.Success && !ResilientDirectory.TryDelete(baselinePath))
+                _log($"review baseline worktree removal failed path={baselinePath}: {removed.StdErr.Trim()}");
+        }
+        var pruned = await ProcessRunner.RunAsync(
+            "git", ["worktree", "prune"], RepositoryPath,
+            environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+        if (!pruned.Success) _log($"review baseline worktree prune failed: {pruned.StdErr.Trim()}");
+    }
+
     private async Task<(BaselineComparison? Comparison, ReviewInfrastructureException? MissingReport)> CompareToBaselineAsync(
         ReviewCommandDto command,
         ProcessResult subjectResult,
@@ -3041,6 +3163,7 @@ public sealed partial class RemoteReviewWorkspace
             return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct), null);
 
         var baselinePath = Path.Combine(AttemptRoot, $"baseline-{commandHash[..12]}");
+        await RemoveLeftoverBaselineWorktreeAsync(baselinePath, ct);
         try
         {
             var worktree = await ProcessRunner.RunAsync(
@@ -3143,22 +3266,11 @@ public sealed partial class RemoteReviewWorkspace
                 dependencyCache: null,
                 artifacts,
                 ct, envelope: execution.Envelope));
+            await ThrowIfHostFailureAsync(
+                "Baseline review command", command, execution, baselineCache, commands, artifacts, ct);
             if (MissingRequiredTests(command, execution) is { } missingRequired)
                 throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
                     $"Merge base {baselineSha}, {command.StepId}: {missingRequired}", commands, artifacts, ct);
-            if (MissingToolchain(execution.Process))
-            {
-                var quarantined = QuarantineRestoredCache(baselineCache, command.StepId, execution.Process);
-                throw await InfrastructureFailureAsync(
-                    "ToolUnavailable",
-                    $"Baseline review command '{command.StepId}' could not use its declared toolchain: " +
-                    $"{CommandLine(command)}; exit={execution.Process.ExitCode}; " +
-                    $"budget={BudgetSummary(command.TimeoutSeconds, execution, command.Model)}." +
-                    (quarantined is null ? "" : $" quarantinedCacheEntry={quarantined}."),
-                    commands,
-                    artifacts,
-                    ct);
-            }
             if (StalledWithoutCpuProgress(execution))
             {
                 throw await InfrastructureFailureAsync(
@@ -3199,6 +3311,8 @@ public sealed partial class RemoteReviewWorkspace
                     artifacts, ct, envelope: execution.Envelope));
                 await EnsureRetryDependenciesAsync(
                     baselinePath, "baseline", command.StepId, commands, artifacts, ct);
+                await ThrowIfHostFailureAsync(
+                    "Baseline report retry", command, execution, baselineCache, commands, artifacts, ct);
             }
         }
         finally
@@ -5413,7 +5527,8 @@ internal sealed record ReviewExecutionCheckpoint(
     IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
     IReadOnlyList<string>? ContainedDeliveryPaths = null,
     IReadOnlyList<string>? ReviewedTargetPaths = null,
-    string? ReviewedTargetMergeBaseSha = null);
+    string? ReviewedTargetMergeBaseSha = null,
+    IReadOnlyList<ReviewCommandDto>? ScopedCommands = null);
 
 internal sealed record CommandExecution(
     ProcessResult Process,

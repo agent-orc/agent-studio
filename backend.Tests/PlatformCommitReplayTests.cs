@@ -148,6 +148,65 @@ public sealed class PlatformCommitReplayTests : IDisposable
         Assert.Equal(stale, LocalTip());
     }
 
+    /// <summary>
+    /// AGT-5338: a Dossier publication whose lane merge conflicts used to take
+    /// the lane every sweep, forever, with the same stale pin. It now waits
+    /// for a new published tip, also across a restart, then tries once on it
+    /// and parks with one advisory.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Sweep_ConflictingDossier_TriesOnceOnTheNextTipThenParksWithOneAdvisory()
+    {
+        WriteDescriptor("dossier");
+        RunGit(_checkout, "commit", "-q", "-am", "chore(workbench): record decision for tracked");
+        var dossier = LocalTip();
+        File.WriteAllText(Path.Combine(_integration, Descriptor), "{\n  \"id\": \"tracked\",\n  \"tags\": [\"remote\"]\n}\n");
+        RunGit(_integration, "commit", "-q", "-am", "integrate: conflicting tags");
+        RunGit(_integration, "push", "-q", "origin", "develop");
+        var failedTip = RemoteTip();
+        var queue = Queue();
+        var obligation = new WorkspaceArtifactPushRequest(_checkout, "dossier-tracked", "develop", dossier, "Project");
+        Assert.True(queue.Enqueue(obligation));
+        var folder = queue.IntegrationFolder(obligation);
+        var advisories = new SupervisorAdvisoryStore();
+
+        using (var worker = DossierWorker(queue, advisories))
+        {
+            await worker.SweepPendingAsync(default);
+            await worker.SweepPendingAsync(default);
+        }
+
+        var first = DossierPublicationAttemptStore.Read(folder);
+        Assert.Equal(1, first?.Failures);
+        Assert.Equal(failedTip, first?.PublishedTip);
+        Assert.Single(queue.PendingRequests());
+        Assert.Empty(advisories.Snapshot(_checkout, "Project"));
+
+        // A restarted host reads the same attempt and does not try the same tip again.
+        var restartedQueue = Queue();
+        using (var restarted = DossierWorker(restartedQueue, advisories))
+            await restarted.SweepPendingAsync(default);
+        Assert.Equal(first, DossierPublicationAttemptStore.Read(folder));
+        Assert.Single(restartedQueue.PendingRequests());
+
+        var nextTip = PublishIntegrations(1);
+        using (var worker = DossierWorker(restartedQueue, advisories))
+        {
+            await worker.SweepPendingAsync(default);
+            await worker.SweepPendingAsync(default);
+        }
+
+        var second = DossierPublicationAttemptStore.Read(folder);
+        Assert.Equal(2, second?.Failures);
+        Assert.Equal(nextTip, second?.PublishedTip);
+        Assert.Empty(restartedQueue.PendingRequests());
+        var advisory = Assert.Single(advisories.Snapshot(_checkout, "Project"));
+        Assert.Equal("dossier-publication-parked", advisory.Topic);
+        Assert.Contains(dossier, advisory.Message);
+        Assert.Equal(nextTip, RemoteTip());
+    }
+
     private string PublishIntegrations(int count)
     {
         for (var i = 0; i < count; i++)
@@ -189,6 +248,20 @@ public sealed class PlatformCommitReplayTests : IDisposable
     private WorkspaceArtifactPushWorker Worker(WorkspaceArtifactPushQueue queue, SupervisorAdvisoryStore? advisories = null) =>
         new(queue, NullLogger<WorkspaceArtifactPushWorker>.Instance, Config(), null, advisories,
             new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), null, Git(), Leases());
+
+    private WorkspaceArtifactPushWorker DossierWorker(WorkspaceArtifactPushQueue queue, SupervisorAdvisoryStore advisories)
+    {
+        var git = Git();
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, Config());
+        settings.SetIntegrationBranch("Project", "develop");
+        var lane = new MergeIntoDevelopRunner(
+            git,
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<MergeIntoDevelopRunner>.Instance,
+            projectSettings: settings);
+        return new(queue, NullLogger<WorkspaceArtifactPushWorker>.Instance, Config(), null, advisories,
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), null, git, Leases(), lane, settings);
+    }
 
     private GitService Git()
     {
