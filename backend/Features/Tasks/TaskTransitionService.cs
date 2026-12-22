@@ -214,6 +214,9 @@ public sealed class TaskTransitionService
         bool requireVerifiedPublication = false,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
+        // AGT-5318: self time of this span is the preflight; the lane write
+        // and the follow-up work have spans of their own.
+        using var admissionSpan = TaskSwitchTrace.Span("move.admission");
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
         if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
@@ -435,6 +438,7 @@ public sealed class TaskTransitionService
                 }
                 return null;
             }
+            using var laneWrite = TaskSwitchTrace.Span("move.lane-write");
             var moved = _states.MoveJob(
                 jobId,
                 targetState,
@@ -562,6 +566,7 @@ public sealed class TaskTransitionService
             ? MoveWithTerminalLifecycle()
             : await occurrenceStore.WithCardMoveAsync(projectName, info.Id, fromState, targetState,
                 () => Task.FromResult(MoveWithTerminalLifecycle()), ct);
+        using var followUpSpan = TaskSwitchTrace.Span("move.follow-up");
         if (outcome.Status == MoveJobStatus.Success && magazinePublication is not null)
             magazinePublisher!.Complete(magazinePublication);
 
@@ -834,12 +839,24 @@ public sealed class TaskTransitionService
             // task/<id> tip + integration head at this lane crossing so the board
             // can graph "where does this work live" historically. Best-effort and
             // fully guarded inside the service - it runs after the move has landed,
-            // so it can never undo the transition. Re-find post-move so the record
-            // is written to the folder's new location with fresh provenance.
+            // so it can never undo the transition. AGT-5318: the request pins the
+            // refs from the ref files; the Git reads and the task.json write run
+            // after the answer, in move order, through the durable follow-up queue.
             if (_provenance != null && !suppressProductExecution)
             {
-                var anchored = _scanner.FindJob(jobId, watchPath);
-                if (anchored != null) _provenance.RecordTransition(anchored, targetState);
+                using var provenanceSpan = TaskSwitchTrace.Span("move.provenance");
+                // A folder that kept its path (flat layout) needs no lookup.
+                var movedFolder = outcome.NewFolderPath ?? info.FolderPath;
+                var anchored = WatchPathComparison.PathsEqual(movedFolder, info.FolderPath)
+                    ? info with { State = targetState }
+                    : _scanner.FindJob(jobId, watchPath);
+                if (anchored != null)
+                {
+                    var anchor = _provenance.CaptureAnchor(anchored, targetState,
+                        outcome.EnteredLaneAtUtc ?? _time.GetUtcNow().UtcDateTime);
+                    if (!EnqueueFollowUp(anchored, TaskMoveFollowUpKinds.Provenance, targetState, anchor.AtUtc, anchor))
+                        _provenance.CompleteTransition(anchored, anchor);
+                }
             }
 
             if (targetState == TaskStates.Completed && autoPushStrategy != AutoPushStrategies.Never && !isReadOnly)
@@ -863,6 +880,7 @@ public sealed class TaskTransitionService
 
             try
             {
+                using var events = TaskSwitchTrace.Span("move.events");
                 OnJobMoved?.Invoke(projectName, jobId, fromState, targetState);
             }
             catch (Exception ex)
@@ -909,7 +927,28 @@ public sealed class TaskTransitionService
         // already relocated the folder, so re-resolve it post-move for the
         // timeline echo.
         var archivedFolderPath = _scanner.FindJob(jobId, watchPath)?.FolderPath;
+        // AGT-5318: the reclaim deletes refs (and may reach origin); it runs
+        // after the answer, behind this card's provenance anchor.
+        if (EnqueueFollowUp(info with { FolderPath = archivedFolderPath ?? info.FolderPath, State = TaskStates.Archive },
+                TaskMoveFollowUpKinds.BranchReclaim, TaskStates.Archive, _time.GetUtcNow().UtcDateTime,
+                repositoryRoot: repoRoot, taskKey: taskKey))
+            return;
         _branchReclaim.ReclaimAfterArchive(projectName, repoRoot, taskKey, archivedFolderPath);
+    }
+
+    /// <summary>
+    /// Hands lane-move work that does not decide about the move to the durable
+    /// follow-up queue (AGT-5318). False without a queue or when the follow-up
+    /// could not be written; the caller then runs the work in the request.
+    /// </summary>
+    private bool EnqueueFollowUp(TaskInfo card, string kind, string lane, DateTime atUtc,
+        TaskProvenanceAnchor? anchor = null, string? repositoryRoot = null, string? taskKey = null)
+    {
+        using var span = TaskSwitchTrace.Span("move.deferred-enqueue");
+        return _services?.GetService<TaskMoveFollowUpQueue>() is { } queue
+            && queue.TryEnqueue(new TaskMoveFollowUp(Guid.NewGuid().ToString("N"), 0, kind,
+                card.ProjectName, card.WatchPath, card.Id, taskKey ?? card.Key ?? card.TaskKey, card.FolderPath,
+                lane, atUtc, anchor, repositoryRoot));
     }
 
     private bool HasFailedIntegrationRound(string folderPath)

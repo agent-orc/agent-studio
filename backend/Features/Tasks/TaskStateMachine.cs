@@ -162,11 +162,14 @@ public class TaskStateMachine
         // the first scan. An uncached scan enumerates every lane separately;
         // without this early lock it can miss a different task that another
         // writer moves between those enumerations.
-        using var requestedPathLock = string.IsNullOrWhiteSpace(watchPath)
-            ? null
-            : acceptedResearchFields is null
-                ? _laneMutex.Acquire(watchPath)
-                : _laneMutex.TryAcquireStrict(watchPath);
+        IDisposable? acquiredPathLock;
+        using (TaskSwitchTrace.Span("lock.lane"))
+            acquiredPathLock = string.IsNullOrWhiteSpace(watchPath)
+                ? null
+                : acceptedResearchFields is null
+                    ? _laneMutex.Acquire(watchPath)
+                    : _laneMutex.TryAcquireStrict(watchPath);
+        using var requestedPathLock = acquiredPathLock;
         if (acceptedResearchFields is not null && requestedPathLock is null)
             return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The card is moving. Retry the Magazine review transition.");
         var info = FindJobForLaneMutation(jobId, watchPath);
@@ -353,9 +356,11 @@ public class TaskStateMachine
                 var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger,
                     targetState == TaskStates.Ready ? operationId : null, acceptedResearchFields);
                 if (result.Location == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+                DateTime? enteredLaneAt = null;
                 if (result.Changed)
                 {
-                    TaskJsonFile.UpdateField(recheck.FolderPath, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+                    enteredLaneAt = DateTime.UtcNow;
+                    TaskJsonFile.UpdateField(recheck.FolderPath, "enteredLaneAt", enteredLaneAt.Value.ToString("o"), _logger);
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
@@ -365,14 +370,19 @@ public class TaskStateMachine
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
                         transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
-                    _scanner.InvalidateCache();
-                    _scanner.PublishCoreFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
+                    // AGT-5318: the folder stays, so the move publishes the card
+                    // instead of sending the next lookup to a full workspace scan.
+                    using (TaskSwitchTrace.Span("move.board-projection"))
+                        _scanner.PublishMovedFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
                     EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, recheck.Id, recheck.State, targetState);
                     ClearReviewPriorityOnExit(recheck, targetState);
                     UpdateCompletionGateCancellation(recheck, targetState);
                     ReleaseSettledConflict(recheck, targetState, recheck.FolderPath);
                 }
-                return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
+                return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath)
+                {
+                    EnteredLaneAtUtc = enteredLaneAt,
+                };
             }
             catch (Exception ex)
             {
@@ -445,8 +455,9 @@ public class TaskStateMachine
             // Lane-entry sort anchor: the task just entered targetState, so
             // re-stamp its entry time. Drives the lane-entry default sort
             // (newest entry on top). Migration paths deliberately skip this.
+            var enteredLaneAt = DateTime.UtcNow;
             if (!stagedResearchMetadata)
-                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt.ToString("o"), _logger);
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
@@ -467,9 +478,12 @@ public class TaskStateMachine
             // sequence (e.g. drag a card, frontend re-polls) never sees the
             // pre-move snapshot. The 250 ms FileSystemWatcher debounce alone
             // is too slow for that round-trip.
-            _scanner.InvalidateCache();
-            _scanner.MoveCoreFromFolder(recheck.FolderPath, targetDir,
-                recheck.WatchPath, recheck.ProjectName, targetState);
+            using (TaskSwitchTrace.Span("move.board-projection"))
+            {
+                _scanner.InvalidateCache();
+                _scanner.MoveCoreFromFolder(recheck.FolderPath, targetDir,
+                    recheck.WatchPath, recheck.ProjectName, targetState);
+            }
             EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, targetSlug, recheck.State, targetState);
             ClearReviewPriorityOnExit(recheck, targetState);
             UpdateCompletionGateCancellation(recheck, targetState);
@@ -477,7 +491,10 @@ public class TaskStateMachine
             // Hand the post-move path back to the caller so chat-log writes
             // and follow-up files cannot land in the now-vanished source
             // folder via a stale FindJob result (see MoveJobOutcome docs).
-            return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: targetDir);
+            return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: targetDir)
+            {
+                EnteredLaneAtUtc = enteredLaneAt,
+            };
         }
         catch (Exception ex)
         {
@@ -1326,9 +1343,10 @@ public class TaskStateMachine
 
         var operationId = Guid.NewGuid().ToString("N");
         var sourceParent = Path.GetDirectoryName(recheck.FolderPath)!;
-        var sourceStage = Path.Combine(sourceParent, $".moving-{Path.GetFileName(recheck.FolderPath)}-{operationId}");
+        var sourceStage = Path.Combine(sourceParent,
+            ChangeProjectRecoveryPolicy.SourceStageName(Path.GetFileName(recheck.FolderPath), operationId));
         var targetParent = Path.GetDirectoryName(targetDir)!;
-        var targetStage = Path.Combine(targetParent, $".incoming-{destinationKey}-{operationId}");
+        var targetStage = Path.Combine(targetParent, ChangeProjectRecoveryPolicy.TargetStageName(destinationKey, operationId));
         var sourceStaged = false;
         var targetPromoted = false;
         var referenceUpdates = BuildReferenceUpdates(recheck.Key, destinationKey, recheck.FolderPath, targetDir);
@@ -1479,9 +1497,9 @@ public class TaskStateMachine
 
     public void EnsureStateFoldersAndMigrate()
     {
-        foreach (var entry in _scanner.GetWatchPaths())
+        var watchPaths = _scanner.GetWatchPaths().Select(entry => entry.Path).ToList();
+        foreach (var watchPath in watchPaths)
         {
-            var watchPath = entry.Path;
             if (!Directory.Exists(watchPath))
             {
                 Directory.CreateDirectory(watchPath);
@@ -1489,7 +1507,22 @@ public class TaskStateMachine
 
             Directory.CreateDirectory(TaskStorageLayout.JobsRoot(watchPath));
             Directory.CreateDirectory(TaskStorageLayout.IndexRoot(watchPath));
+        }
 
+        // A stopped project change leaves the card in a dot-prefixed staging
+        // folder that the index rebuild skips. Bring it back first; a failed
+        // recovery must not stop the start.
+        try
+        {
+            RecoverInterruptedProjectChanges(watchPaths);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "change-project-recovery-failed; staged project changes stay hidden until the next start");
+        }
+
+        foreach (var watchPath in watchPaths)
+        {
             // Derived index (id/by-key.json + by-state.json) is rebuilt from
             // the task.json source-of-truth so it always reflects on-disk state.
             // No data-moving migration runs at boot: the layout is fixed and
@@ -1497,6 +1530,116 @@ public class TaskStateMachine
             // the shared workspace is exactly what corrupted it twice).
             TaskLayoutIndex.Rebuild(watchPath, _logger);
         }
+    }
+
+    /// <summary>
+    /// Start-time recovery for <see cref="ChangeProject"/> runs that stopped
+    /// before their commit point. A staged source whose copy never became
+    /// visible in the destination is renamed back to its own folder. A staged
+    /// source whose copy is already live, or whose name is taken, stays hidden.
+    /// Nothing is deleted: kept staging folders and partial destination copies
+    /// are reported for the operator. Runs only at start, before any move can
+    /// hold a staging folder.
+    /// </summary>
+    internal IReadOnlyList<ChangeProjectRecoveryReport> RecoverInterruptedProjectChanges(IReadOnlyList<string> watchPaths)
+    {
+        var reports = new List<ChangeProjectRecoveryReport>();
+        var visibleKeys = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var previousKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var watchPath in watchPaths)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var jobDir in TaskStorageLayout.EnumerateJobDirs(watchPath))
+            {
+                var (key, previousKey) = ReadKeys(jobDir);
+                if (!string.IsNullOrWhiteSpace(key)) keys.Add(key);
+                if (!string.IsNullOrWhiteSpace(previousKey)) previousKeys.Add(previousKey);
+            }
+            visibleKeys[watchPath] = keys;
+        }
+
+        foreach (var watchPath in watchPaths)
+        {
+            var jobsRoot = TaskStorageLayout.JobsRoot(watchPath);
+            if (!Directory.Exists(jobsRoot)) continue;
+            foreach (var bucketDir in Directory.EnumerateDirectories(jobsRoot))
+            {
+                if (Path.GetFileName(bucketDir).StartsWith('.')) continue;
+                foreach (var stageDir in Directory.EnumerateDirectories(bucketDir, ".*").Order(StringComparer.Ordinal).ToList())
+                {
+                    var stageName = Path.GetFileName(stageDir);
+                    if (ChangeProjectRecoveryPolicy.IsTargetStage(stageName))
+                    {
+                        _logger.LogWarning(
+                            "change-project-recovery-incoming-kept path={Path}; a partial destination copy of a stopped project change, safe to delete",
+                            stageDir);
+                        reports.Add(new(stageDir, null, ChangeProjectRecoveryAction.KeepIncoming));
+                        continue;
+                    }
+                    if (!ChangeProjectRecoveryPolicy.TryParseSourceStage(stageName, out var folderName)) continue;
+
+                    var stagedKey = ReadKeys(stageDir).Key;
+                    if (string.IsNullOrWhiteSpace(stagedKey)) stagedKey = folderName;
+                    var originalDir = Path.Combine(bucketDir, folderName);
+                    var action = ChangeProjectRecoveryPolicy.Decide(new StagedSourceFacts(
+                        VisibleFolderExists: Directory.Exists(originalDir),
+                        VisibleKeyExists: visibleKeys[watchPath].Contains(stagedKey),
+                        PromotedInOtherProject: previousKeys.Contains(stagedKey)));
+                    if (action == ChangeProjectRecoveryAction.Restore)
+                    {
+                        try
+                        {
+                            Directory.Move(stageDir, originalDir);
+                            visibleKeys[watchPath].Add(stagedKey);
+                            _logger.LogWarning(
+                                "change-project-recovery-restored key={Key} path={Path}; a stopped project change left the card hidden",
+                                stagedKey, originalDir);
+                            reports.Add(new(originalDir, stagedKey, action));
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex,
+                                "change-project-recovery-restore-failed key={Key} stage={Stage}", stagedKey, stageDir);
+                            reports.Add(new(stageDir, stagedKey, ChangeProjectRecoveryAction.RestoreFailed));
+                        }
+                        continue;
+                    }
+                    if (action == ChangeProjectRecoveryAction.KeepPromoted)
+                        _logger.LogWarning(
+                            "change-project-recovery-promoted-stage-kept key={Key} stage={Stage}; the card lives in its destination project, the staged source is safe to delete",
+                            stagedKey, stageDir);
+                    else
+                        _logger.LogError(
+                            "change-project-recovery-conflict key={Key} stage={Stage}; a visible card already holds this name or key, compare both before deleting",
+                            stagedKey, stageDir);
+                    reports.Add(new(stageDir, stagedKey, action));
+                }
+            }
+        }
+        return reports;
+    }
+
+    private (string? Key, string? PreviousKey) ReadKeys(string jobDir)
+    {
+        var path = Path.Combine(jobDir, "task.json");
+        if (!File.Exists(path)) return (null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return (StringProperty(doc.RootElement, "key"), StringProperty(doc.RootElement, "previousKey"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "change-project-recovery: unreadable task.json at {Dir}", jobDir);
+            return (null, null);
+        }
+
+        static string? StringProperty(JsonElement root, string name) =>
+            root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
     }
 
     internal static bool IsFlatLayoutJobDir(string jobDir)

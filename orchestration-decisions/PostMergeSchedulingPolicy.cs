@@ -6,8 +6,33 @@ namespace AgentStudio.OrchestrationDecisions;
 public static class PostMergeSchedulingPolicy
 {
     public static bool CodingHostHasCapacity(int occupiedSlots, int slots, double? loadPerCore, double maxLoadPerCore)
-        => occupiedSlots >= 0 && occupiedSlots < slots
-           && (loadPerCore is null || double.IsFinite(loadPerCore.Value) && loadPerCore >= 0 && loadPerCore <= maxLoadPerCore);
+        => !CodingSlotsFull(occupiedSlots, slots) && !LoadAboveLimit(loadPerCore, maxLoadPerCore);
+
+    /// <summary>No free coding slot, or an occupancy that cannot be trusted.</summary>
+    public static bool CodingSlotsFull(int occupiedSlots, int slots)
+        => occupiedSlots < 0 || occupiedSlots >= slots;
+
+    /// <summary>A load above the limit, or a load value that cannot be trusted. Unknown load admits.</summary>
+    public static bool LoadAboveLimit(double? loadPerCore, double maxLoadPerCore)
+        => loadPerCore is { } load && (!double.IsFinite(load) || load < 0 || load > maxLoadPerCore);
+
+    /// <summary>
+    /// AGT-5344: how long a reservation may keep coding slots closed without its
+    /// window starting, and how long the host then takes coding work before the
+    /// window reserves again. Source: 437 coding runs of PROJ-002 measured from the
+    /// task result folders of the coding host, 2026-12-06 to 2026-12-22 (first to
+    /// last result file): median 19 minutes, p90 49 minutes. Within this bound nine
+    /// of ten coding runs that were active when the reservation began have ended; a
+    /// window still waiting after it waits for something the reservation does not free.
+    /// </summary>
+    public static readonly TimeSpan CodingReservationBound = TimeSpan.FromMinutes(50);
+
+    /// <summary>The reservation held since <paramref name="reservedSince"/> yields to coding work.</summary>
+    public static bool ReservationOverdue(DateTimeOffset reservedSince, DateTimeOffset now)
+        => now - reservedSince >= CodingReservationBound;
+
+    /// <summary>When a window whose reservation yielded at <paramref name="yieldedAt"/> may reserve again.</summary>
+    public static DateTimeOffset YieldEnds(DateTimeOffset yieldedAt) => yieldedAt + CodingReservationBound;
 
     public static bool MayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecoverActiveRun, bool mayReplaceActiveRun,
         bool codingHasCapacity, bool mayObserveAndPlace)
