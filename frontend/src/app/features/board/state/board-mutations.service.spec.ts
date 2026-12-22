@@ -341,7 +341,36 @@ describe('BoardMutationsService active batch move', () => {
     await Promise.resolve();
     expect(moveJob).toHaveBeenCalledTimes(2);
     expect(moveJob).toHaveBeenLastCalledWith(job.id, '0-backlog', job.watchPath, undefined,
-      expect.stringContaining('withdrew'), false, 'revoke', true);
+      expect.stringContaining('withdrew'), false, 'revoke', true, undefined, '4-auto-review');
+  });
+
+  it('sends the lane the board showed so a claim in between refuses the drag (AGT-5331)', () => {
+    const job = { id: 'AGT-5310', taskKey: 'AGT-5310', title: 'Just claimed',
+      watchPath: '/project', state: '2-ready' } as TaskInfo;
+    const refusal = new HttpErrorResponse({ status: 409,
+      error: { error: 'lane-changed', message: 'The card left 2-ready.', state: '3-progress' } });
+    const moveJob = vi.fn(() => throwError(() => refusal));
+    const errorDialog = { show: vi.fn() };
+    const tasks = { jobs: signal([job]), moveJob, error: signal(''),
+      applyOptimisticMove: vi.fn(() => ({ fromLane: [], toLane: [] })),
+      revertOptimisticMove: vi.fn(), beginOptimisticPersist: vi.fn(),
+      endOptimisticPersist: vi.fn() };
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), BoardMutationsService, NotificationService,
+      { provide: TaskService, useValue: tasks },
+      { provide: ErrorDialogService, useValue: errorDialog },
+      { provide: ConfirmDialogService, useValue: { confirm: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+    ] });
+    TestBed.inject(BoardMutationsService).moveJob({ jobId: job.id,
+      watchPath: job.watchPath, targetState: '0-backlog' });
+    expect(moveJob).toHaveBeenCalledWith(job.id, '0-backlog', job.watchPath, undefined,
+      undefined, false, 'revoke', false, undefined, '2-ready');
+    expect(tasks.revertOptimisticMove).toHaveBeenCalled();
+    expect(errorDialog.show).toHaveBeenCalledWith(refusal, expect.objectContaining({
+      refusal: expect.objectContaining({ sentence: 'The card moved to In Progress since the board last refreshed.' }),
+    }));
   });
 });
 

@@ -206,7 +206,7 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
         Directory.CreateDirectory(cardFolder);
         File.WriteAllText(Path.Combine(cardFolder, "task.json"), JsonSerializer.Serialize(new
         {
-            id = card, title = "Engine handoff", state = TaskStates.Progress,
+            id = card, key = card, title = "Engine handoff", state = TaskStates.Progress,
             order = 1, agent = "claude", kind = TaskKinds.Task,
             requiresIntegration = inconclusive,
         }));

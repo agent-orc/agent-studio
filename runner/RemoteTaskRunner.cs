@@ -108,6 +108,9 @@ public sealed partial class RemoteTaskRunner
 
         var lease = acquire.Lease;
         _log($"lease {lease.LeaseId} granted, fencing token {lease.FencingToken}, expires {lease.ExpiresAt:o}");
+        // AGT-5331: the server files the run under the card's authority key,
+        // which can differ from the name given on the command line.
+        if (!string.IsNullOrWhiteSpace(lease.TaskKey)) taskKey = lease.TaskKey;
 
         RunSpecDto? runSpec = null;
         if (ProviderAuthEnvironment.FederationProvider(_options.CliType) is { } provider

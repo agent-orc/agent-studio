@@ -116,6 +116,14 @@ Routes are asymmetric by history and worth knowing exactly:
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
 | Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
 
+`POST /api/runner/lease/acquire` is the direct start of the one-shot
+`agent-host <TASK-KEY>` mode. It accepts the card's key, storage key or slug,
+files the lease under the card's authority key and returns that key as
+`lease.taskKey`, so a second acquire under another name of the same card
+answers `Held`. It answers 409 `NotInProgress` for a card outside Progress and
+never moves the card; the claim (`POST /api/runner/claim`) is the route that
+moves a Ready card to Progress (AGT-5331).
+
 Monolith runners can send an optional `inventory` on
 `POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains
 `observedAt` and a list of `processes`, with optional `reports` and
@@ -193,8 +201,14 @@ carries `runIntent: steer` and keeps the same attempt alive while the card is
 Ready. The board continues to show the live remote lease in that lane.
 
 On the Studio move route `POST /api/tasks/{card}/move`, also used by
-`studio-op move`, a Backlog move with `runIntent: revoke` fences the current
-claim using its coding attempt's task key. The next
+`studio-op move`, a move out of Progress or to Backlog with `runIntent: revoke`
+fences the current claim using its coding attempt's task key. The route finds
+the run under the card's authority key (the task.json `key`, then the storage
+key, then the slug; `TaskIdentity.AuthorityKey`) for every target lane, so a
+keyed card cannot leave Progress with a live run and no intent (AGT-5331). A
+move with `expectedSourceState` answers 409 `lane-changed` when the card left
+that lane; the board sends the lane it showed, so a drag from a stale board
+on a card a claim just moved to Progress is refused and shown. The next
 `POST /api/runner/lease/renew` answers with `granted: false` and
 `outcome: "StaleToken"`. The runner cancels the worker and retains its
 quarantine ref through the existing revoked-reference route.
