@@ -161,6 +161,11 @@ public abstract class QuotaProbeBase : IQuotaProbe
             }
             if (!string.IsNullOrEmpty(step.SendKeys))
             {
+                if (step.RequireClaudePrompt)
+                {
+                    ClaudeFolderTrust.ThrowIfExited(pty.ExitCode);
+                    if (!ClaudeInteractivePrompt.CanSendCommand(pty.SnapshotStripped())) break;
+                }
                 if (step.SendKeysOnlyIfMatched && !patternMatched)
                 {
                     _logger.LogDebug("Probe step '{Step}' skipping SendKeys because pattern did not match",
@@ -198,7 +203,8 @@ public abstract class QuotaProbeBase : IQuotaProbe
         /// actually matched. Required for trust-prompt steps that, once dismissed once,
         /// never reappear: blindly sending the dismissal keys after the timeout leaks them
         /// into the chat input as a stray message and corrupts the next slash command.</summary>
-        bool SendKeysOnlyIfMatched = false);
+        bool SendKeysOnlyIfMatched = false,
+        bool RequireClaudePrompt = false);
 
     /// <summary>Truncate snapshots before storing them on a QuotaSnapshot to keep payloads small.</summary>
     protected static string TruncateForDebug(string? snapshot, int max = 1500)

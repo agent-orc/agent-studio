@@ -163,7 +163,6 @@ public static class HostQuotaReader
 {
     private static readonly Regex Ansi = new(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)",
         RegexOptions.Compiled);
-    private static readonly Regex ClaudeReady = new(@"for\s*shortcuts|esc\s*to\s*interrupt", RegexOptions.IgnoreCase);
     private static readonly Regex ClaudeUsage = new(@"Current\s*session|Current\s*week|Settings\s*Status\s*Config\s*Usage\s*Stats", RegexOptions.IgnoreCase);
     private static readonly Regex CodexReady = new(@"OpenAI\s*Codex|model:", RegexOptions.IgnoreCase);
     private static readonly Regex CodexStatus = new(@"5h\s*limit|Weekly\s*limit|Account:", RegexOptions.IgnoreCase);
@@ -174,6 +173,7 @@ public static class HostQuotaReader
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(65));
         var ct = deadline.Token;
+        string? version = null;
         try
         {
             var scratch = Path.Combine(Path.GetTempPath(), "agent-host-quota", provider);
@@ -192,6 +192,7 @@ public static class HostQuotaReader
             }, ct);
             await using var session = new QuotaTerminal(connection);
             await session.IdleAsync(1500, 8000, ct);
+            version = CliVersion(provider, session.Snapshot());
             if (provider == "claude")
             {
                 if (await ClaudeFolderTrust.AcceptAsync(session.Snapshot, session.Clear, session.SendAsync,
@@ -200,7 +201,9 @@ public static class HostQuotaReader
                 await session.SendIfAsync(@"Choose\s*the\s*text\s*style|match\s*terminal", "\r", 3500, ct);
                 await session.SendIfAsync(@"fullscreen\s*renderer|Flicker-?free|What'?s\s*new", "\x1b", 3500, ct);
                 await session.SendIfAsync(@"fullscreen\s*renderer|Flicker-?free|What'?s\s*new", "\x1b", 2500, ct);
-                if (await session.WaitAsync(ClaudeReady, 10000, ct) && session.ExitCode is null)
+                await session.WaitAsync(ClaudeInteractivePrompt.Ready, 10000, ct);
+                ClaudeFolderTrust.ThrowIfExited(session.ExitCode);
+                if (ClaudeInteractivePrompt.CanSendCommand(session.Snapshot()))
                 {
                     await session.SendAsync("/usage\r", ct);
                     await session.WaitAsync(ClaudeUsage, 8000, ct);
@@ -224,12 +227,9 @@ public static class HostQuotaReader
             var observed = DateTime.UtcNow;
             var parsed = provider == "claude"
                 ? SubscriptionQuotaParser.ParseClaude(output, observed)
-                : SubscriptionQuotaParser.ParseCodex(output, observed, TimeZoneInfo.Local, warn);
+                : SubscriptionQuotaParser.ParseCodex(output, observed, TimeZoneInfo.Local);
             var plan = provider == "claude" ? ClaudePlan(output) : SubscriptionQuotaParser.CodexPlan(output);
-            var versionMatch = provider == "claude"
-                ? Regex.Match(output, @"Claude\s*Code\s*v?\s*(?<version>\d+\.\d+\.\d+)", RegexOptions.IgnoreCase)
-                : Regex.Match(output, @"(?:OpenAI\s*)?Codex\s*(?:\(\s*)?v?\s*(?<version>\d+\.\d+\.\d+)", RegexOptions.IgnoreCase);
-            var version = versionMatch.Success ? versionMatch.Groups["version"].Value : null;
+            version = CliVersion(provider, output) ?? version;
             var windows = parsed.Select(window => new HostQuotaWindowDto(
                 window.Label, window.UsedPct, window.ResetAt, window.ResetLabel)).ToArray();
             var error = windows.Length == 0
@@ -237,22 +237,34 @@ public static class HostQuotaReader
                     ? "Provider sign-in is unavailable."
                     : "Quota panel did not contain a parseable window."
                 : null;
-            return new(observed, version, plan, windows, error, TimeZoneInfo.Local.Id);
+            if (error is not null) return Failure(error, plan, observed);
+            return new(observed, version, plan, windows, null, TimeZoneInfo.Local.Id);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (ClaudeStartupException exception)
         {
-            warn?.Invoke($"host quota {provider}: {exception.Message}");
-            return new(DateTime.UtcNow, null, null, [], exception.Message, TimeZoneInfo.Local.Id);
+            return Failure(exception.Message);
         }
         catch (Exception exception)
         {
-            return new(DateTime.UtcNow, null, null, [],
-                exception is OperationCanceledException ? "Quota probe timed out."
+            return Failure(exception is OperationCanceledException ? "Quota probe timed out."
                 : exception is System.ComponentModel.Win32Exception or FileNotFoundException
                     ? "Provider CLI is unavailable on this host."
-                    : "Host quota probe failed.", TimeZoneInfo.Local.Id);
+                    : "Host quota probe failed.");
         }
+        HostQuotaRead Failure(string reason, string? plan = null, DateTime? observed = null)
+        {
+            warn?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {reason}");
+            return new(observed ?? DateTime.UtcNow, version, plan, [], reason, TimeZoneInfo.Local.Id);
+        }
+    }
+
+    private static string? CliVersion(string provider, string output)
+    {
+        var match = provider == "claude"
+            ? Regex.Match(output, @"Claude\s*Code\s*v?\s*(?<version>\d+\.\d+\.\d+)", RegexOptions.IgnoreCase)
+            : Regex.Match(output, @"(?:OpenAI\s*)?Codex\s*(?:\(\s*)?v?\s*(?<version>\d+\.\d+\.\d+)", RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups["version"].Value : null;
     }
 
     private static string? ClaudePlan(string output)

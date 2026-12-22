@@ -78,7 +78,7 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
         {
             var themePattern  = new Regex(@"Choose\s*the\s*text\s*style|text\s*style\s*that\s*looks\s*best|match\s*terminal", RegexOptions.IgnoreCase);
             var upsellPattern = new Regex(@"fullscreen\s*renderer|Flicker-?free|Try\s*the\s*new|What'?s\s*new|Not\s*now|Esc\s*to\s*cancel", RegexOptions.IgnoreCase);
-            var readyPattern  = new Regex(@"\?\s*for\s*shortcuts|for\s*shortcuts|esc\s*to\s*interrupt", RegexOptions.IgnoreCase);
+            var readyPattern  = AgentStudio.CliHosting.ClaudeInteractivePrompt.Ready;
             var usagePattern  = new Regex(
                 @"Current\s*session|Current\s*week|Settings\s*Status\s*Config\s*Usage\s*Stats",
                 RegexOptions.IgnoreCase);
@@ -90,8 +90,8 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
             // The old flow fired /usage on the WELCOME BANNER, but the banner is already on
             // screen during onboarding, so /usage leaked into the wizard and windows came back
             // empty. Instead we dismiss each known gate with a guarded step (no-op + no key-leak
-            // when that gate isn't showing) and only send /usage once the READY affordance
-            // ("? for shortcuts", which no wizard renders) appears.
+            // when that gate isn't showing), then wait for the interactive prompt.
+            // If no ready marker appears, try /usage when no startup dialog remains.
             //
             //  - Trust is handled by the shared dialog driver; theme keys are guarded. Claude persists
             //    the choice (~/.claude.json) and the dialog never returns; blindly sending keys
@@ -99,13 +99,13 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
             //  - Upsells are declined with <Esc> (never <Enter>: the highlighted default may be
             //    "Yes", and switching on the fullscreen/alt-screen renderer would break the PTY
             //    snapshot we scrape). Two passes because the CLI can stack more than one.
-            //  - Send /usage only after the ready affordance appears.
+            //  - Check for an unresolved startup dialog before sending /usage.
             var snap = await ProbeWithStepsAsync(
             [
                 new ProbeStep("dismiss-theme",    WaitForPattern: themePattern,  WaitTimeoutMs: 3500, SendKeys: "<Enter>",       SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
                 new ProbeStep("dismiss-upsell-1", WaitForPattern: upsellPattern, WaitTimeoutMs: 3500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
                 new ProbeStep("dismiss-upsell-2", WaitForPattern: upsellPattern, WaitTimeoutMs: 2500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
-                new ProbeStep("send-usage",       WaitForPattern: readyPattern,  WaitTimeoutMs: 10000, SendKeys: "/usage<Enter>", SettleIdleMs: 1500, SettleTimeoutMs: 8000, SendKeysOnlyIfMatched: true),
+                new ProbeStep("send-usage",       WaitForPattern: readyPattern,  WaitTimeoutMs: 10000, SendKeys: "/usage<Enter>", SettleIdleMs: 1500, SettleTimeoutMs: 8000, RequireClaudePrompt: true),
                 new ProbeStep("await-usage",      WaitForPattern: usagePattern,  WaitTimeoutMs: 8000,  SettleIdleMs: 1200, SettleTimeoutMs: 5000)
             ],
             initialIdleMs: 8000,

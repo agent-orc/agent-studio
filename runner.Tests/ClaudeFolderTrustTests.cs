@@ -67,6 +67,18 @@ public sealed class ClaudeFolderTrustTests
         Assert.Empty(terminal.Keys);
     }
 
+    [Theory]
+    [InlineData("Claude Code v2.1.354", true)]
+    [InlineData("Claude Code v2.1.354\r\n❯", true)]
+    [InlineData("Trust this folder?\r\n❯ No, exit", false)]
+    [InlineData("Choose the text style\r\n❯ 1. Auto", false)]
+    [InlineData("Try the new fullscreen renderer?\r\nEnter to confirm", false)]
+    [InlineData("Choose the text style\r\n❯ Try refactoring\r\nauto mode on (shift+tab to cycle)", true)]
+    public void SlashCommandRequiresNoPendingStartupDialog(string screen, bool expected)
+    {
+        Assert.Equal(expected, ClaudeInteractivePrompt.CanSendCommand(screen));
+    }
+
     private sealed class RecordedTerminal(string screen)
     {
         private string _screen = screen;
