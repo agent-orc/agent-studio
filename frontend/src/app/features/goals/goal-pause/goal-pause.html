@@ -1,0 +1,33 @@
+@if (action(); as action) {
+  <div class="pause" [attr.data-testid]="'goal-page-' + action">
+    <button type="button" class="studio-button studio-button--secondary pause__toggle" [attr.aria-expanded]="open()"
+      aria-controls="goal-pause-form" [attr.data-testid]="'goal-page-' + action + '-toggle'" (click)="toggle()">
+      <app-disclosure-marker [open]="open()" />
+      {{ action === 'pause' ? 'Pause goal' : 'Resume goal' }}
+    </button>
+    @if (open()) {
+      <form id="goal-pause-form" class="pause__form" (submit)="submit($event)" [attr.aria-label]="action === 'pause' ? 'Pause goal' : 'Resume goal'">
+        <p class="pause__hint">
+          @if (action === 'pause') { A paused goal holds its Ready cards from pickup until it is resumed. }
+          @else { Resuming lets the goal's Ready cards be picked up again. }
+        </p>
+        <label class="pause__field">Reason
+          <input name="reason" required maxlength="500" data-testid="goal-page-move-reason" />
+        </label>
+        @if (action === 'pause') {
+          <label class="pause__field">Resume on (optional)
+            <input name="pausedUntil" type="date" [min]="minResumeDate()" data-testid="goal-page-move-until" />
+          </label>
+        }
+        @if (error()) { <p class="pause__error" role="alert" data-testid="goal-page-move-error">{{ error() }}</p> }
+        <div class="pause__actions">
+          <button type="submit" class="studio-button studio-button--primary" [appPendingButton]="saving()"
+            [pendingLabel]="action === 'pause' ? 'Pausing…' : 'Resuming…'" data-testid="goal-page-move-submit">
+            {{ action === 'pause' ? 'Pause goal' : 'Resume goal' }}
+          </button>
+          <button type="button" class="studio-button studio-button--ghost" [disabled]="saving()" (click)="toggle()">Cancel</button>
+        </div>
+      </form>
+    }
+  </div>
+}

@@ -51,8 +51,8 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     }));
 
     expect(layout).toEqual([
-      { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
-      { label: 'Context', items: ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions'] },
+      { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
+      { label: 'Context', items: ['Documents', 'Wiki', 'Team', 'Instructions'] },
       { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
       { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },
     ]);
@@ -183,6 +183,11 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(tabs.activeTab()).toMatchObject({ kind: 'team', teamMemberId: expect.stringMatching(/^goals:/) });
     component.pickProject(null);
     expect(tabs.activeTab()).toEqual({ kind: 'team', teamMemberId: 'goals' });
+
+    // AGT-5288: a goal page belongs to Goals, so the picker opens the Goals of the picked project.
+    tabs.open({ kind: 'goal', projectName: 'PROJ-1', goalKey: 'AGT-G1' });
+    component.pickProject('Alpha');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'team', teamMemberId: expect.stringMatching(/^goals:/) });
   });
 
   it('switches between the views of an area from the view bar', async () => {

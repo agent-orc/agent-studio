@@ -1489,13 +1489,16 @@ public static partial class ProjectPreparationExecutor
     /// <see cref="ProjectPreparationTimeout.Default"/> when nothing is declared.
     /// With an applied integration-target fallback the target's declaration counts.
     /// </summary>
+    /// <param name="environmentOverrides">Optional complete, host-filtered launch environment.
+    /// The selected Node path, preparation cache bindings and build-server fence still apply.</param>
     public static Task<ProjectPreparationResult> RunCodingCheckoutAsync(
         string workspace, string productCacheRoot, string manifestPath, string? subjectSha,
         Action<string>? log, CancellationToken cancellationToken, Guid? attemptCopyId = null,
-        Action<ProcessStartInfo>? configureLaunch = null, ProjectDefinitionTarget? integrationTarget = null) =>
+        Action<ProcessStartInfo>? configureLaunch = null, ProjectDefinitionTarget? integrationTarget = null,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null) =>
         RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, ProjectPreparationTimeout.For,
             cancellationToken, attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch,
-            integrationTarget: integrationTarget);
+            integrationTarget: integrationTarget, environmentOverrides: environmentOverrides);
 
     public static Task<ProjectPreparationResult> RunInContainerAsync(
         string workspace, string privateCacheRoot, string manifestPath, string? subjectSha,
@@ -1515,7 +1518,8 @@ public static partial class ProjectPreparationExecutor
         Guid? attemptCopyId,
         string? privateContainerCacheRoot,
         Action<ProcessStartInfo>? configureLaunch,
-        ProjectDefinitionTarget? integrationTarget)
+        ProjectDefinitionTarget? integrationTarget,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
     {
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
@@ -1525,7 +1529,7 @@ public static partial class ProjectPreparationExecutor
         {
             var timeout = timeoutFor(read.Definition);
             var result = await PrepareWithDefinitionAsync(read, workspace, productCacheRoot, manifestPath, subjectSha, log,
-                timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch).ConfigureAwait(false);
+                timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch, environmentOverrides).ConfigureAwait(false);
             return result with { Timeout = timeout };
         }
 
@@ -1546,7 +1550,7 @@ public static partial class ProjectPreparationExecutor
             + $"issues={string.Join(",", ProjectDefinitionIssueText.IssueKeys(fallback.CardIssueText))}");
         var targetTimeout = timeoutFor(target.Definition!);
         var prepared = await PrepareWithDefinitionAsync(target, workspace, productCacheRoot, manifestPath, subjectSha, log,
-            targetTimeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch).ConfigureAwait(false);
+            targetTimeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch, environmentOverrides).ConfigureAwait(false);
         return prepared with { DefinitionFallback = fallback, Timeout = targetTimeout };
     }
 
@@ -1561,7 +1565,8 @@ public static partial class ProjectPreparationExecutor
         CancellationToken cancellationToken,
         Guid? attemptCopyId,
         string? privateContainerCacheRoot,
-        Action<ProcessStartInfo>? configureLaunch)
+        Action<ProcessStartInfo>? configureLaunch,
+        IReadOnlyDictionary<string, string?>? environmentOverrides)
     {
         if (read.Definition is null) throw new ArgumentException("A prepared definition must be valid.", nameof(read));
         var started = DateTimeOffset.UtcNow;
@@ -1638,8 +1643,28 @@ public static partial class ProjectPreparationExecutor
         }
         if (privateEnvironment is null)
             foreach (var entry in read.Definition.Environment) processStart.Environment[entry.Key] = entry.Value;
+        if (environmentOverrides is not null)
+        {
+            // A review supplies its complete credential-filtered environment.
+            // Retain the selected toolchain and executor-owned cache bindings.
+            processStart.Environment.Clear();
+            foreach (var entry in environmentOverrides)
+                processStart.Environment[entry.Key] = entry.Value;
+            if (selectedNodeBin is not null && environmentOverrides.ContainsKey("PATH"))
+                processStart.Environment["PATH"] = selectedNodeBin + Path.PathSeparator + processStart.Environment["PATH"];
+        }
         foreach (var binding in cacheBindings)
+        {
+            if (environmentOverrides is not null)
+            {
+                // npm accepts both spellings. Remove differently cased copies
+                // so the prepare script and subsequent review use one binding.
+                foreach (var key in processStart.Environment.Keys
+                             .Where(key => key.Equals(binding.EnvironmentVariable, StringComparison.OrdinalIgnoreCase)).ToArray())
+                    processStart.Environment.Remove(key);
+            }
             processStart.Environment[binding.EnvironmentVariable] = binding.WorkingPath;
+        }
         if (privateEnvironment is not null)
         {
             foreach (var entry in privateEnvironment)
@@ -1684,6 +1709,17 @@ public static partial class ProjectPreparationExecutor
             {
                 try { process.Kill(entireProcessTree: true); } catch { /* best effort containment */ }
                 try { await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); } catch { /* already gone */ }
+                try
+                {
+                    await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    stdout = stdoutTask.Result;
+                    stderr = stderrTask.Result;
+                }
+                catch (TimeoutException)
+                {
+                    stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : phase.LastLine;
+                    stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty;
+                }
                 throw;
             }
             finally

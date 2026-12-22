@@ -301,7 +301,17 @@ ReviewInfra successors bypass stored baseline results from their failed
 chain. Since AGT-4753, any review reuses green verification receipts of an
 identical command on an identical tree, toolchain and check definition (see
 [Verification receipts](../contracts/review-plane.md#verification-receipts-agt-4753)). Cached dependency preparation
-keeps its existing invalidation rules. Report replays and reattachment of the
+keeps its existing invalidation rules. Before dependency preparation and the first
+executed verification command, Remote Review runs the workspace's declared
+`commands.prepare` through the shared project preparation executor, with the
+declared timeout and isolated review environment. Each fresh baseline and
+clean control reads its own checkout's definition. An attempt with no executed
+verification command skips the project prepare step. A failed prepare ends
+the attempt as `ReviewInfra/ProjectPreparationFailed` with the workspace, command, exit code
+and output tail. The project preparation manifest is included in review
+artifacts and records its duration alongside the dependency preparation
+command evidence. Tracked changes remain subject to the existing clean-tree
+checks. Report replays and reattachment of the
 same live attempt retain their fencing and idempotency contract.
 
 Summary and admission text name the step and aspect, diagnosis or failed test,
@@ -880,7 +890,7 @@ Remote Review uses one code-quality reviewer by default. To enable verification,
 turn on the Code quality verifier step (`aspect-code-quality-verify`) for the
 selected project pipeline. In that mode, `aspect-code-quality` configures the
 finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder overrides
-still apply. The verifier step defaults to Claude Opus 5.5 with medium effort.
+still apply. The verifier step defaults to Claude Opus 5.6 with medium effort (Opus 5.5 until 21 December 2026).
 Plans freeze both routes. The verifier
 inspects the delivery checkout and returns a verdict for each proposed blocker.
 A confirmed blocker needs a source location on the cited changed file.

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text;
 using System.Text.RegularExpressions;
 using Porta.Pty;
@@ -50,6 +51,8 @@ public sealed class PtySession : IAsyncDisposable
     private readonly StringBuilder _buffer = new();
     private readonly object _bufferLock = new();
     private readonly Task _readLoop;
+    private readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal int? ExitCode => _exited.Task.IsCompletedSuccessfully ? _exited.Task.Result : null;
     private readonly CancellationTokenSource _cts = new();
     private DateTime _lastByteAt = DateTime.UtcNow;
     private volatile bool _disposed;
@@ -59,6 +62,8 @@ public sealed class PtySession : IAsyncDisposable
     private PtySession(IPtyConnection conn)
     {
         _conn = conn;
+        conn.ProcessExited += (_, e) => _exited.TrySetResult(e.ExitCode);
+        if (conn.WaitForExit(0)) _exited.TrySetResult(conn.ExitCode);
         _readLoop = Task.Run(ReadLoopAsync);
     }
 
@@ -114,6 +119,8 @@ public sealed class PtySession : IAsyncDisposable
     private async Task ReadLoopAsync()
     {
         var buf = new byte[8192];
+        var decoder = Encoding.UTF8.GetDecoder();
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(buf.Length)];
         try
         {
             while (!_cts.IsCancellationRequested)
@@ -125,7 +132,8 @@ public sealed class PtySession : IAsyncDisposable
                 if (n <= 0) break;
                 lock (_bufferLock)
                 {
-                    AppendBounded(_buffer, Encoding.UTF8.GetString(buf, 0, n), MaxBufferChars);
+                    var decoded = decoder.GetChars(buf, 0, n, chars, 0);
+                    AppendBounded(_buffer, new string(chars, 0, decoded), MaxBufferChars);
                     _lastByteAt = DateTime.UtcNow;
                 }
             }
@@ -162,9 +170,12 @@ public sealed class PtySession : IAsyncDisposable
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
+            // Observe reader completion before taking the final snapshot.
+            var ended = _readLoop.IsCompleted && ExitCode is not null;
             var snap = SnapshotStripped();
             var m = pattern.Match(snap);
             if (m.Success) return m;
+            if (ended) return null;
             await Task.Delay(100, ct);
         }
         return null;
@@ -202,6 +213,12 @@ public sealed class PtySession : IAsyncDisposable
         raw = OscRegex.Replace(raw, "");
         raw = EscRegex.Replace(raw, "");
         return raw;
+    }
+
+    internal async Task AcceptClaudeFolderTrustAsync(CancellationToken ct)
+    {
+        if (await ClaudeFolderTrust.AcceptAsync(SnapshotStripped, ClearBuffer, SendKeysAsync, () => ExitCode, ct))
+            await WaitForIdleAsync(idleMs: 1500, timeoutMs: 6000, ct);
     }
 
     public void ClearBuffer()

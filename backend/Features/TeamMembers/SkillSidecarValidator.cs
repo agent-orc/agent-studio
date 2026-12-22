@@ -13,7 +13,19 @@ public sealed record SkillSidecarV1(
     IReadOnlyList<string> Roles,
     SkillTriggersV1 Triggers,
     IReadOnlyList<string> DeliveryFiles,
-    [DisallowNull] [property: DisallowNull] string? GeneratedFrom = null);
+    [DisallowNull] [property: DisallowNull] string? GeneratedFrom = null,
+    [DisallowNull] [property: DisallowNull] IReadOnlyList<SkillRequirementV1>? Requires = null,
+    [DisallowNull] [property: DisallowNull] IReadOnlyList<string>? ConflictsWith = null)
+{
+    /// <summary>The declared requirements. An absent field declares none.</summary>
+    [JsonIgnore] public IReadOnlyList<SkillRequirementV1> RequiredSkills => Requires ?? [];
+
+    /// <summary>The ids this package declares as conflicting. An absent field declares none.</summary>
+    [JsonIgnore] public IReadOnlyList<string> ConflictingSkills => ConflictsWith ?? [];
+}
+
+/// <summary>A skill this package requires, with a version range in the role declaration grammar.</summary>
+public sealed record SkillRequirementV1(string Id, string Version);
 
 public sealed record SkillTriggersV1(IReadOnlyList<SkillPathSelectorV1> AnyOf, IReadOnlyList<string> Modes);
 public sealed record SkillPathSelectorV1(IReadOnlyList<string> Paths);
@@ -55,7 +67,30 @@ public static class SkillSidecarValidator
             errors.Add("deliveryFiles must contain distinct package-relative file paths.");
 
         ValidateTriggers(sidecar.Triggers, errors);
+        ValidateRelations(sidecar, errors);
         return errors;
+    }
+
+    private static void ValidateRelations(SkillSidecarV1 sidecar, List<string> errors)
+    {
+        var required = new HashSet<string>(StringComparer.Ordinal);
+        var requires = sidecar.Requires ?? [];
+        for (var index = 0; index < requires.Count; index++)
+        {
+            var requirement = requires[index];
+            if (requirement is null || !RoleSkillValidator.IsId(requirement.Id))
+                errors.Add($"requires[{index}].id must be a lowercase namespace/name.");
+            else if (requirement.Id == sidecar.Id || !required.Add(requirement.Id))
+                errors.Add($"requires[{index}].id must name another skill at most once.");
+            if (requirement is not null && !RoleSkillValidator.IsRange(requirement.Version))
+                errors.Add($"requires[{index}].version must be a semantic version range.");
+        }
+
+        var conflicts = sidecar.ConflictsWith ?? [];
+        if (!conflicts.All(RoleSkillValidator.IsId) || !AreDistinct(conflicts))
+            errors.Add("conflictsWith must contain distinct lowercase namespace/name ids.");
+        else if (conflicts.Any(id => id == sidecar.Id || required.Contains(id)))
+            errors.Add("conflictsWith must not name the skill itself or a required skill.");
     }
 
     private static void ValidateTriggers(SkillTriggersV1? triggers, List<string> errors)

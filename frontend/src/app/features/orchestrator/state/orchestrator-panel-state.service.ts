@@ -1,4 +1,5 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, effect, inject, signal, untracked } from '@angular/core';
+import { ChatComposerHandoffService } from '../../../services/chat-composer-handoff.service';
 
 /** Shares the contextual dock's transient visibility and saved width with its hosts. */
 @Injectable({ providedIn: 'root' })
@@ -20,6 +21,15 @@ export class OrchestratorPanelStateService {
 
   readonly width = this._width.asReadonly();
   readonly open = this._open.asReadonly();
+
+  constructor() {
+    // AGT-5177: text handed to the composer (a work-app reference) opens the dock,
+    // whose composer then takes it.
+    const handoff = inject(ChatComposerHandoffService);
+    effect(() => {
+      if (handoff.pending()) untracked(() => this._open.set(true));
+    });
+  }
 
   setOpen(open: boolean): void {
     this._open.set(open);

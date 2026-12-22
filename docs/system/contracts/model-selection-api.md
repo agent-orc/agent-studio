@@ -278,3 +278,91 @@ id `<topic>:<id>:<apply|restored|superseded|failed>`, and failures are alerts.
 `GET /api/quota-distribution/step-moves` and
 `GET /api/quota-distribution/allowances` (`workspace.operate`) return all
 records of each kind.
+
+## Distribution rounds and the mode switch (AGT-5246)
+
+The workspace policy (`model-selection-policy.json`) holds
+`quotaDistribution.mode`: `off` (default), `shadow`, `rules` or `team`
+(QD-D8 option B). A policy written before this field reads as `off`. The
+Owner sets it with `PUT /api/model-selection/policy/quota-distribution`
+(`workspace.settings.write`, body `{ "mode": "rules" }`). Only the backend
+reads it; there is no UI for it.
+
+`DistributionRoundHostedService` ticks every minute outside the public demo
+profile. A tick reads the quota outlook, refreshes the `quota.reset-headroom`
+and `quota.near-limit` signals (see the
+[operator API](../../operations/operator-api.md)) and finishes rounds a
+restart interrupted. It runs a round 15 minutes after the previous one or at
+once on a new signal. The round's `trigger` is `schedule` or the event type.
+A round in mode `off` reads nothing and records nothing.
+
+A round builds `DistributionFacts` from the outlook with median points per
+card. The facts include every Ready card with its published equivalents on
+the other providers and fresh coding host acceptance. They also include the
+review aspect, grade and concept-fit steps of the pipeline types those cards
+use, with fresh review host acceptance, plus the active card moves, step moves
+and allowances. A round moves at most 10 routes. It evaluates
+`QuotaDistributionPolicy` and then `QuotaDistributionRoundPolicy`.
+
+- Fewer than two providers with fresh readings skip the round with reason
+  `single-provider`, as on a Codex-only installation. A skipped round writes
+  no decision record. Consecutive skips for the same reason share one round
+  file and count `repeats`.
+- `shadow` writes the decision record with `applied: false` and applies
+  nothing.
+- `rules` applies the default plan (QD-D1 option C). `team` applies the
+  default plan as well, with chooser `rules-default`, until the Quota steward
+  (AGT-5247) chooses within the allowed moves.
+
+Each recorded round is one decision record (QD-D6 option B) with source
+`quota-distribution-round` and the round id. The record is an installation
+record (`DEC-INST-<n>`) whose card places are the cards of its card moves,
+order hints and holds. Its first step, `distribution-round`, carries
+`distributionRound`. That object holds `id`, `at`, `trigger`, `mode`,
+`status`, `ruleRevision`, `chooser`, `applies` and `readings` (the outlook
+windows used). It also holds `windows` (state, effective ceiling and move
+limit per account window), `allowedMoves`, `refusedCandidates` (kind, subject,
+reason code, target provider, pipeline type and step) and `chosenMoves`, plus
+`applied`. The step is `decided` with a shadow engine decider in `shadow` and
+`open` in an applying mode.
+
+An applying round then applies each chosen move in order. Card moves go
+through `CardMoveService`, step moves through `StepMoveService` and the tail
+allowance through `ResetTailAllowanceService`. Each call carries the round id
+and decision record id, so every move links the record. Order and hold
+actions have no applier. Each chosen move records `project`, `moveId` and
+`result` (`applied` or the applier's refusal code). When every move has an
+answer, the round appends `distribution-round-applied` (`decided`,
+`applied: true`). A round is saved before its record and after each answer.
+A restart therefore resumes a `recording` or `applying` round. The appliers
+return the existing move for a replay of the same round and record.
+
+Rounds live in `.runtime/quota-distribution/rounds/<id>.json`, one file per
+round with a sortable id (`<UTC time>-<hex>`). Files older than 8 days are
+removed; their moves have expired at the reset.
+
+- `GET /api/quota-distribution/rounds?limit=50` (`workspace.operate`)
+  returns rounds newest first, with `limit` clamped to 1 to 200.
+- `POST /api/quota-distribution/rounds/{id}/undo` (`workspace.operate`,
+  operator operation `routing.distribution.apply`) undoes every applied move
+  of an applied round. A card move ends as `undone`. A step move is undone
+  through the step-route writer and ends `restored`, or `superseded` when a
+  later write changed the step. An allowance restores its cap change early
+  through the quota change adapter and ends `restored` with reason `undone`.
+  Order hints and holds end with the round. Each chosen move records its
+  `undo` outcome. Moves that had already ended report `ended:<reason>`.
+  When the Owner undoes the round from an active human Owner session, the
+  record receives an `owner-override` step (choice `undo`, status
+  `overridden`). Any other caller adds `distribution-round-undone`. The round
+  status becomes `undone`. Returns the round with 200, 404
+  `round-not-found`, or 409 with the round for `round-not-applied` (a
+  shadow, skipped or unfinished round) or `round-undo-incomplete`. The last
+  case occurs when a move could not be undone yet, for example a refused cap
+  restore; a repeated undo retries only those moves. Undoing an undone
+  round returns it unchanged.
+
+Dispatch reads the order and hold actions of the latest recorded round. The
+dispatcher's `DispatchFacts` and the `GET /api/tasks/ready-queue` view fill
+`QuotaOrderHints` and `QuotaHolds` from it when the round applied its moves,
+was not undone and the mode is `rules` or `team`. A shadow round fills
+nothing and ends the terms of an earlier round.

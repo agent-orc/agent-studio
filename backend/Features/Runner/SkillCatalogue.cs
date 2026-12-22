@@ -11,6 +11,9 @@ internal sealed record InstalledSkillPackage(string Package, SkillSidecarV1? Sid
 /// <summary>Discovers and validates the packages embedded in this installation.</summary>
 internal static class SkillCatalogue
 {
+    internal const string DuplicateId = "duplicate-skill-id";
+    internal const string DependencyMissing = "skill-dependency-missing";
+    internal const string DependencyCycle = "skill-dependency-cycle";
     private const string Prefix = "RoleSkills.";
     private const string SidecarSuffix = "/skill.json";
 
@@ -31,8 +34,83 @@ internal static class SkillCatalogue
         var duplicates = packages.Where(package => package.Sidecar is not null)
             .GroupBy(package => package.Sidecar!.Id, StringComparer.Ordinal)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
-        return packages.Select(package => package.Sidecar is { } sidecar && duplicates.Contains(sidecar.Id)
-            ? package with { Error = "duplicate-skill-id" } : package).ToArray();
+        return ValidateRelations(packages.Select(package => package.Sidecar is { } sidecar && duplicates.Contains(sidecar.Id)
+            ? package with { Error = DuplicateId } : package).ToArray());
+    }
+
+    /// <summary>
+    /// True when the catalogue refused the package as a whole: run selection
+    /// skips it. Packages with a valid sidecar but missing content stay
+    /// candidates and record <c>source-missing</c>.
+    /// </summary>
+    internal static bool IsRejected(InstalledSkillPackage package) => package.Error is { } error
+        && (error == DuplicateId || error.StartsWith(DependencyMissing, StringComparison.Ordinal)
+            || error.StartsWith(DependencyCycle, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Rejects every package on a <c>requires</c> cycle and every package whose
+    /// requirement no valid package provides in range for all of its roles.
+    /// A requirement on a rejected package is missing, so rejection follows
+    /// the dependency chain.
+    /// </summary>
+    internal static IReadOnlyList<InstalledSkillPackage> ValidateRelations(IReadOnlyList<InstalledSkillPackage> packages)
+    {
+        var result = packages.ToArray();
+        var valid = Enumerable.Range(0, result.Length)
+            .Where(index => result[index] is { Error: null, Sidecar: not null })
+            .ToDictionary(index => result[index].Sidecar!.Id, StringComparer.Ordinal);
+
+        foreach (var (id, index) in valid)
+        {
+            if (Reaches(id, id, valid, result, []))
+                result[index] = result[index] with { Error = $"{DependencyCycle}: {id} requires itself through its dependencies." };
+        }
+
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var index in valid.Values.Where(index => result[index].Error is null))
+            {
+                var sidecar = result[index].Sidecar!;
+                foreach (var requirement in sidecar.RequiredSkills)
+                {
+                    var provider = valid.TryGetValue(requirement.Id, out var target) && result[target].Error is null
+                        ? result[target].Sidecar : null;
+                    var problem = provider is null || !SkillVersionRange.Satisfies(requirement.Version, provider.Version)
+                        ? $"no valid installed package provides {requirement.Id} {requirement.Version}."
+                        : sidecar.Roles.FirstOrDefault(role => !provider.Roles.Contains(role, StringComparer.Ordinal)) is { } role
+                            ? $"{requirement.Id} does not list role {role}."
+                            : null;
+                    if (problem is null) continue;
+                    result[index] = result[index] with { Error = $"{DependencyMissing}: {problem}" };
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The ids that conflict with <paramref name="id"/>: those it declares and
+    /// those whose packages declare it. A conflict holds in both directions.
+    /// </summary>
+    internal static IReadOnlyList<string> ConflictsOf(IEnumerable<InstalledSkillPackage> packages, string id) =>
+        packages.Select(package => package.Sidecar).OfType<SkillSidecarV1>()
+            .SelectMany(sidecar => sidecar.Id == id ? sidecar.ConflictingSkills
+                : sidecar.ConflictingSkills.Contains(id, StringComparer.Ordinal) ? [sidecar.Id] : [])
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    private static bool Reaches(string from, string target, IReadOnlyDictionary<string, int> valid,
+        IReadOnlyList<InstalledSkillPackage> packages, HashSet<string> visited)
+    {
+        if (!valid.TryGetValue(from, out var index)) return false;
+        foreach (var requirement in packages[index].Sidecar!.RequiredSkills)
+        {
+            if (requirement.Id == target) return true;
+            if (visited.Add(requirement.Id) && Reaches(requirement.Id, target, valid, packages, visited)) return true;
+        }
+        return false;
     }
 
     private static InstalledSkillPackage LoadPackage(string folder, Func<string, string?> read)

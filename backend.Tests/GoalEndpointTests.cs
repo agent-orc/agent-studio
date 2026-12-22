@@ -338,6 +338,9 @@ public sealed class GoalEndpointTests : IDisposable
             route.RoutePattern.RawText == "/api/projects/{projectName}/goals/{key}/decisions")
             .Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission);
         Assert.Equal(IamPermissions.ProjectRead, Assert.Single(routes, route =>
+            route.RoutePattern.RawText == "/api/projects/{projectName}/goals/{key}/journal")
+            .Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission);
+        Assert.Equal(IamPermissions.ProjectRead, Assert.Single(routes, route =>
             route.RoutePattern.RawText == "/api/projects/{projectName}/goals/{key}/status")
             .Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission);
         var ownerRoutes = routes.Where(route => route.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole == StudioRoles.Owner)
@@ -378,7 +381,7 @@ public sealed class GoalEndpointTests : IDisposable
         using var forbidden = await anonymous.PostAsJsonAsync(route, new { title = "No", due = "2027-01-01", criteria = Array.Empty<string>() });
         Assert.Equal(HttpStatusCode.Unauthorized, forbidden.StatusCode);
 
-        async Task Write(string suffix, object fields, bool edit = false)
+        async Task Write(string suffix, object fields, bool edit = false, int entries = 1)
         {
             var body = JsonSerializer.SerializeToNode(fields)!.AsObject();
             body["expectedRevision"] = goal.GetProperty("revision").GetString();
@@ -389,8 +392,9 @@ public sealed class GoalEndpointTests : IDisposable
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             var updated = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
             Assert.NotEqual(goal.GetProperty("revision").GetString(), updated.GetProperty("revision").GetString());
-            Assert.Equal(length + 1, updated.GetProperty("history").GetArrayLength());
-            Assert.Equal("milestone", updated.GetProperty("history")[length].GetProperty("field").GetString());
+            Assert.Equal(length + entries, updated.GetProperty("history").GetArrayLength());
+            for (var index = length; index < length + entries; index++)
+                Assert.Equal("milestone", updated.GetProperty("history")[index].GetProperty("field").GetString());
             goal = updated;
         }
 
@@ -407,7 +411,14 @@ public sealed class GoalEndpointTests : IDisposable
         await Write("/M1", new { title = "Review complete" }, edit: true);
         await Write("/M1/criteria/C1", new { done = true, evidenceRef = "review:1" });
         await Write("/M1/move", new { toDue = "2027-01-02", reason = "More time" });
-        await Write("/M1/reach", new { });
+        // AGT-5279: the fixture project has no repository, so the chronicle proposal fails and
+        // the reach keeps the milestone reached with a second history entry for the failure.
+        await Write("/M1/reach", new { }, entries: 2);
+        var reachedMilestone = goal.GetProperty("milestones")[0];
+        Assert.Equal("reached", reachedMilestone.GetProperty("state").GetString());
+        Assert.False(reachedMilestone.TryGetProperty("chronicleMilestoneId", out var link) && link.ValueKind != JsonValueKind.Null);
+        Assert.StartsWith("M1: Chronicle milestone not proposed (",
+            goal.GetProperty("history")[goal.GetProperty("history").GetArrayLength() - 1].GetProperty("reason").GetString());
         await Write("", new { title = "Second", due = "2027-01-03", criteria = Array.Empty<string>() });
         await Write("/M2/miss", new { reason = "Missed target" });
         foreach (var id in new[] { "M1", "M2" })
@@ -452,6 +463,68 @@ public sealed class GoalEndpointTests : IDisposable
         var updated = goals.Get("Project", goal.Key)!;
         Assert.Single(updated.Milestones);
         Assert.Equal(goal.History.Length + 1, updated.History.Length);
+    }
+
+    [Fact]
+    public async Task Journal_route_merges_goal_records_and_stored_entries_and_pages_with_before()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Restore", owner = "product-manager",
+        });
+        created.EnsureSuccessStatusCode();
+        var key = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal").GetProperty("key").GetString()!;
+        using var moved = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/move", new { to = "active", reason = "Start." });
+        moved.EnsureSuccessStatusCode();
+        using var milestone = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/milestones",
+            new { title = "Review", due = "2027-01-01", criteria = Array.Empty<string>() });
+        milestone.EnsureSuccessStatusCode();
+        using var shifted = await client.PostAsJsonAsync($"/api/projects/Project/goals/{key}/milestones/M1/move",
+            new { toDue = "2027-01-02", reason = "More time" });
+        shifted.EnsureSuccessStatusCode();
+        var clock = factory.Services.GetRequiredService<TimeProvider>();
+        var decisions = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var decision = decisions.Create("goal-journal", "Project", "Keep the old host", [],
+            new StudioDecisionPlaces { GoalKeys = [key] },
+            StudioDecisionWriter.Step("choice", clock.GetUtcNow().UtcDateTime, "keep", null, "operator"))!;
+        factory.Services.GetRequiredService<GoalJournalStore>().Append("Project", key, clock.GetUtcNow().UtcDateTime.AddMinutes(1),
+            "@lead-agt", "team-member", GoalJournalKinds.TeamLeadReport, "Would request a decision on M1.");
+
+        var journal = $"/api/projects/Project/goals/{key}/journal";
+        var full = await client.GetFromJsonAsync<GoalJournalPage>(journal);
+        Assert.Null(full!.NextBefore);
+        Assert.Equal(full.Entries.OrderByDescending(entry => entry.At).Select(entry => entry.Id), full.Entries.Select(entry => entry.Id));
+        Assert.Equal(GoalJournalKinds.TeamLeadReport, full.Entries[0].Kind);
+        Assert.Equal(["milestone", "milestone", "state", "state"],
+            full.Entries.Where(entry => entry.Id.StartsWith("history:", StringComparison.Ordinal)).Select(entry => entry.Kind));
+        Assert.Equal([decision], Assert.Single(full.Entries, entry => entry.Kind == GoalJournalKinds.Decision).Refs);
+        Assert.Equal(["M1"], full.Entries.First(entry => entry.Kind == GoalJournalKinds.Milestone).Refs);
+
+        var paged = new List<string>();
+        string? before = null;
+        do
+        {
+            var page = await client.GetFromJsonAsync<GoalJournalPage>(
+                journal + "?limit=2" + (before is null ? "" : "&before=" + Uri.EscapeDataString(before)));
+            Assert.InRange(page!.Entries.Count, 1, 2);
+            paged.AddRange(page.Entries.Select(entry => entry.Id));
+            before = page.NextBefore;
+        }
+        while (before is not null && paged.Count <= full.Entries.Count);
+        Assert.Equal(full.Entries.Select(entry => entry.Id), paged);
+
+        foreach (var (url, status) in new[]
+        {
+            (journal + "?limit=0", HttpStatusCode.BadRequest),
+            (journal + "?before=yesterday", HttpStatusCode.BadRequest),
+            ("/api/projects/Project/goals/AGT-G404/journal", HttpStatusCode.NotFound),
+        })
+        {
+            using var refused = await client.GetAsync(url);
+            Assert.Equal(status, refused.StatusCode);
+        }
     }
 
     private static async Task<HttpClient> OwnerClient(WebApplicationFactory<Program> factory)

@@ -114,6 +114,10 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChatProposal? ChatProposal { get; init; }
 
+    /// <summary>The readings, window states, allowed, chosen and refused moves of a quota distribution round (AGT-5246).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.Cli.DistributionRound? DistributionRound { get; init; }
+
     // The department's expectation and verdict describe a change; they never change its status (AGT-4980).
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
         or StudioChangeWatch.ExpectedEffectKind or StudioChangeWatch.VerdictKind

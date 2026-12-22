@@ -87,6 +87,10 @@ test('a card lists each attempt’s skills and links to the Skill library and ba
   writeReceipt(card, 'e2e-attempt-1', 2,
     [['studio/angular', 'included'], ['studio/dotnet', 'extension'], ['studio/design', 'omitted-budget']],
     new Date(first.getTime() + 600_000));
+  // AGT-5254: a later attempt whose included skill required another one.
+  writeReceipt(card, 'e2e-attempt-2', 1,
+    [['studio/dotnet', 'included'], ['fixture/core', 'required-by'], ['fixture/ui', 'excluded-dependency']],
+    new Date(first.getTime() + 1_200_000));
 
   await page.setViewportSize({ width: 1440, height: 900 });
   const panel = await openCard(page, card);
@@ -99,6 +103,9 @@ test('a card lists each attempt’s skills and links to the Skill library and ba
   await expect(extended.getByTestId('skill-reason-studio/design')).toContainText('Omitted · over budget');
   await expect(extended.getByTestId('skill-entry-studio/angular')).toContainText('v1.0.0');
   await expect(extended.getByTestId('skill-entry-studio/angular')).toContainText('≈1,100 tokens');
+  const required = panel.getByTestId('skill-revision-2-r1');
+  await expect(required.getByTestId('skill-reason-fixture/core')).toContainText('Required');
+  await expect(required.getByTestId('skill-reason-fixture/ui')).toContainText('Omitted · not required');
   expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await capture(page, panel, 'skill-receipts-desktop');
 

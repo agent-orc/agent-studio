@@ -88,6 +88,13 @@ if (args is [AgentStudio.Gates.BatchGateInstanceInspection.Command, .. var inspe
     return;
 }
 
+// AGT-5177: the agent CLI of the work app format (docs/guides/work-apps.md#validate).
+if (args is [AgentStudio.WorkApps.WorkAppCommand.Flag, .. var workAppArgs])
+{
+    Environment.ExitCode = AgentStudio.WorkApps.WorkAppCommand.Run(workAppArgs, Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--durable-local-cli-worker", var durableLocalCliSpec])
 {
     Environment.ExitCode = await DurableLocalCliProcess.RunWorkerAsync(durableLocalCliSpec);

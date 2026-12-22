@@ -30,7 +30,7 @@ public sealed partial class TeamMemberEndpointsTests
             (await ReadOk(owner.GetAsync($"/api/workspaces/{workspace}/skills"))).GetRawText(), SkillJson)!;
 
         Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet",
-            "studio/operator", "studio/task-api"], skills.Select(skill => skill.Id));
+            "studio/operator", "studio/task-api", "studio/work-app"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
         Assert.All(skills.Where(skill => skill.Id is "studio/operator" or "studio/task-api"), skill =>
             Assert.Equal("1.0.0", skill.Version));

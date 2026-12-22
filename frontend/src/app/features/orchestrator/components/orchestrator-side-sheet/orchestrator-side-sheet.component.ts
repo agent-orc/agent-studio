@@ -29,6 +29,7 @@ import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
 import { questionReply, type QuestionChoice, type QuestionReply } from '../../chat-question';
 import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
+import { receiveComposerHandoff } from './orchestrator-side-sheet.composer-handoff';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
   ChatContextAttachment, ChatDraftAttachment, ChatEvent, ChatModelSelection, ChatQueuedFollowUp, ChatSubmitEvent,
@@ -536,6 +537,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       previousComposer = composer;
       previousDraftKey = draftKey;
     });
+    receiveComposerHandoff(this.composer, this.open);
 
     // MC-2: reload when the *effective context* changes — pinning freezes
     // the scope, so following the effective value (not the raw picker)

@@ -36,6 +36,7 @@ public sealed partial class GoalService
     private readonly TeamMemberGoalDecisionStore? _decisions;
     private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly ILogger<GoalService>? _logger;
+    private readonly IGoalChronicle? _chronicle;
 
     internal GoalService(
         TaskScannerService scanner,
@@ -48,7 +49,8 @@ public sealed partial class GoalService
         TeamMemberActivationStore? activations = null,
         TeamMemberGoalDecisionStore? decisions = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
-        ILogger<GoalService>? logger = null)
+        ILogger<GoalService>? logger = null,
+        IGoalChronicle? chronicle = null)
     {
         _versions = versions;
         _scanner = scanner;
@@ -61,6 +63,7 @@ public sealed partial class GoalService
         _activations = activations;
         _decisions = decisions;
         _logger = logger;
+        _chronicle = chronicle;
     }
 
     /// <summary>

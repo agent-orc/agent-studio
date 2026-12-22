@@ -54,14 +54,13 @@ public sealed partial class RemoteTaskRunner
         var entries = RunSkillPolicy.Delivery(selection, paths);
         if (entries.Count == 0) return (null, result);
 
-        var failure = RunSkillPolicy.AdmissionFailure(selection, entries);
+        var failure = RunSkillPolicy.Admit(selection, entries);
         if (failure is not null)
         {
             selection.WriteReceipt(results, selection.Revise(
                 entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
-            selection.WriteDeliveryEvidence(results, "failed", failure,
-                entries.Where(entry => RunSkillPolicy.AdmissionFailure(selection, [entry]) is not null).ToArray());
-            return (null, BlockSkillDelivery(result, failure));
+            selection.WriteDeliveryEvidence(results, "failed", failure.Code, failure.Skills);
+            return (null, BlockSkillDelivery(result, failure.Code));
         }
         var extensions = entries.Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray();
         if (extensions.Length == 0)

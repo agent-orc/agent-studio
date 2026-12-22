@@ -1,10 +1,22 @@
 # Roll out CLI versions across execution hosts
 
-The Task Server release targets Codex **0.177.4** and Claude Code **2.1.332**.
+The Task Server release targets Codex **0.177.4** and Claude Code **2.1.354**.
 The operator owns the rollout. The GPT-6.1 and GPT-6.2 Codex model floor
 remains 0.166.0, the earliest verified release for those models. GPT-6.3 Astra
 needs Codex 0.177.1 or later; hosts below that floor advertise it as
-unavailable.
+unavailable. Claude Opus 5.6 and Sonnet 5.6, the Claude defaults since
+21 December 2026, need Claude Code 2.1.354 or later. A host below that floor
+advertises both as unavailable and runs a default or preference route on Opus
+5.5 or Sonnet 5.5 at the same effort level until it is updated; a hard pin on
+a 5.6 model waits for an updated host.
+
+Claude Code 2.1.333 to 2.1.354 changes nothing Studio passes or parses in a
+way that needs adaptation. Studio passes `--tools ""` as one value (2.1.333
+stops on some lists given as several values), sets the effort explicitly
+(2.1.354 no longer carries `/effort` over from 5.5), renews logins with
+`claude setup-token`, and treats the 2.1.333 stream-json `keep_alive` line as
+known vocabulary. The Linux sandbox change of 2.1.346 does not apply because
+Studio does not enable the Claude Code sandbox.
 
 ## Stage and drain
 
@@ -63,7 +75,7 @@ For the [root SSH fallback](remote-hosts.md#cli-versions-and-updates), drain
 both roles and verify zero active slots before running:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332 agy=1.5.30
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.354 agy=1.5.30
 ```
 
 The optional third argument must use `agy=<version>` and match the installed
@@ -164,7 +176,7 @@ codex --version
 claude --version
 ```
 
-Expect `codex-cli 0.177.4` and `2.1.332 (Claude Code)`. Record version,
+Expect `codex-cli 0.177.4` and `2.1.354 (Claude Code)`. Record version,
 resolved path, image digest where applicable, and identity. Check
 authentication and catalog visibility as the same runtime user.
 
@@ -177,7 +189,8 @@ codex debug models
 Use the operator-authorized live smoke on the normal runner and review paths.
 For Codex, check the GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra
 models used by that identity. For Claude, run the configured Claude model with
-that identity's credentials. Check that each requested model actually accepts
+that identity's credentials, including `claude-opus-5-6` and
+`claude-sonnet-5-6` on 2.1.354. Check that each requested model actually accepts
 the request and returns the expected marker. A catalog entry by itself proves
 visibility. The live call proves account access.
 

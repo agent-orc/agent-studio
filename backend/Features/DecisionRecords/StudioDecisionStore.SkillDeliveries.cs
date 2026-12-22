@@ -21,7 +21,7 @@ public sealed partial class StudioDecisionStore
         var source = receipt.RecordedAt is null ? "imported" : "live";
         RecordSkillEvents(projectId, receipt, candidate => candidate.Reason switch
         {
-            RunSkillSelection.Included => "selected",
+            RunSkillSelection.Included or RunSkillSelection.RequiredBy => "selected",
             RunSkillSelection.Extension when source == "live"
                 || !receipt.Candidates.Any(entry => entry.Reason == RunSkillSelection.OmittedBudget) => "extended",
             _ => "omitted",

@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5312-claude-quota-trust">
+          <td>2026-12-21</td>
+          <td><code>AGT-5312</code><br><span class="small">claude-quota-trust</span></td>
+          <td>After agent-runner-01 upgraded Claude Code to 2.1.354, its quota probe exited before /usage and Claude admission waited for current quota evidence.</td>
+          <td>The unnumbered trust dialog selected No, exit by default. The probe sent the numbered dialog answer.</td>
+          <td>Terminal: failed quota probes until the operator reverted to 2.1.327. The shared trust handler now waits for positive selection and reports early exits with their exit code.</td>
+        </tr>
         <tr id="case-agt-5220-post-merge-checkpoint-pipe">
           <td>2026-12-20</td>
           <td><code>AGT-5220</code><br><span class="small">post-merge-checkpoint-pipe</span></td>

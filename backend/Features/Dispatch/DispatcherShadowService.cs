@@ -13,7 +13,7 @@ namespace AgentStudio.Dispatch;
 public sealed class DispatcherShadowService(DispatchStore store, TeamMemberActivationStore activations,
     ProjectRegistry projects, TaskIndexCache tasks, ProjectSettingsService settings, TimeProvider time,
     ILogger<DispatcherShadowService> logger, AgentStudio.Tasks.TaskListGitProjectionCache? gitProjection = null,
-    DispatchLeaseScheduler? scheduler = null)
+    DispatchLeaseScheduler? scheduler = null, Func<AgentStudio.Cli.DistributionRoundService>? distribution = null)
 {
     public DispatchShadowRecordV1? RecordPick(TaskInfo candidate, IReadOnlyList<RunningTask> running,
         IReadOnlyList<InFlightTask> inFlight, string path, IReadOnlyList<string>? pickupCandidates = null, string? planningWave = null,
@@ -93,10 +93,12 @@ public sealed class DispatcherShadowService(DispatchStore store, TeamMemberActiv
             var ledger = new DispatchLedgerSummary(conflicts.SelectMany(c => c.ConflictedFiles
                     .Select(file => new DispatchHotModule(TouchForecast.Module(file), c.At))).ToArray(),
                 conflicts.SelectMany(c => c.PartnerCards.Select(partner => new DispatchCollidedPair(c.Card, partner))).ToArray(), []);
+            // AGT-5246: without explicit terms the latest applied distribution round supplies them.
+            var terms = quotaOrderHints is null || quotaHolds is null ? distribution?.Invoke().DispatchTerms(candidate.ProjectName, now) : null;
             var facts = new DispatchFacts(candidate.ProjectName, now, ready, flight,
                 Math.Max(0, ParallelSlotPolicy.ClampMax(config.MaxParallelism) - running.Count), ledger,
                 config.DispatchHubFiles ?? TouchForecast.DefaultHubFiles, PickupCandidates: pickupCandidates,
-                QuotaOrderHints: quotaOrderHints, QuotaHolds: quotaHolds);
+                QuotaOrderHints: quotaOrderHints ?? terms?.Hints, QuotaHolds: quotaHolds ?? terms?.Holds);
             var present = ready.Select(c => c.Key).Concat(flight.Select(c => c.Key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var prior = config.DispatchMode == "live" ? store.ReadLive(candidate.ProjectName) : null;
             var expired = (prior?.ExpiredHolds ?? []).Concat(prior?.Record.Plan.Releases
