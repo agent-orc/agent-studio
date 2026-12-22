@@ -517,10 +517,7 @@ public static class TaskCleanContextStore
             var available = new List<Home>();
             foreach (var home in candidates)
             {
-                var parent = Path.GetDirectoryName(home.Path);
-                if (parent is null || Path.GetFileName(parent) is not ("codex" or "claude")
-                    || !PathsEqual(Path.GetDirectoryName(parent)!, root)
-                    || !IsHomeName(Path.GetFileName(home.Path)) || !IsPhysicalDirectory(home.Path)) continue;
+                if (!IsOwnedHome(root, home.Path, out var provider)) continue;
                 try
                 {
                     if (OperatingSystem.IsLinux())
@@ -530,7 +527,6 @@ public static class TaskCleanContextStore
                             locks[path] = handle = TryOpenSweepLock(path, exclusive: true);
                         if (handle is null) continue;
                     }
-                    var provider = Path.GetFileName(parent);
                     if (InspectHome(home.Path, provider) == home) available.Add(home);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -576,6 +572,92 @@ public static class TaskCleanContextStore
             }
         }
         return new CleanContextCleanupResult(candidates.Count, deleted, failed);
+    }
+
+    /// <summary>
+    /// Codex rebuilds these folders on demand. They hold the remote plugin
+    /// catalog, plugin downloads and the apps tool cache, about 250 MB per home.
+    /// Sessions, sign-in, configuration and the state databases stay.
+    /// </summary>
+    private static readonly IReadOnlyList<string> RegenerableCodexDirectories = ["cache", "plugins"];
+
+    private const string PruneSuffix = ".pruning-";
+
+    /// <summary>
+    /// Remove the regenerable Codex folders of idle homes. Each home is renamed
+    /// aside under the exclusive lock of its stripe, so a running worker, which
+    /// holds the shared lock for its whole lease, keeps its home untouched.
+    /// The renamed folders are deleted after the lock is released. A later pass
+    /// deletes leftovers of an interrupted pass. Stops between homes on
+    /// <paramref name="stop"/>.
+    /// </summary>
+    public static CleanContextCleanupResult PruneRegenerable(
+        string root, IReadOnlyList<Home> candidates, CancellationToken stop = default)
+    {
+        var pruned = 0;
+        var failed = new List<string>();
+        foreach (var home in candidates)
+        {
+            if (stop.IsCancellationRequested) break;
+            if (!IsOwnedHome(root, home.Path, out var provider) || provider != CodexRecipe.CliType
+                || home.Path.EndsWith(EvictionSuffix, StringComparison.Ordinal)) continue;
+            var aside = new List<string>();
+            try
+            {
+                if (PruneTargets(home.Path).Count == 0) continue;
+                using (var handle = OperatingSystem.IsLinux()
+                    ? TryOpenSweepLock(SweepLockPath(root, home.Path), exclusive: true) : null)
+                {
+                    if (OperatingSystem.IsLinux() && handle is null) continue;
+                    // A lease taken since the inventory refreshed the marker.
+                    if (InspectHome(home.Path, provider) != home
+                        || HostProcessBindings.Find([home.Path]).Count > 0) continue;
+                    foreach (var target in PruneTargets(home.Path))
+                    {
+                        if (Path.GetFileName(target).Contains(PruneSuffix, StringComparison.Ordinal))
+                        {
+                            aside.Add(target);
+                            continue;
+                        }
+                        var renamed = target + PruneSuffix + Guid.NewGuid().ToString("N");
+                        Directory.Move(target, renamed);
+                        aside.Add(renamed);
+                    }
+                }
+                foreach (var path in aside) Directory.Delete(path, recursive: true);
+                if (aside.Count > 0) pruned++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed.Add(home.Path);
+            }
+        }
+        return new CleanContextCleanupResult(candidates.Count, pruned, failed);
+    }
+
+    private static List<string> PruneTargets(string home)
+    {
+        var targets = new List<string>();
+        foreach (var directory in Directory.EnumerateDirectories(home))
+        {
+            var name = Path.GetFileName(directory);
+            var index = name.IndexOf(PruneSuffix, StringComparison.Ordinal);
+            var original = index < 0 ? name : name[..index];
+            // A linked folder is left alone; deleting through it could reach outside the home.
+            if (RegenerableCodexDirectories.Contains(original, StringComparer.Ordinal)
+                && new DirectoryInfo(directory).LinkTarget is null)
+                targets.Add(directory);
+        }
+        return targets;
+    }
+
+    private static bool IsOwnedHome(string root, string home, out string provider)
+    {
+        var parent = Path.GetDirectoryName(home);
+        provider = parent is null ? "" : Path.GetFileName(parent);
+        return parent is not null && provider is ("codex" or "claude")
+            && PathsEqual(Path.GetDirectoryName(parent)!, root)
+            && IsHomeName(Path.GetFileName(home)) && IsPhysicalDirectory(home);
     }
 
     private static bool IsHomeName(string key)
