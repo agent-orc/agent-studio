@@ -177,8 +177,10 @@ project scope and execution-admission checks. Empty or omitted text previews
 ordinary routing. The request creates no turn, run, mention occurrence, or grant.
 
 The response contains `recipient` (a member or null for Studio chat), `reason`,
-and `candidates` (covering members available as suggestions). Member summaries
-contain `instanceId`, `handle`, `name`, and `role`. An explicit current handle
+`candidates` (the covering members, in every response) and `unavailable`
+(the project's other members with a handle, each as `{ member, reason }` with
+reason `paused`, `retired`, `inactive`, `out-of-scope` or `not-covering`).
+Member summaries contain `instanceId`, `handle`, `name`, and `role`. An explicit current handle
 selects a member with reason `handle`; a former handle gives `alias` and
 `aliasOf` with the current handle. The first recognized handle in the draft
 wins. An explicit paused, inactive or out-of-project member returns
@@ -197,6 +199,25 @@ gives `studio`. Card coverage matches area tags. Dossier coverage matches
 area tags or ownership by instance ID of a linked goal. Project coverage
 uses the member's project scope. Send resolves the recipient again against
 the current team and conversation.
+
+A send body (`POST .../turns`, the synchronous send and the follow-up queue)
+may carry `recipient: { "instanceId": "<member>" }` or
+`recipient: { "instanceId": null }` for the Studio chat (AGT-5099). The
+composer sets it when the person picks a recipient in the chip or completes
+an `@` mention; it applies to that message only and wins over handles in the
+text and the member continuing the conversation. The reason is `chosen`. A
+chosen member that is not Active in the project is refused like a named one,
+with reason `paused`, `retired`, `inactive` or `out-of-scope`. Without the
+field the order above applies. A queued follow-up keeps the field, and a
+combined follow-up turn uses the latest message's choice.
+
+The side sheet (TM-5) shows the preview as the recipient chip above the
+composer, debounced while the person types: `To @handle · <reason>`, a rename
+as `To @new · was @old`, and a retired handle in the warning tone. The `@`
+list offers the covering members and shows the unavailable ones disabled
+with their reason. Member replies show the member's monogram, name and role
+in the message header; the monogram colour is one of eight categorical
+colours from a hash of the instance id.
 
 Before a member turn invokes the model, Studio stores its version set as
 `{kind, id, version}` entries under
@@ -331,6 +352,7 @@ events carry `status` and, when a reply was stored, `replyTurnId`.
 | process ended with an answer | `turn.finished` |
 | stop requested before the answer | `turn.stopped` |
 | CLI error, timeout or refused admission | `turn.failed` |
+| Studio committed an artifact version the turn wrote (AGT-5165) | `artifact.version` (label `wrote <name>/v<N>`, `kind` `artifact`, `stepId` `artifact:<name>/v<N>`) |
 
 Kinds are `command`, `read`, `search`, `file_change`, `web_search`,
 `tool_call`, `reasoning`, `plan`, `error` and `other`. Codex reports file
@@ -609,7 +631,10 @@ entry's `RootPath`, the project's registry `RepositoryPath`, then the operating
 system temporary directory. The final fallback emits a warning containing the
 project and the missing-path reason. Local Codex chat one-shots pass
 `--skip-git-repo-check` because the chat sandbox is read-only and a missing Git
-checkout must not block a Q&A turn.
+checkout must not block a Q&A turn. A project chat turn on Claude or Codex may
+write artifacts into one fresh scratch folder outside the checkout; nothing else
+becomes writable. The posture, validation, versions and routes are in
+[Chat artifacts](../system/contracts/studio-data-repository.md#chat-artifacts) (AGT-5165).
 
 Every side-sheet chat read and send response includes an `executionContext`
 with:

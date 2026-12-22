@@ -76,6 +76,13 @@ internal sealed class StudioDataRepository(
         }
     }
 
+    /// <summary>The text of <paramref name="path"/> at commit <paramref name="sha"/>, or null when the commit lacks it.</summary>
+    internal string? ReadAt(string sha, string path)
+    {
+        CheckPath(path);
+        return ReadFiles(sha, [path]).GetValueOrDefault(path);
+    }
+
     internal StudioDataSnapshot ReadSnapshot(bool refreshRemote)
     {
         if (refreshRemote && HasRemote) RefreshRemote();

@@ -6,6 +6,7 @@ using AgentStudio.Git;
 using AgentStudio.Orchestrator;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.StudioData;
 using AgentStudio.Tasks;
 using AgentStudio.AdHoc;
 using AgentStudio.Prompts;
@@ -382,6 +383,13 @@ public record OrchestratorChatTurn
     public ChatNotesReceiptResponse? Noted { get; init; }
 
     /// <summary>
+    /// AGT-5165: the artifacts the reply's turn wrote, each a stored version or the reason it
+    /// was not stored. Null on turns without artifacts and on legacy entries.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatArtifactOutcome>? Artifacts { get; init; }
+
+    /// <summary>
     /// The structured question the reply asked in a fenced
     /// <c>studio-question</c> block (CH-9). Null on user turns and on replies
     /// without a valid block.
@@ -464,7 +472,8 @@ public sealed record SendOrchestratorChatRequest(
     string? SelectionSource = null,
     OrchestratorContextEnvelope? ContextEnvelope = null,
     ChatQuestionAnswer? Answer = null,
-    string? CliType = null);
+    string? CliType = null,
+    ChatRecipientChoice? Recipient = null);
 
 /// <summary>
 /// Structured navigation context the frontend ships with every project-chat
@@ -553,6 +562,7 @@ public class OrchestratorChatService
     private readonly ChatRecipientResolver? _recipients;
     private readonly ChatMemberGrounds? _memberGrounds;
     private readonly ChatMemberProposals? _memberProposals;
+    private readonly ChatArtifactStore? _artifacts;
 
     public OrchestratorChatService(ITokenPricing pricing,
         OrchestratorChat chat,
@@ -585,9 +595,11 @@ public class OrchestratorChatService
         ChatRecipientResolver? recipients = null,
         ChatMemberGrounds? memberGrounds = null,
         CodexAppServerChatRuntime? chatSessions = null,
-        ChatMemberProposals? memberProposals = null)
+        ChatMemberProposals? memberProposals = null,
+        ChatArtifactStore? artifacts = null)
     {
         _pricing = pricing;
+        _artifacts = artifacts;
         _actions = actions;
         _recipients = recipients;
         _memberGrounds = memberGrounds;
@@ -722,11 +734,11 @@ public class OrchestratorChatService
     }
 
     private ChatRecipientSelection ResolveRecipient(string text, ChatRecipientContext? context,
-        IReadOnlyList<OrchestratorChatTurn> priorTurns)
+        IReadOnlyList<OrchestratorChatTurn> priorTurns, ChatRecipientChoice? choice = null)
     {
         var previousAnswer = priorTurns.LastOrDefault(turn =>
             turn.Role == OrchestratorChatRoles.Orchestrator && !string.IsNullOrWhiteSpace(turn.Text));
-        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId) ?? ChatRecipientSelection.Studio;
+        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId, choice) ?? ChatRecipientSelection.Studio;
     }
 
     /// <summary>
@@ -766,6 +778,7 @@ public class OrchestratorChatService
         var queuedAt = DateTime.UtcNow;
         var localStarted = false;
         OrchestratorChatTurn? localOutcome = null;
+        string? localArtifactScratch = null;
         using var turnLease = remoteRoute is null && !_networked
             ? await EnterTurnGateAsync(gateKey, queuedAt, ct).ConfigureAwait(false)
             : null;
@@ -773,7 +786,7 @@ public class OrchestratorChatService
         {
             var priorTurns = await ReadAsync(projectName, watchPath, context, 12, ct).ConfigureAwait(false);
             var recipientContext = _recipients?.ReadContext(projectName, watchPath, context);
-            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns);
+            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns, req.Recipient);
             if (recipient.Refusal is { } refusal)
                 throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
 
@@ -813,6 +826,8 @@ public class OrchestratorChatService
             }
 
             var workingDirectory = ResolveWorkingDirectory(projectName, watchPath);
+            // AGT-5165: a project chat turn may write artifacts into a fresh scratch folder.
+            var artifactProject = ArtifactProject(projectName);
             var startedAt = DateTime.UtcNow;
             if (remoteRoute is null && !_networked)
             {
@@ -885,7 +900,8 @@ public class OrchestratorChatService
                                 requestedCli,
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
-                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing).ConfigureAwait(false);
+                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing,
+                                artifacts: artifactProject is not null).ConfigureAwait(false);
                             remoteResult = remote;
                             timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(
@@ -945,6 +961,7 @@ public class OrchestratorChatService
                     }
                     else
                     {
+                        localArtifactScratch = artifactProject is null ? null : CreateLocalArtifactScratch(timing.TurnId);
                         result = await RunLocalSelectedRouteAsync(_runner, _quotaAdmission?.Selection,
                             requestedCli, requestedModel, thinkingLevel, fullPrompt, workingDirectory,
                             projectName, watchPath, ct,
@@ -955,7 +972,7 @@ public class OrchestratorChatService
                                 projectName, watchPath, contextReceipt.ContextKey, fullPrompt,
                                 promptComposition.Preamble, promptComposition.Grounds, promptComposition.Continuity,
                                 req.Text.TrimEnd(), req.Attachments, stream, promptComposition.Member),
-                            _chatSessions, sender);
+                            _chatSessions, sender, localArtifactScratch);
                     }
                 }
             }
@@ -1079,10 +1096,20 @@ public class OrchestratorChatService
             // CH-9: a valid studio-question block becomes the turn's question;
             // a malformed one stays in the text.
             var parsedQuestion = ChatQuestionParser.Parse(parsedReply.Text);
+            var artifactOutcomes = artifactProject is null ? null
+                : StoreArtifacts(artifactProject, remoteResult is null ? CollectLocalArtifacts(localArtifactScratch)
+                    : remoteResult.Artifacts, recipient.Response.Recipient?.Handle, timing, persistCt);
+            var replyText = executionNote is null ? parsedQuestion.Text : $"{executionNote}\n\n{parsedQuestion.Text}";
+            // Every outcome also reaches the reply text, so each transcript store keeps it and a
+            // rejected artifact reaches the person: "Wrote pomodoro/v2." or why it was not saved.
+            if (artifactOutcomes is { Count: > 0 })
+                replyText = (replyText.TrimEnd() + "\n\n" + string.Join("\n", artifactOutcomes.Select(outcome =>
+                    outcome.Version is { } version ? $"Wrote {outcome.Name}/v{version}." : outcome.Label))).TrimStart();
             var reply = new OrchestratorChatTurn
             {
                 Role = OrchestratorChatRoles.Orchestrator,
-                Text = executionNote is null ? parsedQuestion.Text : $"{executionNote}\n\n{parsedQuestion.Text}",
+                Text = replyText,
+                Artifacts = artifactOutcomes,
                 Question = parsedQuestion.Question,
                 Model = result.Model,
                 CliType = result.CliType,
@@ -1139,7 +1166,62 @@ public class OrchestratorChatService
             if (localStarted)
                 _localChatUsage?.Complete(userTurn.Id, localOutcome?.TokenUsage,
                     localOutcome?.Model, localOutcome?.FinishedAt ?? DateTime.UtcNow);
+            if (localArtifactScratch is not null)
+            {
+                try { ChatArtifactRules.DeleteScratch(localArtifactScratch); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(ex, "Chat artifact scratch folder {Path} could not be removed.", localArtifactScratch);
+                }
+            }
         }
+    }
+
+    /// <summary>Local chat turns write artifacts below this folder, outside every project checkout.</summary>
+    internal static string LocalArtifactScratchRoot =>
+        Path.Combine(Path.GetTempPath(), "agent-studio-chat-artifacts");
+
+    /// <summary>A fresh scratch folder for a local turn; without one the turn runs without artifacts.</summary>
+    private string? CreateLocalArtifactScratch(string turnId)
+    {
+        try { return ChatArtifactRules.CreateScratch(LocalArtifactScratchRoot, turnId); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _logger.LogWarning(ex, "Chat turn {TurnId} runs without artifacts: its scratch folder could not be created.", turnId);
+            return null;
+        }
+    }
+
+    /// <summary>The project a chat turn may write artifacts for, or null when the turn may not.</summary>
+    private ProjectRecord? ArtifactProject(string projectName) =>
+        _artifacts is null || string.IsNullOrWhiteSpace(projectName) ? null
+            : _artifacts.FindProject(projectName) is { WorkspaceId.Length: > 0 } project ? project : null;
+
+    private IReadOnlyList<ChatArtifactUpload>? CollectLocalArtifacts(string? scratch)
+    {
+        if (scratch is null) return null;
+        try { return ChatArtifactRules.Collect(scratch); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Chat artifact scratch folder {Path} could not be read.", scratch);
+            return [new("artifacts", Rejection: "The artifacts of this turn could not be read.")];
+        }
+    }
+
+    /// <summary>
+    /// Commits a successful turn's artifacts as the next versions and reports each stored version
+    /// on the turn stream. A version is announced only after its data commit succeeded.
+    /// </summary>
+    private IReadOnlyList<ChatArtifactOutcome>? StoreArtifacts(ProjectRecord project,
+        IReadOnlyList<ChatArtifactUpload>? uploads, string? ownerMember, OrchestratorChatTurnStream timing,
+        CancellationToken ct)
+    {
+        if (uploads is not { Count: > 0 } || _artifacts is null) return null;
+        ct.ThrowIfCancellationRequested();
+        var outcomes = _artifacts.Commit(project, uploads, ownerMember, timing.TurnId, DateTime.UtcNow);
+        foreach (var outcome in outcomes)
+            if (outcome.Version is { } version) timing.RecordArtifactVersion(outcome.Name, version);
+        return outcomes;
     }
 
     /// <summary>
@@ -1223,7 +1305,8 @@ public class OrchestratorChatService
         string workingDirectory, string projectName, string watchPath,
         CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null,
         Action<string, string, string?>? recordSelectedModel = null,
-        ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null)
+        ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null,
+        string? artifactScratch = null)
     {
         var plan = selection?.Select(ModelSelectionCall.FromAdmission(
             new QuotaAdmissionRequest(requestedCli, requestedModel, thinkingLevel,
@@ -1250,6 +1333,13 @@ public class OrchestratorChatService
             projectName, watchPath, "", prompt, "", "", "", "");
         var oneShot = new OneShotChatTurnRuntime(runner);
         var runtime = sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
+        // AGT-5165: only a one-shot Claude or Codex turn may write artifacts, because Studio can
+        // narrow its posture to the scratch folder. The session runtime and other CLIs stay
+        // read-only and are not told about the folder.
+        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli) && ReferenceEquals(runtime, oneShot);
+        if (writable)
+            turn = turn with { Prompt = turn.Prompt + "\n\n" + ChatArtifactRules.Instructions(artifactScratch!, turn.WorkingDirectory) };
+        using var artifactScope = writable ? ChatArtifactScope.Enter(artifactScratch!) : null;
         var outcome = await runtime.RunAsync(turn with { CliType = cli, Model = model, ThinkingLevel = effort }, ct);
         return outcome with
         {

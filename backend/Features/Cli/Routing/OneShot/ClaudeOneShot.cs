@@ -124,6 +124,10 @@ public sealed class ClaudeOneShot : ICliOneShot
         psi.Environment["LANG"] = "C.UTF-8";
         HostOneShotIsolation.AddClaudeArguments(psi.ArgumentList, request.Model, request.ExtraArgs,
             networked: isolated);
+        // AGT-5165: an artifact chat turn may edit files only below its scratch folder. An isolated
+        // call has no tools at all, so it keeps that posture and writes nothing.
+        if (request.ArtifactScratch is { } scratch && !isolated)
+            AgentStudio.TaskServer.Contracts.ChatArtifactSandbox.Narrow(CliTypes.Claude, psi.ArgumentList, scratch, psi.WorkingDirectory);
         AddThinkingArguments(psi.ArgumentList, request.Model, request.ThinkingLevel);
         ClaudeOneShotLimits.Apply(psi.Environment, psi.ArgumentList, request.ClaudeMaxOutputTokens);
         var multimodal = request.InlineImages is { Count: > 0 };

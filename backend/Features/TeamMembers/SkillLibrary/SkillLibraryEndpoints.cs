@@ -7,7 +7,7 @@ namespace AgentStudio.TeamMembers;
 /// <summary>
 /// AGT-5076: read-only Skill library routes of a workspace. The list answers every skill
 /// package the installation delivers; the detail adds the cards whose runs recorded the
-/// skill. A skill id has the form <c>namespace/name</c>, so the detail route takes both parts.
+/// skill and the review findings that name it (AGT-5267). A skill id has the form <c>namespace/name</c>, so the detail route takes both parts.
 /// </summary>
 internal static class SkillLibraryEndpoints
 {
@@ -49,6 +49,22 @@ internal static class SkillLibraryEndpoints
                     && StudioDecisionEndpoints.CanReadProject(context, project.Id, projects)).ToArray();
                 return Results.Ok(SkillOutcomes.Read(decisions, scanner, reviews, timeline,
                     skillNamespace + "/" + skillName, visible, from, to));
+            }));
+        // AGT-5267: preview only. The client creates the revision card through POST /api/tasks
+        // after confirmation, so card creation keeps its own project write permission.
+        group.MapGet("/{skillNamespace}/{skillName}/revision-proposal", (string workspaceId, string skillNamespace,
+            string skillName, string? version, HttpContext context, WorkspaceRegistry workspaces,
+            ProjectRegistry projects, SkillLibraryService library) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                if (workspaces.Find(workspaceId) is not { } workspace) return UnknownWorkspace();
+                var proposal = library.Proposal(workspace.Id, skillNamespace + "/" + skillName, version,
+                    project => ProjectAccessAuthorization.ShowsProject(context, project, projects));
+                if (proposal is null)
+                    return Results.NotFound(new { error = "unknown-skill", message = "This installation delivers no valid skill with that id." });
+                return proposal.Findings == 0
+                    ? Results.NotFound(new { error = "no-skill-findings", message = "No visible review finding names this skill version." })
+                    : Results.Ok(proposal);
             }));
         group.MapGet("/{skillNamespace}/{skillName}", (string workspaceId, string skillNamespace, string skillName,
             HttpContext context, WorkspaceRegistry workspaces, ProjectRegistry projects, SkillLibraryService library) =>

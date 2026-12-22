@@ -43,7 +43,9 @@ public sealed record RemoteChatWorkItem(
     string? CliType = null,
     string? ConfiguredCliType = null,
     string? ConfiguredModel = null,
-    string? QuotaFallbackReason = null, string? UsageGrant = null);
+    string? QuotaFallbackReason = null, string? UsageGrant = null,
+    // AGT-5165: the turn may write artifacts into a fresh scratch folder. Older runners ignore it.
+    bool Artifacts = false);
 
 public sealed record RemoteChatWorkRenewRequest(
     string WorkId,
@@ -85,7 +87,9 @@ public sealed record RemoteChatWorkCompletionRequest(
     string? QuotaFallbackReason = null,
     string? ProviderThreadId = null,
     DateTime? FirstEventAt = null,
-    DateTime? FirstTextAt = null);
+    DateTime? FirstTextAt = null,
+    // AGT-5165: what a successful artifact turn wrote into its scratch folder, or why it was not taken.
+    IReadOnlyList<ChatArtifactUpload>? Artifacts = null);
 
 public sealed record ChatExecutionContext(
     string ExecutionKind,
