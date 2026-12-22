@@ -12,9 +12,12 @@ import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { TaskService } from '../../../services/task.service';
 import { boardCards, goalCards } from '../goal-cards.model';
 import { GoalCardsComponent } from '../goal-cards/goal-cards';
+import { GoalCostsComponent } from '../goal-costs/goal-costs';
+import { GoalJournalComponent } from '../goal-journal/goal-journal';
 import { GoalMilestonesComponent } from '../goal-milestones/goal-milestones';
 import { GoalPauseComponent } from '../goal-pause/goal-pause';
 import { GoalProblemsComponent } from '../goal-problems/goal-problems';
+import { GoalTeamComponent } from '../goal-team/goal-team';
 import {
   computedStatePresentation, criteriaDone, goalOwnerLabel, goalTeamLeadLabel, lifecycleLabel, nextMilestone,
 } from '../goal-page.model';
@@ -23,14 +26,15 @@ import {
  * The page of one goal (AGT-5288, owner decision E8 of 21 December 2026):
  * U1, the header with title, lifecycle, computed state, continues-when,
  * owner, team lead and the Owner's Pause or Resume; U2, the milestone
- * timeline. AGT-5289 adds U3, the goal's cards by milestone, and U4, its
- * problems and decisions with hard-limit escalations first. U5 to U7 follow
- * in AGT-5290.
+ * timeline (AGT-5288); U3, the goal's cards by milestone, and U4, its
+ * problems and decisions with hard-limit escalations first (AGT-5289); U5,
+ * the journal, U6, the team, and U7, the costs (AGT-5290).
  */
 @Component({
   selector: 'app-goal-page',
-  imports: [DatePipe, GoalCardsComponent, GoalMilestonesComponent, GoalPauseComponent, GoalProblemsComponent, LoadingSurfaceComponent,
-    OfflineBannerComponent, StatusIndicatorComponent],
+  imports: [
+    DatePipe, GoalCardsComponent, GoalCostsComponent, GoalJournalComponent, GoalMilestonesComponent, GoalPauseComponent,
+    GoalProblemsComponent, GoalTeamComponent, LoadingSurfaceComponent, OfflineBannerComponent, StatusIndicatorComponent],
   templateUrl: './goal-page.html',
   styleUrl: './goal-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
