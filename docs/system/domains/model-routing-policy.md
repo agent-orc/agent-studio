@@ -112,8 +112,11 @@ Haiku 5.5 on the Anthropic API and Haiku 4.5 with several third-party providers.
 Studio stores concrete model IDs. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
 For Codex capacity or authentication fallback, the standalone Task Server
-tries the policy's Anthropic equivalent before its declared Claude sibling.
-Both require host acceptance and must clear the card's correctness floor.
+tries the policy's Anthropic equivalent, then up to two declared Claude
+siblings in order (Sonnet 5.6, then 5.5, then Sonnet 5; Opus likewise), so a
+host below Claude Code 2.1.354 keeps the 5.5 route and an older host keeps the
+5 route. Each requires host acceptance and must clear the card's correctness
+floor.
 
 | Model | Studio CLI floor | Claude Code default | Claude API default | Studio starting effort |
 |---|---|---|---|---|
