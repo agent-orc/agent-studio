@@ -678,6 +678,65 @@ public sealed class IntegrationVerificationPolicyTests
         Assert.Equal(expected, decision.Action.ToString());
     }
 
+    /// <summary>
+    /// AGT-5338: the lane's gate stopped without a verdict on the current tip.
+    /// That tip's one run is spent; only a new tip (which the projection
+    /// reports without gate evidence) or a crash before the gate finished
+    /// (no verdict recorded) asks for another run.
+    /// </summary>
+    [Theory]
+    [InlineData(IntegrationVerificationEvidence.GateRun, "Fail", TaskStates.Completed, "AwaitBranchChange")]
+    [InlineData(IntegrationVerificationEvidence.GateRun, "Fail", TaskStates.HumanReview, "AwaitBranchChange")]
+    [InlineData(IntegrationVerificationEvidence.GateRun, null, TaskStates.Completed, "Retry")]
+    [InlineData(IntegrationVerificationEvidence.None, null, TaskStates.Completed, "Retry")]
+    [InlineData(IntegrationVerificationEvidence.GateRun, "Fail", TaskStates.Archive, "Ignore")]
+    public void Backstop_RunsAnUnresolvedGateOncePerBranchTip(
+        string evidence, string? gateVerdict, string lane, string expected)
+    {
+        var verification = new TaskIntegrationVerification
+        {
+            State = IntegrationVerificationStates.Unverified,
+            Sha = Sha,
+            Evidence = evidence,
+            GateVerdict = gateVerdict,
+            GateFailed = false,
+            Reason = "The gate on the current branch tip stopped before it reached a verdict (Timeout).",
+        };
+
+        var decision = TaskIntegrationStatusService.ResolveMergedRecovery(
+            new TaskInfo { Id = "card", State = lane },
+            verification,
+            Step(PipelineStepStatus.Failed, "gate-failed"));
+
+        Assert.Equal(expected, decision.Action.ToString());
+        if (decision.Action == AcceptedIntegrationRecoveryAction.AwaitBranchChange)
+            Assert.Contains(Sha, decision.Reason);
+    }
+
+    [Fact]
+    public void Backstop_GivesANewBranchTipOneRunAfterAnUnresolvedGate()
+    {
+        var record = new IntegrationVerificationRecord
+        {
+            State = IntegrationVerificationStates.Unverified,
+            Sha = Sha,
+            IntegrationBranch = "develop",
+            Evidence = IntegrationVerificationEvidence.GateRun,
+            GateVerdict = "Fail",
+            Reason = "The gate on the current branch tip stopped before it reached a verdict (Timeout).",
+        };
+        var card = new TaskInfo { Id = "card", State = TaskStates.Completed };
+        var step = Step(PipelineStepStatus.Failed, "gate-failed");
+
+        var sameTip = IntegrationVerificationProjection.Resolve(record, step, [], Sha, "develop");
+        var newTip = IntegrationVerificationProjection.Resolve(record, step, [], new string('b', 40), "develop");
+
+        Assert.Equal(AcceptedIntegrationRecoveryAction.AwaitBranchChange,
+            TaskIntegrationStatusService.ResolveMergedRecovery(card, sameTip, step).Action);
+        Assert.Equal(AcceptedIntegrationRecoveryAction.Retry,
+            TaskIntegrationStatusService.ResolveMergedRecovery(card, newTip, step).Action);
+    }
+
     [Theory]
     [InlineData(IntegrationStatuses.Integrated)]
     [InlineData(IntegrationStatuses.MergedLocally)]
