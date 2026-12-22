@@ -402,6 +402,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.TeamMemberReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
+        // AGT-5285: an operator entry in a goal journal is an operator note on the goal.
+        new("POST", "/api/projects/{}/goals/{}/journal", OperatorOperationIds.OperatorLogAppend),
         // AGT-4761: Dossier authoring from the terminal.
         new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
         // CH-8: deleting a Draft Dossier is a delete like DELETE /api/tasks/{}; the route refuses a published one.
