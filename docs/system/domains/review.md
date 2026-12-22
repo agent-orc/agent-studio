@@ -1486,6 +1486,19 @@ either. Two paths are deliberately outside the attempt directory (AGT-3429):
   scratch folder holds NuGet's extraction locks. See
   [pipeline.md](pipeline.md) for what a dependency-cache hit may skip.
 
+A baseline checkout (`baseline-<12 hex>`, `baseline-clean-*`), a clean-repeat
+or target-merge clone, its `baseline-runtime-*` folder and its `TMPDIR`
+segment are removed as soon as the checkout's last command has ended,
+including after a failed or cancelled run (AGT-5326). Their evidence is in
+`artifacts` and the merge-base result is in the baseline result cache by then,
+so a later step that needs the same commit reads those. Baselines run one at a
+time while the step holds the turn, so an attempt holds at most one baseline
+checkout. A relaunched detached worker removes the folders its dead
+predecessor left and prunes the repository's worktree entries. Each removal
+logs `review isolated checkout removed ... freedBytes=<n> failed=<n>`; a
+failed removal never changes the verdict, and the attempt cleanup removes
+what is left.
+
 The conventional Node preparation plan runs `npm ci` only for selected package
 roots with a tracked `package-lock.json` or `npm-shrinkwrap.json`. It records
 roots without a tracked lockfile in `PreparationSkips` with reason
