@@ -222,6 +222,16 @@ the head, its blocker, the kind of step it needs and the held Ready cards in
 the kind of step as `stepCategory`. See
 [Chain heads that hold Ready cards](../system/domains/tasks.md#chain-heads-that-hold-ready-cards-agt-5229).
 
+The quota distribution round service publishes `quota.reset-headroom` and
+`quota.near-limit` (AGT-5246). Both are installation-wide and suggest
+`capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly
+provider window in its last six hours with points left before its reset.
+`quota.near-limit` names a window near or at its limit before its reset. Each
+event carries the provider, window and reset in `reason`, with a link to
+`/api/cli/quota/outlook`. A provider window raises at most one of them per
+hour, and a new event starts a distribution round at once. See
+[Distribution rounds](../system/contracts/model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
+
 ## Queue evidence
 
 `GET /api/watcher/queue-evidence?limit=50` reads Ready cards, current pending

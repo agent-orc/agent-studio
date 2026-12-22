@@ -18,6 +18,9 @@ internal sealed class ModelSelectionServiceEndpoint
 /// </summary>
 public sealed record ReserveSetting(int Points);
 
+/// <summary>Body for <c>PUT /api/model-selection/policy/quota-distribution</c> (AGT-5246).</summary>
+public sealed record QuotaDistributionModeRequest(string? Mode);
+
 /// <summary>Body for <c>PUT /api/model-selection/policy/provider-preference</c> (AGT-4746).</summary>
 public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset? Until = null, int? UntilUsedPercent = null,
     IReadOnlyList<string>? Keep = null);
@@ -25,6 +28,7 @@ public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset?
 public static class CliEndpoints
 {
     public const string ProviderPreferencePath = "/api/model-selection/policy/provider-preference";
+    public const string QuotaDistributionModePath = "/api/model-selection/policy/quota-distribution";
 
     /// <summary>The provider preference with whether it applies now and why it ended.</summary>
     private static object ProviderPreferenceState(ModelSelectionPolicy policy, QuotaService quota, TimeProvider clock)
@@ -65,6 +69,21 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
+        // AGT-5246: off, shadow, rules or team; the Owner switches it, only the backend reads it.
+        app.MapPut(QuotaDistributionModePath, (QuotaDistributionModeRequest request, ModelSelectionPolicyStore policy,
+            HttpContext context, ControlPlaneAuditLog audit) =>
+        {
+            var mode = request.Mode?.Trim().ToLowerInvariant();
+            if (!AgentStudio.OrchestrationDecisions.QuotaDistributionModes.IsValid(mode))
+                return Results.BadRequest(new { error = "invalid-quota-distribution-mode",
+                    message = "Choose off, shadow, rules or team." });
+            var previous = QuotaDistributionSetting.Of(policy.Get());
+            var updated = policy.SetQuotaDistributionMode(mode!);
+            audit.Append(new(ControlPlaneAuditStreams.Operator, OperatorEndpoints.Actor(context),
+                "quota-distribution-mode-set", "applied", "quotaDistribution.mode",
+                Details: new { previous, mode }));
+            return Results.Ok(updated.QuotaDistribution);
+        });
         app.MapGet(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context) =>
             context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem)
                 ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden))
