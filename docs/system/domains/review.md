@@ -1536,7 +1536,9 @@ sampler returns nothing and the watchdog stays inert rather than guessing a
 kill.
 
 **Failure attribution.** A failed verify command is attributed before it is
-parsed. `runner/ReviewInfraAttributionPolicy.cs` decides whether the output
+parsed. `runner/ReviewHostFailurePolicy.cs` holds the host checks (missing
+toolchain, torn-down `/tmp`, CLI refusal) that every execution passes: the first
+run, the missing-report retry, the clean repeat and the baseline run (AGT-5335). `runner/ReviewInfraAttributionPolicy.cs` decides whether the output
 carries the torn-down-`/tmp` signature table (`MSB1025`, `SocketException (99)`,
 a NuGet `mkdtemp("/tmp/.dotnet.` `ENOENT`) as process-level evidence, in which
 case the attempt is settled as `ReviewInfra`/`TmpMountTornDown`, or whether the
@@ -2000,6 +2002,10 @@ These rules keep a hit valid:
   ends as `ReviewInfra/BaselineUnavailable` and is not cached. Reuse checks
   the same evidence, including for entries written by older workers.
   `exit-status` entries carry their result in the exit code and remain reusable.
+- **A host failure is never stored or reused.** A baseline run, or its report
+  retry, that misses its toolchain or loses its `/tmp` mount ends as
+  `ReviewInfra` (`ToolUnavailable`/`TmpMountTornDown`) before the cache write,
+  and an entry whose stored output carries either mark is not reused (AGT-5335).
 - **Reuse is visible.** The verdict summary, the Markdown grade
   (`baselineReused`/`baselineReuse` frontmatter plus a `Baseline` column in the
   command evidence table), and `ReviewProjectionView.Attempts[].BaselineReused`
