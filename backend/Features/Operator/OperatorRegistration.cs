@@ -129,7 +129,8 @@ internal static class OperatorRegistration
                     .Select(project => (project.DisplayName, sp.GetRequiredService<AgentStudio.TeamMembers.LineGuardianStore>().Read(project.Id))),
                 cardState: (project, cardId) => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard()?.Live is { } live
                     && TaskScannerService.FindMatches(live.Where(task => string.Equals(task.ProjectName, project,
-                        StringComparison.OrdinalIgnoreCase)), cardId, null) is [var task, ..] ? task.State : null));
+                        StringComparison.OrdinalIgnoreCase)), cardId, null) is [var task, ..] ? task.State : null,
+                boardReady: () => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard() is not null));
         });
         registrationOrder.Add(1400, () =>
         {

@@ -99,6 +99,9 @@ public sealed class OrchestratorChatTurnStream
     private string? _replyOpening;
     private bool _memberTurn;
 
+    /// <summary>The sender that started the turn. Only this sender may steer its session (AGT-5106).</summary>
+    internal ChatSessionSender? Sender { get; init; }
+
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
     {
@@ -415,10 +418,13 @@ public sealed class OrchestratorChatTurnStream
 /// context runs waits in <see cref="OrchestratorChatFollowUpStore"/>. When the
 /// turn ends with <c>turn.finished</c> or <c>turn.stopped</c>, every queued
 /// message of the context goes out as one next turn. Send now stops the
-/// running turn and starts one turn with its partial answer, its finished
+/// one-shot turn and starts one turn with its partial answer, its finished
 /// steps, the other queued messages and the chosen message; that stopped
 /// turn starts no follow-up turn of its own. A failed turn leaves the queue
 /// as it is, so the user can remove the messages or send one now.
+/// When the running turn's CLI session can steer (TM-12), Send now hands the
+/// chosen message alone to that turn; when the turn no longer takes input it
+/// falls back to the stop and continue path.
 /// </para>
 /// </summary>
 public sealed class OrchestratorChatTurnService : IDisposable
@@ -469,7 +475,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
-            item => _outbox.Writer.TryWrite((projectName, item)));
+            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender };
         stream.FollowUpReported = delivery => RecordDelivery(projectName, watchPath, context, delivery);
         lock (_gate)
         {
@@ -513,7 +519,9 @@ public sealed class OrchestratorChatTurnService : IDisposable
         IChatTurnControl control;
         lock (_followUpGate)
         {
-            if (RunningTurn(context.Value)?.Control is not { CanSteer: true } steerable)
+            // AGT-5106: a message from another sender waits in the queue instead of steering.
+            if (RunningTurn(context.Value) is not { Control: { CanSteer: true } steerable } running
+                || running.Sender != sender)
                 return QueueLocked(store, projectName, watchPath, request, clientId, context, sender);
             control = steerable;
             item = store.Add(watchPath, context, request, ChatFollowUpDeliveryStates.InTurn, sender);
@@ -637,7 +645,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
     }
 
     /// <summary>
-    /// Send now: stop the running turn of the context (waiting up to
+    /// Send now: steer a session turn or stop the running one-shot turn (waiting up to
     /// <paramref name="wait"/>) and start one turn with the stopped turn's
     /// partial answer and finished steps, the other queued messages and the
     /// chosen message. Without a running turn the queue goes out with the
@@ -659,10 +667,13 @@ public sealed class OrchestratorChatTurnService : IDisposable
         {
             var listed = store.List(watchPath, context).FirstOrDefault(item => item.Id == id);
             if (listed is null || listed.Delivery == ChatFollowUpDeliveryStates.InTurn) return null;
+            running = RunningTurn(context.Value);
+            // AGT-5106: only the sender that started a session turn may steer it.
+            if (running?.Control is { CanSteer: true } && running.Sender != sender)
+                throw new OrchestratorContextEnvelopeException("sender-mismatch", "Only the sender can steer this turn.");
             // Send again: an undelivered message goes out like a queued one.
             if (!listed.IsQueued)
                 listed = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.Queued, null)!;
-            running = RunningTurn(context.Value);
             // TM-12: a session that steers takes the message into the running turn without a stop.
             if (running?.Control is { CanSteer: true } && listed.IsQueued)
                 steered = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.InTurn, null);
@@ -672,7 +683,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         if (steered is not null && running?.Control is { } control
             && await HandToTurnAsync(store, watchPath, context, control, steered, CancellationToken.None)
                 .ConfigureAwait(false) is not null)
-            return new OrchestratorChatSendNowAccepted(context.Value, running.TurnId, running.Status, null);
+            return new OrchestratorChatSendNowAccepted(context.Value, running.TurnId, running.Status, null, SessionSend: true);
         if (steered is not null)
         {
             // The turn ended before its session took the message: Send now as before.

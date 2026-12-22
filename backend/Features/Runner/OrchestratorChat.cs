@@ -312,6 +312,12 @@ public class OrchestratorChat
 }
 
 /// <summary>
+/// One accepted steering message within a session turn (AGT-5106). Replies stored before
+/// TM-12 may carry them; TM-12 stores a delivered follow-up as its own user turn instead.
+/// </summary>
+public sealed record OrchestratorChatSteeringMessage(string Id, DateTime At, string Text);
+
+/// <summary>
 /// One turn in the per-project orchestrator chat. <see cref="Role"/> is
 /// "user" for the human's messages and "orchestrator" for the model's
 /// replies; <see cref="ErrorMessage"/> is set on a failed turn so the
@@ -335,6 +341,8 @@ public record OrchestratorChatTurn
     public DateTime? FirstEventAt { get; init; }
     public DateTime? FirstTextAt { get; init; }
     public string? ErrorMessage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<OrchestratorChatSteeringMessage>? SteeringMessages { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MemberInstanceId { get; init; }
@@ -2387,6 +2395,8 @@ public class OrchestratorChatService
         var builder = new StringBuilder();
         foreach (var turn in turns)
         {
+            foreach (var message in turn.SteeringMessages ?? [])
+                builder.Append("Operator [").Append(message.Id).Append("]: ").AppendLf(message.Text.Trim());
             if (string.IsNullOrWhiteSpace(turn.Text)) continue;
             builder.Append(turn.Role == OrchestratorChatRoles.User ? "Operator" : turn.MemberHandle ?? "Orchestrator")
                 .Append(" [").Append(turn.Id).Append("]: ")

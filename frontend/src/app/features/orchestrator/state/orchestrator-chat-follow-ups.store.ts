@@ -179,9 +179,8 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
   }
 
   /**
-   * `followUpSendNow`: the backend stops the running turn and starts one
-   * turn with its partial answer, its finished steps, every queued message
-   * and this one, so the whole stored queue leaves the list.
+   * `followUpSendNow`: a session consumes the selected message only.
+   * One-shot continuation consumes the whole stored queue.
    */
   sendNow(contextKey: string | null, id: string): void {
     if (!contextKey) return;
@@ -193,10 +192,11 @@ export class OrchestratorChatFollowUpStore implements OnDestroy {
     this.set(contextKey, setFollowUpDelivery(before, id, 'waiting'));
     this.tasks.sendOrchestratorChatFollowUpNow(contextKey, id).subscribe({
       next: accepted => {
-        this.set(contextKey, this.itemsFor(contextKey).filter(item => this.unsent.has(item.id)));
+        this.set(contextKey, this.itemsFor(contextKey).filter(item => accepted.sessionSend
+          ? item.id !== id : this.unsent.has(item.id)));
         this.follow(contextKey, accepted.turnId);
-        // A steering session took the message into the running turn: show its state.
-        if (accepted.stoppedTurnId === null && accepted.status === 'running') this.load(contextKey);
+        // A steering session took only this message into the running turn: show its delivery state.
+        if (accepted.sessionSend) this.load(contextKey);
       },
       error: () => this.load(contextKey),
     });

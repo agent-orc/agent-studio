@@ -44,8 +44,8 @@ public sealed record EditOrchestratorChatFollowUpRequest(string Text);
 /// <summary>Answer of the add route. <see cref="StartedTurnId"/> is set when no turn ran and the queue was sent at once.</summary>
 public sealed record OrchestratorChatFollowUpQueued(string ContextKey, OrchestratorChatFollowUp Item, string? StartedTurnId);
 
-/// <summary>Answer of Send now: the new turn and the turn it stopped, if one ran.</summary>
-public sealed record OrchestratorChatSendNowAccepted(string ContextKey, string TurnId, string Status, string? StoppedTurnId);
+/// <summary>Answer of Send now: the active or next turn, and the stopped turn on one-shot continuation.</summary>
+public sealed record OrchestratorChatSendNowAccepted(string ContextKey, string TurnId, string Status, string? StoppedTurnId, bool SessionSend = false);
 
 /// <summary>The queue of one context is full.</summary>
 public sealed class OrchestratorChatFollowUpQueueFullException()

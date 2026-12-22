@@ -224,6 +224,29 @@ describe('OrchestratorChatFollowUpStore', () => {
     flushEventsOf('turn-3');
   });
 
+  it('removes only the entry Send now handed to a steering session and shows its delivery state', () => {
+    runTurn('turn-1');
+    store.load(CONTEXT);
+    http.expectOne(FOLLOW_UPS).flush({
+      contextKey: CONTEXT, items: [serverItem('srv-1', 'Later'), serverItem('srv-2', 'Steer now')],
+      runningTurnId: 'turn-1', steer: true,
+    });
+    store.sendNow(CONTEXT, 'srv-2');
+    http.expectOne(`${FOLLOW_UPS}/srv-2/send-now`).flush({
+      contextKey: CONTEXT, turnId: 'turn-1', status: 'running', stoppedTurnId: null, sessionSend: true,
+    });
+    expect(store.itemsFor(CONTEXT).map(item => item.id)).toEqual(['srv-1']);
+    http.expectOne(FOLLOW_UPS).flush({
+      contextKey: CONTEXT, runningTurnId: 'turn-1', steer: true,
+      items: [serverItem('srv-1', 'Later'), { ...serverItem('srv-2', 'Steer now'), delivery: 'in-turn' }],
+    });
+    expect(store.itemsFor(CONTEXT)).toEqual([
+      expect.objectContaining({ id: 'srv-1' }),
+      expect.objectContaining({ id: 'srv-2', delivery: 'in-turn' }),
+    ]);
+    expect(activity.pendingContextKeys().has(CONTEXT)).toBe(true);
+  });
+
   it('follows the next turn the backend started when the running turn ended', () => {
     const stored: string[] = [];
     store.questionStored.subscribe(key => stored.push(key));
