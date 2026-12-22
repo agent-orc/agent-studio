@@ -365,7 +365,11 @@ create route as `title`, the project's watch path, `mode`, `taskType`,
 
 The fields of a card in the file are `id`, `title`, `project`, `mode`, `type`
 (`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `summary`,
-`dependsOn` and `relatedTo`. `dependsOn` and `relatedTo` name local ids of the same file
+`dependsOn` and `relatedTo`. Any other field name is refused before the
+first card is created: `create` exits 2 with `unknown-field` and names the
+card and every unknown field (`body.card`, `body.fields`). The `summary` is
+stored by the create request itself, so the brief check finds it when the card
+enters Ready; a card without a `summary` is created as before. `dependsOn` and `relatedTo` name local ids of the same file
 or keys of existing cards, such as `AGT-4732`; `relatedTo` replaces the card's
 related list. `create` validates duplicate ids, unknown local ids, cycles,
 `type`, `cli` and the existence of every named existing card before any mutation (an unknown

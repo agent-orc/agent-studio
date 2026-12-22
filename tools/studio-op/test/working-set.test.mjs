@@ -485,6 +485,26 @@ test('bulk create validates local references and cycles before any writes and re
   assert.equal(f.cards.get('DEMO-6').state, '0-backlog');
 });
 
+// AGT-5319: the summary is stored with the create, so the brief check reads it on the Ready move;
+// a card without one works as before; an unknown field refuses the whole file and names the field.
+test('bulk create stores each summary before the brief check and refuses unknown fields', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'summary.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'a', title: 'A', project: 'Demo', summary: 'Adds the parser.' },
+    { id: 'b', title: 'B', project: 'Demo', summary: 'Adds the reader.', brief: 'x', owner: 'y' }]));
+  const refused = await f.run(['create', file]);
+  assert.equal(refused.code, 2);
+  assert.match(refused.stdout + refused.stderr, /unknown-field/);
+  assert.match(refused.stdout + refused.stderr, /brief, owner/);
+  assert.equal(f.requests.length, 0, 'no card is created');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'a', title: 'A', project: 'Demo', summary: 'Adds the parser.' },
+    { id: 'b', title: 'B', project: 'Demo' }]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  assert.deepEqual([...f.state.briefChecks].sort((x, y) => x.key.localeCompare(y.key)), [{ key: 'DEMO-6', summary: 'Adds the parser.' }, { key: 'DEMO-7', summary: undefined }]);
+  assert.equal(f.requests.filter(req => req.route.endsWith('/summary')).length, 0, 'no second summary call');
+});
+
 for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${createAnswer} create answer ends with keyed cards, edges and file order in Ready`, async t => {
   const f = await fixture(t);
   f.state.createAnswer = createAnswer;
