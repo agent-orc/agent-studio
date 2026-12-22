@@ -104,6 +104,21 @@ internal static class ReviewCommandExitDiagnosis
         return new ReviewCommandOutputTailDto(safeStdout, safeStderr, stdoutTruncated, stderrTruncated);
     }
 
+    internal const string EarlierOutputTruncatedMark = "[earlier output truncated] … ";
+
+    /// <summary>
+    /// One test's failure message for the settled report: the same bounded,
+    /// scrubbed tail, opened with a mark when its beginning was cut (AGT-5336).
+    /// </summary>
+    internal static string FailureMessage(string? message)
+    {
+        var (tail, truncated) = BoundedTail(message ?? string.Empty);
+        if (!truncated) return tail;
+        const int limit = ReviewCommandOutputTailDto.MaximumCharacters;
+        var room = limit - EarlierOutputTruncatedMark.Length;
+        return EarlierOutputTruncatedMark + (tail.Length > room ? tail[^room..] : tail);
+    }
+
     private static (string Tail, bool Truncated) BoundedTail(string output)
     {
         const int limit = ReviewCommandOutputTailDto.MaximumCharacters;

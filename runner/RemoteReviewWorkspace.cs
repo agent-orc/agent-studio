@@ -2682,8 +2682,8 @@ public sealed partial class RemoteReviewWorkspace
             repeatObservation,
             ParsedTestFailures(process).Concat(comparison?.NewFailures ?? []).Concat(comparison?.PreExistingFailures ?? [])
                 .Concat(comparison?.InitialFailures ?? []).Distinct(StringComparer.Ordinal)
-                .ToDictionary(test => test, test => ReviewCommandExitDiagnosis.OutputTail(
-                    TestFailureMessages.FirstError(process.StdOut + "\n" + process.StdErr, test), "").Stdout,
+                .ToDictionary(test => test, test => ReviewCommandExitDiagnosis.FailureMessage(
+                    TestFailureMessages.FirstError(process.StdOut + "\n" + process.StdErr, test)),
                     StringComparer.Ordinal),
             plannedCommand?.CliType,
             plannedCommand?.ModelSelection)
@@ -2850,7 +2850,7 @@ public sealed partial class RemoteReviewWorkspace
         => ReviewInfraAttributionPolicy.Attribute(process)
            == ReviewInfraAttribution.TmpMountTornDown;
 
-    private static string FailureDetail(ProcessResult process)
+    internal static string FailureDetail(ProcessResult process)
     {
         var source = !string.IsNullOrWhiteSpace(process.StdErr)
             ? process.StdErr
@@ -2862,8 +2862,7 @@ public sealed partial class RemoteReviewWorkspace
                 "Dependency preparation directory is missing:",
                 StringComparison.Ordinal))
             return detail;
-        const int maximumLength = 1_000;
-        return detail.Length <= maximumLength ? detail : detail[..maximumLength];
+        return ReviewFailureText.Shorten(detail, 1_000);
     }
 
     /// <summary>
