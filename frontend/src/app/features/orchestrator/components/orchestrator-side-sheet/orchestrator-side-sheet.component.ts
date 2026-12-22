@@ -1,5 +1,6 @@
 import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import { OrchestratorChatAttachmentsDirective } from './orchestrator-side-sheet.attachments';
+import { OrchestratorChatRecipientDirective } from './orchestrator-side-sheet.recipient';
 import { chatMessageText } from '../../chat-attachment-policy';
 import {
   ChangeDetectionStrategy,
@@ -60,11 +61,12 @@ import {
   parseOrchestratorContextKey,
   resolveEffectiveContextKey,
 } from './orchestrator-context-key.util';
-import { pageContextKey, type PageContext } from '../../../../models/page-context.model';
+import type { PageContext } from '../../../../models/page-context.model';
 import {
   AUTOMATIC_CONTEXT_ATTACHMENT_ID,
   buildComposerContextAttachments,
   buildContextChipPresentation,
+  buildCurrentTabSource,
 } from '../../composer-location-context';
 import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { PlanStripComponent } from '../../../plan-strip';
@@ -80,7 +82,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective,
+  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective, OrchestratorChatRecipientDirective,
     ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,
@@ -387,6 +389,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly assignments = viewChild(AssignmentPanelComponent);
   private readonly contextPicker = viewChild<OrchestratorContextPickerComponent>('contextPicker');
   private readonly attachmentIntake = viewChild(OrchestratorChatAttachmentsDirective);
+  private readonly chatRecipient = viewChild(OrchestratorChatRecipientDirective);
 
   private readonly chatLocation = computed<ComposerLocationContext | null>(() => {
     const thread = this.thread();
@@ -407,21 +410,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     location: this.chatLocation(),
   }));
 
-  readonly currentTabSource = computed<OrchestratorContextSourceOption | null>(() => {
-    if (this.contextKind() !== 'project') return null;
-    const project = this.effectiveProject();
-    const page = this.pageContext();
-    if (!project || !page || page.projectName !== project) return null;
-    const reference = { kind: 'page' as const, reference: pageContextKey(page), projectId: project };
-    return {
-      id: `${reference.kind}:${project}:${reference.reference}`,
-      category: 'current',
-      label: page.title,
-      detail: `${page.pageType === 'workbench' ? 'Dossier' : 'Page'} · ${page.relPath}`,
-      estimateTokens: 1_200,
-      reference,
-    };
-  });
+  readonly currentTabSource = computed(() =>
+    buildCurrentTabSource(this.contextKind(), this.effectiveProject(), this.pageContext()));
   /** Automatic context rides on every task or Dossier turn; project scope may drop it once. */
   readonly automaticContextIncluded = computed(() =>
     this.contextKind() !== 'project' || !this.contextDismissed());
@@ -1050,12 +1040,13 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
       cliType: selection.cliType || null, model: selection.model || null, thinkingLevel: selection.thinkingLevel,
-      selectionSource: this.composerModel.selectionSource(),
+      selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(),
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;
     const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);
     if (images.length > 0 && project) body.attachments = await this.attachmentIntake()?.uploadImages(project, images);
     const accepted = () => {
+      this.chatRecipient()?.sent();
       if (this.contextKey() === contextKey) {
         if (resetsInclusion) this.contextDismissed.set(false);
         this.contextAttachments.set([]);

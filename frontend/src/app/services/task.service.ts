@@ -73,6 +73,7 @@ import type {
   OrchestratorChatFollowUpList,
   OrchestratorChatFollowUpQueued,
   OrchestratorChatSendNowAccepted,
+  ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -3406,11 +3407,21 @@ export class TaskService {
       selectionSource?: 'explicit' | 'inherited';
       /** CH-9: the structured answer to an earlier question this message carries. */
       answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
+      /** AGT-5099: the recipient chosen in the composer; a null `instanceId` is the Studio chat. */
+      recipient?: { instanceId: string | null };
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
+    );
+  }
+
+  /** AGT-5098: who would answer this draft in the context, without sending it. */
+  previewOrchestratorChatRecipient(contextKey: string, text: string) {
+    return this.http.post<ChatRecipientResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/recipient`,
+      { text },
     );
   }
 

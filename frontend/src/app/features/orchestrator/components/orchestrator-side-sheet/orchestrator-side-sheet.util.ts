@@ -4,6 +4,7 @@ import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'cod
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
 import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
 import { questionOptionsEvent } from '../../chat-question';
+import { turnAuthor } from '../../chat-recipient';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /**
@@ -92,7 +93,9 @@ export function sameOrchestratorChatTurns(
       && JSON.stringify(left.decisions ?? null) === JSON.stringify(right.decisions ?? null)
       && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null)
       && JSON.stringify(left.question ?? null) === JSON.stringify(right.question ?? null)
-      && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null);
+      && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null)
+      && (['memberInstanceId', 'memberHandle', 'memberName', 'memberRole'] as const)
+        .every(field => (left[field] ?? null) === (right[field] ?? null));
   });
 }
 
@@ -190,6 +193,7 @@ export function buildOrchestratorConversationEvents(
       })})`,
       noted.noteIds.map(id => `- \`${id}\``).join('\n'),
     ].filter(Boolean).join('\n\n') : text;
+    const author = turnAuthor(turn);
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
@@ -205,6 +209,8 @@ export function buildOrchestratorConversationEvents(
         rawRange: rangeFor(source, index),
         body,
         actor: turn.role === 'user' ? 'You' : 'Orchestrator',
+        // TM-5: a member reply shows the member's monogram, name and role in its header.
+        ...(author ? { author } : {}),
         ...(libraryMetadata ? {
           metadata: libraryMetadata.metadata,
           metadataCapabilities: libraryMetadata.capabilities,

@@ -50,6 +50,8 @@ public sealed class RemoteProjectChatRunner
         _startedAt = DateTime.UtcNow;
         if (work.Kind == RemoteChatWorkKinds.Turn && work.Session is { } sessionTurn && _sessions is not null
             && _options.ChatSessions && RunnerChatSessions.Supports(CliTypeOf(work))
+            // AGT-5165: an artifact turn needs its writable scratch folder, which only the one-shot path grants.
+            && !(work.Artifacts && ChatArtifactSandbox.Supports(CliTypeOf(work)))
             && !string.IsNullOrWhiteSpace(work.Prompt) && !string.IsNullOrWhiteSpace(work.Model)
             && await RunInSessionAsync(work, sessionTurn, _sessions, shutdown) is { } exitCode)
             return exitCode;
@@ -57,6 +59,7 @@ public sealed class RemoteProjectChatRunner
         ChatExecutionContext? executionContext = null;
         ProjectChatWorkspace? workspace = null;
         ModelInvocationCapture? capture = null;
+        string? artifactScratch = null;
         var timing = new RemoteChatOutputTiming();
         using var renewStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         // A stop in Studio ends the one-shot process like its time limit does.
@@ -90,10 +93,26 @@ public sealed class RemoteProjectChatRunner
             if (string.IsNullOrWhiteSpace(work.Prompt) || string.IsNullOrWhiteSpace(work.Model))
                 throw new InvalidOperationException("Claimed project-chat turn has no prompt or model.");
 
-            var contextPrompt = ExecutionContextBlock(checkout) + work.Prompt;
+            var cliType = CliTypeOf(work);
+            // AGT-5165: an artifact turn gets a fresh scratch folder outside the checkout; it is
+            // the only place the CLI may write. Codex runs from it, Claude from the checkout.
+            if (work.Artifacts && ChatArtifactSandbox.Supports(cliType))
+            {
+                try { artifactScratch = ChatArtifactRules.CreateScratch(ArtifactScratchRoot, work.WorkId); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    // Without a scratch folder the turn keeps its read-only posture and writes nothing.
+                    _log($"project-chat-artifact-scratch-unavailable workId={work.WorkId} error={ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            var toolDirectory = artifactScratch is not null && cliType == "codex"
+                ? $"Tool calls run from the artifact folder {artifactScratch}; read the repository at {checkout.RepoPath}."
+                : null;
+            var artifactInstructions = artifactScratch is null ? ""
+                : "\n\n" + ChatArtifactRules.Instructions(artifactScratch, checkout.RepoPath);
+            var contextPrompt = ExecutionContextBlock(checkout, toolDirectory) + work.Prompt + artifactInstructions;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown, stopRequested.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(_options.RunTimeoutSeconds));
-            var cliType = CliTypeOf(work);
             _log($"project-chat-agent-start engine=car cli={cliType} path={checkout.RepoPath} model={work.Model} thinking={work.ThinkingLevel ?? "default"}");
             // T1c (AGT-2370): this CLI start path runs through CAR with
             // PermissionMode=read-only. AGT-2751 selects the driver from the
@@ -105,7 +124,7 @@ public sealed class RemoteProjectChatRunner
             {
                 process = await RunAgentThroughCarAsync(
                     work, cliType, checkout, contextPrompt, timeout.Token, shutdown, capture,
-                    line => progress.Enqueue(timing.Observe(line)));
+                    line => progress.Enqueue(timing.Observe(line)), artifactScratch);
             }
             finally
             {
@@ -118,10 +137,11 @@ public sealed class RemoteProjectChatRunner
                 _ => ParseCodex(process, work.Model!),
             };
             capture?.Finish(parsed.Success ? "completed" : "failed");
+            var artifacts = parsed.Success && artifactScratch is not null ? CollectArtifacts(artifactScratch) : null;
             return await CompleteAsync(
                 work, parsed.Success, parsed.ReplyText, parsed.ErrorMessage,
                 parsed.TokenUsage?.Model ?? work.Model, parsed.TokenUsage, executionContext, shutdown,
-                parsed.ProviderThreadId, timing);
+                parsed.ProviderThreadId, timing, artifacts);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -139,6 +159,14 @@ public sealed class RemoteProjectChatRunner
         finally
         {
             capture?.Dispose();
+            if (artifactScratch is not null)
+            {
+                try { ChatArtifactRules.DeleteScratch(artifactScratch); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _log($"project-chat-artifact-scratch-cleanup-failed path={artifactScratch} error={ex.GetType().Name}: {ex.Message}");
+                }
+            }
             workspace?.Release();
             renewStop.Cancel();
             try { await renewTask; }
@@ -150,13 +178,13 @@ public sealed class RemoteProjectChatRunner
     private static string CliTypeOf(RemoteChatWorkItem work)
         => string.IsNullOrWhiteSpace(work.CliType) ? "codex" : work.CliType.Trim().ToLowerInvariant();
 
-    private string ExecutionContextBlock(ProjectChatCheckout checkout) => $"""
+    private string ExecutionContextBlock(ProjectChatCheckout checkout, string? toolDirectory = null) => $"""
         === EXECUTION CONTEXT ===
         This project chat is executing on remote host "{_options.Hostname}".
         Repository checkout: {checkout.RepoPath}
         Branch context: {checkout.Branch}
         HEAD: {checkout.HeadSha}
-        Tool calls run from that exact checkout. When the user asks where you are executing, use these values.
+        {toolDirectory ?? "Tool calls run from that exact checkout."} When the user asks where you are executing, use these values.
 
 
         """;
@@ -349,11 +377,31 @@ public sealed class RemoteProjectChatRunner
         ProjectChatCheckout checkout,
         string contextPrompt,
         CancellationToken timeoutToken,
-        CancellationToken shutdown, ModelInvocationCapture? capture, Action<string> observeOutput)
+        CancellationToken shutdown, ModelInvocationCapture? capture, Action<string> observeOutput,
+        string? artifactScratch)
         => ReadOnlyCarTurn.RunAsync(
             _options, work.WorkId, cliType, contextPrompt, checkout.RepoPath, work.Model,
             work.ThinkingLevel, "agent-chat-car", "project-chat", processId => _processId = processId,
-            _log, timeoutToken, shutdown, capture: capture, observeOutput: observeOutput, streamChat: true);
+            _log, timeoutToken, shutdown, capture: capture, observeOutput: observeOutput, streamChat: true,
+            artifactScratch: artifactScratch);
+
+    /// <summary>Scratch folders of artifact turns, beside the project caches and outside every checkout.</summary>
+    internal string ArtifactScratchRoot => Path.Combine(_options.WorkDir, "chat-artifacts");
+
+    private IReadOnlyList<ChatArtifactUpload> CollectArtifacts(string scratch)
+    {
+        try
+        {
+            var artifacts = ChatArtifactRules.Collect(scratch);
+            _log($"project-chat-artifacts-collected count={artifacts.Count} rejected={artifacts.Count(item => item.Rejection is not null)}");
+            return artifacts;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log($"project-chat-artifacts-unreadable path={scratch} error={ex.GetType().Name}: {ex.Message}");
+            return [new("artifacts", Rejection: "The artifacts of this turn could not be read: " + ex.Message)];
+        }
+    }
 
     private async Task<int> CompleteAsync(
         RemoteChatWorkItem work,
@@ -365,7 +413,8 @@ public sealed class RemoteProjectChatRunner
         ChatExecutionContext? executionContext,
         CancellationToken ct,
         string? providerThreadId = null, RemoteChatOutputTiming? timing = null,
-        DateTime? firstEventAt = null, DateTime? firstTextAt = null, RemoteChatSessionState? session = null)
+        DateTime? firstEventAt = null, DateTime? firstTextAt = null, RemoteChatSessionState? session = null,
+        IReadOnlyList<ChatArtifactUpload>? artifacts = null)
     {
         var accepted = await _client.CompleteProjectChatWorkAsync(
             new RemoteChatWorkCompletionRequest(
@@ -382,7 +431,8 @@ public sealed class RemoteProjectChatRunner
                 work.ConfiguredCliType,
                 work.ConfiguredModel,
                 work.QuotaFallbackReason,
-                providerThreadId, timing?.FirstEventAt ?? firstEventAt, timing?.FirstTextAt ?? firstTextAt, session),
+                providerThreadId, timing?.FirstEventAt ?? firstEventAt, timing?.FirstTextAt ?? firstTextAt, session,
+                artifacts),
             ct);
         if (!accepted)
         {

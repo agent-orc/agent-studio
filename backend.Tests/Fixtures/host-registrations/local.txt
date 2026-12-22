@@ -30,6 +30,7 @@ AgentStudio.Cli.CliVersionTracker | Singleton | AgentStudio.Cli.CliVersionTracke
 AgentStudio.Cli.CodexModelDiscovery | Singleton | AgentStudio.Cli.CodexModelDiscovery
 AgentStudio.Cli.CodexOneShot | Singleton | AgentStudio.Cli.CodexOneShot
 AgentStudio.Cli.CombinedOneShotJobs | Singleton | AgentStudio.Cli.CombinedOneShotJobs
+AgentStudio.Cli.DistributionFeed | Singleton | AgentStudio.Cli.DistributionFeed
 AgentStudio.Cli.GenericCliExecutionService [key: claude] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: codex] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: gemini] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
@@ -58,8 +59,10 @@ AgentStudio.Cli.QuotaAdmissionService | Singleton | factory -> AgentStudio.Cli.Q
 AgentStudio.Cli.QuotaCacheStore | Singleton | AgentStudio.Cli.QuotaCacheStore
 AgentStudio.Cli.QuotaHistoryStore | Singleton | AgentStudio.Cli.QuotaHistoryStore
 AgentStudio.Cli.QuotaService | Singleton | AgentStudio.Cli.QuotaService
+AgentStudio.Cli.ResetTailAllowanceService | Singleton | AgentStudio.Cli.ResetTailAllowanceService
 AgentStudio.Cli.SessionRegistry | Singleton | AgentStudio.Cli.SessionRegistry
 AgentStudio.Cli.SessionToTaskIndex | Singleton | AgentStudio.Cli.SessionToTaskIndex
+AgentStudio.Cli.StepMoveService | Singleton | AgentStudio.Cli.StepMoveService
 AgentStudio.Cli.StepPromptLog | Singleton | AgentStudio.Cli.StepPromptLog
 AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication | Singleton | factory -> AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication
 AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHostDiskService
@@ -468,6 +471,7 @@ AgentStudio.Projects.ProjectThroughputService | Singleton | AgentStudio.Projects
 AgentStudio.Projects.ProjectVisualEvidenceService | Singleton | AgentStudio.Projects.ProjectVisualEvidenceService
 AgentStudio.Projects.RunTimeRecorder | Singleton | AgentStudio.Projects.RunTimeRecorder
 AgentStudio.Projects.RunTimeStore | Singleton | factory -> AgentStudio.Projects.RunTimeStore
+AgentStudio.Projects.StepRouteWriter | Singleton | factory -> AgentStudio.Projects.StepRouteWriter
 AgentStudio.Projects.TelemetryAlertReader | Singleton | AgentStudio.Projects.TelemetryAlertReader
 AgentStudio.Prompts.PromptAdminService | Singleton | AgentStudio.Prompts.PromptAdminService
 AgentStudio.Prompts.PromptCallTelemetryService | Singleton | AgentStudio.Prompts.PromptCallTelemetryService
@@ -722,9 +726,11 @@ AgentStudio.Security.WorkloadProbeExchange | Singleton | AgentStudio.Security.Wo
 AgentStudio.SecurityReview.SecurityReviewService | Singleton | AgentStudio.SecurityReview.SecurityReviewService
 AgentStudio.Shared.AppendOnlyLogCache | Singleton | AgentStudio.Shared.AppendOnlyLogCache
 AgentStudio.Shared.ITaskScanner | Singleton | factory -> AgentStudio.Shared.ITaskScanner
+AgentStudio.StudioData.ChatArtifactStore | Singleton | factory -> AgentStudio.StudioData.ChatArtifactStore
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.RuleDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalsAndRulesMigrationValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.ChatArtifactMetaValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNamingSettingsValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesMigrationValidator

@@ -24,7 +24,8 @@ build metadata require a full version.
 
 Descriptor revisions cover changes to the declarations. Omitting `skills`
 preserves the serialized form and digest of an older team member descriptor.
-A team member fork inherits its base descriptor's declarations.
+A team member fork inherits its base descriptor's declarations. Team member
+sessions receive the declared skills as described in Team member sessions.
 
 ## Package sidecar
 
@@ -140,6 +141,50 @@ fields. Workers read these alongside mode framing. An absent selection keeps
 the existing prompt and delivery behavior for an older claim. The worker must
 support both fields to perform a delivery extension.
 
+## Team member sessions
+
+Model-backed team member sessions (AGT-5256) use the same selection, budget and
+receipt as a coding run, with the member's role in place of the Developer role.
+The selector reads the role id, the descriptor revision and the `skills`
+declarations of the member's effective team member descriptor. Candidates
+require both a declaration and the role id in the package's `roles`. A role
+without declarations, or with an empty array, selects nothing: its prompt,
+stored files and version set stay as before.
+
+Each session kind of `TeamMemberOccurrenceService` maps to one mode:
+
+| Session kind | Mode |
+|---|---|
+| `report` (scheduled, manual and hiring-shadow occurrences) | `concept` |
+| `design-walk` (weekly Design walk) | `concept` |
+| `card-planning` | `planning` |
+| `investigation` (repository investigation) | `research` |
+| `fleet-diagnosis` | `research` |
+
+As for cards, only `coding` and `concept` deliver skills, so planning and
+research sessions record `excluded-mode`. A session without repository-relative
+paths matches on role and mode and skips the path triggers. A session that names
+paths also applies the triggers. Occurrence sessions name no such paths: Dossier
+sources are citable documents and investigation paths are checkout roots.
+
+The selected texts open the prompt under `## Role skills`, before the session
+instructions; team member sessions carry no platform-rule preface. The 6,000
+estimated-token allowance and the required and optional classes apply.
+Selection does not change a session's input or output token caps. When the
+design walk delivers `studio/design`, the walk template's captured copy is
+replaced by a note, so the model reads the skill once.
+
+After the claim stores its grounds, the full selection with its receipt is
+written to `.metadata/team-member-grounds/<claim-token>.skill-selection.json`.
+Its `taskKey` and `attemptId` are the team member run id. A required
+`omitted-budget` candidate finishes the session with `skill-context-overflow`,
+and a receipt that cannot be stored finishes it with
+`skill-receipt-persist-failed`; neither sends a prompt. The run's
+[version set](decision-record-versions.md) records each delivered skill as kind
+`skill` with its digest as version and its semantic version in `number`, plus
+the design rule source for `studio/design`. Team member chat turns are not
+sessions in this map.
+
 ## Skill library
 
 The Skill library (AGT-5076) shows the skill packages this installation
@@ -168,6 +213,40 @@ the caller may read count. A card that no longer exists keeps its job id as
 row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+The detail also returns `findings`, described in
+[Skill review findings](#skill-review-findings).
+
+## Skill review findings
+
+A review finding can name the skill it concerns with `skillId` and
+`skillSection` (AGT-5267, [review findings](../domains/review.md)). After a
+remote review report is accepted, or after a local aspect run, the Studio API
+keeps these findings in `skill_review_findings` in the decision-records SQLite
+store. It keeps only findings that name a skill recorded in that aspect's
+review run [version set](decision-record-versions.md), with the semantic
+version and digest the aspect received. The review attempt, aspect, skill,
+subject, contract and violation form the unique key, so a replayed report adds
+nothing. A failed index write is logged and does not change the review.
+
+The skill detail's `findings` lists them per version, most recent activity
+first: `version` (null when unknown), `digests` and `findings`. Each finding
+has `projectId`, `projectName`, `cardKey`, `aspect`, `section`, `subject`,
+`contract`, `violation`, `evidence` and `atUtc`. Only projects of the
+workspace that the caller may read count.
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/revision-proposal?version=<version>`
+requires `workspace.read` and changes nothing. It answers the preview of a
+revision card for the skill's owner role: `skillId`, `version`,
+`ownerRoleId`, `title`, `summary`, `promptMarkdown`, `findings` (the count)
+and `projects`, the readable projects of the workspace with their finding
+count on the version, most findings first. The brief names the skill, version,
+digest, owner role and package, and quotes the findings as data. An unknown or
+invalid skill answers 404 `unknown-skill`. A version without visible findings
+answers 404 `no-skill-findings`. After the operator confirms the preview,
+the Skill library creates the card in Backlog of the chosen project through
+`POST /api/tasks`, which applies its own project permission. The package files
+are never edited. The revision publishes a new skill version, which goes
+through the release status.
 
 ## Skill delivery events
 

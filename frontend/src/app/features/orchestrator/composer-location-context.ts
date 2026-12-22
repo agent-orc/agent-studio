@@ -1,7 +1,7 @@
 import type { ChatContextAttachment } from 'coding-agent-chat/core';
 import type { TaskInfo } from '../../models/task.model';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
-import { pageTypeIcon, pageTypeLabel, type PageContext } from '../../models/page-context.model';
+import { pageContextKey, pageTypeIcon, pageTypeLabel, type PageContext } from '../../models/page-context.model';
 import { projectRailLabel } from '../project-detail/components/project-shell/project-shell.config';
 import type { StudioTab } from '../../core/navigation/studio-tab';
 import type { OrchestratorContextSourceOption } from './models/orchestrator-context-source.model';
@@ -83,6 +83,27 @@ export function formatCompactTokens(tokens: number): string {
   if (tokens < 1_000) return `~${tokens}`;
   const thousands = tokens / 1_000;
   return `~${thousands.toFixed(Number.isInteger(thousands) ? 0 : 1)}k`;
+}
+
+/**
+ * The open repository page as an explicit context source for the picker.
+ * Only project scope offers it, and only for a page of the chat's project.
+ */
+export function buildCurrentTabSource(
+  contextKind: 'task' | 'workbench' | 'project',
+  project: string | null,
+  page: PageContext | null,
+): OrchestratorContextSourceOption | null {
+  if (contextKind !== 'project' || !project || !page || page.projectName !== project) return null;
+  const reference = { kind: 'page' as const, reference: pageContextKey(page), projectId: project };
+  return {
+    id: `${reference.kind}:${project}:${reference.reference}`,
+    category: 'current',
+    label: page.title,
+    detail: `${page.pageType === 'workbench' ? 'Dossier' : 'Page'} · ${page.relPath}`,
+    estimateTokens: 1_200,
+    reference,
+  };
 }
 
 /**

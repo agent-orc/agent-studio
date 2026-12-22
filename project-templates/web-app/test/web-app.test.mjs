@@ -142,23 +142,100 @@ test('unknown user and wrong password have the same response', async () => {
   assert.equal(wrong.headers.get('set-cookie'), null);
 });
 
-test('throttle applies across usernames and clients, persists and expires', async () => {
+async function removeUsers(prefix) {
+  await pool.query("DELETE FROM users WHERE username LIKE $1 || '%'", [prefix]);
+}
+
+test('people behind one address can all sign in, and one account can sign in repeatedly', async () => {
+  const client = '192.0.2.40';
+  try {
+    for (let person = 0; person < 10; person++) {
+      const member = { username: 'class' + person, password: 'class password ' + person };
+      assert.equal((await post('/register', member, { client })).status, 201);
+      assert.equal((await post('/login', member, { client })).status, 200);
+    }
+    for (let attempt = 0; attempt < 10; attempt++) {
+      assert.equal((await post('/login', { username: 'class0', password: 'class password 0' }, { client })).status, 200);
+    }
+  } finally {
+    await removeUsers('class');
+  }
+});
+
+test('five failed sign-ins lock the account, not the address, for known and unknown names', async () => {
+  const client = '192.0.2.41';
+  const bob = { username: 'bob', password: 'bob password 1' };
+  try {
+    assert.equal((await post('/register', bob, { client: '192.0.2.42' })).status, 201);
+    const answers = { bob: [], ghost: [] };
+    for (const username of ['bob', 'ghost']) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const response = await post('/login', { username, password: 'wrong password' }, { client });
+        answers[username].push([response.status, await response.json()]);
+      }
+      const limited = await post('/login', { username, password: username === 'bob' ? bob.password : 'wrong password' }, { client });
+      answers[username].push([limited.status, await limited.json()]);
+      const retryAfter = Number(limited.headers.get('retry-after'));
+      assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 900, 'retry-after ' + retryAfter);
+      assert.equal(limited.headers.get('set-cookie'), null);
+    }
+    assert.deepEqual(answers.bob.map(([status]) => status), [401, 401, 401, 401, 401, 429]);
+    assert.deepEqual(answers.ghost, answers.bob);
+    // The account limit holds on every address; another account on this address still signs in.
+    assert.equal((await post('/login', bob, { client: '192.0.2.43' })).status, 429);
+    assert.equal((await post('/login', account, { client })).status, 200);
+    await stopApp();
+    await startApp();
+    assert.equal((await post('/login', { ...bob, username: 'BOB' }, { client: '192.0.2.44' })).status, 429);
+    await pool.query("UPDATE login_attempts SET expires_at = now() - interval '1 second'");
+    assert.equal((await post('/login', bob, { client })).status, 200);
+  } finally {
+    await removeUsers('bob');
+  }
+});
+
+test('parallel wrong passwords for one account reach the password check at most five times', async () => {
+  const carol = { username: 'carol', password: 'carol password 1' };
+  try {
+    assert.equal((await post('/register', carol, { client: '192.0.2.50' })).status, 201);
+    const responses = await Promise.all(Array.from({ length: 20 }, (_, index) =>
+      post('/login', { username: 'carol', password: 'wrong password' }, { client: '192.0.2.' + (60 + index) })));
+    const statuses = responses.map(response => response.status).sort();
+    assert.deepEqual(statuses, [...Array(5).fill(401), ...Array(15).fill(429)]);
+    assert.equal((await post('/login', carol, { client: '192.0.2.50' })).status, 429);
+  } finally {
+    await removeUsers('carol');
+  }
+});
+
+test('one address may fail 100 sign-ins and register 30 accounts in the window', async () => {
+  const client = '192.0.2.90';
   const password = 'wrong password';
-  const client = '192.0.2.2';
-  for (let attempt = 0; attempt < 5; attempt++) {
-    assert.equal((await post('/login', { username: 'test' + attempt, password }, { client })).status, 401);
+  try {
+    for (let batch = 0; batch < 99; batch += 9) {
+      const statuses = await Promise.all(Array.from({ length: 9 }, (_, index) =>
+        post('/login', { username: 'guess' + (batch + index), password }, { client }).then(response => response.status)));
+      assert.deepEqual(statuses, Array(9).fill(401));
+    }
+    // A success neither counts nor resets the failures of the address.
+    assert.equal((await post('/login', account, { client })).status, 200);
+    assert.equal((await post('/login', { username: 'guess-last', password }, { client })).status, 401);
+    const limited = await post('/login', account, { client });
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get('retry-after')) >= 1);
+    assert.equal((await post('/login', account, { client: '192.0.2.91' })).status, 200);
+
+    for (let batch = 0; batch < 30; batch += 10) {
+      const statuses = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+        post('/register', { username: 'member' + (batch + index), password: 'member password' }, { client })
+          .then(response => response.status)));
+      assert.deepEqual(statuses, Array(10).fill(201));
+    }
+    assert.equal((await post('/register', { username: 'member30', password: 'member password' }, { client })).status, 429);
+    assert.equal((await post('/register', { username: 'member30', password: 'member password' }, { client: '192.0.2.91' })).status, 201);
+  } finally {
+    await removeUsers('member');
   }
-  const limited = await post('/login', { username: 'fresh', password }, { client });
-  assert.equal(limited.status, 429);
-  assert.equal(limited.headers.get('retry-after'), '900');
-  for (let attempt = 0; attempt < 5; attempt++) {
-    assert.equal((await post('/login', { username: 'target', password }, { client: '192.0.2.' + (10 + attempt) })).status, 401);
-  }
-  await stopApp();
-  await startApp();
-  assert.equal((await post('/login', { username: 'TARGET', password }, { client: '192.0.2.30' })).status, 429);
-  await pool.query("UPDATE login_attempts SET expires_at = now() - interval '1 second'");
-  assert.equal((await post('/login', { username: 'target', password }, { client })).status, 401);
 });
 
 test('manifest has per-host identity, version, real icons and release worker', async () => {

@@ -1344,6 +1344,8 @@ public static class V1ReviewPlaneEndpoints
             if (!acceptedReplay)
                 request = RecordFindingRound(request, preparedTask, currentReview, authority, outcome)
                     .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
+            // Merging can drop a duplicate aspect verdict; its skill findings still count.
+            var skillFindingVerdicts = request.Verdicts.Where(verdict => verdict.SkillFindings is { Count: > 0 }).ToArray();
             request = request with { Verdicts = MonolithTransitionAdapter.MergeReviewVerdicts(request.Verdicts) };
             var originalVerdicts = request.Verdicts;
             var previousRounds = projections.Read(preparedTask).Attempts
@@ -1628,6 +1630,13 @@ public static class V1ReviewPlaneEndpoints
                     monolithAction: shadowDecision.Action.ToString(),
                     monolithReason: shadowDecision.Reason);
             }
+            // AGT-5267: findings naming a delivered skill reach the Skill library. A replay
+            // of the accepted report repeats this idempotent write.
+            if (context.RequestServices.GetService<AspectRunnerService>() is { } skillFindingIndex)
+                foreach (var verdict in skillFindingVerdicts)
+                    skillFindingIndex.RecordReviewSkillFindings(preparedTask.ProjectName, preparedTask.Id,
+                        string.IsNullOrEmpty(preparedTask.Key) ? preparedTask.Id : preparedTask.Key, attemptId, verdict.Aspect,
+                        verdict.SkillFindings);
             var executionLedger = context.RequestServices.GetRequiredService<IModelSelectionService>();
             foreach (var command in request.Commands)
                 if (command.ModelSelection?.LedgerId is { } selectionId) executionLedger.RecordExecution(

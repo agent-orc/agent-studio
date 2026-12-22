@@ -296,6 +296,29 @@ goal cost account and budget of AGT-5014 T5 and T6 exist; a null spend share
 never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) stays null
 until AGT-5291 records it, so Q3 reads card progress only.
 
+### Problems
+
+The status route also lists the goal's problems (owner's model of
+21.12.2026, AGT-5283) in `problems`, each `{ kind, ref, title, since, onIt }`
+and sorted by `since`. The list is collected at read time; nothing is stored,
+and quota refusals are read from the card markers, never as events. Accepted
+and archived goal cards add no problem.
+
+| `kind` | `ref` | `since` |
+|---|---|---|
+| `escalated` | A goal card in `5e-escalated` | Its lane entry. |
+| `parked` | A goal card parked by an operator, in `3b-code-not-complete`, or with a parked blocker outside `5e-escalated` | The operator park, the lane entry, or the blocker's park time. |
+| `red-gate` | A goal card whose latest batch-gate pre-check is red and was taken after the card entered its lane | The card's phase start; the verdict time without a phase. |
+| `quota-stop` | A goal card in phase `quota-waiting`, with a quota-reset wait marker, a quota-admission refusal or a `quota-wait` pickup hold | The phase start, the marker start, the refusal or the hold start. |
+| `guardrail-breached` | Any `breached` Guardrail of the project | The history entry of the breach. |
+| `milestone-overdue` | A milestone id of the goal with `displayState` `overdue` | Its `due` date at 00:00 UTC. |
+
+`onIt` is, for a card, the agent of a card running in `3-progress`, else the
+actor of an operator park, else the goal's team lead (`teamLeadInstance`);
+for a Guardrail its owner; for a milestone the team lead. It is null when none
+of these is known. The goal list counts the problems of every goal in
+`problemCount`.
+
 ## History
 
 Every state change appends an entry to `history`: actor, time (UTC), reason,
@@ -474,9 +497,9 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. |
+| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. Every goal carries `problemCount`, the number of its [problems](#problems). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
-| GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare` and `evaluatedAtUtc`. 404 `not-found` for an unknown project or goal. |
+| GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
 | PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, human owner, team, team lead role, measure, target date, check, threshold, consequence, review date. A `health` value is refused with 400 `validation` (`health is computed`). |

@@ -175,7 +175,16 @@ describe('reduceTurnEvent', () => {
     expect(next.steps).toEqual([expect.objectContaining({ stepId: 'item_1', status: 'failed', kind: 'command' })]);
   });
 
-  it('collects text deltas until the completed message replaces them', () => {
+  it('shows a stored artifact version as a finished step row', () => {
+    const next = reduceTurnEvent(turn, event(1, 'artifact.version', {
+      stepId: 'artifact:pomodoro/v2', kind: 'artifact', status: 'completed', label: 'wrote pomodoro/v2',
+    }));
+    expect(next.steps).toEqual([expect.objectContaining({
+      stepId: 'artifact:pomodoro/v2', label: 'wrote pomodoro/v2', kind: 'artifact', status: 'done',
+    })]);
+  });
+
+    it('collects text deltas until the completed message replaces them', () => {
     const delta = reduceTurnEvent(turn, event(1, 'text.delta', { text: 'Fi' }));
     expect(delta.draft).toBe('Fi');
     const done = reduceTurnEvent(delta, event(2, 'text.completed', { text: 'Five' }));

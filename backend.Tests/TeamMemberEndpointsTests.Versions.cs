@@ -97,6 +97,10 @@ public sealed partial class TeamMemberEndpointsTests
             RoutedProviderSupported: true), now, default);
         Assert.NotNull(lease);
         Assert.Equal(admitted.Key, lease.Key);
+        // AGT-5256: a role without skill declarations keeps its prompt, receipt files and version set.
+        Assert.StartsWith("You are team member ", lease.Prompt, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_workspace, ".metadata", "team-member-grounds",
+            lease.ClaimToken + TeamMemberSessionSkills.ReceiptSuffix)));
 
         // A team version published while the run works never enters its decision (E33).
         WriteDataByHand(data.Root, scope.Path, JsonSerializer.Serialize(
@@ -107,6 +111,7 @@ public sealed partial class TeamMemberEndpointsTests
         var store = services.GetRequiredService<StudioDecisionStore>();
         var run = StudioRunIds.TeamMember(workspace, lease.Key);
         var started = store.RunVersions(run);
+        Assert.DoesNotContain(started, entry => entry.Kind == StudioVersionKinds.Skill);
         Assert.Contains(new StudioDecisionVersion(StudioVersionKinds.Team, workspace + ":" + project.Id, startedTeam), started);
         Assert.DoesNotContain(startedTeam, lease.Prompt, StringComparison.Ordinal);
 
