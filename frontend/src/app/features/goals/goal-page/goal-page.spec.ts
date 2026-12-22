@@ -2,20 +2,25 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { of, throwError } from 'rxjs';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import type { GoalDecision } from '../../../models/project-goals.model';
 import { AuthService } from '../../../services/auth.service';
-import { exampleGoal, exampleStatus } from '../testing/goal-page.fixture';
+import { TaskService } from '../../../services/task.service';
+import { exampleBoard, exampleDecisions, exampleGoal, exampleStatus } from '../testing/goal-page.fixture';
 import { GoalPageComponent } from './goal-page';
 
 const GOAL_URL = '/api/projects/PROJ-002/goals/MEMO-G10';
 
 describe('GoalPageComponent', () => {
   const open = vi.fn();
+  const getFullBoard = vi.fn(() => of(exampleBoard()));
   let controller: HttpTestingController | null = null;
 
   function setup(role = 'owner') {
     TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
       { provide: StudioTabStateService, useValue: { open } },
+      { provide: TaskService, useValue: { getFullBoard } },
       { provide: AuthService, useValue: { status: signal({ user: { role } }) } }] });
     const fixture = TestBed.createComponent(GoalPageComponent);
     fixture.componentRef.setInput('projectId', 'PROJ-002');
@@ -25,10 +30,11 @@ describe('GoalPageComponent', () => {
     return { fixture, http: controller, host: fixture.nativeElement as HTMLElement };
   }
 
-  async function loaded(role = 'owner', goal = exampleGoal(), status = exampleStatus()) {
+  async function loaded(role = 'owner', goal = exampleGoal(), status = exampleStatus(), decisions: GoalDecision[] = []) {
     const context = setup(role);
     context.http.expectOne(GOAL_URL).flush(goal);
     context.http.expectOne(`${GOAL_URL}/status`).flush(status);
+    context.http.expectOne(`${GOAL_URL}/decisions`).flush(decisions);
     await context.fixture.whenStable();
     context.http.expectOne(request => request.url === `${GOAL_URL}/journal`).flush({ entries: [], nextBefore: null });
     await context.fixture.whenStable();
@@ -37,7 +43,7 @@ describe('GoalPageComponent', () => {
 
   const text = (host: HTMLElement, testId: string) => host.querySelector(`[data-testid="${testId}"]`)?.textContent?.replace(/\s+/g, ' ').trim();
 
-  beforeEach(() => open.mockReset());
+  beforeEach(() => { open.mockReset(); getFullBoard.mockClear(); });
   afterEach(() => { controller?.verify(); controller = null; });
 
   it('renders U1 with title, lifecycle, computed state, continues-when, owner and team lead', async () => {
@@ -79,6 +85,36 @@ describe('GoalPageComponent', () => {
     expect(text(host, 'goal-milestone-forecast-M2')).toContain('after its due date');
   });
 
+  it('renders U3 with the goal cards under their milestone, then No milestone (AGT-5289)', async () => {
+    const { host } = await loaded();
+    expect(getFullBoard).toHaveBeenCalledTimes(1);
+    const groups = [...host.querySelectorAll('[data-testid^="goal-cards-group-"]')].map(node => node.getAttribute('data-testid'));
+    expect(groups).toEqual(['goal-cards-group-M1', 'goal-cards-group-M2', 'goal-cards-group-M3', 'goal-cards-group-none']);
+    expect(host.querySelector('[data-testid="goal-cards-group-M2"] [data-testid="goal-card-MEMO-42"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="goal-card-MEMO-50"]')).toBeNull();
+  });
+
+  it('puts an open hard-limit escalation first in U4 with its recommended option (AGT-5289)', async () => {
+    const status = exampleStatus({ problems: [
+      { kind: 'escalated', ref: 'MEMO-42', title: 'Verify the backup restore on Stage', since: '2027-01-19T06:00:00Z', onIt: 'hosting-lead' }] });
+    const { host } = await loaded('operator', exampleGoal(), status, exampleDecisions());
+    const u4 = host.querySelector('[data-testid="goal-problems"]')!;
+    const first = u4.querySelector('[data-testid^="goal-escalation-DEC"], [data-testid^="goal-problem-"], [data-testid^="goal-decision-"]');
+    expect(first?.getAttribute('data-testid')).toBe('goal-escalation-DEC-MEMO-8');
+    expect(text(host, 'goal-escalation-recommended-DEC-MEMO-8')).toContain('Recommended: Hold the hard limit.');
+    expect(u4.querySelector('[data-testid="goal-problem-escalated-MEMO-42"]')?.textContent).toContain('on it: Hosting lead');
+  });
+
+  it('keeps U1 when the cards cannot be read and reloads them on request', async () => {
+    getFullBoard.mockReturnValueOnce(throwError(() => new Error('offline')));
+    const { fixture, host } = await loaded();
+    expect(host.querySelector('[data-testid="goal-page-title"]')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-testid="goal-cards-error"] button')!.click();
+    await fixture.whenStable();
+    expect(getFullBoard).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-testid="goal-card-MEMO-42"]')).not.toBeNull();
+  });
+
   it('shows Pause to the Owner', async () => {
     const { host } = await loaded('owner');
     expect(host.querySelector('[data-testid="goal-page-pause-toggle"]')?.textContent).toContain('Pause goal');
@@ -91,6 +127,7 @@ describe('GoalPageComponent', () => {
     active.fixture.detectChanges();
     active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11').flush(exampleGoal({ key: 'MEMO-G11', state: 'paused' }));
     active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11/status').flush(exampleStatus({ key: 'MEMO-G11', state: 'paused' }));
+    active.http.expectOne('/api/projects/PROJ-002/goals/MEMO-G11/decisions').flush([]);
     await active.fixture.whenStable();
     active.http.expectOne(request => request.url === '/api/projects/PROJ-002/goals/MEMO-G11/journal').flush({ entries: [], nextBefore: null });
     expect(text(active.host, 'goal-page-lifecycle')).toBe('Paused');
@@ -137,6 +174,7 @@ describe('GoalPageComponent', () => {
     const { fixture, http, host } = setup();
     http.expectOne(GOAL_URL).flush({ error: 'Goal MEMO-G10 was not found.' }, { status: 404, statusText: 'Not Found' });
     http.expectOne(`${GOAL_URL}/status`).flush({}, { status: 404, statusText: 'Not Found' });
+    http.expectOne(`${GOAL_URL}/decisions`).flush({}, { status: 404, statusText: 'Not Found' });
     await fixture.whenStable();
     expect(text(host, 'goal-page-error')).toContain('Goal MEMO-G10 was not found.');
     host.querySelector<HTMLAnchorElement>('[data-testid="goal-page-list-link"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));

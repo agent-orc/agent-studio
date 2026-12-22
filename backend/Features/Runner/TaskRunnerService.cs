@@ -1120,7 +1120,7 @@ public class TaskRunnerService : BackgroundService
 
         // CliUnavailable, None, or anything else: 400 with the message.
         if (rej.Reason == RunRejectReason.SkillContextOverflow)
-            throw new TaskOperationException(rej.Message ?? RunSkillSelection.Overflow, 400, RunSkillSelection.Overflow);
+            throw new TaskOperationException(rej.Message ?? RunSkillSelection.Overflow, 400, rej.Code ?? RunSkillSelection.Overflow);
 
         throw new TaskOperationException(rej.Message ?? "Cannot start job", 400);
     }

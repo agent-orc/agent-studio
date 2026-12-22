@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { ChatComposerHandoffService } from '../../../services/chat-composer-handoff.service';
 import { OrchestratorPanelStateService } from './orchestrator-panel-state.service';
 
 describe('OrchestratorPanelStateService', () => {
@@ -20,6 +21,17 @@ describe('OrchestratorPanelStateService', () => {
     const restored = TestBed.inject(OrchestratorPanelStateService);
     expect(restored.open()).toBe(false);
     expect(restored.width()).toBe(720);
+  });
+
+  it('opens the dock when text is handed to the composer (AGT-5177)', () => {
+    const panel = TestBed.inject(OrchestratorPanelStateService);
+    TestBed.tick();
+    expect(panel.open()).toBe(false);
+
+    TestBed.inject(ChatComposerHandoffService).deliver('Reference to "Deploy" (docs/deploy.html):');
+    TestBed.tick();
+
+    expect(panel.open()).toBe(true);
   });
 
   it('ignores stored visibility from the retired persistent dock', () => {

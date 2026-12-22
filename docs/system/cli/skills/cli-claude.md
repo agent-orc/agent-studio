@@ -287,6 +287,13 @@ Live-backend retriggers (`api.sh start` → `POST /jobs/{id}/start`) are diagnos
 
 [`ClaudeQuotaProbe`](../../../../backend/Features/Cli/Quota/ClaudeQuotaProbe.cs) drives the `/usage` slash command via PTY in a scratch dir. It returns the quota windows reported by the CLI. The probe runs in `%TEMP%/agent-taskboard-quota/claude/` so it doesn't pollute the user's `~/.claude/projects/` listing.
 
+The host quota reader, local quota probe, model discovery and diagnostic probe use
+the shared Claude folder-trust dialog handler. Numbered dialogs accept option 1.
+Unnumbered dialogs (including Claude Code 2.1.354) move off the exit option and
+wait for a fresh selected trust option before sending Enter. A missing dialog
+requires no trust keys. Host probes report an early CLI exit with its numeric
+exit code, without including terminal content.
+
 If `/usage` output format changes, update
 [`ClaudeQuotaProbe.ParseUsageWindows`](../../../../backend/Features/Cli/Quota/ClaudeQuotaProbe.cs);
 the test fixtures live under `backend.Tests/Fixtures/quota/claude/`.

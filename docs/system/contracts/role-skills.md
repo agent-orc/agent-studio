@@ -30,7 +30,11 @@ sessions receive the declared skills as described in Team member sessions.
 ## Package sidecar
 
 `skill.json` is a JSON object with the following fields. All fields are required
-except `generatedFrom`. Readers reject unknown fields and duplicate JSON properties.
+except `generatedFrom`, `requires` and `conflictsWith`. Readers reject unknown
+fields and duplicate JSON properties. The
+[skill sidecar schema](../../app/schemas/skill-sidecar.schema.json) describes the
+same shape; a test validates every installed sidecar with both the schema and
+`SkillSidecarValidator`.
 
 | Field | Accepted value |
 |---|---|
@@ -43,6 +47,13 @@ except `generatedFrom`. Readers reject unknown fields and duplicate JSON propert
 | `triggers` | Object with `anyOf`, an array of objects containing `paths` arrays, and `modes`, an array of distinct values from `coding`, `planning`, `research`, and `concept` |
 | `generatedFrom` | Repository-relative path to the source used to generate the skill, when present |
 | `deliveryFiles` | Array of distinct package-relative file paths for additional instructional content. Use `[]` when there are no additional files. |
+| `requires` | Optional array of objects with `id`, a qualified skill id, and `version`, a range in the grammar of the role declarations. Each id appears at most once and never names the skill itself. Absent means `[]`. |
+| `conflictsWith` | Optional array of distinct qualified skill ids that must not be delivered in the same run. It never names the skill itself or a required id. Absent means `[]`. |
+
+`schemaVersion` stays `1` with the relation fields (AGT-5254). Readers reject an
+explicit `null` for either field, a `requires` entry without `id` or `version`
+or with an unknown field, a malformed range, and a `conflictsWith` value that is
+not a qualified id. A sidecar without the fields reads as before.
 
 Role ids are lowercase slugs of at most 64 characters. File paths and globs use
 `/` as the separator and have no root, empty segment, `.` or `..` segment.
@@ -61,8 +72,28 @@ and reports missing delivery content as an error. When multiple packages
 declare the same valid skill id, each has the error `duplicate-skill-id` and
 none can be selected.
 
+The catalogue then checks relations between valid packages. Every package on a
+`requires` cycle has the error `skill-dependency-cycle: <id> requires itself
+through its dependencies.` A package has the error `skill-dependency-missing:
+<detail>` when a required id has no valid package, when that package's version
+is outside the range, or when that package does not list every role of the
+requiring package. A requirement on a package with any error is missing, so the
+error follows the chain of dependents. Packages with a duplicate, cycle or
+missing-dependency error cannot be selected; the Skill library shows them as
+error rows. A conflict holds in both directions: a package conflicts with the
+ids it declares and with every package that declares it. An unknown id in
+`conflictsWith` is allowed and has no effect. `design/editorial` and
+`design/playful` 1.1.0 declare each other.
+
 Operator and task-api are installed for listing and versioning and are declared
-by no role.
+by no role. The operator skill is the core `studio/operator` 2.0.0 and six
+`studio/operator-*` 1.0.0 packages of kind `task-procedure` that each require
+`studio/operator` `^2.0.0` (AGT-5255).
+
+`studio/work-app` (AGT-5177) is an optional `task-procedure` skill declared by
+the Product manager and the Chief of staff. It applies in `coding` and `concept`
+modes for `artifacts/**` and `**/*.html`, so their report sessions receive the
+[work app guide](../../guides/work-apps.md) rules.
 
 Developer candidates require both a declaration in the Developer role and
 `developer` in the package's `roles`. Packages enter selection in ordinal
@@ -91,8 +122,9 @@ forecast ID identifies the dispatcher snapshot. Forecast fields are null when
 the dispatcher has no forecast. Each candidate contains `skillId`,
 `version`, `contentDigest`, `tokenCount` and `reason`. The digest is
 SHA-256 over the delivered UTF-8 text. Reasons are `included`,
-`excluded-trigger`, `excluded-mode`, `not-in-role`, `omitted-budget`,
-`omitted-size` and `source-missing`. Fields whose source is unavailable may be null.
+`excluded-trigger`, `excluded-mode`, `not-in-role`, `required-by`,
+`excluded-dependency`, `omitted-budget`, `omitted-size` and `source-missing`.
+Fields whose source is unavailable may be null.
 Receipts appear in the card's results and do not count as authored deliverables.
 
 The sidecar kind determines priority. Area-best-practice and role-knowledge
@@ -105,6 +137,31 @@ estimated tokens across initial selection and extensions. An optional matched
 skill above 5,000 estimated tokens records `omitted-size`. Any candidate
 that exceeds the remaining allowance records `omitted-budget`. Only required
 budget omissions fail admission or delivery with `skill-context-overflow`.
+
+Required skills need no role declaration, but must list the role in `roles`
+(the catalogue guarantees this for every selectable package). Selection freezes
+the requirement closure of every role candidate with its text. A requirement
+first records `excluded-dependency`. Each skill that an `included` skill
+requires, directly or through another requirement, then records `required-by`
+and is delivered with the prompt. It is required whatever its own kind and
+counts against the same 6,000-token allowance; a budget omission fails with
+`skill-context-overflow`. A delivery extension adds the requirements of each
+extended skill as `extension` entries. Each frozen package carries `requires`
+(ids) and `conflictsWith` (the symmetric ids); selections frozen before AGT-5254
+omit both and apply no relation check.
+
+Admission and the delivery check apply the evaluated entries over the receipt.
+After the overflow check, a delivered skill (`included`, `required-by` or
+`extension`) whose requirement is not delivered fails with
+`skill-dependency-missing`, and two delivered skills that conflict fail with
+`skill-conflict`. The failure detail names the ids, for example `Developer skills
+design/editorial and design/playful conflict and cannot be delivered together.`
+The refused attempt writes its receipt without a pin and `failed` delivery
+evidence with the code as reason for the skills that caused it. A local start
+answers HTTP 400 with the detail as message and the code as error code; a
+remote claim answers an empty claim with the detail as message and the code as
+`admissionReason`. Both escalate the card as agent-blocked with
+`<code>: <detail>`.
 
 `GET /api/tasks/{jobId}/details/skills?project=<project>` (AGT-5262) returns
 the card's receipts in the task detail resource envelope. `data.receipts` lists
@@ -215,6 +272,52 @@ runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
 The detail also returns `findings`, described in
 [Skill review findings](#skill-review-findings).
+
+## Skill export
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/export?version=<version>`
+(AGT-5268) requires `workspace.read` and changes nothing. It answers
+`application/zip` with the file name `<namespace>-<name>-<version>.zip`. The
+archive holds the package of `<namespace>/<name>` and every package it requires,
+directly or through another requirement (the `requires` closure). An omitted
+or empty `version` exports the installed version; a value that is not a
+concrete semantic version answers 400 `invalid-skill-version`. An unknown workspace answers
+404 `unknown-workspace`. An id without a valid, unique installed package, a
+version other than the installed one, or a requirement with no valid package
+in range answers 404 `unknown-skill`.
+
+Each package folder appears under its package name, for example
+`studio-dotnet/SKILL.md`, with every embedded file of the folder: `skill.json`,
+`SKILL.md`, delivery files and any other file. `scripts/` and `tests/` subtrees
+are never embedded and never exported; a nested folder with its own
+`skill.json` belongs to that package. `manifest.json` sits at the root. The
+archive holds nothing else: no usage, delivery events, receipts, pins, card
+content, findings or credentials. Entries are sorted by ordinal path
+and carry the fixed time 1980-01-01 00:00, so two
+exports of the same package versions by the same build return identical bytes.
+
+`manifest.json` is a JSON object (camelCase):
+
+| Field | Meaning |
+|---|---|
+| `formatVersion` | Integer `1` |
+| `skill`, `version` | The exported skill id and version |
+| `skills` | One entry per package of the closure, ordered by id |
+
+Each `skills` entry has `id`, `version`, `package` (the folder name in the
+archive), `contentDigest`, `requires` (the sidecar `requires` entries with
+`id` and `version`), `source`, `changeRecordIds` and `files`.
+`contentDigest` is `sha256:<hex>` over the delivered UTF-8 text (`SKILL.md`
+and delivery files), the version identity of the skill in version sets and
+change records. `source` has `kind` and `commit`: installed packages ship with
+the product, so `kind` is `product` and `commit` is the build commit of the
+installation. Workspace packages will use `kind` `workspace` with
+`workspaceId`. `changeRecordIds` lists, in ordinal order, the ids of the
+[change records](decision-record-changes.md) of object kind `skill` whose after
+version is `contentDigest`; it is empty when none was recorded. `files` lists
+each exported file of the package in ordinal path order with `path` (relative
+to the package folder), `sha256` (lowercase hexadecimal of the file bytes) and
+`size` in bytes. Import and trust follow in AGT-5269.
 
 ## Skill review findings
 

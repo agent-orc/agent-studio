@@ -3809,7 +3809,7 @@ public static class V1ReviewPlaneEndpoints
             "SnapshotUnavailable" when !workspaceProven =>
                 (ParkedBlockerCatalog.ReviewSourceUnavailable, "source materialization"),
             "BaselineUnavailable" => (ParkedBlockerCatalog.ReviewBaselineUnavailable, "baseline verification"),
-            "WorkspacePreparationFailed" or "PreparedWorkspaceMissing" or "PreparationFailed"
+            "WorkspacePreparationFailed" or "PreparedWorkspaceMissing" or "PreparationFailed" or "ProjectPreparationFailed"
                 or "DirtyBefore" or "DependencyDirectoryMissing" =>
                 (ParkedBlockerCatalog.ReviewInfrastructureExhausted, "preparation"),
             "ToolUnavailable" or "CommandStalled" or "CleanRepeatUnavailable" or "TestEnvelopeInconclusive" =>

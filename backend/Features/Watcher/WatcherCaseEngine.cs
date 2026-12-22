@@ -44,7 +44,7 @@ public sealed class WatcherCaseEngine
             var state = existing?.State ?? WatcherCaseStates.Open;
             if (suppressed) state = WatcherCaseStates.Suppressed;
             else if (state == WatcherCaseStates.Suppressed
-                || state == WatcherCaseStates.Resolved && obs.Subject is not null)
+                || state == WatcherCaseStates.Resolved && (obs.Subject is not null || existing?.ClearedReason is not null))
                 state = WatcherCaseStates.Open;
 
             var mergedCards = obs.Subject is not null
@@ -74,6 +74,7 @@ public sealed class WatcherCaseEngine
                 ProposalJobId = existing?.ProposalJobId,
                 IsCommentOnly = existing?.IsCommentOnly ?? false,
                 GaveUpReason = existing?.GaveUpReason,
+                ClearedReason = state == WatcherCaseStates.Resolved ? existing?.ClearedReason : null,
                 Subject = obs.Subject,
                 Severity = obs.Severity,
                 SinceUtc = obs.SinceUtc,
@@ -102,6 +103,31 @@ public sealed class WatcherCaseEngine
                 && x.State is WatcherCaseStates.Open or WatcherCaseStates.DecisionRequired
                 && !active.Contains(x.Fingerprint))
             .Select(x => x with { State = WatcherCaseStates.Resolved, LastSeenUtc = nowUtc })
+            .ToList();
+        foreach (var item in cleared) _store.Save(workspaceRoot, item);
+        return cleared;
+    }
+
+    /// <summary>
+    /// Closes open lane-vs-integration contradiction cases the detector no
+    /// longer reports. Call only after that detector ran successfully.
+    /// </summary>
+    public IReadOnlyList<WatcherCase> ResolveClearedContradictionCases(
+        string workspaceRoot, IReadOnlyList<WatcherSignalObservation> current, DateTime nowUtc)
+    {
+        var active = current.Where(x => x.DetectorClass == WatcherDetectorClasses.Contradiction)
+            .Select(WatcherFingerprint.Compute).ToHashSet(StringComparer.Ordinal);
+        var cleared = _store.All(workspaceRoot)
+            .Where(x => x.DetectorClass == WatcherDetectorClasses.Contradiction
+                && x.Subject is null
+                && x.State is WatcherCaseStates.Open or WatcherCaseStates.DecisionRequired
+                && !active.Contains(x.Fingerprint))
+            .Select(x => x with
+            {
+                State = WatcherCaseStates.Resolved,
+                LastSeenUtc = nowUtc,
+                ClearedReason = "The contradiction detector no longer reports this finding.",
+            })
             .ToList();
         foreach (var item in cleared) _store.Save(workspaceRoot, item);
         return cleared;

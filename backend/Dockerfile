@@ -13,7 +13,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.177.4
-ARG CLAUDE_CLI_VERSION=2.1.332
+ARG CLAUDE_CLI_VERSION=2.1.354
 LABEL org.opencontainers.image.title="agent-studio-api" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \

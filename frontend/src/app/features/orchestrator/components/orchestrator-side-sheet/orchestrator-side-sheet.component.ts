@@ -29,6 +29,7 @@ import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
 import { questionReply, type QuestionChoice, type QuestionReply } from '../../chat-question';
 import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
+import { receiveComposerHandoff } from './orchestrator-side-sheet.composer-handoff';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
   ChatContextAttachment, ChatDraftAttachment, ChatEvent, ChatModelSelection, ChatQueuedFollowUp, ChatSubmitEvent,
@@ -37,6 +38,7 @@ import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.co
 import { OrchestratorContextHeaderComponent } from '../orchestrator-context-header/orchestrator-context-header.component';
 import { OrchestratorPanelHeaderComponent } from '../orchestrator-panel-header/orchestrator-panel-header.component';
 import { OrchestratorJumpLatestComponent } from '../orchestrator-jump-latest/orchestrator-jump-latest.component';
+import { OrchestratorChatModelSourceComponent } from '../orchestrator-chat-model-source/orchestrator-chat-model-source.component';
 import { OrchestratorContextReceiptComponent } from '../orchestrator-context-receipt/orchestrator-context-receipt.component';
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
@@ -94,6 +96,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent,
     OrchestratorPanelHeaderComponent,
     OrchestratorJumpLatestComponent,
+    OrchestratorChatModelSourceComponent,
     PlanStripComponent,
     StatusIndicatorComponent,
   ],
@@ -535,6 +538,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       previousComposer = composer;
       previousDraftKey = draftKey;
     });
+    receiveComposerHandoff(this.composer, this.open);
 
     // MC-2: reload when the *effective context* changes — pinning freezes
     // the scope, so following the effective value (not the raw picker)
@@ -1032,7 +1036,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     images: readonly ChatDraftAttachment[] = []) {
     const included = this.automaticContextIncluded();
     const project = this.effectiveProject();
-    const selection = this.composerModel.effectiveSelection();
+    const selection = this.composerModel.sendSelection();
     const snapshot = {
       contextKey, text, answer, capturedAt: new Date(),
       navigation: included ? {
@@ -1041,7 +1045,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
-      cliType: selection.cliType || null, model: selection.model || null, thinkingLevel: selection.thinkingLevel,
+      cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
       selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(),
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;

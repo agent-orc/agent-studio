@@ -13,6 +13,8 @@ import { DecisionRecordsService } from '../../../../services/decision-records.se
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { DossierReferenceHydratorService } from '../../../../services/dossier-reference-hydrator.service';
+import { ChatComposerHandoffService } from '../../../../services/chat-composer-handoff.service';
+import { WORK_APP_REFERENCE_MESSAGE } from '../../../../services/work-app-reference';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import {
   DOSSIER_FIXTURE_KEY,
@@ -1631,6 +1633,42 @@ describe('ProjectWikiSectionComponent', () => {
     http.verify();
   });
 
+  it('hands a work-app reference from its own frame to the chat composer (AGT-5177)', async () => {
+    const { fixture, http } = await setup();
+    expandConcepts(fixture);
+    el(fixture)
+      .querySelector<HTMLButtonElement>('[data-testid="project-wiki-file-concepts/page.html"]')!
+      .click();
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Demo/wiki/files/concepts/page.html').flush({
+      relPath: 'concepts/page.html',
+      content: '<script type="application/json" id="app-state">{"id":"deploy"}</script><p>Deploy</p>',
+    });
+    http.expectOne('/api/projects/Demo/wiki/history/concepts/page.html').flush({
+      relPath: 'concepts/page.html', model: null,
+      metadata: { model: null, updatedAt: null, reason: null, taskKey: null, status: null, runCount: null, hasFrontmatter: false },
+      commits: [],
+    });
+    fixture.detectChanges();
+    const frame = el(fixture).querySelector<HTMLIFrameElement>('[data-testid="project-wiki-html-frame"]')!;
+    expect(frame.getAttribute('srcdoc')).toContain('data-work-app-path="docs/concepts/page.html"');
+    const handoff = TestBed.inject(ChatComposerHandoffService);
+    const deliver = vi.spyOn(handoff, 'deliver').mockImplementation(() => undefined);
+    const text = 'Reference to "Deploy" (docs/concepts/page.html):\n- [D1] Deploy tonight? -> Tonight';
+
+    fixture.componentInstance.onHtmlFrameMessage({
+      source: window as MessageEventSource, data: { type: WORK_APP_REFERENCE_MESSAGE, text },
+    } as MessageEvent);
+    expect(deliver).not.toHaveBeenCalled();
+
+    fixture.componentInstance.onHtmlFrameMessage({
+      source: frame.contentWindow, data: { type: WORK_APP_REFERENCE_MESSAGE, text },
+    } as MessageEvent);
+    expect(deliver).toHaveBeenCalledExactlyOnceWith(text);
+    deliver.mockRestore();
+    http.verify();
+  });
+
   it('names the target host in the shared dialog before a Wiki frame opens an external page', async () => {
     const { fixture, http } = await setup();
     expandConcepts(fixture);
@@ -1847,14 +1885,42 @@ describe('ProjectWikiSectionComponent', () => {
     http.verify();
   });
 
+  it('opens the chat artifacts in place of the page viewer from the Artifacts node (AGT-5178)', async () => {
+    const { fixture, http } = await setup();
+    const root = el(fixture);
+    const node = root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-artifacts-node"]')!;
+    expect(node.getAttribute('aria-pressed')).toBe('false');
+
+    node.click();
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Demo/artifacts').flush({ project: 'Demo', folder: 'artifacts', items: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(node.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('[data-testid="project-wiki-overview-node"]')!
+      .classList.contains('pwiki__overview-node--active')).toBe(false);
+    expect(root.querySelector('[data-testid="wiki-artifacts-empty"]')).toBeTruthy();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-overview-node"]')!.click();
+    fixture.detectChanges();
+    http.match('/api/projects/Demo/style-guides').forEach(r => r.flush(STYLE_GUIDES));
+    http.match('/api/projects/Demo/wiki/home').forEach(r => r.flush(HOME));
+    fixture.detectChanges();
+    expect(root.querySelector('app-wiki-artifacts')).toBeNull();
+    expect(node.getAttribute('aria-pressed')).toBe('false');
+    http.verify();
+  });
+
   it('pins an Overview node above the categories that reopens the dashboard landing', async () => {
     const { fixture, http } = await setup();
     const root = el(fixture);
 
     const node = root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-overview-node"]')!;
     expect(node).toBeTruthy();
-    // It sits directly above the sortable category rows and is not draggable.
-    expect(node.nextElementSibling?.classList.contains('pwiki__rows')).toBe(true);
+    // It sits above the sortable category rows, after it only the Artifacts node (AGT-5178), and is not draggable.
+    expect(node.nextElementSibling?.getAttribute('data-testid')).toBe('project-wiki-artifacts-node');
+    expect(node.nextElementSibling?.nextElementSibling?.classList.contains('pwiki__rows')).toBe(true);
     expect(node.getAttribute('draggable')).toBeNull();
     // The landing is the initial view, so the pinned node starts active.
     expect(node.classList.contains('pwiki__overview-node--active')).toBe(true);

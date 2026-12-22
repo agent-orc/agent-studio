@@ -1,0 +1,148 @@
+<section class="run-page" data-testid="run-distribution">
+  <header class="run-head">
+    <h2 class="run-head__title">Distribution</h2>
+    <p class="run-head__meta">Provider windows, the moves of the quota distribution and its rounds; every move ends at its reset</p>
+  </header>
+
+  <div class="dist-mode" data-testid="distribution-mode">
+    <span class="dist-mode__label">Mode</span>
+    @if (mode(); as current) {
+      @if (canChangeMode()) {
+        <app-segmented-control [options]="modeOptions" [value]="selectedMode()" [disabled]="modePending()"
+                               ariaLabel="Distribution mode" (valueChange)="setMode($event)" />
+      } @else {
+        <span class="run-strong" data-testid="distribution-mode-value">{{ modeLabel(current) }}</span>
+      }
+      <span class="run-dim" data-testid="distribution-mode-description">{{ modeDescription(current) }}</span>
+    } @else {
+      <span class="run-dim">{{ modeRead().state === 'loading' ? 'Loading…' : 'The mode could not be read.' }}</span>
+    }
+  </div>
+
+  @if (error(); as message) {
+    <p class="dist-error" role="alert" data-testid="distribution-error">
+      <app-status-indicator tone="danger" label="Not done" /> {{ message }}
+    </p>
+  }
+
+  <section class="run-panel run-panel--flush" data-testid="distribution-windows" aria-labelledby="dist-windows-title">
+    <header class="run-panel__head">
+      <h3 class="run-panel__title" id="dist-windows-title">Provider windows<span class="run-count">{{ windows().length }}</span></h3>
+      <p class="run-panel__sub">State as the latest round read it</p>
+    </header>
+    @if (windows().length) {
+      <div class="run-table-wrap">
+        <table class="run-table">
+          <thead>
+            <tr>
+              <th scope="col">Window</th><th scope="col" class="run-num">Used</th><th scope="col" class="run-num">Cap</th>
+              <th scope="col">Reset</th><th scope="col" class="run-num">Hours left</th><th scope="col">State</th>
+              <th scope="col" class="run-num">Unused at reset</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of windows(); track row.key) {
+              <tr data-testid="distribution-window-row">
+                <td><span class="run-strong">{{ row.provider }}</span> {{ row.window }}
+                  @if (row.account) { <div class="run-dim run-mono">{{ row.account }}</div> }</td>
+                <td class="run-num">{{ pct(row.usedPct) }}</td>
+                <td class="run-num">{{ pct(row.capPct) }}</td>
+                <td class="run-nowrap">{{ utc(row.resetAt) || '—' }}</td>
+                <td class="run-num">{{ hours(row.hoursLeft) }}</td>
+                <td><app-status-indicator [tone]="stateTone(row.state)" [label]="stateLabel(row.state)" /></td>
+                <td class="run-num">{{ points(row.unusedAtReset) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="run-empty">{{ outlookRead().state === 'loading' ? 'Loading…' : outlookRead().state === 'failed' ? 'The quota outlook could not be read.' : 'No provider reports a quota window.' }}</p>
+    }
+  </section>
+
+  <section class="run-panel run-panel--flush" data-testid="distribution-moves" aria-labelledby="dist-moves-title">
+    <header class="run-panel__head">
+      <h3 class="run-panel__title" id="dist-moves-title">Active moves<span class="run-count" data-testid="distribution-moves-count">{{ moves().length }}</span></h3>
+      <p class="run-panel__sub">Card routes moved for this run only; the card keeps its own route</p>
+    </header>
+    @if (moves().length) {
+      <div class="run-table-wrap">
+        <table class="run-table">
+          <thead>
+            <tr>
+              <th scope="col">Card</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Reason</th>
+              <th scope="col">Decision record</th><th scope="col">Expires</th><th scope="col"><span class="dist-sr">Action</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (move of moves(); track move.id) {
+              <tr data-testid="distribution-move-row" [attr.data-move-id]="move.id">
+                <td><a class="run-key" [href]="'#/tasks/' + move.cardKey">{{ move.cardKey }}</a><div class="run-dim">{{ move.project }}</div></td>
+                <td class="run-mono">{{ route(move.from) }}</td>
+                <td class="run-mono">{{ target(move) }}</td>
+                <td>{{ move.reason }}</td>
+                <td><a class="run-link" [href]="decisionHref(move.decisionRecordId)">{{ move.decisionRecordId }}</a></td>
+                <td class="run-nowrap">{{ utc(move.until) }}
+                  @if (move.endsAtUsedPct; as ceiling) { <div class="run-dim">or at {{ ceiling }} % used</div> }</td>
+                <td>
+                  <button type="button" class="dist-btn" data-testid="distribution-move-undo"
+                          [disabled]="pendingMoves().has(move.id)" [attr.aria-label]="'Undo the move of ' + move.cardKey"
+                          (click)="undoMove(move)">{{ pendingMoves().has(move.id) ? 'Undoing…' : 'Undo' }}</button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="run-empty" data-testid="distribution-moves-empty">{{ activeRead().state === 'loading' ? 'Loading…' : activeRead().state === 'failed' ? 'The active moves could not be read.' : 'No card is moved.' }}</p>
+    }
+  </section>
+
+  <section class="run-panel run-panel--flush" data-testid="distribution-rounds" aria-labelledby="dist-rounds-title">
+    <header class="run-panel__head">
+      <h3 class="run-panel__title" id="dist-rounds-title">Rounds<span class="run-count">{{ roundList().length }}</span></h3>
+      <p class="run-panel__sub">Newest first; undo a round to end all its moves</p>
+    </header>
+    @if (roundList().length) {
+      <div class="run-table-wrap">
+        <table class="run-table">
+          <thead>
+            <tr>
+              <th scope="col">Round</th><th scope="col">Mode</th><th scope="col">Status</th>
+              <th scope="col" class="run-num">Applied</th><th scope="col" class="run-num">Refused</th>
+              <th scope="col">Decision record</th><th scope="col"><span class="dist-sr">Action</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (round of roundList(); track round.id) {
+              <tr data-testid="distribution-round-row" [attr.data-round-id]="round.id">
+                <td class="run-nowrap">{{ utc(round.at) }}<div class="run-dim">{{ round.trigger }}</div></td>
+                <td>{{ modeLabel(round.mode) }}</td>
+                <td><app-status-indicator [tone]="roundTone(round.status)" [label]="roundLabel(round.status)" />
+                  @if (round.detail) { <div class="run-dim">{{ round.detail }}</div> }</td>
+                <td class="run-num">{{ round.applied }} / {{ round.chosen }}</td>
+                <td class="run-num">{{ round.refused }}</td>
+                <td>
+                  @if (round.decisionRecordId) {
+                    <a class="run-link" [href]="decisionHref(round.decisionRecordId)">{{ round.decisionRecordId }}</a>
+                  } @else { <span class="run-dim">—</span> }
+                </td>
+                <td>
+                  @if (round.undoable) {
+                    <button type="button" class="dist-btn" data-testid="distribution-round-undo"
+                            [disabled]="pendingRounds().has(round.id)" [attr.aria-label]="'Undo round ' + round.id"
+                            (click)="undoRound(round.id)">{{ pendingRounds().has(round.id) ? 'Undoing…' : 'Undo round' }}</button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="run-empty">{{ roundsRead().state === 'loading' ? 'Loading…' : roundsRead().state === 'failed' ? 'The rounds could not be read.' : 'No round recorded yet.' }}</p>
+    }
+  </section>
+</section>

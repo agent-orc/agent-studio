@@ -35,7 +35,9 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         var lease = factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Lease!;
         using var runner = new Runner::AgentRunner.TaskServerClient(http, "runner-a", DefaultClientIdentity.Id);
         using var run = new CancellationTokenSource();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        // The heartbeat ends by event: the answered revoke makes the next heartbeat cancel the run.
+        // The outer limit only guards against a hang, so a slow host cannot cancel the heartbeat first.
+        using var hangGuard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var delays = 0;
         var options = new Runner::AgentRunner.RunnerOptions
         {
@@ -49,15 +51,17 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         var heartbeat = new Runner::AgentRunner.LeaseHeartbeat(runner, options, runnerLease, _ => { },
             async (_, _) =>
             {
-                Assert.Equal(1, ++delays);
+                Assert.True(++delays == 1, "A second heartbeat ran: the revoke did not stop the run on the next heartbeat.");
                 var moved = await http.PostAsJsonAsync(MoveRoute(taskKey),
-                    new { targetState = TaskStates.Backlog, runIntent = "revoke" }, deadline.Token);
+                    new { targetState = TaskStates.Backlog, runIntent = "revoke" }, hangGuard.Token);
                 Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
             });
 
-        await heartbeat.RunAsync(run, deadline.Token);
+        await heartbeat.RunAsync(run, hangGuard.Token);
 
-        Assert.True(run.IsCancellationRequested);
+        Assert.False(hangGuard.IsCancellationRequested,
+            "The heartbeat hit the two-minute hang guard instead of stopping on the revoke.");
+        Assert.True(run.IsCancellationRequested, "The revoke did not cancel the run on the next heartbeat.");
         Assert.True(heartbeat.LeaseLost);
         Assert.Equal(1, delays);
         Assert.Contains("revoked", heartbeat.LeaseLossReason, StringComparison.OrdinalIgnoreCase);

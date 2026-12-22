@@ -60,6 +60,20 @@ describe('SkillReceiptsPanelComponent', () => {
     expect(angular.querySelector('a')?.getAttribute('href')).toContain('/workspace/team/skills?skill=studio%2Fangular');
   });
 
+  it('lists a required skill as delivered and an unrequired dependency as omitted', () => {
+    const { fixture, http, element } = setup();
+    http.expectOne(url).flush({ data: { unreadable: [], receipts: [
+      receipt(1, { 'fixture/ui': 'excluded-dependency', 'studio/dotnet': 'included', 'fixture/core': 'required-by' }),
+    ] } });
+    fixture.detectChanges();
+
+    const revision = element.querySelector('[data-testid="skill-revision-1-r1"]')!;
+    expect([...revision.querySelectorAll('li')].map(row => row.getAttribute('data-testid')))
+      .toEqual(['skill-entry-studio/dotnet', 'skill-entry-fixture/core', 'skill-entry-fixture/ui']);
+    expect(revision.querySelector('[data-testid="skill-reason-fixture/core"]')?.textContent).toContain('Required');
+    expect(revision.querySelector('[data-testid="skill-reason-fixture/ui"]')?.textContent).toContain('Omitted · not required');
+  });
+
   it('says no skills were delivered when the card has no receipt', () => {
     const { fixture, http, element } = setup();
     http.expectOne(url).flush({ data: { receipts: [], unreadable: [] } });

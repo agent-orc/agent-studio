@@ -9,6 +9,8 @@ public static class ExecutionModelIdentity
     private static readonly IReadOnlyDictionary<string, string[]> AliasesByCanonical =
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
+            ["claude-opus-5-6"] = ["claude-opus-5.6"],
+            ["claude-sonnet-5-6"] = ["claude-sonnet-5.6"],
             ["claude-opus-5-5"] = ["claude-opus-5.5"],
             ["claude-sonnet-5-5"] = ["claude-sonnet-5.5"],
             ["gpt-6.1-sol"] = ["GPT-6.1 Sol"],

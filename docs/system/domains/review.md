@@ -301,7 +301,17 @@ ReviewInfra successors bypass stored baseline results from their failed
 chain. Since AGT-4753, any review reuses green verification receipts of an
 identical command on an identical tree, toolchain and check definition (see
 [Verification receipts](../contracts/review-plane.md#verification-receipts-agt-4753)). Cached dependency preparation
-keeps its existing invalidation rules. Report replays and reattachment of the
+keeps its existing invalidation rules. Before dependency preparation and the first
+executed verification command, Remote Review runs the workspace's declared
+`commands.prepare` through the shared project preparation executor, with the
+declared timeout and isolated review environment. Each fresh baseline and
+clean control reads its own checkout's definition. An attempt with no executed
+verification command skips the project prepare step. A failed prepare ends
+the attempt as `ReviewInfra/ProjectPreparationFailed` with the workspace, command, exit code
+and output tail. The project preparation manifest is included in review
+artifacts and records its duration alongside the dependency preparation
+command evidence. Tracked changes remain subject to the existing clean-tree
+checks. Report replays and reattachment of the
 same live attempt retain their fencing and idempotency contract.
 
 Summary and admission text name the step and aspect, diagnosis or failed test,
@@ -880,7 +890,7 @@ Remote Review uses one code-quality reviewer by default. To enable verification,
 turn on the Code quality verifier step (`aspect-code-quality-verify`) for the
 selected project pipeline. In that mode, `aspect-code-quality` configures the
 finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder overrides
-still apply. The verifier step defaults to Claude Opus 5.5 with medium effort.
+still apply. The verifier step defaults to Claude Opus 5.6 with medium effort (Opus 5.5 until 21 December 2026).
 Plans freeze both routes. The verifier
 inspects the delivery checkout and returns a verdict for each proposed blocker.
 A confirmed blocker needs a source location on the cited changed file.
@@ -1475,6 +1485,19 @@ either. Two paths are deliberately outside the attempt directory (AGT-3429):
   baseline resolve identical bits for identical versions, and the shared
   scratch folder holds NuGet's extraction locks. See
   [pipeline.md](pipeline.md) for what a dependency-cache hit may skip.
+
+A baseline checkout (`baseline-<12 hex>`, `baseline-clean-*`), a clean-repeat
+or target-merge clone, its `baseline-runtime-*` folder and its `TMPDIR`
+segment are removed as soon as the checkout's last command has ended,
+including after a failed or cancelled run (AGT-5326). Their evidence is in
+`artifacts` and the merge-base result is in the baseline result cache by then,
+so a later step that needs the same commit reads those. Baselines run one at a
+time while the step holds the turn, so an attempt holds at most one baseline
+checkout. A relaunched detached worker removes the folders its dead
+predecessor left and prunes the repository's worktree entries. Each removal
+logs `review isolated checkout removed ... freedBytes=<n> failed=<n>`; a
+failed removal never changes the verdict, and the attempt cleanup removes
+what is left.
 
 The conventional Node preparation plan runs `npm ci` only for selected package
 roots with a tracked `package-lock.json` or `npm-shrinkwrap.json`. It records
@@ -2231,7 +2254,7 @@ the pure `GateFailureTriagePolicy` assigns one class:
 
 | Class | Decided by | Route |
 |---|---|---|
-| `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
+| `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. A used-up gate-run budget without a red test parks at once (see below). Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
 | `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
@@ -2306,6 +2329,31 @@ side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place
 for the next reconciler sweep, and a legacy receipt without a cause key is
 retried rather than treated as completed.
+
+**Used-up run budget (AGT-5316).** A gate stopped by its own gate-run budget
+(`violated gate-run budget` or `budget=gate-run`) before any test or build step
+went red is classified `environment/run-budget` ahead of crash text and of a
+diagnosis whose baseline ran into the same budget. It names no failing item,
+so it is never `undecidable/missing-items`. The same tree with the same limit
+cannot end differently, so the router parks the card at once with
+`[gate-run-budget]` instead of handing it to the replay ladder: the merge run
+has already released the merge lock and the batch reservation, the lane has
+concluded the delivery as `ejected`, and the members behind it integrate
+without it. The park reason names the limit, the time used, each suite that
+ran with its duration from `resource-evidence.json`, the selected suites that
+never started, and the next steps. The receipt pins the subject the first
+time the log is routed: the integration branch head
+(`TaskIntegrationStatus.TargetRefFingerprint`) and the configured budget
+(`PostSteps:build-test-gate:TimeoutSeconds`, then the project override, then
+the platform default). The test selection follows from the merged tree, so a
+moved head covers a changed selection. When either value changes, the ladder
+(decision reason `gate-run-budget-subject-changed`) or the router allows
+exactly one new attempt on a fresh ladder, and a parked card returns to the
+lane it was parked from to take that verdict; an unchanged subject is decision
+reason `gate-run-budget-unchanged-subject`. Retry integration stays available
+and starts one attempt. A run budget is not a host fault: it takes no host
+custody and opens no repair card. A budget stop with a red test keeps its
+existing class (`undecidable` when the test is named).
 
 When the gate-environment ladder quarantines a host, it records every parked
 delivery under the host and fault fingerprint. A completed repair permits one

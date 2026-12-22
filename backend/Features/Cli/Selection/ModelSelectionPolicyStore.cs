@@ -145,7 +145,7 @@ public sealed record ModelSelectionPolicy
             ["concept-fit"] = review,
             ["chat"] = new(new ConsumerPolicyRoute(CliTypes.Codex), Fallbacks: ConsumerFallbacks.Catalogue),
             ["one-shot"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), Fallbacks: ConsumerFallbacks.Catalogue),
-            ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
+            ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["card-creation"] = new(Route: "qualification", Fallbacks: ConsumerFallbacks.Catalogue),
             [SelectionConsumers.TeamMember] = DefaultTeamMember,
         };

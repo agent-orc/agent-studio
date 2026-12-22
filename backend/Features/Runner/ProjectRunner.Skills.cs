@@ -78,14 +78,13 @@ public partial class ProjectRunner
         var entries = MonolithTransitionAdapter.CheckSkillDelivery(selection, paths);
         if (entries.Count == 0) return (false, null, execution);
 
-        var failure = AiOperatorDecisionGateway.AdmitSkillContext(selection, entries);
+        var failure = AiOperatorDecisionGateway.AdmitSkills(selection, entries);
         if (failure is not null)
         {
             selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(
                 entries.Where(entry => entry.Reason != RunSkillSelection.Extension).ToArray()));
-            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", failure,
-                entries.Where(entry => AiOperatorDecisionGateway.AdmitSkillContext(selection, [entry]) is not null).ToArray());
-            return (false, failure, execution);
+            selection.WriteDeliveryEvidence(TaskPaths.ResultsDir(task.FolderPath), "failed", failure.Code, failure.Skills);
+            return (false, failure.Code, execution);
         }
         var extensions = entries.Where(entry => entry.Reason == RunSkillSelection.Extension).ToArray();
         if (extensions.Length == 0)

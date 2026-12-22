@@ -4796,7 +4796,7 @@ operator changes cause the step to fail before its writer runs.
   renders `summary-protocol.md` with typed slots. CLI, model and thinking level
   resolve like any model-backed step: step override, then the project
   orchestrator model, then the catalogue default `claude` /
-  `claude-opus-5-5` / `low`. The Haiku fallback and the shared
+  `claude-opus-5-6` / `low` (Opus 5.5 until 21 December 2026). The Haiku fallback and the shared
   `ClaudeCli:SummaryModel` key no longer apply to it. An inherited model the
   chosen CLI cannot run falls back to the catalogue default.
   The prompt receives the run evidence and an evidence bundle

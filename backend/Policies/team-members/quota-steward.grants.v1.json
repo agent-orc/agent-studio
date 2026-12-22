@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "role": "quota-steward",
+  "grants": [
+    { "operation": "observe", "tier": "T0", "target": "Quota outlook, provider window states and distribution rounds of the workspace" },
+    { "operation": "team-member.item.publish", "tier": "T1", "target": "Quota distribution findings of the workspace" },
+    { "operation": "team-member.report.publish", "tier": "T1", "target": "Daily quota distribution report to the Owner" },
+    { "operation": "team-member.decision.request", "tier": "T1", "target": "Owner decisions on distribution moves outside the allowed set" },
+    { "operation": "routing.distribution.apply", "tier": "T1", "target": "The chosen moves of the current team distribution round, through the team decision coordinator", "condition": "only moves allowed by the current round; same tier; no metered spend" },
+    { "operation": "routing.distribution.escalate", "tier": "T2", "target": "Distribution moves outside the round's allowed set, tier increases and cap changes", "condition": "the Owner decides; never applied by the member" }
+  ]
+}

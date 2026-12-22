@@ -93,8 +93,11 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
     private DistributionRoute? Resolve(SelectionRoute route, string capability, decimal? price)
     {
         var vendorKey = route.CliType == CliTypes.Claude ? "anthropic" : "openai";
+        // Older generations count as their current family, so a card still stored on
+        // Sonnet 5.5 resolves to the tier that now names Sonnet 5.6.
+        static string Family(string? model) => ModelSelectionPlanner.NormalizeModelForFloor(ModelMetadataRegistry.NormalizeId(model));
         var tier = routing.Policy.Tiers.OrderByDescending(t => t.Rank).FirstOrDefault(t =>
-            (t.VendorOverrides.TryGetValue(vendorKey, out var vendor) ? vendor.Model : t.Model) == route.Model &&
+            Family(t.VendorOverrides.TryGetValue(vendorKey, out var vendor) ? vendor.Model : t.Model) == Family(route.Model) &&
             (t.VendorOverrides.TryGetValue(vendorKey, out vendor) ? vendor.ThinkingLevel : t.ThinkingLevel) == route.ThinkingLevel);
         var thinking = Array.IndexOf(new[] { "minimal", "low", "medium", "high", "xhigh", "max", "ultra" }, route.ThinkingLevel);
         return tier is null || thinking < 0 ? null : new(route, quota.GetRoutingEvidence(route.CliType).Snapshot?.SubscriptionKey,

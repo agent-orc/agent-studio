@@ -20,6 +20,170 @@ namespace AgentRunner.Tests;
 
 public sealed partial class RemoteReviewWorkspaceTests : IDisposable
 {
+    private const string PrepareDefinition = """
+        schemaVersion: 1
+        stack: [dotnet]
+        commands:
+          prepare: .agent-studio/prepare
+          test: [echo test]
+        environment:
+          PREPARE_MARKER: ready
+        """;
+
+    [Fact]
+    public async Task Declared_prepare_runs_in_candidate_and_baseline_with_their_own_scripts()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            [".agent-studio/project.yml"] = PrepareDefinition.Replace("stack: [dotnet]", "stack: [dotnet, node]").Replace("/prepare", "/prepare-base"),
+            [".agent-studio/prepare-base"] = "test -z \"$PREPARE_TEST_SECRET\" && printf '%s-base' \"$PREPARE_MARKER\" > tool && printf '%s' \"${npm_config_cache:-$NPM_CONFIG_CACHE}\" > cache-path\n",
+            [".agent-studio/prepare-candidate"] = "test -z \"$PREPARE_TEST_SECRET\" && printf '%s-candidate' \"$PREPARE_MARKER\" > tool && printf '%s' \"${npm_config_cache:-$NPM_CONFIG_CACHE}\" > cache-path\n",
+            [".gitignore"] = "tool\ncache-path\n",
+        });
+        var (_, sha) = await SeedSubjectBranchWithFileAsync("task/new-failure", ".agent-studio/project.yml",
+            PrepareDefinition.Replace("stack: [dotnet]", "stack: [dotnet, node]").Replace("/prepare", "/prepare-candidate"));
+        var command = BaselineCommand(
+            "if grep -q candidate .agent-studio/project.yml; then test \"$(cat tool)\" = ready-candidate; " +
+            "else test \"$(cat tool)\" = ready-base; fi || exit 3; " +
+            "test \"$(cat cache-path)\" = \"${npm_config_cache:-$NPM_CONFIG_CACHE}\" || exit 3; " +
+            "if [ \"$(basename \"$PWD\")\" = repository ]; then " +
+            $"cat '{RepeatFixture("vitest-default-failed.stdout.txt")}'; " +
+            $"cat '{RepeatFixture("vitest-default-failed.stderr.txt")}' >&2; exit 1; fi; " +
+            $"cat '{RepeatFixture("vitest-verbose-passed.stdout.txt")}'; exit 0");
+        var normal = BaselineCommand("test \"$(cat tool)\" = ready-candidate") with { StepId = "verify-1" };
+        var (workspace, _) = Workspace("declared-prepare", sha, [normal, command], 26100,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        ReviewExecutionEvidence evidence;
+        var previousSecret = Environment.GetEnvironmentVariable("PREPARE_TEST_SECRET");
+        Environment.SetEnvironmentVariable("PREPARE_TEST_SECRET", "test-only");
+        try
+        {
+            evidence = await workspace.ExecutePlanAsync(default);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PREPARE_TEST_SECRET", previousSecret);
+        }
+
+        Assert.Equal("Pass", evidence.Outcome);
+        Assert.Equal("ready-candidate", File.ReadAllText(Path.Combine(workspace.RepositoryPath, "tool")));
+        Assert.Contains(evidence.Commands, item => item.StepId == normal.StepId && item.ExitCode == 0);
+        Assert.Contains(evidence.Commands, item => item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
+            && item.ExitCode == 0);
+        Assert.Contains(evidence.Commands, item => item.Phase == "clean-repeat" && item.ExitCode == 0);
+        var candidateReceipt = Assert.Single(evidence.Artifacts, item =>
+            item.Name.StartsWith("candidate-project-prepare-", StringComparison.Ordinal));
+        var baselineReceipt = Assert.Single(evidence.Artifacts, item =>
+            item.Name.StartsWith("baseline-", StringComparison.Ordinal)
+            && item.Name.Contains("-project-prepare-", StringComparison.Ordinal));
+        foreach (var (receipt, script) in new[] { (candidateReceipt, "prepare-candidate"), (baselineReceipt, "prepare-base") })
+        {
+            using var manifest = JsonDocument.Parse(Convert.FromBase64String(receipt.ContentBase64!));
+            Assert.True(manifest.RootElement.GetProperty("succeeded").GetBoolean());
+            Assert.True(manifest.RootElement.GetProperty("durationMs").GetInt64() >= 0);
+            Assert.Equal(".agent-studio/" + script, manifest.RootElement.GetProperty("command").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Declared_prepare_failure_is_infrastructure_and_only_runs_for_verification(bool verify)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var sha = await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            [".agent-studio/project.yml"] = PrepareDefinition,
+            [".agent-studio/prepare"] = "echo tool-install-failed >&2; exit 3\n",
+        });
+        var (workspace, _) = Workspace("prepare-failure", sha,
+            verify ? [BaselineCommand("exit 0")] : [], 26100);
+        await workspace.PrepareAsync(null!, default);
+
+        if (verify)
+        {
+            var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(() => workspace.ExecutePlanAsync(default));
+            Assert.Equal("ProjectPreparationFailed", failure.Classification);
+            Assert.Contains("candidate", failure.Message);
+            Assert.Contains(".agent-studio/prepare", failure.Message);
+            Assert.Contains("exit=3", failure.Message);
+            Assert.Contains("tool-install-failed", failure.Message);
+            Assert.Empty(failure.Evidence!.Commands);
+        }
+        else
+        {
+            var evidence = await workspace.ExecutePlanAsync(default);
+            Assert.Equal("Pass", evidence.Outcome);
+            Assert.DoesNotContain(evidence.Artifacts, item => item.Name.Contains("project-prepare-", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Baseline_prepare_failure_stops_comparison_as_infrastructure()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            [".agent-studio/project.yml"] = PrepareDefinition,
+            [".agent-studio/prepare"] = "echo base-tool-failed >&2; exit 3\n",
+        });
+        var (_, sha) = await SeedSubjectBranchWithFileAsync("task/new-failure", ".agent-studio/prepare", "exit 0\n");
+        var (workspace, _) = Workspace("baseline-prepare-failed", sha,
+            [BaselineCommand("printf '  Failed Product.Tests.Prepared [1 ms]\n'; exit 1")], 26100,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(() => workspace.ExecutePlanAsync(default));
+
+        Assert.Equal("ProjectPreparationFailed", failure.Classification);
+        Assert.Contains("baseline-", failure.Message);
+        Assert.Contains("exit=3", failure.Message);
+        Assert.Contains("base-tool-failed", failure.Message);
+        Assert.Empty(failure.Evidence!.Verdicts);
+    }
+
+    [Fact]
+    public async Task Declared_prepare_timeout_reports_the_last_output()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var sha = await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            [".agent-studio/project.yml"] = PrepareDefinition + "\npreparation:\n  timeoutSeconds: 1\n",
+            [".agent-studio/prepare"] = "echo waiting-for-tool; sleep 20\n",
+        });
+        var (workspace, _) = Workspace("prepare-timeout", sha, [BaselineCommand("exit 0")], 26100);
+        await workspace.PrepareAsync(null!, default);
+
+        var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(() => workspace.ExecutePlanAsync(default));
+
+        Assert.Equal("ProjectPreparationFailed", failure.Classification);
+        Assert.Contains("124 (timeout)", failure.Message);
+        Assert.Contains("waiting-for-tool", failure.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Missing_project_prepare_keeps_existing_verification(bool hasDefinition)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var files = new Dictionary<string, string> { ["README.md"] = "fixture" };
+        if (hasDefinition)
+            files[".agent-studio/project.yml"] = PrepareDefinition.Replace("  prepare: .agent-studio/prepare\n", "");
+        var sha = await SeedOriginWithFilesAsync(files);
+        var (workspace, _) = Workspace("no-project-prepare", sha, [BaselineCommand("exit 0")], 26100);
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        Assert.Equal("verify-2", Assert.Single(evidence.Commands).StepId);
+        Assert.DoesNotContain(evidence.Artifacts, item => item.Name.Contains("project-prepare-", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Changed_node_library_spec_blocks_fast_review_when_its_assertion_fails()
     {
@@ -2988,6 +3152,103 @@ public sealed partial class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("pass", verdict.Status);
         Assert.Equal(IntegrationBranchDefectClassification, verdict.Classification);
         Assert.Contains("pre-existing failures: Product.ExistingFailure", verdict.Summary, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// AGT-5326: a review on runner-01 held nine baseline checkouts of 3 GB
+    /// each. Each step's baseline records how many checkouts exist while it
+    /// runs; the checkout and its runtime folders are gone once it has ended.
+    /// </summary>
+    [Fact]
+    public async Task Three_baselines_hold_at_most_one_checkout_and_keep_their_evidence()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (_, subjectSha) = await SeedSubjectBranchAsync();
+        var observed = Path.Combine(_root, "checkouts-during-baseline.txt");
+        ReviewCommandDto Step(int index) => BaselineCommand(
+            $"case \"$PWD\" in */baseline-*) ls -d \"$PWD\"/../baseline-* | grep -vc /baseline-runtime- >> '{observed}';; esac; " +
+            $"printf '  Failed Product.Step{index} [1 ms]\\n'; exit 1") with { StepId = $"verify-{index}" };
+        var (workspace, subject) = Workspace("attempt-checkout-bound", subjectSha, [Step(1), Step(2), Step(3)], 26532,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        var counts = await File.ReadAllLinesAsync(observed);
+        Assert.True(counts.Length >= 3, $"baseline runs observed: {counts.Length}");
+        Assert.All(counts, count => Assert.Equal("1", count.Trim()));
+        Assert.Empty(Directory.GetDirectories(workspace.AttemptRoot, "baseline-*"));
+        var worktrees = await GitAsync(workspace.RepositoryPath, "worktree", "list", "--porcelain");
+        Assert.Single(worktrees.StdOut.Split('\n'), line => line.StartsWith("worktree ", StringComparison.Ordinal));
+        var report = Report(evidence, workspace);
+        foreach (var step in new[] { "verify-1", "verify-2", "verify-3" })
+        {
+            var baseline = Assert.Single(report.Commands, item => item.StepId == step
+                && item.Phase == "verification" && item.BaselineSha is not null
+                && item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal));
+            Assert.Equal(1, baseline.ExitCode);
+            var stdout = Assert.Single(report.Artifacts, item => item.Sha256 == baseline.StdoutSha256
+                && item.Name.StartsWith(baseline.WorkspaceRole + "." + step, StringComparison.Ordinal));
+            Assert.Contains($"Product.Step{step[^1]}",
+                await File.ReadAllTextAsync(Path.Combine(workspace.ArtifactPath, stdout.Name)));
+        }
+    }
+
+    [Fact]
+    public async Task Failed_baseline_leaves_no_checkout_behind()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            [".agent-studio/project.yml"] = PrepareDefinition,
+            [".agent-studio/prepare"] = "echo base-tool-failed >&2; exit 3\n",
+        });
+        var (_, sha) = await SeedSubjectBranchWithFileAsync("task/new-failure", ".agent-studio/prepare", "exit 0\n");
+        var (workspace, _) = Workspace("attempt-failed-checkout", sha,
+            [BaselineCommand("printf '  Failed Product.Tests.Prepared [1 ms]\n'; exit 1")], 26540,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(() => workspace.ExecutePlanAsync(default));
+
+        Assert.Equal("ProjectPreparationFailed", failure.Classification);
+        Assert.Empty(Directory.GetDirectories(workspace.AttemptRoot, "baseline-*"));
+        var worktrees = await GitAsync(workspace.RepositoryPath, "worktree", "list", "--porcelain");
+        Assert.Single(worktrees.StdOut.Split('\n'), line => line.StartsWith("worktree ", StringComparison.Ordinal));
+        Assert.Contains("baseline-", failure.Message);
+    }
+
+    [Fact]
+    public async Task Relaunched_worker_removes_the_baseline_checkout_of_the_dead_worker()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (baselineSha, subjectSha) = await SeedSubjectBranchAsync();
+        var (workspace, _) = Workspace("attempt-relaunch-checkout", subjectSha, [BaselineCommand("exit 0")], 26548,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+        // What a worker that died during its baseline leaves behind.
+        const string key = "0123456789ab";
+        var checkout = Path.Combine(workspace.AttemptRoot, "baseline-" + key);
+        Assert.True((await GitAsync(workspace.RepositoryPath, "worktree", "add", "--detach", checkout, baselineSha)).Success);
+        var runtime = Path.Combine(workspace.AttemptRoot, "baseline-runtime-" + key, "home");
+        Directory.CreateDirectory(runtime);
+        await File.WriteAllTextAsync(Path.Combine(runtime, "state"), "left");
+        var temp = workspace.BaselineTempPath(key);
+        Directory.CreateDirectory(temp);
+        await File.WriteAllTextAsync(Path.Combine(temp, "socket"), "left");
+
+        var log = new List<string>();
+        var restarted = Workspace("attempt-relaunch-checkout", subjectSha, [BaselineCommand("exit 0")], 26548,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main", log: log.Add).Workspace;
+        await restarted.AdoptPreparedAsync(default, relaunched: true);
+
+        Assert.Empty(Directory.GetDirectories(restarted.AttemptRoot, "baseline-*"));
+        Assert.False(Directory.Exists(temp));
+        Assert.True(Directory.Exists(restarted.RepositoryPath));
+        var worktrees = await GitAsync(restarted.RepositoryPath, "worktree", "list", "--porcelain");
+        Assert.Single(worktrees.StdOut.Split('\n'), line => line.StartsWith("worktree ", StringComparison.Ordinal));
+        Assert.Contains(log, line => line.StartsWith("review isolated checkout removed restart freedBytes=", StringComparison.Ordinal)
+            && !line.Contains("freedBytes=0 ", StringComparison.Ordinal));
     }
 
     /// <summary>

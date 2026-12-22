@@ -86,3 +86,35 @@
   .goal-page__continues p { font-size: var(--studio-font-size-lg); }
   .goal-page__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+// AGT-5289: U1 and U2 across the page, then U3 beside U4, then U5 to U7
+// (AGT-5290) across the page. On a phone U4 follows U1, so an owner
+// escalation stands before the timeline.
+.goal-page__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-areas:
+    'u1 u1'
+    'u2 u2'
+    'u3 u4'
+    'u5 u5';
+  align-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+.goal-page__grid--no-u2 { grid-template-areas: 'u1 u1' 'u3 u4' 'u5 u5'; }
+
+.goal-page__header { grid-area: u1; }
+.goal-page__u2 { grid-area: u2; }
+.goal-page__u3 { grid-area: u3; }
+.goal-page__u4 { grid-area: u4; }
+.goal-page__lower { grid-area: u5; }
+
+@media (width < 960px) {
+  .goal-page__grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'u1' 'u4' 'u2' 'u3' 'u5';
+  }
+
+  .goal-page__grid--no-u2 { grid-template-areas: 'u1' 'u4' 'u3' 'u5'; }
+}

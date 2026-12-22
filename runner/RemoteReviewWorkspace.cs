@@ -34,6 +34,8 @@ public sealed partial class RemoteReviewWorkspace
     private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _treeDeclarations = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Sha, string Step), ReviewBaselineCacheKey> _baselineKeys = new();
 
+    private IReadOnlyDictionary<string, string> _candidatePreparationEnvironment = TestEnvelope.EmptyEnvironment;
+
     private string? _baselineSha;
     private string? _deliveryBaseSha;
     private string? _integrationHeadSha;
@@ -52,6 +54,14 @@ public sealed partial class RemoteReviewWorkspace
         : Dictionary<string, string?>(variables, StringComparer.OrdinalIgnoreCase)
     {
         public IReadOnlyDictionary<string, string> Declared { get; } = declared;
+        private IReadOnlyDictionary<string, string> _preparation = TestEnvelope.EmptyEnvironment;
+        public bool HasPreparationBindings => _preparation.Count > 0;
+
+        public void ApplyPreparation(IReadOnlyDictionary<string, string> bindings)
+        {
+            _preparation = bindings;
+            foreach (var entry in bindings) this[entry.Key] = entry.Value;
+        }
 
         /// <summary>
         /// AGT-4990: this environment with a stage's declared variables layered
@@ -60,15 +70,23 @@ public sealed partial class RemoteReviewWorkspace
         /// fence) still wins over both declarations.
         /// </summary>
         public CommandEnvironment WithStage(IReadOnlyDictionary<string, string>? stage)
-            => stage is { Count: > 0 } ? rebuild(ProjectExecutionStagePolicy.MergeEnvironment(Declared, stage)) : this;
+        {
+            if (stage is not { Count: > 0 }) return this;
+            var result = rebuild(ProjectExecutionStagePolicy.MergeEnvironment(Declared, stage));
+            result.ApplyPreparation(_preparation);
+            return result;
+        }
 
         /// <summary>The same environment with <paramref name="name"/> set on top, kept when a stage rebuilds it.</summary>
         public CommandEnvironment With(string name, string value)
-            => new(Declared, this, merged =>
+        {
+            var result = new CommandEnvironment(Declared, this, merged => rebuild(merged).With(name, value))
             {
-                var rebuilt = rebuild(merged);
-                return rebuilt.With(name, value);
-            }) { [name] = value };
+                [name] = value,
+            };
+            result.ApplyPreparation(_preparation);
+            return result;
+        }
     }
 
     // AGT-4990: one budget per attempt, shared by its tool steps.
@@ -166,9 +184,13 @@ public sealed partial class RemoteReviewWorkspace
     public IReadOnlyDictionary<string, string?> ProcessEnvironment() => CandidateProcessEnvironment();
 
     private CommandEnvironment CandidateProcessEnvironment()
-        => ProcessEnvironment(_candidateDeclaration
+    {
+        var environment = ProcessEnvironment(_candidateDeclaration
             ?? ProjectDefinitionReader.ReadWorkspace(RepositoryPath).Definition?.Environment
             ?? TestEnvelope.EmptyEnvironment);
+        environment.ApplyPreparation(_candidatePreparationEnvironment);
+        return environment;
+    }
 
     private CommandEnvironment ProcessEnvironment(IReadOnlyDictionary<string, string> declared)
     {
@@ -305,6 +327,7 @@ public sealed partial class RemoteReviewWorkspace
         // host reboot between preparation and adoption can remove it.
         ReviewAttemptTemp.Ensure(TempRoot, AttemptRoot, mustBeNew: false);
         Directory.CreateDirectory(TempPath);
+        if (relaunched) await RemoveAbandonedIsolatedCheckoutsAsync();
 
         var head = await GitValueAsync("rev-parse", "HEAD", ct);
         if (!string.Equals(head, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
@@ -457,7 +480,7 @@ public sealed partial class RemoteReviewWorkspace
                     CandidateProcessEnvironment(),
                     commands,
                     artifacts,
-                    ct);
+                    ct, runProjectPrepare: pendingTools.Length > 0);
 
             // AGT-3424 (AGT-3400 PK7, option X-B): tool commands run first.
             // Whatever stops the attempt here stops it before any agent aspect
@@ -683,7 +706,7 @@ public sealed partial class RemoteReviewWorkspace
             try
             {
                 await ExecutePreparationAsync(RepositoryPath, "candidate", null,
-                    CandidateProcessEnvironment(), commands, artifacts, ct, restoreCache: false);
+                    CandidateProcessEnvironment(), commands, artifacts, ct, restoreCache: false, runProjectPrepare: false);
             }
             catch (ReviewInfrastructureException exception)
             {
@@ -2305,6 +2328,46 @@ public sealed partial class RemoteReviewWorkspace
                $"{commandLine}; detector=no-cpu-progress; signal={StalledSignal}; elapsed={elapsed:F0}s.";
     }
 
+    private async Task ExecuteProjectPreparationAsync(
+        string workspacePath,
+        string workspaceRole,
+        CommandEnvironment environment,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        bool restoreCache,
+        CancellationToken ct)
+    {
+        var definition = ProjectDefinitionReader.ReadWorkspace(workspacePath);
+        var command = definition.Parsed?.Commands.Prepare;
+        if (string.IsNullOrWhiteSpace(command)) return;
+
+        var head = await GitValueAtAsync(workspacePath, ["rev-parse", "HEAD"], environment, ct);
+        var name = $"{workspaceRole}-project-prepare-{Guid.NewGuid():N}.json";
+        var manifestPath = Path.Combine(ArtifactPath, name);
+        var preparationCache = Path.Combine(CachePath, "project-preparation",
+            restoreCache ? "shared" : name);
+        var result = await ProjectPreparationExecutor.RunCodingCheckoutAsync(
+            workspacePath, preparationCache, manifestPath, head, _log, ct,
+            environmentOverrides: environment);
+        ct.ThrowIfCancellationRequested();
+
+        if (File.Exists(manifestPath))
+            artifacts.Add(await WriteArtifactAsync(name, await File.ReadAllTextAsync(manifestPath, ct), true, ct));
+
+        if (!result.Succeeded)
+        {
+            var exitCode = result.ExitCode?.ToString() ??
+                (result.FailureKind == PreparationFailureKind.Timeout ? "124 (timeout)" : "unavailable");
+            throw await InfrastructureFailureAsync("ProjectPreparationFailed",
+                $"Project prepare in workspace '{workspaceRole}' failed: command={command}; exit={exitCode}; " +
+                $"detail={result.FailureReason}; output={result.Manifest?.FailureOutputTail ?? result.Output}",
+                commands, artifacts, ct);
+        }
+
+        environment.ApplyPreparation(result.Environment);
+        if (workspaceRole == "candidate") _candidatePreparationEnvironment = result.Environment;
+    }
+
     private async Task<DependencyCacheSession?> ExecutePreparationAsync(
         string workspacePath,
         string workspaceRole,
@@ -2313,11 +2376,18 @@ public sealed partial class RemoteReviewWorkspace
         ICollection<ReviewCommandEvidenceDto> commands,
         ICollection<ReviewArtifactEvidenceDto> artifacts,
         CancellationToken ct,
-        bool restoreCache = true)
+        bool restoreCache = true,
+        bool runProjectPrepare = true)
     {
+        if (runProjectPrepare)
+            await ExecuteProjectPreparationAsync(workspacePath, workspaceRole, environment, commands, artifacts, restoreCache, ct);
+
         var preparation = _subject.Plan.Preparation ?? [];
         if (preparation.Count == 0) return null;
 
+        // Cached restore output can refer to the private package paths of an
+        // earlier preparation. Keep those dependency entries in this attempt.
+        restoreCache &= !environment.HasPreparationBindings;
         var scopes = preparation
             .SelectMany(command => command.DependencyScopes ?? [])
             .GroupBy(scope => scope.WorkingSubdir, StringComparer.OrdinalIgnoreCase)
@@ -2971,19 +3041,45 @@ public sealed partial class RemoteReviewWorkspace
             return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct), null);
 
         var baselinePath = Path.Combine(AttemptRoot, $"baseline-{commandHash[..12]}");
-        var worktree = await ProcessRunner.RunAsync(
-            "git",
-            ["worktree", "add", "--detach", baselinePath, baselineSha],
-            RepositoryPath,
-            environment: ProcessEnvironment(),
-            clearEnvironment: true,
-            ct: ct);
-        if (!worktree.Success)
-            throw BaselineUnavailable(
-                $"Baseline worktree at '{baselineSha}' could not be created: {worktree.StdErr.Trim()}",
-                baselineSha,
-                command);
+        try
+        {
+            var worktree = await ProcessRunner.RunAsync(
+                "git",
+                ["worktree", "add", "--detach", baselinePath, baselineSha],
+                RepositoryPath,
+                environment: ProcessEnvironment(),
+                clearEnvironment: true,
+                ct: ct);
+            if (!worktree.Success)
+                throw BaselineUnavailable(
+                    $"Baseline worktree at '{baselineSha}' could not be created: {worktree.StdErr.Trim()}",
+                    baselineSha,
+                    command);
+            return await MeasureBaselineAsync(
+                command, subjectResult, baselineSha, declared, commandHash, key, cachePath, baselinePath,
+                commands, artifacts, ct);
+        }
+        finally
+        {
+            // AGT-5326: the evidence is in the artifacts and the result in the
+            // cache by now; a later step that needs this commit reads those.
+            await RemoveIsolatedCheckoutAsync(baselinePath, commandHash, worktree: true, command.StepId);
+        }
+    }
 
+    private async Task<(BaselineComparison? Comparison, ReviewInfrastructureException? MissingReport)> MeasureBaselineAsync(
+        ReviewCommandDto command,
+        ProcessResult subjectResult,
+        string baselineSha,
+        IReadOnlyDictionary<string, string> declared,
+        string commandHash,
+        ReviewBaselineCacheKey key,
+        string cachePath,
+        string baselinePath,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        CancellationToken ct)
+    {
         var environment = BaselineProcessEnvironment(commandHash, declared);
         var workspaceRole = $"baseline-{commandHash[..12]}";
         DependencyCacheSession? baselineCache = null;
@@ -3182,21 +3278,21 @@ public sealed partial class RemoteReviewWorkspace
             ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix, StringComparison.Ordinal);
         var hash = CommandHash(plannedCommand);
         var path = Path.Combine(AttemptRoot, $"clean-repeat-{hash[..12]}-{Guid.NewGuid():N}");
-        var cloned = await ProcessRunner.RunAsync(
-            "git", ["clone", "--shared", "--no-checkout", RepositoryPath, path],
-            RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
-        if (!cloned.Success)
-            throw new ReviewInfrastructureException(
-                "CleanRepeatUnavailable", $"Clean repeat clone could not be created: {cloned.StdErr.Trim()}");
+        var runtimeKey = role == "clean-repeat" ? "clean-" + hash : HashText(path);
         try
         {
+            var cloned = await ProcessRunner.RunAsync(
+                "git", ["clone", "--shared", "--no-checkout", RepositoryPath, path],
+                RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            if (!cloned.Success)
+                throw new ReviewInfrastructureException(
+                    "CleanRepeatUnavailable", $"Clean repeat clone could not be created: {cloned.StdErr.Trim()}");
             var checkedOut = await ProcessRunner.RunAsync(
                 "git", ["checkout", "--detach", _subject.ExpectedResultSha],
                 path, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
             if (!checkedOut.Success)
                 throw new ReviewInfrastructureException(
                     "CleanRepeatUnavailable", $"Clean repeat subject could not be checked out: {checkedOut.StdErr.Trim()}");
-            var runtimeKey = role == "clean-repeat" ? "clean-" + hash : HashText(path);
             var environment = BaselineProcessEnvironment(runtimeKey, _candidateDeclaration!);
             await ExecutePreparationAsync(
                 path, role, _subject.ExpectedResultSha, environment,
@@ -3312,8 +3408,7 @@ public sealed partial class RemoteReviewWorkspace
         }
         finally
         {
-            try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
-            catch (IOException exception) { _log($"clean repeat clone removal failed: {exception.Message}"); }
+            await RemoveIsolatedCheckoutAsync(path, runtimeKey, worktree: false, plannedCommand.StepId);
         }
     }
 
@@ -3389,7 +3484,7 @@ public sealed partial class RemoteReviewWorkspace
                                 reason = "base exact-test control unavailable, failed, or did not observe the selected test passing";
                         }
                     }
-                    catch (ReviewInfrastructureException exception)
+                    catch (ReviewInfrastructureException exception) when (exception.Classification != "ProjectPreparationFailed")
                     {
                         reason = $"exact-test control unavailable: {exception.Classification}: {exception.Message}";
                     }
@@ -3527,7 +3622,8 @@ public sealed partial class RemoteReviewWorkspace
     {
         var path = Path.Combine(AttemptRoot, $"target-merge-{Guid.NewGuid():N}");
         var role = repeat ? "target-merge-repeat" : "target-merge";
-        var environment = BaselineProcessEnvironment(HashText(path), _candidateDeclaration!);
+        var runtimeKey = HashText(path);
+        var environment = BaselineProcessEnvironment(runtimeKey, _candidateDeclaration!);
         try
         {
             var clone = await ProcessRunner.RunAsync("git", ["clone", "--shared", "--no-checkout", RepositoryPath, path],
@@ -3591,8 +3687,7 @@ public sealed partial class RemoteReviewWorkspace
         }
         finally
         {
-            try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
-            catch (IOException exception) { _log($"target merge clone removal failed: {exception.Message}"); }
+            await RemoveIsolatedCheckoutAsync(path, runtimeKey, worktree: false, command.StepId);
         }
     }
 
@@ -3612,22 +3707,22 @@ public sealed partial class RemoteReviewWorkspace
         var role = workspaceRole ?? ReviewCachedBaselinePolicy.WorkspaceRole;
         var hash = CommandHash(command);
         var path = Path.Combine(AttemptRoot, $"baseline-clean-{hash[..12]}-{Guid.NewGuid():N}");
-        var cloned = await ProcessRunner.RunAsync(
-            "git", ["clone", "--shared", "--no-checkout", RepositoryPath, path],
-            RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
-        if (!cloned.Success)
-            throw BaselineUnavailable(
-                $"Clean baseline clone could not be created: {cloned.StdErr.Trim()}", baselineSha, command);
+        var runtimeKey = workspaceRole is null ? "cbase-" + hash : HashText(path);
         try
         {
+            var cloned = await ProcessRunner.RunAsync(
+                "git", ["clone", "--shared", "--no-checkout", RepositoryPath, path],
+                RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            if (!cloned.Success)
+                throw BaselineUnavailable(
+                    $"Clean baseline clone could not be created: {cloned.StdErr.Trim()}", baselineSha, command);
             var checkedOut = await ProcessRunner.RunAsync(
                 "git", ["checkout", "--detach", baselineSha],
                 path, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
             if (!checkedOut.Success)
                 throw BaselineUnavailable(
                     $"Clean baseline could not be checked out: {checkedOut.StdErr.Trim()}", baselineSha, command);
-            var environment = BaselineProcessEnvironment(workspaceRole is null ? "cbase-" + hash : HashText(path),
-                await DeclarationAtAsync(baselineSha, ct));
+            var environment = BaselineProcessEnvironment(runtimeKey, await DeclarationAtAsync(baselineSha, ct));
             await ExecutePreparationAsync(
                 path, role, baselineSha, environment, commands, artifacts, ct, restoreCache: false);
             var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
@@ -3652,8 +3747,7 @@ public sealed partial class RemoteReviewWorkspace
         }
         finally
         {
-            try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
-            catch (IOException exception) { _log($"clean baseline clone removal failed: {exception.Message}"); }
+            await RemoveIsolatedCheckoutAsync(path, runtimeKey, worktree: false, command.StepId);
         }
     }
 
@@ -3954,7 +4048,7 @@ public sealed partial class RemoteReviewWorkspace
 
     private CommandEnvironment BaselineProcessEnvironment(string commandHash, IReadOnlyDictionary<string, string> declared)
     {
-        var root = Path.Combine(AttemptRoot, $"baseline-runtime-{commandHash[..12]}");
+        var root = BaselineRuntimeRoot(commandHash);
         var cache = Path.Combine(root, "cache");
         var temp = BaselineTempPath(commandHash);
         var home = Path.Combine(root, "home");
@@ -3985,6 +4079,76 @@ public sealed partial class RemoteReviewWorkspace
     /// </summary>
     internal string BaselineTempPath(string commandHash)
         => ReviewAttemptTemp.Role(TempRoot, commandHash);
+
+    private string BaselineRuntimeRoot(string commandHash)
+        => Path.Combine(AttemptRoot, BaselineRuntimePrefix + commandHash[..12]);
+
+    private const string BaselineRuntimePrefix = "baseline-runtime-";
+
+    /// <summary>
+    /// AGT-5326: removes a checkout that runs on a baseline runtime (the merge
+    /// base, a clean repeat, a target merge) with its runtime and temp folders
+    /// once its last command has ended and its evidence is in the artifacts.
+    /// A review measures its baselines one at a time while the step holds the
+    /// turn, so the attempt holds at most one baseline checkout. A failed
+    /// removal is logged and never changes the verdict; the attempt cleanup
+    /// removes the rest.
+    /// </summary>
+    private Task RemoveIsolatedCheckoutAsync(string checkout, string runtimeKey, bool worktree, string stepId)
+        => RemoveIsolatedFoldersAsync(
+            [checkout, BaselineRuntimeRoot(runtimeKey), BaselineTempPath(runtimeKey)],
+            worktree, $"step={stepId} checkout={Path.GetFileName(checkout)}");
+
+    /// <summary>
+    /// AGT-5326: a worker that died during a baseline, clean repeat or target
+    /// merge left that checkout and its runtime folders behind. The daemon
+    /// reaped the worker's processes before the relaunch, so nothing still
+    /// runs in them.
+    /// </summary>
+    private async Task RemoveAbandonedIsolatedCheckoutsAsync()
+    {
+        var folders = new List<string>();
+        foreach (var directory in new[] { "baseline-*", "clean-repeat-*", "target-merge-*" }
+                     .SelectMany(pattern => Directory.GetDirectories(AttemptRoot, pattern)))
+        {
+            folders.Add(directory);
+            var name = Path.GetFileName(directory);
+            if (name.StartsWith(BaselineRuntimePrefix, StringComparison.Ordinal)
+                && name.Length >= BaselineRuntimePrefix.Length + 12)
+                folders.Add(BaselineTempPath(name[BaselineRuntimePrefix.Length..]));
+        }
+        if (folders.Count > 0) await RemoveIsolatedFoldersAsync(folders, worktree: true, "restart");
+    }
+
+    private async Task RemoveIsolatedFoldersAsync(IReadOnlyList<string> folders, bool worktree, string context)
+    {
+        long freed = 0;
+        var failed = 0;
+        foreach (var folder in folders)
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) continue;
+                var bytes = RunnerPreparationCopies.Measure(new DirectoryInfo(folder));
+                ResilientDirectory.Delete(folder);
+                freed += bytes;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                failed++;
+                _log($"review isolated checkout removal failed {context} path={folder}: {exception.Message}");
+            }
+        }
+        if (worktree)
+        {
+            // The checkout's administrative entry in the repository goes with it.
+            var pruned = await ProcessRunner.RunAsync(
+                "git", ["worktree", "prune"], RepositoryPath,
+                environment: ProcessEnvironment(), clearEnvironment: true, ct: CancellationToken.None);
+            if (!pruned.Success) _log($"review isolated worktree prune failed {context}: {pruned.StdErr.Trim()}");
+        }
+        _log($"review isolated checkout removed {context} freedBytes={freed} failed={failed}");
+    }
 
     private async Task<string> ResolveBaselineShaAsync(CancellationToken ct)
     {
@@ -4979,6 +5143,7 @@ public sealed partial class RemoteReviewWorkspace
     {
         var text = new StringBuilder(command.FileName);
         // Both baseline and candidate caches are bound to the shared resource shape.
+        text.Append("\0project-prepare=v1");
         text.Append("\0test-envelope=").Append(ReviewBaselineResultCache.EnvironmentContractVersion)
             .Append(':').Append(TestEnvelope.ProcessorCount)
             .Append("\0declared=").Append(TestEnvelope.DeclaredDigest(

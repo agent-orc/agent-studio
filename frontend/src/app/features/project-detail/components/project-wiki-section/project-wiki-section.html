@@ -95,7 +95,7 @@
         <app-studio-icon name="folder" [size]="12"></app-studio-icon>
         <span>Category</span>
       </button>
-      @if (openedRel() && !searchActive() && !glossaryOpen()) {
+      @if (openedRel() && !searchActive() && !asidePane()) {
         <button class="pwiki__new-group" type="button"
                 [disabled]="!canEditDoc() || saveBusy()"
                 [cacTooltip]="editDisabledReason() || 'Edit this Markdown page'"
@@ -179,6 +179,13 @@
           <span class="pwiki__chevron-spacer"></span>
           <app-studio-icon name="layout" [size]="13"></app-studio-icon>
           <span class="pwiki__overview-label">Overview</span>
+        </button>
+        <button class="pwiki__overview-node" type="button" data-testid="project-wiki-artifacts-node"
+                [class.pwiki__overview-node--active]="asidePane() === 'artifacts'" [attr.aria-pressed]="asidePane() === 'artifacts'"
+                cacTooltip="Prototypes, work apps and reports from the chat" (click)="asidePane.set('artifacts')">
+          <span class="pwiki__chevron-spacer"></span>
+          <app-studio-icon name="grid" [size]="13"></app-studio-icon>
+          <span class="pwiki__overview-label">Artifacts</span>
         </button>
         <div class="pwiki__rows"
              role="tree"
@@ -327,7 +334,9 @@
       </div>
       }
       <div class="pwiki__viewer">
-        @if (glossaryOpen()) { <app-area-glossary [projectName]="projectName()" [roots]="roots()" (openPage)="openGlossaryPage($event)" (openDossier)="openWorkbench.emit($event)" /> } @else if (searchActive()) {
+        @if (asidePane() === 'glossary') { <app-area-glossary [projectName]="projectName()" [roots]="roots()" (openPage)="openGlossaryPage($event)" (openDossier)="openWorkbench.emit($event)" /> } @else if (asidePane() === 'artifacts') {
+          <app-wiki-artifacts [projectName]="projectName()" />
+        } @else if (searchActive()) {
           <app-wiki-search-results
               [projectName]="projectName()"
               [query]="searchQuery()"
