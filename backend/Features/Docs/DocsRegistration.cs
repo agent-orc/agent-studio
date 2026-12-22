@@ -56,7 +56,7 @@ internal static class DocsRegistration
         registrations.AddSingleton(sp => new AgentStudio.Goals.GoalStateService(sp.GetRequiredService<AgentStudio.Goals.GoalService>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<ProjectRegistry>(),
             sp.GetRequiredService<TimelineLog>(), sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
-            sp.GetService<TimeProvider>()));
+            sp.GetService<TimeProvider>(), sp.GetService<AgentStudio.Gates.BatchGateStore>()));
         // AGT-5281: the paused-goal facts of the pickup paths.
         registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
         registrations.AddSingleton<WorkbenchGoalService>();

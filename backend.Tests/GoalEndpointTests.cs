@@ -177,6 +177,7 @@ public sealed class GoalEndpointTests : IDisposable
         var stalled = await client.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{key}/status");
         Assert.Equal(("stalled", "Q3"), (stalled.GetProperty("state").GetString(), stalled.GetProperty("rule").GetString()));
         Assert.Equal(JsonValueKind.Null, stalled.GetProperty("spendShare").ValueKind);
+        Assert.Empty(stalled.GetProperty("problems").EnumerateArray());
 
         var decision = factory.Services.GetRequiredService<StudioDecisionStore>().Create("goal-status", "Project",
             "Which host serves Stage?", [], new StudioDecisionPlaces { GoalKeys = [key] },
@@ -186,7 +187,9 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal($"continues when the owner decides {decision}", waiting.GetProperty("continuesWhen").GetString());
         Assert.Equal(["Q2", "Q3"], waiting.GetProperty("reasons").EnumerateArray().Select(reason => reason.GetProperty("rule").GetString()));
         var list = await client.GetFromJsonAsync<JsonElement>("/api/projects/Project/goals");
-        Assert.Equal("waiting-for-owner", Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("computedState").GetString());
+        var item = Assert.Single(list.GetProperty("items").EnumerateArray());
+        Assert.Equal("waiting-for-owner", item.GetProperty("computedState").GetString());
+        Assert.Equal(0, item.GetProperty("problemCount").GetInt32());
 
         using var health = await client.PutAsJsonAsync($"/api/projects/Project/goals/{key}", new { health = "at-risk" });
         Assert.Equal(HttpStatusCode.BadRequest, health.StatusCode);
@@ -194,6 +197,42 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal(("validation", "health is computed"), (refusal.ErrorCode, refusal.Error));
         using var unknown = await client.GetAsync("/api/projects/Project/goals/AGT-G404/status");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_status_route_lists_a_breached_guardrail_as_a_problem_and_the_goal_list_counts_it()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var outcome = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Stage serves MemoWikis", owner = "product-manager",
+        });
+        var key = (await outcome.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal").GetProperty("key").GetString()!;
+        using var guardrail = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "guardrail", title = "The software is secure", owner = "security-officer",
+            checkWhat = "Open High findings", checkFrequency = "daily",
+            threshold = "No open High finding older than 7 days", consequence = "Feature work pauses.", rank = 1,
+        });
+        var guardrailKey = (await guardrail.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal").GetProperty("key").GetString()!;
+        foreach (var state in new[] { "healthy", "at-risk", "breached" })
+        {
+            using var moved = await client.PostAsJsonAsync($"/api/projects/Project/goals/{guardrailKey}/move",
+                new { to = state, reason = "Check result." });
+            Assert.True(moved.IsSuccessStatusCode, await moved.Content.ReadAsStringAsync());
+        }
+        var breachedAt = (await client.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{guardrailKey}"))
+            .GetProperty("lastStateChange").GetProperty("at").GetString()!;
+
+        var status = await client.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{key}/status");
+        var problem = Assert.Single(status.GetProperty("problems").EnumerateArray());
+        Assert.Equal(("guardrail-breached", guardrailKey, "The software is secure", "security-officer"),
+            (problem.GetProperty("kind").GetString(), problem.GetProperty("ref").GetString(),
+                problem.GetProperty("title").GetString(), problem.GetProperty("onIt").GetString()));
+        Assert.Equal(DateTimeOffset.Parse(breachedAt, CultureInfo.InvariantCulture), problem.GetProperty("since").GetDateTimeOffset());
+        var list = await client.GetFromJsonAsync<JsonElement>("/api/projects/Project/goals");
+        Assert.All(list.GetProperty("items").EnumerateArray(), item => Assert.Equal(1, item.GetProperty("problemCount").GetInt32()));
     }
 
     [Theory]
