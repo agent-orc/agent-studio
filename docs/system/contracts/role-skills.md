@@ -86,7 +86,9 @@ ids it declares and with every package that declares it. An unknown id in
 `design/playful` 1.1.0 declare each other.
 
 Operator and task-api are installed for listing and versioning and are declared
-by no role.
+by no role. The operator skill is the core `studio/operator` 2.0.0 and six
+`studio/operator-*` 1.0.0 packages of kind `task-procedure` that each require
+`studio/operator` `^2.0.0` (AGT-5255).
 
 `studio/work-app` (AGT-5177) is an optional `task-procedure` skill declared by
 the Product manager and the Chief of staff. It applies in `coding` and `concept`
