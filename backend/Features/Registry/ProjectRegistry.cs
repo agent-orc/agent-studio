@@ -44,6 +44,7 @@ public sealed partial class ProjectRegistry
     private readonly ILogger<ProjectRegistry> _logger;
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly object _gate = new();
+    private readonly object _settingsUpdateGate = new();
     private readonly bool _networked;
     private readonly TimeProvider _clock;
     private ProjectsFile _state = new();
@@ -154,7 +155,7 @@ public sealed partial class ProjectRegistry
                 return project with
                 {
                     RepositoryPath = row.RepositoryPath is null ? project.RepositoryPath : ValidateRepositoryPath(row.RepositoryPath),
-                    RootPath = row.RootPath is null ? project.RootPath : ValidateRootPath(row.RootPath),
+                    RootPath = row.RootPath is null ? project.RootPath : ValidateRootPath(row.RootPath, requireCheckout: false),
                     StorageLocation = row.StorageLocation ?? project.StorageLocation,
                 };
             }).ToList();
@@ -477,6 +478,18 @@ public sealed partial class ProjectRegistry
             ThrowIfShortCodeCollisionLocked(id, normalized);
             return MutateLocked(id, p => p with { ShortCode = normalized }, "short-code-set");
         }
+    }
+
+    /// <summary>
+    /// Orders settings saves across the registry, name-keyed settings store and
+    /// live runner. Keep the existing per-project URL gate for mutations that
+    /// also change checkout authority.
+    /// </summary>
+    internal T CoordinateSettingsUpdate<T>(string id, Func<T> update)
+    {
+        lock (_settingsUpdateGate)
+        lock (UrlOperationGate(id))
+            return update();
     }
 
     /// <summary>
@@ -855,20 +868,17 @@ public sealed partial class ProjectRegistry
     }
 
     /// <summary>
-    /// Set (or clear, with null) the project's CLI working directory. Same
-    /// validation as <see cref="SetRepositoryPath"/> minus the git-checkout
-    /// requirement: unlike a repository path, a working directory can
-    /// legitimately be a subfolder of the checkout (e.g. Runbook's
-    /// <c>&lt;repo&gt;/App</c>) rather than the checkout root itself.
+    /// Set or clear the working directory for legacy imports and checkout setup.
+    /// The project settings mutation validates Git containment for new values.
     /// </summary>
     public ProjectRecord SetRootPath(string id, string? rootPath)
     {
-        var trimmed = ValidateRootPath(rootPath);
+        var trimmed = ValidateRootPath(rootPath, requireCheckout: false);
         return MutateLocked(id, p => p with { RootPath = trimmed },
             trimmed == null ? "root-path-cleared" : "root-path-set");
     }
 
-    internal static string? ValidateRootPath(string? rootPath)
+    internal static string? ValidateRootPath(string? rootPath, bool requireCheckout = true)
     {
         var trimmed = string.IsNullOrWhiteSpace(rootPath) ? null : rootPath.Trim();
         if (trimmed != null)
@@ -886,8 +896,21 @@ public sealed partial class ProjectRegistry
             if (!Directory.Exists(trimmed))
                 throw new ArgumentException(
                     $"rootPath does not exist: {trimmed}", nameof(rootPath));
+            if (requireCheckout && !HasGitCheckoutAncestor(trimmed))
+                throw new ArgumentException(
+                    "rootPath must be inside a git checkout (no .git found)", nameof(rootPath));
         }
         return trimmed;
+    }
+
+    private static bool HasGitCheckoutAncestor(string path)
+    {
+        for (var directory = new DirectoryInfo(path); directory is not null; directory = directory.Parent)
+        {
+            var marker = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(marker) || File.Exists(marker)) return true;
+        }
+        return false;
     }
 
     internal static string ValidateDisplayName(string? displayName)

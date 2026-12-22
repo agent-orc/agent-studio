@@ -852,7 +852,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public bool EconomyMode => false;
     }
 
-    private sealed class FloorInspectingSelection : IModelSelectionService
+    internal sealed class FloorInspectingSelection : IModelSelectionService
     {
         public ModelRoutingTier? Floor { get; private set; }
         public bool IsOperatorSwitchActive(string? cliType) => false;
@@ -996,7 +996,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         }
     }
 
-    private sealed class ImmediateFinishCliService : ICliExecutionService
+    internal sealed class ImmediateFinishCliService : ICliExecutionService
     {
         private readonly bool _finishImmediately;
         private readonly string _finishedStatus;
@@ -1018,6 +1018,23 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public Action? BeforeFirstOutputRead { get; init; }
         public string? CapturedSession { get; init; }
         public Action<string, string, string?, bool>? BeforeFinish { get; init; }
+        public Action<string, string>? OnLaunch { get; init; }
+        private CliExecution? _heldExecution;
+        public bool HasHeldRun => _heldExecution is not null;
+
+        public void CompleteHeldRun()
+        {
+            var execution = Interlocked.Exchange(ref _heldExecution, null)
+                ?? throw new InvalidOperationException("No held run.");
+            OnFinished?.Invoke(execution.TaskKey, execution with
+            {
+                Status = _finishedStatus,
+                ExitCode = 0,
+                DurationSeconds = 1,
+                RunOutcome = TerminalRunOutcomeKinds.Success
+            });
+        }
+
         public string? GetCapturedSessionId(string jobKey) => CapturedSession;
         private int _outputReads;
 
@@ -1052,7 +1069,12 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 ThinkingLevel = thinkingLevel,
             };
             OnStarted?.Invoke(jobKey, started);
-            if (!_finishImmediately) return (started, null);
+            OnLaunch?.Invoke(jobId, workingDirectory);
+            if (!_finishImmediately)
+            {
+                if (OnLaunch is not null) _heldExecution = started;
+                return (started, null);
+            }
             BeforeFinish?.Invoke(prompt, workingDirectory, sessionName, resumeSession);
             OnFinished?.Invoke(jobKey, started with
             {
@@ -1079,7 +1101,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         }
         public void DiscardPersistedOutput(string jobKey) { }
         public void ReleaseOutputResources(string jobKey) { }
-        public CliExecution? GetExecution(string jobKey) => null;
+        public CliExecution? GetExecution(string jobKey) => _heldExecution?.TaskKey == jobKey ? _heldExecution : null;
         public SessionUsage? GetLastUsage(string jobKey)
         {
             _onUsage?.Invoke();

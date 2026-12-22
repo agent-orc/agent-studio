@@ -20,6 +20,7 @@ public sealed class TaskWatcherServiceTests : IDisposable
             {
                 ["WatchPaths:0:Name"] = "watcher-test",
                 ["WatchPaths:0:Path"] = _watchPath,
+                ["WatchPaths:0:RootPath"] = _watchPath,
                 ["TaskWatcher:DebounceMs"] = "80",
             })
             .Build();
@@ -176,6 +177,41 @@ public sealed class TaskWatcherServiceTests : IDisposable
         var observed = await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal("watcher-test", observed.Project);
         Assert.Equal(page, observed.Path);
+    }
+
+    [Trait("Category", "MachineBound")]
+    [Fact]
+    public async Task RefreshWikiWatching_FollowsSavedCheckoutAndName()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _watchPath,
+            ["TaskWatcher:DebounceMs"] = "80",
+        }).Build();
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var project = registry.EnsureProjectForStorage(Path.Combine(_watchPath, "tasks"), "Before", DefaultWorkspace.Id);
+        var oldRepo = Path.Combine(_watchPath, "old");
+        var newRepo = Path.Combine(_watchPath, "new");
+        foreach (var repo in new[] { oldRepo, newRepo })
+        {
+            Directory.CreateDirectory(Path.Combine(repo, ".git"));
+            Directory.CreateDirectory(Path.Combine(repo, "docs"));
+        }
+        registry.SetRepositoryPath(project.Id, oldRepo);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config), projectRegistry: registry);
+        using var watcher = new TaskWatcherService(scanner, NullLogger<TaskWatcherService>.Instance, config);
+        Assert.True(watcher.EnsureWatching(Assert.Single(scanner.GetWatchPaths())));
+        var dispatched = new TaskCompletionSource<(string Project, string Path)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.OnWikiChanged += (name, path) => dispatched.TrySetResult((name, path));
+
+        registry.Rename(project.Id, "After");
+        registry.SetRepositoryPath(project.Id, newRepo);
+        watcher.RefreshWikiWatching();
+
+        var page = Path.Combine(newRepo, "docs", "changed.md");
+        File.WriteAllText(page, "# Changed\n");
+        Assert.Equal(("After", page), await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
     [Fact]

@@ -1184,7 +1184,20 @@ The same basic values remain editable after creation in Project Settings.
 name, short code, workspace, colour, repository checkout, working directory,
 repository URL, default CLI/model, and execution runner. The request uses
 optional patch fields plus explicit `clear*` flags for optional values. Registry
-fields are validated together before they are persisted. The runner value is
+fields are validated together before they are persisted. Registry settings saves
+serialize the registry mutation, project preflight invalidation, settings rekey
+and local runner refresh. A failed preflight or settings-store write returns
+a server error and compensates the registry mutation where possible. A retry
+can rebuild any invalidated preflight receipts. A supplied checkout
+must exist and contain a Git checkout marker, and a supplied working directory
+must exist within a Git checkout. An existing local runner keeps its starting
+identity and paths until its active cards and their finalization drain. The
+next pickup uses the saved values without a restart; the immutable task storage
+identifies the runner across renames. The update response includes
+`configurationAppliesAfterJobIds`, listing the local card ids that still use
+the previous configuration (empty if no cards are draining). Wiki checkout
+watchers follow the saved checkout and current name. A runner assignment in
+the same patch also updates the live pickup mode. The runner value is
 delegated to `ProjectSettingsService`; it is not duplicated in the project
 registry. The Project Settings UI continues to edit runner assignment through
 the dedicated `PUT /api/projects/{projectName}/execution-runner` contract.

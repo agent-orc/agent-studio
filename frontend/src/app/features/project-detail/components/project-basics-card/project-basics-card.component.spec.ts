@@ -57,7 +57,11 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('falls a blank working directory back to the repository path in the atomic patch', async () => {
+  it.each([
+    { jobs: [], message: 'Saved. Changes are active for the next pickup.' },
+    { jobs: ['card-in-progress'], message: 'Saved. Changes apply after card-in-progress finishes running.' },
+    { jobs: ['first-card', 'second-card'], message: 'Saved. Changes apply after first-card, second-card finish running.' },
+  ])('falls a blank working directory back to the repository path and shows save status ($message)', async ({ jobs, message }) => {
     const project: RegistryProjectSummary = {
       sourceType: 'local-folder',
       id: 'PROJ-001',
@@ -80,6 +84,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       ...project,
       repositoryPath: 'C:/Projects/demo',
       rootPath: 'C:/Projects/demo',
+      configurationAppliesAfterJobIds: jobs,
     };
     const workspaces = [{
       id: 'ws-1',
@@ -132,6 +137,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       rootPath: 'C:/Projects/demo',
       clearRootPath: false,
     }));
+    expect(component.savedMessage()).toBe(message);
   });
 
   it('warns when the project is remotely assigned without repositoryUrl', async () => {

@@ -864,6 +864,7 @@ public class TaskScannerService : ITaskScanner
         try
         {
             if (!bypassMemo && _archivedFolders.TryGetValue(jobDir, out var archived)
+                && archived.Task.ProjectName == entry.Name
                 && archived.TaskJsonLength == taskJsonInfo.Length
                 && archived.TaskJsonWriteUtc == taskJsonInfo.LastWriteTimeUtc
                 && archived.ArchiveManifestLength == ReadArchiveManifestLength()
@@ -879,6 +880,7 @@ public class TaskScannerService : ITaskScanner
             // steer / lifecycle / intent chips live even on a hit.
             var fingerprint = ComputeLiveFingerprint(jobDir, taskJsonInfo);
             if (!bypassMemo && _liveFolders.TryGetValue(jobDir, out var live)
+                && live.Task.ProjectName == entry.Name
                 && live.Fingerprint == fingerprint)
             {
                 return ApplyVolatileMarkers(live.Task, jobDir);
