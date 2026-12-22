@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 
@@ -1214,21 +1215,38 @@ public sealed class BuildTestGateRunnerBehaviorTests : IDisposable
     [Fact]
     public async Task RunTimeoutNamesViolatedBudgetAndConsumption()
     {
-        var result = await _runner.RunAsync(
-            new BuildTestGateRequest(_root, null, "timeout-budget", RequireExactSubject: false),
-            changedFiles: null,
-            new BuildProfile { InstallCmd = "sleep 1", BuildCmds = ["exit 0"] },
-            PostStepMode.Fail,
-            TimeSpan.FromMilliseconds(100),
-            CancellationToken.None);
+        var clock = new FakeTimeProvider();
+        _runner.DeadlineClock = clock;
+        var previousReporter = GateRunPhaseProgress.Current;
+        GateRunPhaseProgress.Current = (phase, _) =>
+        {
+            if (phase == GateRunPhases.Verification)
+                clock.Advance(TimeSpan.FromMilliseconds(125));
+        };
+        BuildTestGateResult result;
+        try
+        {
+            result = await _runner.RunAsync(
+                new BuildTestGateRequest(_root, null, "timeout-budget", RequireExactSubject: false),
+                changedFiles: null,
+                new BuildProfile { InstallCmd = "exit 0", BuildCmds = ["exit 0"] },
+                PostStepMode.Fail,
+                TimeSpan.FromMilliseconds(100),
+                CancellationToken.None);
+        }
+        finally
+        {
+            GateRunPhaseProgress.Current = previousReporter;
+        }
 
         Assert.Equal(BuildTestGateFailureKind.Environment, result.FailureKind);
         Assert.NotNull(result.ViolatedBudget);
         Assert.Equal("gate-run", result.ViolatedBudget!.Name);
-        Assert.InRange(result.ViolatedBudget.LimitMs, 95, 105);
-        Assert.True(result.ViolatedBudget.ConsumedMs >= 90);
+        Assert.Equal(100, result.ViolatedBudget.LimitMs);
+        Assert.Equal(125, result.ViolatedBudget.ConsumedMs);
+        Assert.Null(Assert.Single(result.Processes).ExitCode);
         Assert.Contains("gate-run budget", result.Reason);
-        Assert.Contains("limit=100ms", result.Reason);
+        Assert.Contains("limit=100ms, consumed=125ms", result.Reason);
     }
 
     [Fact]

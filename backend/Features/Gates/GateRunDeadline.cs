@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using AgentStudio.Shared;
 
@@ -156,16 +155,18 @@ internal sealed class GateRunDeadline : IDisposable
     private readonly CancellationToken _outer;
     private readonly CancellationTokenSource _backstop;
     private readonly Action<string, long>? _phaseLog;
-    private readonly Stopwatch _clock = new();
+    private readonly TimeProvider _clock;
+    private long? _startedAt;
     private readonly List<GateRunDeadlineSuite> _finished = [];
     private TimeSpan _limit;
     private string _phase = GateRunPhases.Queue;
     private string? _running;
     private GateRunDeadlineEvidence? _reached;
 
-    internal GateRunDeadline(CancellationToken outer, Action<string, long>? phaseLog = null)
+    internal GateRunDeadline(CancellationToken outer, Action<string, long>? phaseLog = null, TimeProvider? clock = null)
     {
         _outer = outer;
+        _clock = clock ?? TimeProvider.System;
         _phaseLog = phaseLog;
         _backstop = CancellationTokenSource.CreateLinkedTokenSource(outer);
         _backstop.Token.Register(() =>
@@ -183,18 +184,21 @@ internal sealed class GateRunDeadline : IDisposable
 
     internal CancellationToken Token => _backstop.Token;
 
-    internal bool Armed { get { lock (_sync) return _clock.IsRunning; } }
+    internal bool Armed { get { lock (_sync) return _startedAt.HasValue; } }
 
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }
 
-    internal TimeSpan Elapsed => _clock.Elapsed;
+    internal TimeSpan Elapsed
+    {
+        get { lock (_sync) return _startedAt is { } start ? _clock.GetElapsedTime(start) : TimeSpan.Zero; }
+    }
 
     /// <summary>Time left until the deadline; unlimited before the run holds its slot.</summary>
     internal TimeSpan Remaining
     {
         get
         {
-            lock (_sync) return _clock.IsRunning ? _limit - _clock.Elapsed : TimeSpan.MaxValue;
+            lock (_sync) return _startedAt.HasValue ? _limit - Elapsed : TimeSpan.MaxValue;
         }
     }
 
@@ -208,9 +212,9 @@ internal sealed class GateRunDeadline : IDisposable
     {
         lock (_sync)
         {
-            if (_clock.IsRunning || _backstop.IsCancellationRequested) return;
+            if (_startedAt.HasValue || _backstop.IsCancellationRequested) return;
             _limit = limit > TimeSpan.Zero ? limit : TimeSpan.Zero;
-            _clock.Start();
+            _startedAt = _clock.GetTimestamp();
             _backstop.CancelAfter(_limit + GateRunDeadlinePolicy.BackstopGrace);
         }
     }
@@ -221,9 +225,9 @@ internal sealed class GateRunDeadline : IDisposable
         if (by <= TimeSpan.Zero) return;
         lock (_sync)
         {
-            if (!_clock.IsRunning || _backstop.IsCancellationRequested) return;
+            if (!_startedAt.HasValue || _backstop.IsCancellationRequested) return;
             _limit += by;
-            var remaining = _limit - _clock.Elapsed + GateRunDeadlinePolicy.BackstopGrace;
+            var remaining = _limit - Elapsed + GateRunDeadlinePolicy.BackstopGrace;
             _backstop.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
         }
     }
@@ -236,7 +240,7 @@ internal sealed class GateRunDeadline : IDisposable
             if (_phase == phase) return;
             _phase = phase;
             _running = null;
-            elapsed = (long)_clock.Elapsed.TotalMilliseconds;
+            elapsed = (long)Elapsed.TotalMilliseconds;
         }
         _phaseLog?.Invoke(phase, elapsed);
         GateRunPhaseProgress.Report(phase, elapsed);
@@ -270,7 +274,7 @@ internal sealed class GateRunDeadline : IDisposable
     }
 
     private GateRunDeadlineEvidence Snapshot()
-        => new((long)_limit.TotalMilliseconds, (long)_clock.Elapsed.TotalMilliseconds, _phase, _running,
+        => new((long)_limit.TotalMilliseconds, (long)Elapsed.TotalMilliseconds, _phase, _running,
             _finished.ToArray());
 
     public void Dispose() => _backstop.Dispose();
