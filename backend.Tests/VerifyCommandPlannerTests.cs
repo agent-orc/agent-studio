@@ -150,7 +150,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
     }
 
     [Fact]
-    public void DotNetOnly_Sln_DerivesBareBuildAndTest()
+    public void DotNetOnly_UnreadableSolution_KeepsBareBuildAndTest()
     {
         Write("MyApp.sln", "Microsoft Visual Studio Solution File");
 
@@ -163,19 +163,79 @@ public sealed class VerifyCommandPlannerTests : IDisposable
     }
 
     [Fact]
-    public void DotNetOnly_RootCsproj_DerivesBareBuildAndTest()
+    public void DotNetOnly_RootCsproj_DerivesBareBuildOnly()
     {
         Write("Service.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
 
         var plan = VerifyCommandPlanner.Plan(_root, profile: null);
 
         Assert.Equal(VerifyPlan.SourceAutoDiscovery, plan.Source);
-        Assert.Equal(2, plan.Commands.Count);
-        Assert.All(plan.Commands, c => Assert.Equal(VerifyEcosystem.DotNet, c.Ecosystem));
+        var build = Assert.Single(plan.Commands);
+        AssertCommandAtRepositoryRoot(build, VerifyCommandKind.Build, "dotnet build");
+        Assert.Contains("no test projects", build.SelectionReason);
+    }
+
+    [Theory]
+    [InlineData("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>")]
+    [InlineData("<ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup>")]
+    [InlineData("<ItemGroup><PackageReference Include=\"Microsoft.Testing.Platform.MSBuild\" /></ItemGroup>")]
+    [InlineData("<ItemGroup><PackageReference Include=\"Microsoft.Testing.Platform\" /></ItemGroup>")]
+    public void DotNetOnly_RootTestProject_DerivesBuildAndTest(string marker)
+    {
+        Write("Service.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\">{marker}</Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
     }
 
     [Fact]
-    public void DotNet_SlnxWithNoRootProject_DerivesCommandsAtRepositoryRoot()
+    public void DotNet_SlnWithTestProject_DerivesBuildAndTest()
+    {
+        Write("App.sln", """
+            Microsoft Visual Studio Solution File, Format Version 12.00
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\App.csproj", "{11111111-1111-1111-1111-111111111111}"
+            EndProject
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Checks", "checks\Checks.csproj", "{22222222-2222-2222-2222-222222222222}"
+            EndProject
+            """);
+        Write("src/App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        Write("checks/Checks.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
+    }
+
+    [Theory]
+    [InlineData("Directory.Build.props", "<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>")]
+    [InlineData("Directory.Packages.props", "<ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup>")]
+    public void DotNet_SlnxWithImportedTestMarker_DerivesBuildAndTest(string props, string marker)
+    {
+        Write("App.slnx", "<Solution><Folder Name=\"/Checks/\"><Project Path=\"checks/Checks.csproj\" /></Folder></Solution>");
+        Write("checks/Checks.csproj", "<Project />");
+        Write(props, $"<Project>{marker}</Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("malformed")]
+    public void DotNet_SlnxWithUnknownProject_KeepsBuildAndTest(string state)
+    {
+        Write("App.slnx", "<Solution><Project Path=\"src/App.csproj\" /></Solution>");
+        if (state == "malformed") Write("src/App.csproj", "<Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
+    }
+
+    [Fact]
+    public void DotNet_SlnxWithNoRootProject_DerivesBuildAtRepositoryRoot()
     {
         // TE-3 / AGT-2099: the solution is at the worktree root while its
         // projects live below it. A target-less dotnet command is valid only
@@ -186,9 +246,9 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         var plan = VerifyCommandPlanner.Plan(_root, profile: null);
 
         Assert.Equal(VerifyPlan.SourceAutoDiscovery, plan.Source);
-        Assert.Collection(plan.Commands,
-            c => AssertCommandAtRepositoryRoot(c, VerifyCommandKind.Build, "dotnet build"),
-            c => AssertCommandAtRepositoryRoot(c, VerifyCommandKind.Test, "dotnet test"));
+        var build = Assert.Single(plan.Commands);
+        AssertCommandAtRepositoryRoot(build, VerifyCommandKind.Build, "dotnet build");
+        Assert.Contains("no test projects", build.SelectionReason);
     }
 
     [Fact]
@@ -312,6 +372,25 @@ public sealed class VerifyCommandPlannerTests : IDisposable
             c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Build, "frontend", "npm run build"),
             c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Test, "frontend", "npm test"),
             c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Lint, "frontend", "npm run lint"));
+    }
+
+    [Fact]
+    public void Mixed_WebSolutionWithoutTests_DerivesDotNetBuildAndNodeBuildAndTest()
+    {
+        Write("CodingAgentChat.slnx", "<Solution><Project Path=\"src/Web.csproj\" /></Solution>");
+        Write("src/Web.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+        Write("Directory.Packages.props", "<Project><ItemGroup><PackageVersion Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.14.1\" /></ItemGroup></Project>");
+        Write("unrelated/Checks.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+        Write("frontend/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(VerifyPlan.SourceAutoDiscovery, plan.Source);
+        Assert.Collection(plan.Commands,
+            c => AssertCommandAtRepositoryRoot(c, VerifyCommandKind.Build, "dotnet build"),
+            c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Build, "frontend", "npm run build"),
+            c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Test, "frontend", "npm test"));
+        Assert.Contains("no test projects", plan.Commands[0].SelectionReason);
     }
 
     // ---- Fixture: empty ----------------------------------------------------
