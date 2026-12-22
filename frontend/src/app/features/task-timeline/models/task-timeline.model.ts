@@ -68,6 +68,7 @@ export const TIMELINE_KIND = {
   continuationBaseRecorded: 'continuation_base_recorded',
   briefChanged: 'brief_changed',
   routeChanged: 'route_changed',
+  distributionMove: 'distribution_move',
   completionContentRefused: 'completion_content_refused',
   completionContentOverridden: 'completion_content_overridden',
   contentReviewRequested: 'content_review_requested',

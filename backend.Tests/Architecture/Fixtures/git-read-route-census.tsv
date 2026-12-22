@@ -146,6 +146,7 @@
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
 /api/model-selection/policy/provider-preference	free	-	-	-
+/api/model-selection/policy/quota-distribution	free	-	-	-
 /api/quota-distribution/active	free	-	-	-
 /api/quota-distribution/step-moves	free	-	-	-
 /api/quota-distribution/allowances	free	-	-	-

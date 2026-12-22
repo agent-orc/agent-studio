@@ -285,8 +285,13 @@ The workspace policy (`model-selection-policy.json`) holds
 `quotaDistribution.mode`: `off` (default), `shadow`, `rules` or `team`
 (QD-D8 option B). A policy written before this field reads as `off`. The
 Owner sets it with `PUT /api/model-selection/policy/quota-distribution`
-(`workspace.settings.write`, body `{ "mode": "rules" }`). Only the backend
-reads it; there is no UI for it.
+(`workspace.settings.write`, body `{ "mode": "rules" }`).
+`GET /api/model-selection/policy/quota-distribution` (`workspace.read`,
+AGT-5248) returns `{ "mode": string, "canChange": boolean }`; `canChange`
+is true when the session holds `workspace.settings.write` workspace-wide
+(always on the local profile). The Operations Distribution view
+(`#/operations/distribution`) shows the switch only when `canChange` is
+true and the mode read-only otherwise.
 
 `DistributionRoundHostedService` ticks every minute outside the public demo
 profile. A tick reads the quota outlook, refreshes the `quota.reset-headroom`
