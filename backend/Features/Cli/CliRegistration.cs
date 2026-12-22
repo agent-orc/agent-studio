@@ -169,6 +169,10 @@ internal static class CliRegistration
         registrations.AddSingleton<Func<DistributionRoundService>>(sp => () => sp.GetRequiredService<DistributionRoundService>());
         registrationOrder.Add(1365, () => registrations.AddSingleton<AgentStudio.Operator.IOperatorDecisionFactSource, QuotaDistributionSignalSource>());
         if (!underTestHost && !publicDemoExecutionProfile) registrationOrder.Add(1586, () => registrations.AddHostedService<DistributionRoundHostedService>());
+        // AGT-5249: fit outcomes and the monthly fit table proposals; nothing edits the table file.
+        registrations.AddSingleton<IFitOutcomeSource, FitOutcomeSource>();
+        registrations.AddSingleton<FitOutcomeService>();
+        if (!underTestHost && !publicDemoExecutionProfile) registrationOrder.Add(1587, () => registrations.AddHostedService<FitOutcomeHostedService>());
         registrations.AddSingleton<ModelSelectionService>();
         registrations.AddSingleton<IModelSelectionService>(sp =>
             sp.GetRequiredService<ModelSelectionService>());

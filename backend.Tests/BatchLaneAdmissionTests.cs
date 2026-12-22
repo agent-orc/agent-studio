@@ -1,6 +1,8 @@
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts.BatchGate;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -180,6 +182,81 @@ public sealed class BatchLaneAdmissionTests
         Assert.Equal((0, 0), (admission.Snapshot().BatchGates, admission.Snapshot().CompanionSuites));
     }
 
+    /// <summary>
+    /// AGT-5337 (finding 1 of AGT-5323): an integration gate holds the merge
+    /// lane and the project reservation while it waits here. It gives up at
+    /// its queue limit, reports a full queue, and never reaches the gate host.
+    /// A per-card suite without a limit keeps waiting as before.
+    /// </summary>
+    [Fact]
+    public async Task An_integration_gate_gives_up_admission_at_its_queue_limit_and_frees_the_lane()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var admission = new BatchLaneAdmission(clock);
+        var inner = new HoldingGate();
+        var runner = new BatchLaneAdmissionGateRunner(inner, admission);
+        using var batch = await admission.EnterAsync(Request("batch-gate", batchId: "b1"), CancellationToken.None);
+        using var companion = await admission.EnterAsync(Request("batch-fallback", job: "AGT-2"),
+            CancellationToken.None);
+        var cap = BatchIntegrationReservationService.IntegrationGateQueueCap;
+        var integration = runner.RunAsync(Request("merge-into-develop-build-gate", job: "PROJ-1") with
+        {
+            QueueWaitTimeout = cap,
+        }, null, null, PostStepMode.Fail, BatchIntegrationReservationService.IntegrationGateRunCap,
+            CancellationToken.None);
+        var unbounded = admission.EnterAsync(Request("batch-fallback", job: "AGT-3"), CancellationToken.None);
+        await WaitForAsync(() => admission.Snapshot().Waiting.Count == 2);
+
+        await AdvanceUntilAsync(clock, () => integration.IsCompleted);
+
+        Assert.True(clock.GetUtcNow() - Now >= cap);
+        Assert.True(clock.GetUtcNow() - Now < cap + TimeSpan.FromMinutes(1));
+        var result = await integration;
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(BuildTestGateFailureKind.Timeout, result.FailureKind);
+        Assert.True(MonolithTransitionAdapter.IsGateQueueOverrun(result.ViolatedBudget?.Name,
+            result.ViolatedBudget?.Phase));
+        Assert.Equal((long)cap.TotalMilliseconds, result.ViolatedBudget!.LimitMs);
+        Assert.StartsWith("No free gate slot", result.Reason);
+        Assert.Empty(inner.Started);
+        var waiter = Assert.Single(admission.Snapshot().Waiting);
+        Assert.Equal(["AGT-3"], waiter.Cards);
+
+        // Hours later the suite without a limit still waits; it starts once the companion returns.
+        clock.Advance(TimeSpan.FromHours(6));
+        await Task.Delay(50);
+        Assert.False(unbounded.IsCompleted);
+        companion.Dispose();
+        using (await unbounded.WaitAsync(TimeSpan.FromSeconds(10)))
+            Assert.Empty(admission.Snapshot().Waiting);
+    }
+
+    [Fact]
+    public async Task An_admitted_integration_gate_keeps_only_the_rest_of_its_queue_limit_for_a_slot()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var admission = new BatchLaneAdmission(clock);
+        var inner = new HoldingGate();
+        var runner = new BatchLaneAdmissionGateRunner(inner, admission);
+        using var batch = await admission.EnterAsync(Request("batch-gate", batchId: "b1"), CancellationToken.None);
+        var companion = await admission.EnterAsync(Request("batch-fallback", job: "AGT-2"), CancellationToken.None);
+        var cap = BatchIntegrationReservationService.IntegrationGateQueueCap;
+        var integration = runner.RunAsync(Request("merge-into-develop-build-gate", job: "PROJ-1") with
+        {
+            QueueWaitTimeout = cap,
+        }, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(25), CancellationToken.None);
+        await WaitForAsync(() => admission.Snapshot().Waiting.Count == 1);
+
+        clock.Advance(TimeSpan.FromSeconds(90));
+        companion!.Dispose();
+        await WaitForAsync(() => inner.Started.Count == 1);
+
+        var request = Assert.Single(inner.Requests);
+        Assert.Equal(TimeSpan.FromSeconds(30), request.QueueWaitTimeout);
+        inner.Release("PROJ-1");
+        Assert.Equal(BuildTestGateVerdict.Ok, (await integration).Verdict);
+    }
+
     [Fact]
     public void Daily_summary_counts_green_per_card_suites_followed_by_a_batch_gate()
     {
@@ -228,10 +305,21 @@ public sealed class BatchLaneAdmissionTests
         }
     }
 
+    private static async Task AdvanceUntilAsync(FakeTimeProvider clock, Func<bool> condition)
+    {
+        for (var step = 0; !condition(); step++)
+        {
+            if (step > 600) throw new TimeoutException("condition not reached");
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(10);
+        }
+    }
+
     private sealed class HoldingGate : IBuildTestGateRunner
     {
         private readonly Dictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
         public List<string> Started { get; } = [];
+        public List<BuildTestGateRequest> Requests { get; } = [];
 
         public void Release(string key)
         {
@@ -247,6 +335,7 @@ public sealed class BatchLaneAdmissionTests
             lock (_holds)
             {
                 Started.Add(key);
+                Requests.Add(request);
                 hold = _holds[key] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             }
             await hold.Task.WaitAsync(ct);

@@ -836,7 +836,11 @@ branch. The projection checks that exact-tree record before the file.
 An unverified card goes back through
 the merge runner, which applies the rule above; once a gate has failed on that
 tree, the backstop returns the card to Human Review instead of running it
-again. A no-op integration that is still unverified also returns to Human
+again. A gate that stopped without a verdict on the current tip (timeout,
+host, budget) spends that tip's one run (AGT-5338): the backstop leaves the
+card in its lane, writes `integration_recovery_awaiting_branch_change` to the
+card timeline once per tip, and lists it in the accepted-integration alert.
+A new tip gets one new run. A no-op integration that is still unverified also returns to Human
 Review (`IntegrationUnverified`); it never runs a gate from the backstop. Archived cards are left alone: the archive guard runs before every
 recovery action, so a failed gate never reopens one. A card whose delivery is
 not merged and that carries a historical verification row is not replayed

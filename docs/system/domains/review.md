@@ -554,7 +554,26 @@ host persists this choice in the review slot so reattachment cannot restart
 the same oversized submission cycle. Transient failures of the reduced report
 (including 502, 503, and timeouts) retry the same payload up to five times;
 exhaustion is recorded as `ReportDeliveryExhausted`. Another 413 or a permanent
-refusal ends delivery immediately. In-process
+refusal ends delivery immediately and is recorded as `ReportRejected`.
+
+A finished review whose report ends this way still settles its attempt
+(AGT-5336). Before it removes the workspace, the host posts a short
+`ReviewInfra` report with the classification `ReportRejected` or
+`ReportDeliveryExhausted`, idempotency key
+`review-report-settlement:<attemptId>:<fence>`, and no commands, artifacts or
+verdicts. Its summary names the status code, the error code and the first line
+of the server's message. The Task Server keeps that classification, settles the
+attempt and schedules the next attempt under the host-failure handling. The
+expired lease no longer brings the same attempt back. A transient failure of
+the settlement report is retried twice after two seconds each. If the server
+refuses it, the slot is cleaned as before and the lease timer decides. A missing
+task, a superseded attempt or lost lease authority posts no settlement report.
+
+Failure summaries built from a failing process (`PreparationFailed`,
+`ToolUnavailable`, `DiskFull`) keep at most 1,000 characters. A longer text
+keeps its head and its tail with ` … [truncated N chars] … ` between them. A
+per-test failure message that keeps only its last 4,096 characters opens with
+`[earlier output truncated] … `. In-process
 backend test hosts keep full file logs but omit routine information and known
 fixture warnings from verification stdout. Unexpected warnings and all errors
 remain visible there.
@@ -1549,7 +1568,9 @@ sampler returns nothing and the watchdog stays inert rather than guessing a
 kill.
 
 **Failure attribution.** A failed verify command is attributed before it is
-parsed. `runner/ReviewInfraAttributionPolicy.cs` decides whether the output
+parsed. `runner/ReviewHostFailurePolicy.cs` holds the host checks (missing
+toolchain, torn-down `/tmp`, CLI refusal) that every execution passes: the first
+run, the missing-report retry, the clean repeat and the baseline run (AGT-5335). `runner/ReviewInfraAttributionPolicy.cs` decides whether the output
 carries the torn-down-`/tmp` signature table (`MSB1025`, `SocketException (99)`,
 a NuGet `mkdtemp("/tmp/.dotnet.` `ENOENT`) as process-level evidence, in which
 case the attempt is settled as `ReviewInfra`/`TmpMountTornDown`, or whether the
@@ -2013,6 +2034,10 @@ These rules keep a hit valid:
   ends as `ReviewInfra/BaselineUnavailable` and is not cached. Reuse checks
   the same evidence, including for entries written by older workers.
   `exit-status` entries carry their result in the exit code and remain reusable.
+- **A host failure is never stored or reused.** A baseline run, or its report
+  retry, that misses its toolchain or loses its `/tmp` mount ends as
+  `ReviewInfra` (`ToolUnavailable`/`TmpMountTornDown`) before the cache write,
+  and an entry whose stored output carries either mark is not reused (AGT-5335).
 - **Reuse is visible.** The verdict summary, the Markdown grade
   (`baselineReused`/`baselineReuse` frontmatter plus a `Baseline` column in the
   command evidence table), and `ReviewProjectionView.Attempts[].BaselineReused`
