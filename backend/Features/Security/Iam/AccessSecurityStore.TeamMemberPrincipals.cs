@@ -148,7 +148,9 @@ public sealed partial class AccessSecurityStore
             var allowed = probation
                 ? activation.Operations.Where(id => id is "team-member.report.publish" or "team-member.item.publish")
                 : activation.Operations;
-            var operations = allowed.Where(id => id != OperatorOperationIds.Observe
+            // AGT-5247: the Quota steward applies distribution moves only through the team decision coordinator,
+            // which checks the round's allowed set; its grant never reaches the operator move routes.
+            var operations = allowed.Where(id => id != OperatorOperationIds.Observe && id != OperatorOperationIds.DistributionApply
                 && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(id)).ToList();
             var grant = operations.Count == 0 ? null : NewTeamMemberGrant(account.Id,
                 ValidateGrantOperations(operations), activation.Scope.Projects, ownerId, now,

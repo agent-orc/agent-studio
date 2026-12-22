@@ -1561,10 +1561,18 @@ belongs to the subsequent applier slices.
 the chosen moves. `off` (also an unknown stored mode) records nothing.
 A decision that refuses the round with `single-provider` skips it without a
 record. `shadow` records the default plan without applying it. `rules` applies
-the default plan with chooser `rules`. `team` also applies the default plan,
-with chooser `rules-default`, until the Quota steward chooses within the
-allowed moves (AGT-5247). `Due` runs a round 15 minutes after the previous one
-or at once when a signal was raised. `Signals` turns window states into
+the default plan with chooser `rules`. `team` returns the default plan with
+chooser `rules-default` and `AwaitMember` when there are allowed moves, so the
+round waits `MemberWait` (10 minutes) for the Quota steward (AGT-5247).
+`MoveId` names allowed move `m<n>` by its position. `CheckMemberPlan` accepts a
+member plan only for the round it names, with every id in the allowed set,
+each once, and a one-line reason of at most 300 characters. Otherwise it
+refuses with `round-mismatch`, `move-not-allowed` (with the rejected ids),
+`move-duplicate` or `reason-invalid`. `MemberTimedOut` ends the wait with
+`member-timeout`; leaving `team` mode during the wait ends the round with
+`mode-changed`. `Due` runs a round 15 minutes after the previous one or at
+once when a signal was raised, but not while a team round waits for its
+member. `Signals` turns window states into
 `quota.reset-headroom` (state `use-before-reset`) and `quota.near-limit`
 (states `near-limit` and `blocked`). An occurrence stays current while its
 state holds and for at least one hour after it was raised. A provider window
