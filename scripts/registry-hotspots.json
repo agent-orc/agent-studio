@@ -3,6 +3,20 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "docs/operations/goals.md",
+      "status": "measured-backlog",
+      "strategy": "Split the goal lifecycle and state policy, journal and team-lead operation, and API and UI reference into linked feature-owned documents. Retain the Goals overview as the entry point.",
+      "lines": 704,
+      "bytes": 43843
+    },
+    {
+      "path": "backend.Tests/GoalServiceTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Split milestone, journal and team-lead occurrence, and state and problem tests into responsibility-specific partials with the existing goal fixture and shared helpers.",
+      "lines": 1181,
+      "bytes": 64455
+    },
+    {
       "path": ".agents/skills/operator/SKILL.md",
       "status": "split-by-feature",
       "strategy": "AGT-5255: keep when to invoke, the package and command overview and the watch loop in the core package. Put guardrails, card work, routine commands and runbooks in operator-* packages that require the core, each within the SL-D6 size class.",
