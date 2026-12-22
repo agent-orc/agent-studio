@@ -747,11 +747,38 @@ public sealed partial class TaskIntegrationStatusService
                 lastMerge);
         }
 
+        // AGT-5338: a gate that stopped without a verdict (timeout, host,
+        // budget) on the current tip spends that tip's one run. Retrying it
+        // took the lane every sweep without end. The projection keeps the
+        // lane's record only while the tip is unchanged, so a new tip reads
+        // as unverified without gate evidence and gets one new run.
+        if (IsUnresolvedGateOnCurrentTip(verification))
+        {
+            return new AcceptedIntegrationRecoveryDecision(
+                AcceptedIntegrationRecoveryAction.AwaitBranchChange,
+                $"The integration gate already ran once on the current branch tip {verification!.Sha} and stopped "
+                + $"without a verdict ({verification.GateVerdict}). It runs again only when the branch advances; "
+                + "an operator can verify the tip or override the integration. "
+                + (verification.Reason ?? string.Empty),
+                lastMerge);
+        }
+
         return new AcceptedIntegrationRecoveryDecision(
             AcceptedIntegrationRecoveryAction.Retry,
             "The delivery is contained but integrated-unverified; the merge runner verifies the exact tree once.",
             lastMerge);
     }
+
+    /// <summary>
+    /// AGT-5338: the lane's own record of a gate run on the exact tip the
+    /// card is projected against, with a verdict that says nothing about the
+    /// tree. A record about another tip never reaches here as gate-run evidence.
+    /// </summary>
+    internal static bool IsUnresolvedGateOnCurrentTip(TaskIntegrationVerification? verification)
+        => verification is { State: IntegrationVerificationStates.Unverified, GateFailed: false }
+           && string.Equals(verification.Evidence, IntegrationVerificationEvidence.GateRun, StringComparison.Ordinal)
+           && !string.IsNullOrWhiteSpace(verification.GateVerdict)
+           && ReviewSubjectStore.IsValidResultSha(verification.Sha);
 
     /// <summary>
     /// AGT-3002 - the card's gate evidence for its merged delivery: the lane's
@@ -2295,6 +2322,12 @@ internal enum AcceptedIntegrationRecoveryAction
     /// record it once instead of replaying the merge.
     /// </summary>
     RecordAcceptanceWithoutRunAttempt,
+    /// <summary>
+    /// AGT-5338: the lane's one gate run on the current tip stopped without a
+    /// verdict. Nothing runs until the branch advances; the card says so once
+    /// per tip and the accepted-integration alert lists it.
+    /// </summary>
+    AwaitBranchChange,
 }
 
 internal sealed record AcceptedIntegrationRecoveryDecision(

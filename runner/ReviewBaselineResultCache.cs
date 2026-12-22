@@ -91,7 +91,9 @@ internal static class ReviewBaselineResultCache
     /// entry, so a file that survives a key change or a parser change is
     /// ignored rather than trusted by its path alone. A test-failures entry
     /// without a reported test result is never reused. An exit-status entry
-    /// carries its state in the exit code alone and stays reusable.
+    /// carries its state in the exit code alone and stays reusable, unless its
+    /// output carries the mark of a host failure (AGT-5335): such a run
+    /// measured the host, not the merge base.
     /// </summary>
     internal static bool IsReusable(
         BaselineCacheEntry entry,
@@ -116,6 +118,8 @@ internal static class ReviewBaselineResultCache
                   && (entry.ExitCode == 0 || failures.Count > 0)
                   && ReviewBaselineTestResultPolicy.HasResult(
                       failures, entry.StdOut ?? string.Empty, entry.StdErr ?? string.Empty))
+           && ReviewHostFailurePolicy.Classify(
+               new ProcessResult(entry.ExitCode, entry.StdOut ?? string.Empty, entry.StdErr ?? string.Empty)) is null
            && !IsExpired(entry, utcNow);
 
     internal static bool IsExpired(BaselineCacheEntry entry, DateTime utcNow)

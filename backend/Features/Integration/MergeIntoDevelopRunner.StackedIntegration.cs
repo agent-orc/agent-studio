@@ -268,17 +268,11 @@ public sealed partial class MergeIntoDevelopRunner
         var (timeout, source) = ResolveGateTimeout(request.Project, _preDevelopTimeout);
         long acquiredAtTicks = 0;
         var result = await _preDevelopBuildGate!.RunAsync(
-            new BuildTestGateRequest(root, sha, StackedGateId)
+            IntegrationGateRequest(root, sha, StackedGateId, request.Project, request.JobId,
+                null, "develop", source, holdsLane: true) with
             {
-                Project = request.Project,
-                JobId = request.JobId,
-                Lane = TaskStates.Completed,
-                SubjectRef = "develop",
                 DiffBaseSha = parent,
                 TestExecution = TestExecutionFor(request.Project),
-                QueueWaitTimeout = BatchIntegrationReservationService.IntegrationGateQueueCap,
-                InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
-                TimeoutBudgetSource = source,
                 BackendGuardTree = plan.GuardTree,
                 CoveredRequirements = plan.Reuse.Reused ? plan.Reuse.CoveredRequirements : [],
                 UseBackendGuardBuild = plan.Reuse.Reused,

@@ -69,6 +69,16 @@
       <app-goal-cards class="goal-page__u3" [cards]="cards()" [failed]="cardsFailed()" [milestones]="goal.milestones ?? []" (reload)="reloadCards()" />
       <app-goal-problems class="goal-page__u4" [projectId]="projectId()" [problems]="problems()" [problemsFailed]="statusFailed()"
         [decisions]="decisions()" [decisionsFailed]="decisionsFailed()" (reloadDecisions)="reloadDecisions()" />
+
+      <div class="goal-page__lower">
+        <div class="goal-page__side">
+          @if (goal.type === 'outcome') {
+            <app-goal-team [goal]="goal" />
+          }
+          <app-goal-costs [projectId]="projectId()" [goalKey]="goal.key" />
+        </div>
+        <app-goal-journal class="goal-page__journal" [projectId]="projectId()" [goalKey]="goal.key" [revision]="goal.revision" />
+      </div>
     </div>
   }
 </article>

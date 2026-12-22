@@ -108,9 +108,23 @@ internal static class TaskLayoutTransition
         }
         catch (Exception ex)
         {
-            // Keep the successful authority write: the index is rebuildable.
-            throw new IOException(
-                $"The authoritative state was saved for task '{taskKey}', but the derived index update failed; rebuild the task index.", ex);
+            // The authority write already landed, so the lane change happened.
+            // The index is derived from task.json: rebuild it once and report
+            // the change so callers still record the event and publish it. A
+            // failed rebuild leaves the stale index to the next boot rebuild.
+            logger.LogWarning(ex,
+                "task-transition-index-failed key={Key} to={To}; the authoritative state was saved, rebuilding the task index",
+                taskKey, newState);
+            try
+            {
+                TaskLayoutIndex.Rebuild(projectRoot, logger);
+            }
+            catch (Exception rebuildEx)
+            {
+                logger.LogError(rebuildEx,
+                    "task-transition-index-rebuild-failed key={Key} to={To}; the index is rebuilt at the next start",
+                    taskKey, newState);
+            }
         }
 
         logger.LogInformation(

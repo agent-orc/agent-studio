@@ -133,6 +133,7 @@ public sealed class DecisionApplyService
                 new CreateTaskRequest
                 {
                     Title = requirement.Title.Trim(),
+                    Summary = requirement.Summary,
                     PromptMarkdown = block + "\n" + requirement.PromptMarkdown.Trim() + "\n",
                     AcceptanceScope = AgentStudio.Concept.DossierImplementationCardPolicy.AcceptanceScopeFor(requirement),
                     Mode = TaskModes.Coding,

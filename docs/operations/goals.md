@@ -636,8 +636,25 @@ Decision Desk, which answers it. Then come the `problems` of the status route
 with their since-time and who is on it, the other open decisions of
 `GET /api/projects/{p}/goals/{key}/decisions`, and the five most recent
 decided or overridden ones. The Goals page selection panel shows the same
-escalation list for the selected goal. The journal, team and costs follow in
-AGT-5290.
+escalation list for the selected goal.
+
+The journal (U5, AGT-5290) reads
+`GET /api/projects/{p}/goals/{key}/journal?before=&limit=50`, newest first;
+**Load older** passes the page's `nextBefore` (the `at` of the last entry with
+its id as tie-break) as `before` and disappears on the last page. The kind
+filter (All, Reports, Decisions, Milestones) narrows the loaded entries, since
+the route has no kind parameter. The team area (U6) shows `humanOwner`,
+`team`, `teamLeadRole`, `teamLeadInstance` and `mode` (a missing mode reads
+Shadow) with the cadence "daily 08:00 and on goal events"; without a
+`teamLeadInstance` mode and cadence read "not running". The costs area (U7,
+owner decision E7) reads the goal cost account
+`GET /api/workspaces/{w}/projects/{p}/quota/goals/{goalKey}` of AGT-5014 T5,
+resolving workspace and registry id from the project registry. On 404 it says
+"Cost account not available yet" and shows no figures; when the route answers
+it shows spent (`totalPricedUsd`), as "at least" with the count when
+`unpricedEntryCount` is above zero, and a ledger note when `freshness.status`
+is not `complete`. Budget and share read "No budget set" until the goal budget
+of AGT-5014 T6 has a route.
 
 A grey Stale indicator
 appears when the last owner report, or the goal's creation time before its
