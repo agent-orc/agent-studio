@@ -554,7 +554,26 @@ host persists this choice in the review slot so reattachment cannot restart
 the same oversized submission cycle. Transient failures of the reduced report
 (including 502, 503, and timeouts) retry the same payload up to five times;
 exhaustion is recorded as `ReportDeliveryExhausted`. Another 413 or a permanent
-refusal ends delivery immediately. In-process
+refusal ends delivery immediately and is recorded as `ReportRejected`.
+
+A finished review whose report ends this way still settles its attempt
+(AGT-5336). Before it removes the workspace, the host posts a short
+`ReviewInfra` report with the classification `ReportRejected` or
+`ReportDeliveryExhausted`, idempotency key
+`review-report-settlement:<attemptId>:<fence>`, and no commands, artifacts or
+verdicts. Its summary names the status code, the error code and the first line
+of the server's message. The Task Server keeps that classification, settles the
+attempt and schedules the next attempt under the host-failure handling. The
+expired lease no longer brings the same attempt back. A transient failure of
+the settlement report is retried twice after two seconds each. If the server
+refuses it, the slot is cleaned as before and the lease timer decides. A missing
+task, a superseded attempt or lost lease authority posts no settlement report.
+
+Failure summaries built from a failing process (`PreparationFailed`,
+`ToolUnavailable`, `DiskFull`) keep at most 1,000 characters. A longer text
+keeps its head and its tail with ` … [truncated N chars] … ` between them. A
+per-test failure message that keeps only its last 4,096 characters opens with
+`[earlier output truncated] … `. In-process
 backend test hosts keep full file logs but omit routine information and known
 fixture warnings from verification stdout. Unexpected warnings and all errors
 remain visible there.
@@ -1486,6 +1505,19 @@ either. Two paths are deliberately outside the attempt directory (AGT-3429):
   scratch folder holds NuGet's extraction locks. See
   [pipeline.md](pipeline.md) for what a dependency-cache hit may skip.
 
+A baseline checkout (`baseline-<12 hex>`, `baseline-clean-*`), a clean-repeat
+or target-merge clone, its `baseline-runtime-*` folder and its `TMPDIR`
+segment are removed as soon as the checkout's last command has ended,
+including after a failed or cancelled run (AGT-5326). Their evidence is in
+`artifacts` and the merge-base result is in the baseline result cache by then,
+so a later step that needs the same commit reads those. Baselines run one at a
+time while the step holds the turn, so an attempt holds at most one baseline
+checkout. A relaunched detached worker removes the folders its dead
+predecessor left and prunes the repository's worktree entries. Each removal
+logs `review isolated checkout removed ... freedBytes=<n> failed=<n>`; a
+failed removal never changes the verdict, and the attempt cleanup removes
+what is left.
+
 The conventional Node preparation plan runs `npm ci` only for selected package
 roots with a tracked `package-lock.json` or `npm-shrinkwrap.json`. It records
 roots without a tracked lockfile in `PreparationSkips` with reason
@@ -1536,7 +1568,9 @@ sampler returns nothing and the watchdog stays inert rather than guessing a
 kill.
 
 **Failure attribution.** A failed verify command is attributed before it is
-parsed. `runner/ReviewInfraAttributionPolicy.cs` decides whether the output
+parsed. `runner/ReviewHostFailurePolicy.cs` holds the host checks (missing
+toolchain, torn-down `/tmp`, CLI refusal) that every execution passes: the first
+run, the missing-report retry, the clean repeat and the baseline run (AGT-5335). `runner/ReviewInfraAttributionPolicy.cs` decides whether the output
 carries the torn-down-`/tmp` signature table (`MSB1025`, `SocketException (99)`,
 a NuGet `mkdtemp("/tmp/.dotnet.` `ENOENT`) as process-level evidence, in which
 case the attempt is settled as `ReviewInfra`/`TmpMountTornDown`, or whether the
@@ -2000,6 +2034,10 @@ These rules keep a hit valid:
   ends as `ReviewInfra/BaselineUnavailable` and is not cached. Reuse checks
   the same evidence, including for entries written by older workers.
   `exit-status` entries carry their result in the exit code and remain reusable.
+- **A host failure is never stored or reused.** A baseline run, or its report
+  retry, that misses its toolchain or loses its `/tmp` mount ends as
+  `ReviewInfra` (`ToolUnavailable`/`TmpMountTornDown`) before the cache write,
+  and an entry whose stored output carries either mark is not reused (AGT-5335).
 - **Reuse is visible.** The verdict summary, the Markdown grade
   (`baselineReused`/`baselineReuse` frontmatter plus a `Baseline` column in the
   command evidence table), and `ReviewProjectionView.Attempts[].BaselineReused`
@@ -2241,7 +2279,7 @@ the pure `GateFailureTriagePolicy` assigns one class:
 
 | Class | Decided by | Route |
 |---|---|---|
-| `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
+| `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. A used-up gate-run budget without a red test parks at once (see below). Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
 | `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
@@ -2316,6 +2354,31 @@ side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place
 for the next reconciler sweep, and a legacy receipt without a cause key is
 retried rather than treated as completed.
+
+**Used-up run budget (AGT-5316).** A gate stopped by its own gate-run budget
+(`violated gate-run budget` or `budget=gate-run`) before any test or build step
+went red is classified `environment/run-budget` ahead of crash text and of a
+diagnosis whose baseline ran into the same budget. It names no failing item,
+so it is never `undecidable/missing-items`. The same tree with the same limit
+cannot end differently, so the router parks the card at once with
+`[gate-run-budget]` instead of handing it to the replay ladder: the merge run
+has already released the merge lock and the batch reservation, the lane has
+concluded the delivery as `ejected`, and the members behind it integrate
+without it. The park reason names the limit, the time used, each suite that
+ran with its duration from `resource-evidence.json`, the selected suites that
+never started, and the next steps. The receipt pins the subject the first
+time the log is routed: the integration branch head
+(`TaskIntegrationStatus.TargetRefFingerprint`) and the configured budget
+(`PostSteps:build-test-gate:TimeoutSeconds`, then the project override, then
+the platform default). The test selection follows from the merged tree, so a
+moved head covers a changed selection. When either value changes, the ladder
+(decision reason `gate-run-budget-subject-changed`) or the router allows
+exactly one new attempt on a fresh ladder, and a parked card returns to the
+lane it was parked from to take that verdict; an unchanged subject is decision
+reason `gate-run-budget-unchanged-subject`. Retry integration stays available
+and starts one attempt. A run budget is not a host fault: it takes no host
+custody and opens no repair card. A budget stop with a red test keeps its
+existing class (`undecidable` when the test is named).
 
 When the gate-environment ladder quarantines a host, it records every parked
 delivery under the host and fault fingerprint. A completed repair permits one

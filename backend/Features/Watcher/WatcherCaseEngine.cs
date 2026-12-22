@@ -154,4 +154,29 @@ public sealed class WatcherCaseEngine
     }
 
     public const string NoLongerReported = "The detector no longer reports this finding.";
+
+    /// <summary>
+    /// Closes open lane-vs-integration contradiction cases the detector no
+    /// longer reports. Call only after that detector ran successfully.
+    /// </summary>
+    public IReadOnlyList<WatcherCase> ResolveClearedContradictionCases(
+        string workspaceRoot, IReadOnlyList<WatcherSignalObservation> current, DateTime nowUtc)
+    {
+        var active = current.Where(x => x.DetectorClass == WatcherDetectorClasses.Contradiction)
+            .Select(WatcherFingerprint.Compute).ToHashSet(StringComparer.Ordinal);
+        var cleared = _store.All(workspaceRoot)
+            .Where(x => x.DetectorClass == WatcherDetectorClasses.Contradiction
+                && x.Subject is null
+                && x.State is WatcherCaseStates.Open or WatcherCaseStates.DecisionRequired
+                && !active.Contains(x.Fingerprint))
+            .Select(x => x with
+            {
+                State = WatcherCaseStates.Resolved,
+                LastSeenUtc = nowUtc,
+                ClearedReason = "The contradiction detector no longer reports this finding.",
+            })
+            .ToList();
+        foreach (var item in cleared) _store.Save(workspaceRoot, item);
+        return cleared;
+    }
 }

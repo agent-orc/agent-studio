@@ -30,6 +30,8 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
 
     internal GateStageContext? Stages { get; init; }
     internal bool AllowExtension { get; init; } = true;
+    /// <summary>AGT-5317: receives the granted extension so the run deadline moves with it.</summary>
+    internal Action<TimeSpan>? Extended { get; init; }
 
     internal TimeSpan OriginalLimit { get; } = originalLimit;
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }
@@ -45,9 +47,11 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
         lock (_sync)
         {
             if (!AllowExtension || !ShouldExtend(resources, failedTests || _failedTestsObserved, _extension is not null)) return false;
-            _limit += TimeSpan.FromMilliseconds(Math.Min(OriginalLimit.TotalMilliseconds * .5, 900_000));
+            var by = TimeSpan.FromMilliseconds(Math.Min(OriginalLimit.TotalMilliseconds * .5, 900_000));
+            _limit += by;
             _extension = new((long)OriginalLimit.TotalMilliseconds, (long)_limit.TotalMilliseconds,
                 "host-cpu>=90%; external-cpu>=25%; sustained>=60s; process-tree-progress", resources);
+            Extended?.Invoke(by);
             return true;
         }
     }

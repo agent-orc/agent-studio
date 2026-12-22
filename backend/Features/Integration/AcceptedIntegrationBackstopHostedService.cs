@@ -113,6 +113,11 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
                     job, status, _timeline is null ? null : () => _timeline.ReadAll(job.FolderPath));
                 if (decision.Action == AcceptedIntegrationRecoveryAction.Ignore)
                     continue;
+                if (decision.Action == AcceptedIntegrationRecoveryAction.AwaitBranchChange)
+                {
+                    NoteAwaitingBranchChange(job, status?.Verification, decision.Reason);
+                    continue;
+                }
                 if (decision.Action == AcceptedIntegrationRecoveryAction.RecordAcceptanceWithoutRunAttempt)
                 {
                     RecordAcceptanceWithoutRunAttempt(job, status);
@@ -299,6 +304,35 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
             null or "" => null,
             _ => verdict,
         };
+
+    /// <summary>
+    /// AGT-5338: tells the card once per branch tip that recovery waits for
+    /// the branch to advance. The timeline is the durable dedupe, so a
+    /// restart neither repeats the gate nor the message.
+    /// </summary>
+    private void NoteAwaitingBranchChange(TaskInfo job, TaskIntegrationVerification? verification, string reason)
+    {
+        if (_timeline is null) return;
+        var sha = verification?.Sha ?? string.Empty;
+        var noted = _timeline.ReadAll(job.FolderPath).Any(evt =>
+            evt.Kind == TimelineEventKinds.IntegrationRecoveryAwaitingBranchChange
+            && evt.Details?.TryGetValue("sha", out var notedSha) == true
+            && string.Equals(notedSha, sha, StringComparison.OrdinalIgnoreCase));
+        if (noted) return;
+        _logger.LogWarning(
+            "accepted-integration-backstop waits for a new branch tip project={Project} job={JobId} sha={Sha} gateVerdict={GateVerdict}",
+            job.ProjectName, job.Id, sha, verification?.GateVerdict);
+        _timeline.Append(
+            job.FolderPath,
+            TimelineEventKinds.IntegrationRecoveryAwaitingBranchChange,
+            TimelineActors.System,
+            reason,
+            details: new Dictionary<string, string>
+            {
+                ["sha"] = sha,
+                ["gateVerdict"] = verification?.GateVerdict ?? string.Empty,
+            });
+    }
 
     private void RecordUnexpectedFailure(TaskInfo job, string detail)
     {

@@ -27,6 +27,7 @@ import {
 } from '../../models/task-timeline.model';
 import {
   executionContextDisclosure,
+  timelineDecisionRecordLink,
   timelineDetailEntries,
   timelineEventReason,
   timelineEventSummary,
@@ -248,17 +249,11 @@ export class TaskTimelinePaneComponent {
     return timelineKindLabel(kind);
   }
 
-  eventTitle(event: TaskTimelineEvent): string {
-    return timelineEventTitle(event);
-  }
-
-  eventSummary(event: TaskTimelineEvent): string | null {
-    return timelineEventSummary(event);
-  }
-
-  eventReason(event: TaskTimelineEvent): string | null {
-    return timelineEventReason(event);
-  }
+  readonly eventTitle = timelineEventTitle;
+  readonly eventSummary = timelineEventSummary;
+  readonly eventReason = timelineEventReason;
+  /** AGT-5248: a distribution move links its decision record. */
+  readonly decisionRecordLink = timelineDecisionRecordLink;
 
   eventIdentity(event: TaskTimelineEvent): string {
     return [

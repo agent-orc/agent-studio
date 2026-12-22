@@ -1,5 +1,7 @@
 using AgentStudio.Bus;
 using AgentStudio.Clients;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Milestones;
 using AgentStudio.Integration;
 using AgentStudio.StudioData;
 using AgentStudio.Registry;
@@ -299,43 +301,8 @@ public sealed class GoalServiceTests : IDisposable
     [Fact]
     public void Outcome_team_lead_is_resolved_and_only_holds_pursue_for_its_goal()
     {
-        var clock = new FakeTimeProvider(Now);
-        var (registry, catalogue, scanner, git) = Core();
-        var project = registry.FindByIdOrDisplayName("Project")!;
-        var membersRoot = Path.Combine(_root, "members");
-        Directory.CreateDirectory(membersRoot);
-        var lead = Activation("quality-lead") with
-        {
-            InstanceId = "quality-instance", Name = "Quinn", DisplayName = "Quinn", Handle = "@quinn-project",
-            Place = new TeamMemberPlace(TeamMemberPlaces.Project, project.Id),
-        };
-        var unavailable = Activation("design-lead") with
-        {
-            InstanceId = "design-instance", Name = "Dana", DisplayName = "Dana", Handle = "@dana-project",
-            Place = lead.Place, State = TeamMemberStates.Inactive,
-        };
-        File.WriteAllText(Path.Combine(membersRoot, project.WorkspaceId + ".json"),
-            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, project.WorkspaceId, [lead, unavailable], []),
-                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        var activations = new TeamMemberActivationStore(membersRoot, new TeamMemberCatalogue(),
-            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
-            id => id == project.WorkspaceId ? id : null, clock, registry.FindById);
-        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
-        using var services = new ServiceCollection().AddSingleton(activations).BuildServiceProvider();
-        var data = ProjectData(registry, scanner, git, new TeamDefinitionValidator(services));
-        var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), data, clock, activations: activations);
-        var other = CreateOutcome(goals);
-        var scope = new TeamScope(project.WorkspaceId, project.Id);
-        data.Data.Write(data.Snapshot().CommitSha, new Dictionary<string, string?>
-        {
-            [scope.Path] = JsonSerializer.Serialize(new TeamDefinition(1, [lead.InstanceId!, unavailable.InstanceId!], [new(TeamRelation.ReportsTo, unavailable.InstanceId!, lead.InstanceId!)], []), TeamDefinition.Json),
-        }, StudioDataAuthor.Studio, "Define project team");
-
-        var request = new CreateGoalRequest
-        {
-            Type = "outcome", Title = "Quality improves", Owner = "product-manager",
-            HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
-        };
+        var (goals, lead, other, _) = TeamLedProject();
+        var request = TeamLedOutcome;
         var created = goals.Create("Project", request);
         Assert.True(created.Success, created.Error);
         var key = created.Goal!.Key;
@@ -771,7 +738,10 @@ public sealed class GoalServiceTests : IDisposable
     private TeamMemberGoals Runtime(GoalService goals, ProjectRegistry registry, TaskScannerService scanner,
         TaskMutationService mutations) => new(goals, scanner,
             new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance), mutations, registry,
-            new RunLeaseService(NullLogger<RunLeaseService>.Instance));
+            new RunLeaseService(NullLogger<RunLeaseService>.Instance), Journal(goals, registry));
+
+    private GoalJournal Journal(GoalService goals, ProjectRegistry registry) => new(goals,
+        new StudioDecisionStore(Config(), registry), new MilestoneStore(Config()), new GoalJournalStore(Config()));
 
     private TaskMutationService Mutations(ProjectRegistry registry, TaskScannerService scanner) =>
         new(scanner, new ClientIdentityStore(new ConfigurationBuilder().AddInMemoryCollection(
@@ -941,6 +911,78 @@ public sealed class GoalServiceTests : IDisposable
         registry.EnsureProjectForStorage(Path.Combine(_root, ".orchestrator", "jobs"), "Project", DefaultWorkspace.Id);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         return (registry, new WorkbenchCatalogueService(scanner, registry, git, configuration: config), scanner, git);
+    }
+
+    private static readonly CreateGoalRequest TeamLedOutcome = new()
+    {
+        Type = "outcome", Title = "Quality improves", Owner = "product-manager",
+        HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
+    };
+
+    /// <summary>A project team whose quality lead @quinn-project leads <see cref="TeamLedOutcome"/>; <c>other</c> is an Outcome without a team.</summary>
+    private (GoalService Goals, TeamMemberActivationV1 Lead, string Other, ProjectRegistry Registry) TeamLedProject()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (registry, catalogue, scanner, git) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var membersRoot = Path.Combine(_root, "members");
+        Directory.CreateDirectory(membersRoot);
+        var lead = Activation("quality-lead") with
+        {
+            InstanceId = "quality-instance", Name = "Quinn", DisplayName = "Quinn", Handle = "@quinn-project",
+            Place = new TeamMemberPlace(TeamMemberPlaces.Project, project.Id),
+        };
+        var unavailable = Activation("design-lead") with
+        {
+            InstanceId = "design-instance", Name = "Dana", DisplayName = "Dana", Handle = "@dana-project",
+            Place = lead.Place, State = TeamMemberStates.Inactive,
+        };
+        File.WriteAllText(Path.Combine(membersRoot, project.WorkspaceId + ".json"),
+            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, project.WorkspaceId, [lead, unavailable], []),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var activations = new TeamMemberActivationStore(membersRoot, new TeamMemberCatalogue(),
+            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
+            id => id == project.WorkspaceId ? id : null, clock, registry.FindById);
+        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        // Lives as long as the GoalService that validates team definitions through it.
+        var services = new ServiceCollection().AddSingleton(activations).BuildServiceProvider();
+        var data = ProjectData(registry, scanner, git, new TeamDefinitionValidator(services));
+        var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), data, clock, activations: activations);
+        var other = CreateOutcome(goals);
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        data.Data.Write(data.Snapshot().CommitSha, new Dictionary<string, string?>
+        {
+            [scope.Path] = JsonSerializer.Serialize(new TeamDefinition(1, [lead.InstanceId!, unavailable.InstanceId!], [new(TeamRelation.ReportsTo, unavailable.InstanceId!, lead.InstanceId!)], []), TeamDefinition.Json),
+        }, StudioDataAuthor.Studio, "Define project team");
+        return (goals, lead, other, registry);
+    }
+
+    [Fact]
+    public void Only_the_goal_team_lead_journals_a_team_lead_report_and_a_replay_adds_none()
+    {
+        var (goals, lead, other, registry) = TeamLedProject();
+        var created = goals.Create("Project", TeamLedOutcome);
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        var store = new GoalJournalStore(Config());
+        var journal = Journal(goals, registry);
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var at = Now.UtcDateTime.AddHours(1);
+
+        // The publication path names the project by id; the route reads it by name.
+        var report = journal.AppendTeamLeadReport(project.Id, key, lead.Handle!, at, "Goal report: state on-track, trend up.", ["M1"]);
+        Assert.NotNull(report);
+        Assert.Equal((at, lead.Handle, "team-member", GoalJournalKinds.TeamLeadReport, "Goal report: state on-track, trend up."),
+            (report.At, report.Author, report.AuthorKind, report.Kind, report.Text));
+        Assert.Equal(["M1"], report.Refs);
+        Assert.Equal(report.Id, journal.AppendTeamLeadReport(project.Id, key, lead.Handle!, at, "Goal report: state on-track, trend up.", ["M1"])?.Id);
+        Assert.Null(journal.AppendTeamLeadReport(project.Id, key, "@someone-else", at, "Not the lead.", []));
+        Assert.Null(journal.AppendTeamLeadReport(project.Id, other, lead.Handle!, at, "Not this goal's lead.", []));
+        Assert.Null(journal.AppendTeamLeadReport(project.Id, key, lead.Handle!, at.AddHours(1), new string('x', 4_001), []));
+
+        var page = journal.Read("Project", key, null, GoalJournal.DefaultLimit, _ => true)!;
+        Assert.Equal(report.Id, Assert.Single(page.Entries, entry => entry.Kind == GoalJournalKinds.TeamLeadReport).Id);
+        Assert.Empty(store.List(project.Id, other));
     }
 
     private IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

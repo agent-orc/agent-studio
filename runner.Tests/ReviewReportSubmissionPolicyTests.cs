@@ -63,4 +63,37 @@ public sealed class ReviewReportSubmissionPolicyTests
         ReviewReportSubmissionAction expected)
         => Assert.Equal(expected, ReviewReportSubmissionPolicy.DecideReduced(
             statusCode, null, transportFailure, failures));
+
+    [Theory]
+    [InlineData(ReviewReportSubmissionAction.TerminalRejected, true)]
+    [InlineData(ReviewReportSubmissionAction.TerminalDeliveryExhausted, true)]
+    [InlineData(ReviewReportSubmissionAction.TerminalTaskMissing, false)]
+    [InlineData(ReviewReportSubmissionAction.TerminalSuperseded, false)]
+    [InlineData(ReviewReportSubmissionAction.Retry, false)]
+    public void Only_a_refused_or_undeliverable_report_is_settled_with_an_infrastructure_report(
+        ReviewReportSubmissionAction action, bool expected)
+        => Assert.Equal(expected, ReviewReportSubmissionPolicy.SettlesWithInfrastructureReport(action));
+
+    [Fact]
+    public void Settlement_summary_names_status_code_and_the_first_server_message()
+    {
+        var summary = ReviewReportSubmissionPolicy.SettlementSummary(
+            ReviewReportSubmissionAction.TerminalRejected, 422, "invalid-verdict",
+            "Verdict 'code-quality' cites no command.\nsecond line");
+
+        Assert.StartsWith("The server refused the review report for good (status=422, code=invalid-verdict): "
+            + "Verdict 'code-quality' cites no command.", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("second line", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Settlement_summary_of_an_exhausted_delivery_without_a_message_says_so()
+    {
+        var summary = ReviewReportSubmissionPolicy.SettlementSummary(
+            ReviewReportSubmissionAction.TerminalDeliveryExhausted, null, null, null);
+
+        Assert.Contains($"after {ReviewReportSubmissionPolicy.MaxReducedReportTransientFailures} failed reduced resends",
+            summary, StringComparison.Ordinal);
+        Assert.Contains("(status=transport, code=none): no server message.", summary, StringComparison.Ordinal);
+    }
 }

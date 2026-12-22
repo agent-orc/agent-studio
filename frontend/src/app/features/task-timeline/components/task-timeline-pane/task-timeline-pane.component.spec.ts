@@ -72,6 +72,19 @@ describe('TaskTimelinePaneComponent', () => {
     expect(link?.href).toContain('msEvent=selection-1');
     expect(link?.href).toContain('#/workspace/settings/caps');
   });
+  it('renders a distribution move with its routes and a link to its decision record', async () => {
+    const fixture = await build([{ ts: '2026-12-15T10:00:00Z', kind: TIMELINE_KIND.distributionMove,
+      actor: 'system:quota-distribution', summary: 'Distribution move apply: use-before-reset',
+      details: { moveId: 'move-1', operation: 'apply', reason: 'use-before-reset', from: 'codex/gpt-6.2-sol/high',
+        to: 'claude/claude-opus-5/high', decisionRecordId: 'DEC-INST-12' } }]);
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="timeline-event-kind"]')?.textContent).toContain('Distribution move applied · Codex to Claude');
+    expect(host.querySelector('[data-testid="timeline-event-reason"]')?.textContent).toContain('use-before-reset');
+    const link = host.querySelector<HTMLAnchorElement>('[data-testid="timeline-decision-record-link"]');
+    expect(link?.getAttribute('href')).toBe('#/decisions/DEC-INST-12');
+    expect(link?.textContent).toContain('DEC-INST-12');
+    expect(host.textContent).toContain('claude/claude-opus-5/high');
+  });
   it('renders the empty state with no events', async () => {
     const fixture = await build([]);
     const c = fixture.componentInstance;

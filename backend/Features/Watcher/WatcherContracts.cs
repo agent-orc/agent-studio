@@ -113,7 +113,7 @@ public sealed record WatcherCase
     public bool IsCommentOnly { get; init; }
     public string? GaveUpReason { get; init; }
 
-    /// <summary>Set when a successful sweep no longer reported the fingerprint; a recurrence then reopens the case. Null otherwise.</summary>
+    /// <summary>Why the Watcher closed the case itself: set when a successful sweep no longer reported the fingerprint, so a recurrence reopens the case. Null otherwise.</summary>
     public string? ClearedReason { get; init; }
     public string? Subject { get; init; }
     public string? Severity { get; init; }
@@ -207,6 +207,12 @@ public static class WatcherProposalOutcomes
     public const string Rejected = "rejected";
 
     public static readonly string[] All = [Approved, Edited, Merged, Rejected];
+
+    /// <summary>
+    /// Recorded by the Watcher itself when the finding no longer applies and
+    /// its untouched draft was archived. Not an operator outcome.
+    /// </summary>
+    public const string Withdrawn = "withdrawn";
 }
 
 /// <summary>A rejected fingerprint's expiring suppression entry (§10.4).</summary>

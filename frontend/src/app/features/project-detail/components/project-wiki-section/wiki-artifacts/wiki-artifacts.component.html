@@ -1,0 +1,130 @@
+<section class="wart" data-testid="wiki-artifacts" aria-labelledby="wiki-artifacts-title">
+  <header class="wart__head">
+    <span class="wart__head-icon" aria-hidden="true"><app-studio-icon name="grid" [size]="15" /></span>
+    <div class="wart__head-copy">
+      <h2 class="wart__title" id="wiki-artifacts-title">Artifacts</h2>
+      <p class="wart__sub">Prototypes, work apps and reports from the chat, stored in the Studio data repository. New versions come from the chat.</p>
+    </div>
+    @if (list.hasValue()) {
+      <span class="wart__count" data-testid="wiki-artifacts-count">{{ visible().length }} of {{ items().length }}</span>
+    }
+  </header>
+
+  <div class="wart__toolbar" role="search">
+    <input class="wart__search" type="search" placeholder="Search by name" aria-label="Search artifacts by name"
+           data-testid="wiki-artifacts-search" [value]="query()" (input)="query.set($any($event.target).value)" />
+    <app-segmented-control ariaLabel="Artifact kind" [options]="kindOptions" [value]="kind()" (valueChange)="kind.set($event)" />
+    <select class="wart__select" aria-label="Owner" data-testid="wiki-artifacts-owner"
+            (change)="owner.set($any($event.target).value)">
+      <option [value]="allOwners">All owners</option>
+      @for (option of owners(); track option.value) {
+        <option [value]="option.value" [selected]="option.value === owner()">{{ option.label }}</option>
+      }
+    </select>
+  </div>
+
+  @if (list.isLoading()) {
+    <app-loading-surface kind="list" label="Loading artifacts…" />
+  } @else if (listError(); as error) {
+    <app-status-indicator tone="danger" [label]="error" [detail]="error" testId="wiki-artifacts-error" />
+  } @else if (!items().length) {
+    <app-empty-state icon="grid" title="No artifacts yet"
+                     body="Ask the chat for a prototype, a work app or a report. Each saved version appears here." testid="wiki-artifacts-empty" />
+  } @else {
+    <div class="wart__body">
+      <ul class="wart__list" aria-label="Artifacts" data-testid="wiki-artifacts-list">
+        @for (item of visible(); track item.name) {
+          <li>
+            <button type="button" class="wart__row"
+                    [attr.aria-current]="item.name === selectedName() ? 'true' : null"
+                    [attr.data-testid]="'wiki-artifact-row-' + item.name" (click)="open(item.name)">
+              <span class="wart__row-top">
+                <span class="wart__row-name">{{ item.name }}</span>
+                <span class="wart__row-version" data-testid="wiki-artifact-version">v{{ item.latestVersion }}</span>
+              </span>
+              <span class="wart__row-meta">
+                <span data-testid="wiki-artifact-kind">{{ kindLabel(item.kind) }}</span>
+                <span aria-hidden="true">·</span>
+                <span data-testid="wiki-artifact-owner">{{ ownerLabel(item.ownerMember) }}</span>
+                <span aria-hidden="true">·</span>
+                <time data-testid="wiki-artifact-date" [attr.datetime]="item.updatedAt">{{ item.updatedAt | date: 'd MMM y, HH:mm' }}</time>
+              </span>
+            </button>
+          </li>
+        } @empty {
+          <li class="wart__none" data-testid="wiki-artifacts-no-match">No artifacts match the filters.</li>
+        }
+      </ul>
+
+      <div class="wart__viewer" #viewer data-testid="wiki-artifact-viewer">
+        @if (selected(); as artifact) {
+          <header class="wart__viewer-head">
+            <div class="wart__viewer-id">
+              <span class="studio-label">{{ kindLabel(artifact.kind) }}</span>
+              <h3 class="wart__viewer-title">{{ artifact.name }}</h3>
+            </div>
+            @if (versions().length) {
+              <select class="wart__select" aria-label="Version" data-testid="wiki-artifact-version-select"
+                      (change)="pickVersion($any($event.target).value)">
+                @for (item of versions(); track item.version) {
+                  <option [value]="item.version" [selected]="item.version === version()?.version">v{{ item.version }} · {{ item.createdAt | date: 'd MMM y, HH:mm' }}</option>
+                }
+              </select>
+            }
+            <button type="button" class="btn btn--primary" data-testid="wiki-artifact-take-into-docs"
+                    [disabled]="!version() || !!proposal()" (click)="takeIntoDocs()">Take into docs</button>
+          </header>
+
+          @if (proposal(); as draft) {
+            <section class="wart__proposal" data-testid="wiki-artifact-proposal" aria-label="Card proposal">
+              <span class="studio-label">Card proposal</span>
+              <p class="wart__proposal-title">{{ proposalTitle() }}</p>
+              <dl class="wart__facts">
+                <dt>Artifact path</dt><dd><code data-testid="wiki-artifact-proposal-path">{{ draft.artifactPath }}</code></dd>
+                <dt>Version</dt><dd data-testid="wiki-artifact-proposal-version">v{{ draft.version }}</dd>
+                <dt>Target folder</dt>
+                <dd>
+                  @if (result()) {
+                    <code>{{ result()!.proposal.targetFolder }}</code>
+                  } @else {
+                    <input class="wart__search" type="text" aria-label="Target folder" data-testid="wiki-artifact-proposal-folder"
+                           [value]="targetFolder()" (input)="targetFolder.set($any($event.target).value)" />
+                  }
+                </dd>
+              </dl>
+              @if (result(); as done) {
+                <app-status-indicator tone="success" [label]="'Card ' + done.cardKey + ' created in Backlog'"
+                                      [detail]="done.proposal.artifactPath + ' v' + done.proposal.version" testId="wiki-artifact-proposal-result" />
+                <div class="wart__actions">
+                  <button type="button" class="btn btn--ghost" data-testid="wiki-artifact-proposal-close" (click)="dismissProposal()">Close</button>
+                </div>
+              } @else {
+                @if (folderError() ?? createError(); as error) {
+                  <app-status-indicator tone="danger" [label]="error" [detail]="error" testId="wiki-artifact-proposal-error" />
+                }
+                <p class="wart__hint">The card is created in Backlog when you confirm.</p>
+                <div class="wart__actions">
+                  <button type="button" class="btn btn--primary" data-testid="wiki-artifact-proposal-create"
+                          [appPendingButton]="creating()" pendingLabel="Creating…" [disabled]="!!folderError()"
+                          (click)="createCard()">Create card</button>
+                  <button type="button" class="btn btn--ghost" data-testid="wiki-artifact-proposal-dismiss" (click)="dismissProposal()">Dismiss</button>
+                </div>
+              }
+            </section>
+          }
+
+          @if (viewerError(); as error) {
+            <app-status-indicator tone="danger" [label]="error" [detail]="error" testId="wiki-artifact-viewer-error" />
+          } @else if (srcdoc(); as doc) {
+            <iframe class="wart__frame" #artifactFrame sandbox="allow-scripts" data-testid="wiki-artifact-frame"
+                    [attr.aria-label]="artifact.name + ' v' + version()?.version" [srcdoc]="doc"></iframe>
+          } @else {
+            <app-loading-surface kind="list" label="Loading version…" />
+          }
+        } @else {
+          <p class="wart__placeholder" data-testid="wiki-artifact-placeholder">Select an artifact to open its latest version.</p>
+        }
+      </div>
+    </div>
+  }
+</section>

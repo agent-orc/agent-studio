@@ -220,6 +220,38 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Distribution_mode_read_names_the_mode_and_whether_the_session_may_switch_it()
+    {
+        // AGT-5248: the Distribution view shows the switch to a settings writer and the mode read-only to others.
+        const string path = CliEndpoints.QuotaDistributionModePath;
+        var settings = new Dictionary<string, string?> { ["TaskRepository"] = _root,
+            ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test", ["PublicDemo:Enabled"] = "false" };
+        Directory.CreateDirectory(_root);
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(settings)));
+        var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false };
+        using var owner = factory.CreateClient(options);
+        using var viewer = factory.CreateClient(options);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var bootstrap = security.Bootstrap(new BootstrapRequest("owner", "correct horse battery staple!", null));
+        var login = security.Login("owner", "correct horse battery staple!", "distribution|test");
+        owner.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={login.SessionToken}");
+        owner.DefaultRequestHeaders.Add("X-CSRF-Token", login.CsrfToken);
+        owner.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        viewer.DefaultRequestHeaders.Authorization = new("Bearer", security.CreateApiToken(new CreateApiTokenRequest("viewer",
+            StudioRoles.Viewer, ["*"]), bootstrap.User.Id).Secret);
+
+        var initial = await owner.GetFromJsonAsync<QuotaDistributionModeResponse>(path);
+        Assert.Equal(new QuotaDistributionModeResponse("off", true), initial);
+        (await owner.PutAsJsonAsync(path, new { mode = "shadow" })).EnsureSuccessStatusCode();
+        Assert.Equal(new QuotaDistributionModeResponse("shadow", true), await owner.GetFromJsonAsync<QuotaDistributionModeResponse>(path));
+
+        Assert.Equal(new QuotaDistributionModeResponse("shadow", false), await viewer.GetFromJsonAsync<QuotaDistributionModeResponse>(path));
+        using var denied = await viewer.PutAsJsonAsync(path, new { mode = "rules" });
+        Assert.Contains(denied.StatusCode, new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden });
+    }
+
+    [Fact]
     public async Task Installation_drill_uses_fake_quotas_and_leaves_no_selection_receipts()
     {
         Directory.CreateDirectory(_root);
