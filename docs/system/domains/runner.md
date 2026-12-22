@@ -754,8 +754,15 @@ state directory, Task Server client, and lease protocol. Separate child
 processes preserve provider CLI home and probe isolation. The host inventory
 is an atomically persisted projection of role slot files, not a lease store.
 Each adapter also holds a role-local process lock so a host-agent restart
-cannot create a second reattacher while its earlier child is alive. A release
-or protocol mismatch holds that adapter until a host-agent restart. See the
+cannot create a second reattacher while its earlier child is alive. A
+replacement adapter waits for that lock instead of exiting, so an adapter that
+outlived a killed host agent does not cause a restart loop (AGT-5333). A
+release or protocol mismatch (HTTP 426) exits the adapter with code 5 and
+holds it until a host-agent restart. An unreachable Task Server or a 5xx
+answer during protocol negotiation is retried in the adapter; any later exit 4
+(Task Server error) is restarted after 5 seconds like other exits. A lease
+release the Task Server refuses with `lease-not-active`, `stale-fence` or
+`not-found` counts as settled; `completion-pending` stays unsettled. See the
 [host-agent migration runbook](../../operations/setup/linux-runner-host.md#host-agent-role-migration)
 for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and

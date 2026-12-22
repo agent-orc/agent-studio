@@ -441,9 +441,11 @@ try
 {
     // A host supervisor can restart after a crash while its prior child is
     // still alive. The role-local lock keeps the replacement from registering
-    // or reattaching until that exact executor process has exited.
+    // or reattaching until that exact executor process has exited; the
+    // replacement waits for it instead of exiting into a restart loop (AGT-5333).
     using var hostAdapterLock = options.HostAdapter && daemonMode && options.Role is "coding" or "review" or "post" or "gate"
-        ? AcquireHostAdapterLock(options)
+        ? await HostAdapterStartup.AcquireAdapterLockAsync(
+            Path.Combine(options.StateDir, $"host-{options.Role}-adapter.lock"), Log, shutdown.Token)
         : null;
     // IP-1: a run target talks to Studio's deploy routes only, never to Task
     // Server work queues, and opens no listener.
@@ -481,7 +483,13 @@ try
     }
     else
     {
-        await client.EnsureCompatibleAsync(shutdown.Token);
+        // A daemon outlives a short Task Server outage at start instead of
+        // exiting; a real release or protocol mismatch still refuses at once.
+        if (daemonMode)
+            await HostAdapterStartup.EnsureCompatibleWithRetryAsync(
+                client.EnsureCompatibleAsync, options.PollSeconds, Log, shutdown.Token);
+        else
+            await client.EnsureCompatibleAsync(shutdown.Token);
     }
     options.EnrolledRepositoryIdentity = client.UsesEnrolledRepositoryIdentity;
     RepositoryCredentialRouting.Configure(options.StateDir, options.Role, options.EnrolledRepositoryIdentity);
@@ -594,10 +602,15 @@ catch (OperationCanceledException)
     Log("cancelled");
     return 130; // 128 + SIGINT
 }
+catch (TaskServerException ex) when (HostAdapterExitCodes.IsCompatibilityRefusal(ex))
+{
+    Log($"task server refused this release or protocol: {ex.Message}");
+    return HostAdapterExitCodes.CompatibilityHeld;
+}
 catch (TaskServerException ex)
 {
     Log($"task server error: {ex.Message}");
-    return 4;
+    return HostAdapterExitCodes.TaskServerUnavailable;
 }
 catch (RepositoryCredentialCollisionException ex)
 {
@@ -607,7 +620,7 @@ catch (RepositoryCredentialCollisionException ex)
 catch (HttpRequestException ex)
 {
     Log($"could not reach the task server at {options.ServerUrl}: {ex.Message}");
-    return 4;
+    return HostAdapterExitCodes.TaskServerUnavailable;
 }
 catch (Exception ex)
 {
@@ -619,13 +632,6 @@ void LogCodingDaemonStopped()
 {
     var started = Interlocked.Read(ref shutdownStarted);
     Log(started == 0 ? "daemon stopped" : $"coding daemon shutdown complete elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
-}
-
-static FileStream AcquireHostAdapterLock(RunnerOptions options)
-{
-    Directory.CreateDirectory(options.StateDir);
-    return new FileStream(Path.Combine(options.StateDir, $"host-{options.Role}-adapter.lock"),
-        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 }
 
 static void PrintUsage()
