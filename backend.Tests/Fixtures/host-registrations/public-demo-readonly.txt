@@ -835,6 +835,8 @@ AgentStudio.Tasks.TaskIntegrationStatusService | Singleton | AgentStudio.Tasks.T
 AgentStudio.Tasks.TaskKeyResolver | Singleton | AgentStudio.Tasks.TaskKeyResolver
 AgentStudio.Tasks.TaskListGitProjectionCache | Singleton | AgentStudio.Tasks.TaskListGitProjectionCache
 AgentStudio.Tasks.TaskLiveStatusProjection | Singleton | AgentStudio.Tasks.TaskLiveStatusProjection
+AgentStudio.Tasks.TaskMoveFollowUpHandler | Singleton | AgentStudio.Tasks.TaskMoveFollowUpHandler
+AgentStudio.Tasks.TaskMoveFollowUpQueue | Singleton | AgentStudio.Tasks.TaskMoveFollowUpQueue
 AgentStudio.Tasks.TaskMutationService | Singleton | AgentStudio.Tasks.TaskMutationService
 AgentStudio.Tasks.TaskProvenanceService | Singleton | AgentStudio.Tasks.TaskProvenanceService
 AgentStudio.Tasks.TaskReader | Singleton | AgentStudio.Tasks.TaskReader
@@ -1093,6 +1095,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.Deci
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.DecisionRecords.StudioVersionFacts
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.DeliveryChainReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskIndexCacheDiagnosticsService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskMoveFollowUpWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.MemoryFootprintCensusService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiMemoryMonitor
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiLatencyMonitor

@@ -98,6 +98,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | DeliveryChainReconciler | always | decide, operator | AI Operator decider `delivery-chain` (`DeliveryChainPolicy`). Effect: `DeliveryChainReconciler` moves the card; a red merge gate is still routed by `GateFailureRouter` before it may park (gate triage, a host rule in the baseline). |
 | BatchMoveJobCoordinator | !PD | apply-recover | Authority (applies an operator command) |
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |
+| TaskMoveFollowUpWorker | always | infra | Runs lane-move follow-ups (provenance anchor, archive branch reclaim) after the answer, from `.metadata/move-follow-ups/` (AGT-5318); no lane move. |
 | MemoryFootprintCensusService | always | infra | Authority host |
 | LastSeenPersistenceService | always | infra | Authority host. Flushes coalesced client and runner last-seen updates outside request paths. |
 | RouteUsageService | always | infra | Authority host. Imports the control-plane audit log into the route usage counter once and flushes the per-route counts every minute and on shutdown (AGT-4739). Makes no transition decision. |
