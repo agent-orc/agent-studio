@@ -75,10 +75,35 @@ Without current evidence, the model remains visible as unavailable.
 An API container's local Codex discovery is used only for local execution
 diagnostics and never determines what the picker claims the fleet offers.
 
-## Claude 5.5 defaults since 29 November 2026
+## Claude 5.6 defaults since 21 December 2026
 
-Studio prefers Opus 5.5, Sonnet 5.5 and Haiku 5.5 when the execution provider
-offers them. The local picker uses Claude Code discovery. The networked picker
+Anthropic released Claude Opus 5.6 and Sonnet 5.6 on 21 December 2026, and the
+owner decided the same day that they replace Opus 5.5 and Sonnet 5.5 as the
+defaults everywhere, at the effort level each route already had. Every policy
+tier, step default, consumer default and migration target that named Opus 5.5
+or Sonnet 5.5 now names its 5.6 successor. Haiku 5.5 stays the Haiku route.
+Opus 5.5 and Sonnet 5.5 stay selectable, and existing card pins and live
+project settings keep their model until the operator changes them.
+
+Both 5.6 models need Claude Code 2.1.354. A host below that floor advertises
+them as unavailable. When such a host claims a route that is not a hard pin,
+the selection planner runs it on the declared provider sibling that an older
+Claude Code release already offers: Opus 5.6 on Opus 5.5 and Sonnet 5.6 on
+Sonnet 5.5, at the same effort level. The sibling comes from the
+`providerRejectionFallbacks` entries `claude-opus-5-6 -> claude-opus-5-5` and
+`claude-sonnet-5-6 -> claude-sonnet-5-5` and needs fresh host acceptance. The
+ledger records the switch as a fallback with rule `host-capability` and reason
+`host-cli-release`. For the correctness floor, Opus 5.5 and Sonnet 5.5 count
+as their 5.6 family, so the switch clears the floor the 5.6 route cleared. A
+hard pin on a 5.6 model waits for an updated host. Sources: the
+[Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
+entry 2.1.354 and the
+[Anthropic release notes](https://platform.claude.com/docs/en/release-notes/overview).
+
+## Claude 5.5 defaults from 29 November to 21 December 2026
+
+Studio preferred Opus 5.5, Sonnet 5.5 and Haiku 5.5 when the execution provider
+offered them. The rules below still apply to every version-gated Claude model. The local picker uses Claude Code discovery. The networked picker
 uses fresh, credential-bound model acceptance from active coding and review
 hosts. A CLI version at the floor allows a probe. Each host still has to prove
 the model on its login. A gateway, provider or account can offer a different
@@ -87,17 +112,23 @@ Haiku 5.5 on the Anthropic API and Haiku 4.5 with several third-party providers.
 Studio stores concrete model IDs. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
 For Codex capacity or authentication fallback, the standalone Task Server
-tries the policy's Anthropic equivalent before its declared Claude sibling.
-Both require host acceptance and must clear the card's correctness floor.
+tries the policy's Anthropic equivalent, then up to two declared Claude
+siblings in order (Sonnet 5.6, then 5.5, then Sonnet 5; Opus likewise), so a
+host below Claude Code 2.1.354 keeps the 5.5 route and an older host keeps the
+5 route. Each requires host acceptance and must clear the card's correctness
+floor.
 
 | Model | Studio CLI floor | Claude Code default | Claude API default | Studio starting effort |
 |---|---|---|---|---|
-| Opus 5.5 | `2.1.281` | medium | medium | medium for merge resolution and migration offers, high for correctness-critical coding |
-| Sonnet 5.5 | `2.1.284` | medium | high | medium for routine feature and bug work and Watcher analysis |
+| Opus 5.6 | `2.1.354` | medium | medium | medium for merge resolution and migration offers, high for correctness-critical coding |
+| Sonnet 5.6 | `2.1.354` | medium | medium | medium for routine feature and bug work and Watcher analysis |
+| Opus 5.5 | `2.1.281` | medium | medium | Selectable; host fallback for Opus 5.6 |
+| Sonnet 5.5 | `2.1.284` | medium | high | Selectable; host fallback for Sonnet 5.6 |
 | Haiku 5.5 | `2.1.293` | medium | medium | low for bounded one-shot work and simple chores |
 | Fable 5.2 | Host acceptance | medium | high | Explicit selection for deeper work |
 
-These models offer `low, medium, high, xhigh, max`. Effort is calibrated per
+These models offer `low, medium, high, xhigh, max`. Opus 5.6 and Sonnet 5.6
+have a 1M context window and a 128K output limit. Effort is calibrated per
 model. Use an explicit level when migrating. Fable 5.2 is a separate route
 with a 1M context window and a 128K output limit. Its alias, effort and price
 metadata retain the concrete Fable identity.
@@ -240,7 +271,7 @@ instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 | `GET /api/model-selection/policy/provider-preference` (`workspace.read`) | None. | `{ "preference": ..., "active": ..., "endReason": ..., "usedPercent": ... }`: the [provider preference](#provider-preference-agt-4746) or null, whether it applies now, why it ended, and the preferred provider's most used quota window. |
 | `PUT /api/model-selection/policy/provider-preference` (`workspace.operate`, operation `routing.provider-preference`) | `{ "provider": "claude", "until": "2026-12-08T12:00:00Z", "untilUsedPercent": 80, "keep": ["AGT-12"] }`. `provider` is `claude` or `codex`; at least one of `until` (in the future) and `untilUsedPercent` (1 to 100); at most 500 `keep` keys. | `{ "previous": ..., "state": ... }`; replaces any earlier preference and bumps the policy `revision`. `400 invalid-provider-preference` names the refused field. |
 | `DELETE /api/model-selection/policy/provider-preference` (same) | None. | `{ "ended": true\|false, "previous": ..., "state": ... }`. |
-| `PUT /api/tasks/{jobId}/route` (`project.cards.write`, operation `card.route`) | `{ "cliType": "claude", "model": "claude-opus-5-5", "thinkingLevel": "high", "pinMode": "hard" }`; `pinMode` defaults to `hard`. An operator API token holds the card's attention lease, as for a move. | `200 { "from": ..., "to": ... }` with `cliType`, `model`, `thinkingLevel` and `pinMode`: CLI, model, thinking level and pin in one fenced write, recorded as a `route_changed` timeline event with the previous and new values (AGT-4746). `409 card-running` for a running card, `409 card-route-refused` when the routing fence is busy, `404` for a missing card. |
+| `PUT /api/tasks/{jobId}/route` (`project.cards.write`, operation `card.route`) | `{ "cliType": "claude", "model": "claude-opus-5-6", "thinkingLevel": "high", "pinMode": "hard" }`; `pinMode` defaults to `hard`. An operator API token holds the card's attention lease, as for a move. | `200 { "from": ..., "to": ... }` with `cliType`, `model`, `thinkingLevel` and `pinMode`: CLI, model, thinking level and pin in one fenced write, recorded as a `route_changed` timeline event with the previous and new values (AGT-4746). `409 card-running` for a running card, `409 card-route-refused` when the routing fence is busy, `404` for a missing card. |
 | `PUT /api/tasks/{jobId}/model`, `/thinking-level`, `/cli-type` | Respectively `{ "model": ..., "thinkingLevel": "medium", "pinMode": "preference" }`, `{ "thinkingLevel": ..., "pinMode": "preference" }`, and `{ "cliType": ..., "pinMode": "preference", "useOwnSession": ... }`. `pinMode` may be omitted and then defaults to `preference`. | `200 OK` for a saved card pin, `404` when the card is absent; invalid pin modes return `400`. The CLI route also validates `cliType`. The model update also accepts optional `thinkingLevel` for a joint write. These pins affect later attempts. |
 
 The project Pipeline page reads `GET /api/model-selection/effective` for its
@@ -327,11 +358,11 @@ model.
 | Tier | Codex route | Anthropic route | Use |
 |---|---|---|---|
 | `luna-medium` | GPT-6.2 Sol / medium | Haiku 5.5 / low | Chores with a small expected diff and an obvious verification path |
-| `sonnet-low` | GPT-6.2 Sol / low | Sonnet 5.5 / low | Feature economy floor |
-| `terra-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Bug correctness floor and eligible economy downgrade |
-| `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Default for feature and bug cards |
-| `sol-high` | GPT-6.2 Sol / high | Opus 5.5 / high | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
-| `sol-high` (large) | GPT-6.2 Sol / high | Opus 5.5 / high | Any card the intake marks `size-large` |
+| `sonnet-low` | GPT-6.2 Sol / low | Sonnet 5.6 / low | Feature economy floor |
+| `terra-medium` | GPT-6.2 Sol / medium | Sonnet 5.6 / medium | Bug correctness floor and eligible economy downgrade |
+| `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5.6 / medium | Default for feature and bug cards |
+| `sol-high` | GPT-6.2 Sol / high | Opus 5.6 / high | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
+| `sol-high` (large) | GPT-6.2 Sol / high | Opus 5.6 / high | Any card the intake marks `size-large` |
 | `astra-high` | GPT-6.2 Astra / high | | Pin-only: reached only by an explicit owner pin, never by a default, floor or escalation |
 
 Unpinned review aspects, grades, report checks, review decisions, drift analysis,
@@ -504,7 +535,7 @@ floors and economy mode cannot lower them.
 
 Added 2026-09-13 (AGT-2808): economy mode's one-step downgrade can never drop
 feature (or any coding/concept/planning/research) work below `sonnet-low`
-(Sonnet 5.5, or `gpt-6.2-sol`, at `low`). Before this floor existed, the
+(Sonnet 5.6, or `gpt-6.2-sol`, at `low`). Before this floor existed, the
 registry's per-vendor model id fallback for an unrecognized catalogue (e.g. a
 Claude CLI, since this registry's tiers are keyed to `gpt-5.6-*` ids) picked a
 model by position in the catalogue's ranked list; on a Claude catalogue this
@@ -637,8 +668,8 @@ generation order. The two Codex families follow the Studio policy:
 | Family | Members (newest first) | Preferred route |
 |---|---|---|
 | `claude-haiku` | claude-haiku-5-5, claude-haiku-4-5 | claude-haiku-5-5 |
-| `claude-sonnet` | claude-sonnet-5-5, claude-sonnet-5, claude-sonnet-4-6, claude-sonnet-4-5 | claude-sonnet-5-5 |
-| `claude-opus` | claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-opus-4-5 | claude-opus-5-5 |
+| `claude-sonnet` | claude-sonnet-5-6, claude-sonnet-5-5, claude-sonnet-5, claude-sonnet-4-6, claude-sonnet-4-5 | claude-sonnet-5-6 |
+| `claude-opus` | claude-opus-5-6, claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-opus-4-5 | claude-opus-5-6 |
 | `gpt-mini` compatibility id | gpt-6.2-sol | gpt-6.2-sol |
 | `gpt-flagship` | gpt-6.2-sol | gpt-6.2-sol |
 
@@ -698,7 +729,7 @@ keep their original model identity.
 the versioned list of model replacements. The 28 November policy records
 both Sol preference upgrades as `safeAuto: true`. The GPT-5.6 Sol and Luna
 entries remain manual proposals to GPT-6.2 Sol. Claude offers go directly
-from an older Opus, Sonnet or Haiku to its 5.5 successor. The catalogue
+from an older Opus or Sonnet, including 5.5, to its 5.6 successor and from Haiku 4.5 to Haiku 5.5. The catalogue
 includes the proposed effort. All Claude offers require acceptance. The card
 and project actions save the model and effort together and keep the pin mode.
 Legacy IDs remain valid for explicit selection and declared same-family

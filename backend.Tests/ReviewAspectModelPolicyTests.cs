@@ -201,7 +201,7 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
         }, mode: TaskModes.Coding, taskType: TaskTypes.Bug);
         var finder = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
         Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"), (finder.CliType, finder.Model, finder.ThinkingLevel));
-        Assert.Equal(new ReviewFindingVerifierRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium", true),
+        Assert.Equal(new ReviewFindingVerifierRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "medium", true),
             finder.FindingVerifier);
 
         var overridden = BuildPlan(new(), new ProjectSettings

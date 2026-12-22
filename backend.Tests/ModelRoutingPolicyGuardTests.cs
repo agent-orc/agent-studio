@@ -101,6 +101,44 @@ public sealed class ModelRoutingPolicyGuardTests
         Assert.Null(registry.ProviderRejectionFallback(CliTypes.Codex, ModelIds.Gpt62Sol));
         Assert.Equal(ModelIds.ClaudeSonnet5,
             registry.ProviderRejectionFallback(CliTypes.Claude, ModelIds.ClaudeSonnet55)!.ToModel);
+        Assert.Equal(ModelIds.ClaudeOpus55,
+            registry.ProviderRejectionFallback(CliTypes.Claude, ModelIds.ClaudeOpus56)!.ToModel);
+        Assert.Equal(ModelIds.ClaudeSonnet55,
+            registry.ProviderRejectionFallback(CliTypes.Claude, "claude-sonnet-5.6")!.ToModel);
+    }
+
+    [Fact]
+    public void Only_the_5_6_siblings_are_older_release_siblings()
+    {
+        var registry = new ModelRoutingPolicyRegistry();
+
+        Assert.Equal(ModelIds.ClaudeOpus55, registry.OlderReleaseSibling(CliTypes.Claude, ModelIds.ClaudeOpus56));
+        Assert.Equal(ModelIds.ClaudeSonnet55, registry.OlderReleaseSibling(CliTypes.Claude, ModelIds.ClaudeSonnet56));
+        // Opus 5 and Haiku 4.5 have no CLI floor: their siblings stay provider-refusal fallbacks only.
+        Assert.Null(registry.OlderReleaseSibling(CliTypes.Claude, ModelIds.ClaudeOpus55));
+        Assert.Null(registry.OlderReleaseSibling(CliTypes.Claude, ModelIds.ClaudeSonnet55));
+        Assert.Null(registry.OlderReleaseSibling(CliTypes.Claude, ModelIds.ClaudeHaiku55));
+        Assert.Null(registry.OlderReleaseSibling(CliTypes.Codex, ModelIds.Gpt62Astra));
+    }
+
+    [Theory]
+    [InlineData(TaskTypes.Feature, "Add a settings panel", ModelIds.ClaudeSonnet55, "medium")]
+    [InlineData(TaskTypes.Bug, "Prevent stale-write data-loss", ModelIds.ClaudeOpus55, "high")]
+    public void Claude_qualification_on_a_cli_without_5_6_keeps_the_effort_on_5_5(
+        string type, string title, string id, string effort)
+    {
+        var full = ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true);
+        var catalogue = new CliModelCatalog
+        {
+            Source = full.Source,
+            FetchedAt = full.FetchedAt,
+            Models = [.. full.Models.Where(model => model.Id is not (ModelIds.ClaudeOpus56 or ModelIds.ClaudeSonnet56))],
+        };
+
+        var route = new ModelRoutingPolicyRegistry().Recommend(type, catalogue, economyMode: false, title: title);
+
+        Assert.Equal(id, route.Model);
+        Assert.Equal(effort, route.ThinkingLevel);
     }
 
     [Fact]
@@ -109,7 +147,7 @@ public sealed class ModelRoutingPolicyGuardTests
         var registry = new ModelRoutingPolicyRegistry();
         string ModelOf(string tier) => registry.Policy.Tiers.Single(t => t.Id == tier).Model;
 
-        Assert.Equal("2026-12-01", registry.Policy.Version);
+        Assert.Equal("2026-12-21", registry.Policy.Version);
         Assert.Equal(6, registry.Policy.Tiers.Count);
         Assert.Equal(ModelIds.Gpt62Sol, ModelOf("luna-medium"));
         Assert.Equal(ModelIds.Gpt62Sol, ModelOf("sonnet-low"));
@@ -134,7 +172,7 @@ public sealed class ModelRoutingPolicyGuardTests
         Assert.Equal("sol-medium", codex.Tier);
         Assert.Equal(ModelIds.Gpt62Sol, codex.Model);
         Assert.Equal("medium", codex.ThinkingLevel);
-        Assert.Equal("2026-12-01", codex.PolicyVersion);
+        Assert.Equal("2026-12-21", codex.PolicyVersion);
         // The Anthropic override for Sol/medium is the same Sonnet 5/medium route Terra used.
         Assert.Equal("sol-medium", claude.Tier);
         Assert.Equal(ModelIds.ClaudeSonnet5, claude.Model);
@@ -153,8 +191,8 @@ public sealed class ModelRoutingPolicyGuardTests
 
     [Theory]
     [InlineData(TaskTypes.Chore, "Small cleanup", ModelIds.ClaudeHaiku55, "low")]
-    [InlineData(TaskTypes.Feature, "Add a settings panel", ModelIds.ClaudeSonnet55, "medium")]
-    [InlineData(TaskTypes.Bug, "Prevent stale-write data-loss", ModelIds.ClaudeOpus55, "high")]
+    [InlineData(TaskTypes.Feature, "Add a settings panel", ModelIds.ClaudeSonnet56, "medium")]
+    [InlineData(TaskTypes.Bug, "Prevent stale-write data-loss", ModelIds.ClaudeOpus56, "high")]
     public void Claude_qualification_uses_the_current_available_tier(string type, string title, string id, string effort)
     {
         var catalogue = ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true);

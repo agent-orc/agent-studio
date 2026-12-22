@@ -890,7 +890,7 @@ Remote Review uses one code-quality reviewer by default. To enable verification,
 turn on the Code quality verifier step (`aspect-code-quality-verify`) for the
 selected project pipeline. In that mode, `aspect-code-quality` configures the
 finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder overrides
-still apply. The verifier step defaults to Claude Opus 5.5 with medium effort.
+still apply. The verifier step defaults to Claude Opus 5.6 with medium effort (Opus 5.5 until 21 December 2026).
 Plans freeze both routes. The verifier
 inspects the delivery checkout and returns a verdict for each proposed blocker.
 A confirmed blocker needs a source location on the cited changed file.

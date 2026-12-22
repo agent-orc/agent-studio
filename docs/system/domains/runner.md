@@ -3199,12 +3199,13 @@ unreported claim expires with its lease and is queued again.
   as `cliType`, `model` and `thinkingLevel`; a model without a CLI resolves to
   the CLI whose list names it.
 - Without configuration the built-in list applies: `claude` with
-  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and
+  `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-opus-5-5`,
+  `claude-sonnet-5-5`, `claude-haiku-5-5` and
   `claude-fable-5-2`; `codex` with `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-astra`
   and `gpt-6-luna`; both with efforts `low`, `medium` and `high`; `agy` with
   `gemini-4-hydrogen-low`, `gemini-4-carbon-low` and `gemini-4-neon-low` and no
-  effort choice. The default chat model is `claude` / `claude-opus-5-5` /
-  `low`. A configured default outside the list falls back to the first listed
+  effort choice. The default chat model is `claude` / `claude-opus-5-6` /
+  `low` (Opus 5.5 until 21 December 2026). A configured default outside the list falls back to the first listed
   model. History of this default: the concept accepted on 13 December 2026
   chose option A, GPT models only until the provider terms were checked,
   because opening the chat to other providers before that check risked the

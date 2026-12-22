@@ -15,7 +15,8 @@ public sealed record ChatModelAllowListEntry(
 /// Which CLIs, models and efforts the Orchestrator chat may use, read from
 /// <c>Orchestrator:ChatModelAllowList</c> and <c>Orchestrator:ChatDefaultModel</c>.
 /// Without configuration the built-in list applies: Claude, Codex and agy as
-/// decided on 19 December 2026, default <c>claude</c> / <c>claude-opus-5-5</c> / <c>low</c>.
+/// decided on 19 December 2026, default <c>claude</c> / <c>claude-opus-5-6</c> / <c>low</c>
+/// (Opus 5.6 replaced Opus 5.5 as the default on 21 December 2026).
 /// </summary>
 public sealed record ChatModelAllowList(IReadOnlyList<ChatModelAllowListEntry> Entries, ChatModelRoute Default)
 {
@@ -27,7 +28,8 @@ public sealed record ChatModelAllowList(IReadOnlyList<ChatModelAllowListEntry> E
     public static ChatModelAllowList Builtin { get; } = new(
         [
             new(CliTypes.Claude,
-                [ModelIds.ClaudeOpus55, ModelIds.ClaudeSonnet55, ModelIds.ClaudeHaiku55, ModelIds.ClaudeFable52],
+                [ModelIds.ClaudeOpus56, ModelIds.ClaudeSonnet56, ModelIds.ClaudeOpus55, ModelIds.ClaudeSonnet55,
+                    ModelIds.ClaudeHaiku55, ModelIds.ClaudeFable52],
                 StandardEfforts),
             new(CliTypes.Codex,
                 [ModelIds.Gpt62Sol, ModelIds.Gpt61Sol, ModelIds.Gpt6Astra, ModelIds.Gpt6Luna],
@@ -36,7 +38,7 @@ public sealed record ChatModelAllowList(IReadOnlyList<ChatModelAllowListEntry> E
                 ["gemini-4-hydrogen-low", "gemini-4-carbon-low", "gemini-4-neon-low"],
                 []),
         ],
-        new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "low"));
+        new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "low"));
 
     /// <summary>
     /// Studio CLI type for a configured or requested CLI name. Antigravity
