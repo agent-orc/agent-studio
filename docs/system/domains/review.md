@@ -554,7 +554,26 @@ host persists this choice in the review slot so reattachment cannot restart
 the same oversized submission cycle. Transient failures of the reduced report
 (including 502, 503, and timeouts) retry the same payload up to five times;
 exhaustion is recorded as `ReportDeliveryExhausted`. Another 413 or a permanent
-refusal ends delivery immediately. In-process
+refusal ends delivery immediately and is recorded as `ReportRejected`.
+
+A finished review whose report ends this way still settles its attempt
+(AGT-5336). Before it removes the workspace, the host posts a short
+`ReviewInfra` report with the classification `ReportRejected` or
+`ReportDeliveryExhausted`, idempotency key
+`review-report-settlement:<attemptId>:<fence>`, and no commands, artifacts or
+verdicts. Its summary names the status code, the error code and the first line
+of the server's message. The Task Server keeps that classification, settles the
+attempt and schedules the next attempt under the host-failure handling. The
+expired lease no longer brings the same attempt back. A transient failure of
+the settlement report is retried twice after two seconds each. If the server
+refuses it, the slot is cleaned as before and the lease timer decides. A missing
+task, a superseded attempt or lost lease authority posts no settlement report.
+
+Failure summaries built from a failing process (`PreparationFailed`,
+`ToolUnavailable`, `DiskFull`) keep at most 1,000 characters. A longer text
+keeps its head and its tail with ` … [truncated N chars] … ` between them. A
+per-test failure message that keeps only its last 4,096 characters opens with
+`[earlier output truncated] … `. In-process
 backend test hosts keep full file logs but omit routine information and known
 fixture warnings from verification stdout. Unexpected warnings and all errors
 remain visible there.
