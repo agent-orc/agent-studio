@@ -217,7 +217,8 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         using var factory = CreateFactory();
         using var client = CreateClient(factory);
         var turn = await StartTurnAsync(client, cli, "HOLD");
-        await WaitForTextAsync(client, turn);
+        // Every fake reports its tool after the whole "Working on it." text, which Claude streams in two deltas.
+        await WaitForEventAsync(client, turn, "step.started");
 
         var clock = Stopwatch.StartNew();
         using var stop = await client.PostAsync($"{TurnsRoute}/{turn}/stop", null);
@@ -404,7 +405,8 @@ public sealed class ChatSessionRuntimeTests : IDisposable
             RemoteChatWorkItem? work = null;
             await WaitForAsync(() => Task.FromResult((work = broker.TryClaim(claimRequest).Work) is not null));
             Assert.NotNull(work!.Session);
-            work = work with { RepositoryUrl = origin };
+            // A turn offered artifacts runs one-shot (AGT-5165); these turns model one that was not.
+            work = work with { RepositoryUrl = origin, Artifacts = false };
             var run = new RunnerApi.RemoteProjectChatRunner(options, runnerClient, _output.WriteLine, sessions)
                 .RunAsync(work, CancellationToken.None);
             return (turnId, run);
@@ -553,14 +555,17 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         }
     }
 
-    private static async Task<OrchestratorChatTurnEvent> WaitForTextAsync(HttpClient client, string turnId)
+    private static Task<OrchestratorChatTurnEvent> WaitForTextAsync(HttpClient client, string turnId)
+        => WaitForEventAsync(client, turnId, "text.delta");
+
+    private static async Task<OrchestratorChatTurnEvent> WaitForEventAsync(HttpClient client, string turnId, string type)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (true)
         {
             var page = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(
                 $"{TurnsRoute}/{turnId}/events", timeout.Token);
-            if (page!.Events.FirstOrDefault(item => item.Type == "text.delta") is { } text) return text;
+            if (page!.Events.FirstOrDefault(item => item.Type == type) is { } found) return found;
             Assert.True(page.Status == "running", JsonSerializer.Serialize(page));
             await Task.Delay(5, timeout.Token);
         }

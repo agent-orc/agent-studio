@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.ChatSessions;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -79,6 +82,42 @@ public sealed partial class RemoteProjectChatRunnerTests
         // Claude keeps the checkout as its working directory; only the grant names the scratch folder.
         Assert.Equal(completion.GetProperty("executionContext").GetProperty("repoPath").GetString(), lines[^1]);
         Assert.Equal("report", Assert.Single(completion.GetProperty("artifacts").EnumerateArray()).GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Artifact_turn_addressed_to_a_session_runs_one_shot_and_hands_in_the_artifact()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var cli = await WriteFixtureAsync("fake-codex-session-artifacts", $"""
+            cat >/dev/null
+            mkdir -p pomodoro
+            printf '%s' '{ArtifactHtml}' > pomodoro/index.html
+            {CodexAnswer}
+            """);
+        var factory = new RefusingSessionFactory();
+        await using var sessions = new RunnerChatSessions(factory,
+            new ChatSessionPool(2, RunnerChatSessions.IdleLimit, new FakeTimeProvider(), NullLogger.Instance),
+            NullLogger.Instance);
+
+        var (exitCode, completion, _) = await RunArtifactTurnAsync(cli, "codex", sessions,
+            new RemoteChatSessionTurn("project:project-1", "hash-1", "refresh", "Build a timer"));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(0, factory.Opened);
+        Assert.Equal("pomodoro", Assert.Single(completion.GetProperty("artifacts").EnumerateArray()).GetProperty("name").GetString());
+    }
+
+    private sealed class RefusingSessionFactory : IChatCliSessionFactory
+    {
+        public int Opened { get; private set; }
+
+        public Task<ChatCliSession> OpenAsync(ChatCliSessionRequest request, CancellationToken ct)
+        {
+            Opened++;
+            throw new InvalidOperationException("An artifact turn must not open a session.");
+        }
     }
 
     [Fact]
@@ -163,7 +202,8 @@ public sealed partial class RemoteProjectChatRunnerTests
         printf '{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2,"cached_input_tokens":1}}\n'
         """;
 
-    private async Task<(int ExitCode, JsonElement Completion, CompletionHandler Handler)> RunArtifactTurnAsync(string cli, string cliType)
+    private async Task<(int ExitCode, JsonElement Completion, CompletionHandler Handler)> RunArtifactTurnAsync(string cli,
+        string cliType, RunnerChatSessions? sessions = null, RemoteChatSessionTurn? session = null)
     {
         var options = Options(cli);
         var handler = new CompletionHandler();
@@ -174,9 +214,11 @@ public sealed partial class RemoteProjectChatRunnerTests
             CliType = cliType,
             Model = cliType == "claude" ? "claude-opus-5" : "gpt-5.5",
             Artifacts = true,
+            Session = session,
         };
 
-        var exitCode = await new RemoteProjectChatRunner(options, client, _output.WriteLine).RunAsync(work, CancellationToken.None);
+        var exitCode = await new RemoteProjectChatRunner(options, client, _output.WriteLine, sessions)
+            .RunAsync(work, CancellationToken.None);
 
         Assert.NotNull(handler.CompletionJson);
         return (exitCode, JsonDocument.Parse(handler.CompletionJson!).RootElement.Clone(), handler);

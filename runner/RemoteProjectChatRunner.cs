@@ -48,8 +48,13 @@ public sealed class RemoteProjectChatRunner
     public async Task<int> RunAsync(RemoteChatWorkItem work, CancellationToken shutdown)
     {
         _startedAt = DateTime.UtcNow;
+        // AGT-5165: an artifact turn runs one-shot, because only a one-shot process gets the posture
+        // narrowed to its scratch folder; a session keeps the read-only posture it was opened with.
+        var artifactTurn = work.Artifacts && ChatArtifactSandbox.Supports(CliTypeOf(work));
+        if (work.Kind == RemoteChatWorkKinds.Turn && work.Session is not null && artifactTurn)
+            _log($"project-chat-session-skipped workId={work.WorkId} reason=artifacts; running one-shot");
         if (work.Kind == RemoteChatWorkKinds.Turn && work.Session is { } sessionTurn && _sessions is not null
-            && _options.ChatSessions && RunnerChatSessions.Supports(CliTypeOf(work))
+            && !artifactTurn && _options.ChatSessions && RunnerChatSessions.Supports(CliTypeOf(work))
             && !string.IsNullOrWhiteSpace(work.Prompt) && !string.IsNullOrWhiteSpace(work.Model)
             && await RunInSessionAsync(work, sessionTurn, _sessions, shutdown) is { } exitCode)
             return exitCode;
@@ -94,7 +99,7 @@ public sealed class RemoteProjectChatRunner
             var cliType = CliTypeOf(work);
             // AGT-5165: an artifact turn gets a fresh scratch folder outside the checkout; it is
             // the only place the CLI may write. Codex runs from it, Claude from the checkout.
-            if (work.Artifacts && ChatArtifactSandbox.Supports(cliType))
+            if (artifactTurn)
             {
                 try { artifactScratch = ChatArtifactRules.CreateScratch(ArtifactScratchRoot, work.WorkId); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
