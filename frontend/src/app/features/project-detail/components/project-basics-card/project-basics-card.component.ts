@@ -238,9 +238,12 @@ export class ProjectBasicsCardComponent {
         this.saving.set(false);
         this.seed(updated);
         this.serverCheckout.load(updated.id);
-        this.savedMessage.set(renamed || pathsChanged
-          ? 'Saved. Restart the backend before local auto-pickup uses identity or path changes.'
-          : 'Project basics saved.');
+        const runningCards = updated.configurationAppliesAfterJobIds ?? [];
+        this.savedMessage.set(runningCards.length
+          ? `Saved. Changes apply after ${runningCards.join(', ')} ${runningCards.length === 1 ? 'finishes' : 'finish'} running.`
+          : renamed || pathsChanged
+            ? 'Saved. Changes are active for the next pickup.'
+            : 'Project basics saved.');
         this.notifications.success('Project basics saved.');
         if (pathsChanged) this.pathsSaved.emit();
         if (renamed) {
