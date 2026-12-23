@@ -29,12 +29,14 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     private const int BaseMoveWrites = 60;
     private const int IsolationWrites = 95;
 
-    // Each scenario's crash points are their own test class, so the gate runs
-    // them in parallel with the rest of the suite instead of after this class.
-    public sealed class PublicationCrashes : IDisposable
+    // Each scenario's crash points are split by range into test classes of
+    // their own, so the gate runs the ranges side by side with each other and
+    // with the rest of the suite instead of one after another. The first range
+    // also counts the scenario's writes.
+    public sealed class PublicationCrashesPart1 : IDisposable
     {
         private readonly BatchGatePilotFaultInjectionTests _host = new();
-        public static IEnumerable<object[]> Points => CrashPoints(PublicationWrites);
+        public static IEnumerable<object[]> Points => CrashPoints(PublicationWrites, part: 1, parts: 2);
         public void Dispose() => _host.Dispose();
 
         [Fact]
@@ -47,10 +49,22 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
             => _host.PublicationScenarioAsync(crashAt);
     }
 
-    public sealed class BaseMoveCrashes : IDisposable
+    public sealed class PublicationCrashesPart2 : IDisposable
     {
         private readonly BatchGatePilotFaultInjectionTests _host = new();
-        public static IEnumerable<object[]> Points => CrashPoints(BaseMoveWrites);
+        public static IEnumerable<object[]> Points => CrashPoints(PublicationWrites, part: 2, parts: 2);
+        public void Dispose() => _host.Dispose();
+
+        [Theory]
+        [MemberData(nameof(Points))]
+        public Task A_crash_after_any_write_from_formation_to_release_recovers(int crashAt)
+            => _host.PublicationScenarioAsync(crashAt);
+    }
+
+    public sealed class BaseMoveCrashesPart1 : IDisposable
+    {
+        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        public static IEnumerable<object[]> Points => CrashPoints(BaseMoveWrites, part: 1, parts: 2);
         public void Dispose() => _host.Dispose();
 
         [Fact]
@@ -63,15 +77,63 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
             => _host.BaseMoveScenarioAsync(crashAt);
     }
 
-    public sealed class IsolationCrashes : IDisposable
+    public sealed class BaseMoveCrashesPart2 : IDisposable
     {
         private readonly BatchGatePilotFaultInjectionTests _host = new();
-        public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites);
+        public static IEnumerable<object[]> Points => CrashPoints(BaseMoveWrites, part: 2, parts: 2);
+        public void Dispose() => _host.Dispose();
+
+        [Theory]
+        [MemberData(nameof(Points))]
+        public Task A_crash_after_any_write_of_an_abandon_and_re_formation_recovers(int crashAt)
+            => _host.BaseMoveScenarioAsync(crashAt);
+    }
+
+    public sealed class IsolationCrashesPart1 : IDisposable
+    {
+        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 1, parts: 4);
         public void Dispose() => _host.Dispose();
 
         [Fact]
         public async Task Scenario_performs_its_counted_durable_writes()
             => AssertWrites(IsolationWrites, await _host.IsolationScenarioAsync(crashAt: null));
+
+        [Theory]
+        [MemberData(nameof(Points))]
+        public Task A_crash_after_any_write_of_a_red_isolation_recovers(int crashAt)
+            => _host.IsolationScenarioAsync(crashAt);
+    }
+
+    public sealed class IsolationCrashesPart2 : IDisposable
+    {
+        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 2, parts: 4);
+        public void Dispose() => _host.Dispose();
+
+        [Theory]
+        [MemberData(nameof(Points))]
+        public Task A_crash_after_any_write_of_a_red_isolation_recovers(int crashAt)
+            => _host.IsolationScenarioAsync(crashAt);
+    }
+
+    public sealed class IsolationCrashesPart3 : IDisposable
+    {
+        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 3, parts: 4);
+        public void Dispose() => _host.Dispose();
+
+        [Theory]
+        [MemberData(nameof(Points))]
+        public Task A_crash_after_any_write_of_a_red_isolation_recovers(int crashAt)
+            => _host.IsolationScenarioAsync(crashAt);
+    }
+
+    public sealed class IsolationCrashesPart4 : IDisposable
+    {
+        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 4, parts: 4);
+        public void Dispose() => _host.Dispose();
 
         [Theory]
         [MemberData(nameof(Points))]
@@ -520,8 +582,13 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         return parent + "/" + Path.GetFileName(path);
     }
 
-    private static IEnumerable<object[]> CrashPoints(int writes)
-        => Enumerable.Range(1, writes).Select(point => new object[] { point });
+    /// <summary>Crash points of one of <paramref name="parts"/> contiguous ranges of 1..<paramref name="writes"/>.</summary>
+    private static IEnumerable<object[]> CrashPoints(int writes, int part, int parts)
+    {
+        var first = (part - 1) * writes / parts + 1;
+        var last = part * writes / parts;
+        return Enumerable.Range(first, last - first + 1).Select(point => new object[] { point });
+    }
 
     private string? LaneOf(string key)
     {

@@ -12,7 +12,7 @@ using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Theory]
     [Trait("Category", "MachineBound")]
@@ -148,8 +148,11 @@ public sealed partial class TeamMemberEndpointsTests
             await steward.DrainAsync();
         }
     }
+}
 
-    private sealed class StewardModel(string scenario) : ICliOneShot
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class StewardModel(string scenario) : ICliOneShot
     {
         public string CliType => "codex";
         public TaskCompletionSource<string> StewardPrompt { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

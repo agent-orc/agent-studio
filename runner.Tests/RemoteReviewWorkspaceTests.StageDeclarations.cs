@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed partial class RemoteReviewWorkspaceTests
+public sealed partial class RemoteReviewWorkspacePreparationTests : RemoteReviewWorkspaceTests
 {
     /// <summary>
     /// AGT-4990: a review command whose execution stage declares memory and
