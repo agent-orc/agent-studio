@@ -121,6 +121,16 @@ internal static class AtomicFilePublication
     internal static bool TryCreate(string path, ParentDirectoryPolicy parent, Action<Stream> writeContent)
         => Publish(path, parent, AtomicPublishMode.CreateOnly, writeContent, beforePublish: null);
 
+    /// <summary>Flushes an existing file and moves it with one rename, then flushes both folders.</summary>
+    internal static void MoveExisting(string source, string destination)
+    {
+        using (var stream = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            stream.Flush(flushToDisk: FlushesToDisk);
+        MoveWithRetry(source, destination, AtomicPublishMode.Replace);
+        FlushDirectory(destination);
+        FlushDirectory(source);
+    }
+
     private static bool Publish(
         string path,
         ParentDirectoryPolicy parent,

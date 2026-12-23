@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Tasks;
 
@@ -11,10 +12,7 @@ namespace AgentStudio.Tasks;
 /// its sequence. <see cref="TaskMoveFollowUpWorker"/> runs the files in name
 /// order and deletes each one only after it succeeded, so a restart between
 /// the answer and the work loses nothing: the next start runs what is left.
-/// The file is published by an atomic rename without a disk flush: it must
-/// survive a process restart, and a flush on a busy host cost the move answer
-/// up to 1.5 s in the AGT-5318 measurement. A host power loss can drop a
-/// pending anchor, which stays best-effort as before.
+/// The file is published with a durable atomic write.
 /// <para>Without a task repository, or when the file cannot be written,
 /// <see cref="TryEnqueue"/> returns false and the caller runs the work in the
 /// request, as before.</para>
@@ -48,6 +46,7 @@ public sealed class TaskMoveFollowUpQueue
     /// <summary>
     /// Writes the follow-up durably and wakes the worker. False when it is
     /// invalid or could not be written; the caller then runs the work itself.
+    /// A visible publication with an unconfirmed directory flush raises an exception.
     /// </summary>
     public bool TryEnqueue(TaskMoveFollowUp followUp)
     {
@@ -68,12 +67,17 @@ public sealed class TaskMoveFollowUpQueue
                 item = followUp with { Sequence = sequence };
                 System.IO.Directory.CreateDirectory(Directory);
                 var path = PathFor(item);
-                var temporary = path + ".tmp";
-                File.WriteAllText(temporary, JsonSerializer.Serialize(item, Json));
-                File.Move(temporary, path);
+                if (!DurableFile.TryCreate(path, JsonSerializer.SerializeToUtf8Bytes(item, Json)))
+                    throw new IOException($"The follow-up file '{path}' already exists.");
             }
             _wake.Writer.TryWrite(true);
             return true;
+        }
+        catch (DirectoryDurabilityException)
+        {
+            // Publication is visible. Do not run the same follow-up in the request.
+            _wake.Writer.TryWrite(true);
+            throw;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -96,8 +100,9 @@ public sealed class TaskMoveFollowUpQueue
     internal void RemoveAbandonedTemporaryFiles(TimeSpan olderThan)
     {
         if (Directory is null || !System.IO.Directory.Exists(Directory)) return;
-        foreach (var path in System.IO.Directory.EnumerateFiles(Directory, "*.json.tmp", SearchOption.TopDirectoryOnly))
+        foreach (var path in System.IO.Directory.EnumerateFiles(Directory, "*.tmp", SearchOption.TopDirectoryOnly))
         {
+            if (!Path.GetFileName(path).Contains(".json.", StringComparison.Ordinal)) continue;
             try
             {
                 if (_time.GetUtcNow().UtcDateTime - File.GetLastWriteTimeUtc(path) > olderThan) File.Delete(path);
@@ -116,7 +121,8 @@ public sealed class TaskMoveFollowUpQueue
         {
             var failed = Path.Combine(Path.GetDirectoryName(path)!, "failed");
             System.IO.Directory.CreateDirectory(failed);
-            File.Move(path, Path.Combine(failed, Path.GetFileName(path)), overwrite: true);
+            AtomicFilePublication.FlushDirectory(failed);
+            DurableFile.Move(path, Path.Combine(failed, Path.GetFileName(path)));
             _logger.LogError("move-follow-up-parked file={File} reason={Reason}", Path.GetFileName(path), reason);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

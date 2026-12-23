@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -83,6 +84,38 @@ public sealed class TaskMoveFollowUpPolicyTests : IDisposable
         Assert.Empty(queue.Pending());
         Assert.True(queue.TryEnqueue(FollowUp(anchor: Anchor)));
         Assert.Single(queue.Pending());
+    }
+
+    [Fact]
+    public void Unconfirmed_enqueue_does_not_request_inline_execution()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var queue = Queue();
+        using var fault = AtomicFilePublication.OverrideDirectoryOperationsForTests(
+            _ => 42, _ => -1, _ => { });
+
+        Assert.Throws<DirectoryDurabilityException>(() => queue.TryEnqueue(FollowUp(anchor: Anchor)));
+        Assert.Single(queue.Pending());
+        Assert.True(queue.Wake.TryRead(out _));
+    }
+
+    [Fact]
+    public void Failed_park_keeps_the_pending_file_and_retry_moves_it_once()
+    {
+        var queue = Queue();
+        Assert.True(queue.TryEnqueue(FollowUp(anchor: Anchor)));
+        var path = Assert.Single(queue.Pending());
+        var content = File.ReadAllText(path);
+        using (AtomicFilePublication.OverrideMoveForTests(
+            (_, _, _) => throw new IOException("injected move failure"), TimeSpan.Zero))
+        {
+            queue.Park(path, "failed");
+        }
+
+        Assert.Equal(content, File.ReadAllText(path));
+        queue.Park(path, "failed");
+        Assert.Empty(queue.Pending());
+        Assert.Equal(content, File.ReadAllText(Path.Combine(queue.Directory!, "failed", Path.GetFileName(path))));
     }
 
     [Fact]

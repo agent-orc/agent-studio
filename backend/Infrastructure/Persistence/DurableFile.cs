@@ -39,6 +39,14 @@ public static class DurableFile
     public static void WriteAllBytes(string path, byte[] content, UnixFileMode? unixMode = null)
         => Write(path, stream => stream.Write(content), unixMode);
 
+    /// <summary>Publishes a new file without replacing an existing destination.</summary>
+    internal static bool TryCreate(string path, byte[] content)
+        => AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.MustExist, stream => stream.Write(content));
+
+    /// <summary>Moves an existing file into an existing folder, replacing any previous destination.</summary>
+    internal static void Move(string source, string destination)
+        => AtomicFilePublication.MoveExisting(source, destination);
+
     /// <summary>
     /// Replaces <paramref name="path"/> with what <paramref name="writeContent"/> writes.
     /// An exception from the callback or the write publishes nothing; a

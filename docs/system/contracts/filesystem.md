@@ -163,8 +163,9 @@ Normal writers use `POST /api/projects/{project}/test-runs` and
 `<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
 after the move answers (AGT-5318): the provenance anchor of the move and the
 branch reclaim of an archive move. The move request writes one JSON file per
-follow-up, named by a 19-digit sequence, by an atomic rename without a disk
-flush. `TaskMoveFollowUpWorker` runs the files in name order, so the
+follow-up, named by a 19-digit sequence, by a durable atomic publication
+with file and supported directory flushes. `TaskMoveFollowUpWorker` runs the
+files in name order, so the
 follow-ups of one card keep the order of its moves, and deletes a file only
 after its work succeeded; a process restart runs what is left. A follow-up
 that fails eight times, or a file that is unreadable or names an unknown kind,
