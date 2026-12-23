@@ -329,12 +329,13 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         var clock = new FakeTimeProvider(Now.AddHours(7));
         var occupied = 1;
         var reserved = false;
+        string? condition = null;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
             () => new(0.1, occupied), _ => { })
         {
-            CodingCapacityReserved = value => reserved = value,
+            CodingCapacityReserved = value => (reserved, condition) = (value is not null, value ?? condition),
             CommandExecutor = async (_, ct) =>
             {
                 entered.TrySetResult();
@@ -344,6 +345,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         };
         await scheduler.TickAsync(default);
         Assert.True(reserved);
+        Assert.Equal("coding slots 1/1 in use, above the post-merge share of 50%", condition);
         Assert.Empty(host.Runs);
         Assert.Contains("Waiting 00.07:01:00", host.Observations[target.ProjectId].AdmissionReason);
         Assert.Contains("coding slots 1/1", host.Observations[target.ProjectId].AdmissionReason);
@@ -386,9 +388,9 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             AdmissionChanged = reason => refusal = reason,
             CodingCapacityReserved = value =>
             {
-                reservations.Enqueue(value);
+                reservations.Enqueue(value is not null);
                 // In the first pass, draining coding lets the other project start.
-                if (value && reserveBeforeRun) Volatile.Write(ref occupied, 0);
+                if (value is not null && reserveBeforeRun) Volatile.Write(ref occupied, 0);
             },
             CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
         };
@@ -512,7 +514,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             return new(0.1, occupied);
         }, logs.Enqueue)
         {
-            CodingCapacityReserved = value => reserved = value,
+            CodingCapacityReserved = value => reserved = value is not null,
             CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
         };
         await scheduler.TickAsync(default);
@@ -548,33 +550,115 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         }, TimeSpan.FromSeconds(30)), "The checkout claim was not released after the abandoned step returned.");
     }
 
+    /// <summary>
+    /// AGT-5344: two coding runners on one machine share the limit of five coding
+    /// slots. The other runner always holds three slots because it keeps claiming
+    /// Ready cards. The due window counts the slots its reservation holds, so it
+    /// starts within the bound once this runner's own coding runs have ended.
+    /// </summary>
     [Fact]
-    public async Task CodingReservationUnconfirmedPastTheRunLimitIsReleasedWithALogLine()
+    public async Task DueWindowStartsWithinTheBoundWhileTheOtherHostKeepsClaiming()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var clock = new FakeTimeProvider(Now.AddHours(7));
+        var local = Directory.CreateDirectory(Path.Combine(_root, "runners", "coding-a")).FullName;
+        var other = Directory.CreateDirectory(Path.Combine(_root, "runners", "coding-b")).FullName;
+        void Occupy(string directory, int slots)
+        {
+            foreach (var file in Directory.GetFiles(directory, "*.slot.json")) File.Delete(file);
+            for (var slot = 0; slot < slots; slot++) File.WriteAllText(Path.Combine(directory, $"CAR-{slot}.slot.json"), "{}");
+        }
+        var occupied = 3;
+        Occupy(local, occupied);
+        Occupy(other, 3);
+        string? reservation = null;
+        var conditions = new List<string>();
+        var probe = PostMergeHostScheduler.HostProbe(() => occupied, () => [local, other]);
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 5, [local, other], clock,
+            () => probe() with { LoadPerCore = 0.1 }, _ => { })
+        {
+            CodingCapacityReserved = value =>
+            {
+                reservation = value;
+                if (value is not null) conditions.Add(value);
+            },
+            CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
+        };
+        var open = new HostResourceAdmissionDecision(5, "load/core 0.10 is below 0.85", 0.1);
+
+        var started = TimeSpan.MinValue;
+        for (var elapsed = TimeSpan.Zero; elapsed <= AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound; elapsed += TimeSpan.FromMinutes(1))
+        {
+            await scheduler.TickAsync(default);
+            if (host.Runs.Any(run => run.Project == target.ProjectId)) { started = elapsed; break; }
+            // One local coding run ends every ten minutes. This runner claims the next
+            // Ready card only while its coding admission is open.
+            if (elapsed.Minutes % 10 == 9) occupied--;
+            if (occupied < 5 && HostAdmissionPolicy.ReservePostMergeCapacity(open, reservation).Admitted) occupied++;
+            Occupy(local, occupied);
+            clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.InRange(started, TimeSpan.Zero, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound);
+        Assert.Contains(host.Runs, run => run.Project == target.ProjectId && run.Status == "green");
+        Assert.Equal("coding slots 3/5 in use, above the post-merge share of 50%", conditions[0]);
+        Assert.Null(reservation);
+    }
+
+    /// <summary>
+    /// AGT-5344: a reservation that keeps coding slots closed for the bound without
+    /// its window starting yields; the host takes coding work again, and the window
+    /// keeps its place and reserves again after the same time.
+    /// </summary>
+    [Fact]
+    public async Task ReservationWithoutStartWithinTheBoundYieldsToCodingWorkAndKeepsTheWindow()
     {
         var target = (await CreateProjectsAsync())[0];
         using var host = new FakeHost([target]);
         var clock = new FakeTimeProvider(Now.AddHours(5));
-        var reserved = false;
+        var occupied = 1;
+        string? reservation = null;
         var logs = new ConcurrentQueue<string>();
         var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
-            () => new(0.1, 1), logs.Enqueue) { CodingCapacityReserved = value => reserved = value };
+            () => new(0.1, occupied), logs.Enqueue)
+        {
+            CodingCapacityReserved = value => reservation = value,
+            CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
+        };
+        var open = new HostResourceAdmissionDecision(1, "load/core 0.10 is below 0.85", 0.1);
         await scheduler.TickAsync(default);
-        Assert.True(reserved);
+        Assert.Equal("coding slots 1/1 in use, above the post-merge share of 50%", reservation);
+        Assert.False(HostAdmissionPolicy.ReservePostMergeCapacity(open, reservation).Admitted);
 
-        clock.Advance(PostMergeHostScheduler.ReservationLimit);
-        Assert.False(scheduler.ReleaseStaleReservation());
-        Assert.True(reserved);
-        clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.True(scheduler.ReleaseStaleReservation());
-        Assert.False(reserved);
-        Assert.Contains($"post-merge project={target.ProjectId}: coding reservation released, unconfirmed for 211 minutes, "
-            + "longer than the run limit plus margin of 210 minutes", logs);
-
-        // A window that still waits confirms a fresh reservation on its next poll.
+        clock.Advance(AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound - TimeSpan.FromMinutes(1));
         await scheduler.TickAsync(default);
-        Assert.True(reserved);
+        Assert.False(scheduler.YieldOverdueReservation());
+        Assert.NotNull(reservation);
+
         clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.False(scheduler.ReleaseStaleReservation());
+        Assert.True(scheduler.YieldOverdueReservation());
+        Assert.Null(reservation);
+        Assert.Contains(logs, line => line.StartsWith($"post-merge project={target.ProjectId}: coding reservation yielded "
+            + "after 50 minutes without a start (bound 50 minutes), waiting for: coding slots 1/1 in use, "
+            + "above the post-merge share of 50%; coding work resumes until ", StringComparison.Ordinal));
+
+        // During the yield the host takes coding work while the window stays pending.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await scheduler.TickAsync(default);
+        Assert.Null(reservation);
+        Assert.True(HostAdmissionPolicy.ReservePostMergeCapacity(open, reservation).Admitted);
+        Assert.Empty(host.Runs);
+        Assert.Contains("coding slots 1/1", host.Observations[target.ProjectId].AdmissionReason);
+
+        // After the yield the window reserves again and starts once the slot is free.
+        clock.Advance(AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound);
+        await scheduler.TickAsync(default);
+        Assert.NotNull(reservation);
+        occupied = 0;
+        await scheduler.TickAsync(default);
+        Assert.Contains(host.Runs, run => run.Project == target.ProjectId && run.Status == "green");
+        Assert.Null(reservation);
     }
 
     private async Task<List<PostMergeProjectTarget>> CreateProjectsAsync()

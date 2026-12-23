@@ -41,6 +41,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<HiringTrials>();
         registrations.AddSingleton<TeamHiring>();
         registrations.AddSingleton<ChangeImpactService>();
+        registrations.AddSingleton<WorkspaceSkillStore>();
         registrations.AddSingleton<SkillLibraryService>();
         registrations.AddHttpClient(HiringTrials.ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });

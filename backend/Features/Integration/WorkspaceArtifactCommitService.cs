@@ -1388,7 +1388,8 @@ public sealed class WorkspaceArtifactCommitService
     {
         var normalized = path.Replace('\\', '/');
         return normalized.StartsWith("logs/bus/", StringComparison.OrdinalIgnoreCase)
-            || normalized.StartsWith(".metadata/attempt-authority", StringComparison.OrdinalIgnoreCase);
+            || normalized.StartsWith(".metadata/attempt-authority", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith(".metadata/move-follow-ups/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Normalize exclude globs into git reset pathspecs (default magic,

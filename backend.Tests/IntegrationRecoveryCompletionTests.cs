@@ -39,7 +39,7 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
         var folder = Path.Combine(watch, TaskStates.Ready, card);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), System.Text.Json.JsonSerializer.Serialize(new
-        { id = card, title = "Conflict recovery", state = TaskStates.Ready, agent = "codex", kind = TaskKinds.Task }));
+        { id = card, key = card, title = "Conflict recovery", state = TaskStates.Ready, agent = "codex", kind = TaskKinds.Task }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Resolve the prepared conflict.");
         var deliverySha = new string('a', 40);
         using var gitFixture = changedResult ? new IntegrationPreparationFixtureTests() : null;
@@ -72,17 +72,15 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
         using var http = factory.CreateClient();
         using var client = new Runner::AgentRunner.TaskServerClient(http, runnerId);
         await client.RegisterAsync(project, "service", default);
+        // Startup recovery must not see an orphan Progress card. Start its
+        // lane only after unrelated workers are off; a direct start needs
+        // the card in Progress (AGT-5331).
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var move = factory.Services.GetRequiredService<TaskStateMachine>().MoveJob(
+            card, TaskStates.Progress, watch, expectedSourceState: TaskStates.Ready);
+        Assert.Equal(MoveJobStatus.Success, move.Status);
         var lease = (await client.AcquireLeaseAsync(new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest(
             card, runnerId, project, "host", 42, "codex"), default)).Lease!;
-        // Startup recovery must not see an orphan Progress card. Start its
-        // lane only after the real lease exists and unrelated workers are off.
-        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
-        if (scanner.FindJob(card, watch)!.State == TaskStates.Ready)
-        {
-            var move = factory.Services.GetRequiredService<TaskStateMachine>().MoveJob(
-                card, TaskStates.Progress, watch, expectedSourceState: TaskStates.Ready);
-            Assert.Equal(MoveJobStatus.Success, move.Status);
-        }
         Assert.Equal(TaskStates.Progress, scanner.FindJob(card, watch)!.State);
         var resultSha = resolvedSha ?? (pinned ? deliverySha : new string('b', 40));
         var resultRef = FencedGitRefs.ImmutableResult(lease.AttemptId!, lease.FencingToken, resultSha);

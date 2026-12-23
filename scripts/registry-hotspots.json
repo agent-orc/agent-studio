@@ -17,6 +17,13 @@
       "bytes": 64455
     },
     {
+      "path": "docs/system/contracts/role-skills.md",
+      "status": "split-by-feature",
+      "strategy": "AGT-5259: keep the declaration grammar, package sidecar fields, selection and Skill library rows in this page. Put feature contracts with their own routes or stores in sibling pages linked from a short section here, starting with workspace-skill-packages.md; archive import (AGT-5269) and later skill features add their own pages.",
+      "lines": 453,
+      "bytes": 28145
+    },
+    {
       "path": ".agents/skills/operator/SKILL.md",
       "status": "split-by-feature",
       "strategy": "AGT-5255: keep when to invoke, the package and command overview and the watch loop in the core package. Put guardrails, card work, routine commands and runbooks in operator-* packages that require the core, each within the SL-D6 size class.",

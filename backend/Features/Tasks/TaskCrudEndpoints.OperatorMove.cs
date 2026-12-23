@@ -19,7 +19,10 @@ public static partial class TaskCrudEndpoints
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
-        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        using (TaskSwitchTrace.Span("lock.claim-gate"))
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        // AGT-5318: the stage breakdown of the timing line names each part.
+        var checks = TaskSwitchTrace.Span("move.checks");
         try
         {
             var card = scanner.FindJob(jobId, watchPath);
@@ -76,14 +79,19 @@ public static partial class TaskCrudEndpoints
             var intent = RunDispositionPolicy.ParseMoveIntent(request.RunIntent);
             var toBacklog = request.TargetState == TaskStates.Backlog;
             var revokeToBacklog = toBacklog && intent == RunMoveIntent.Revoke;
-            // Remote claims normally use the visible card key. Older callers
-            // can still hold a lease under the storage key.
+            // AGT-5331: a move out of Progress takes the card's run with it,
+            // whatever the target lane is.
+            var revokeFromProgress = intent == RunMoveIntent.Revoke
+                && card.State == TaskStates.Progress && request.TargetState != card.State;
+            // Remote claims file the run under the authority key (the visible
+            // card key). Older callers can still hold a lease under the storage key.
+            var authorityKey = TaskIdentity.AuthorityKey(card);
             var live = request.TargetState != card.State
-                ? (toBacklog && card.Key is { } key ? leases.Peek(key).Lease : null)
-                    ?? leases.Peek(card.TaskKey).Lease
+                ? leases.Peek(authorityKey).Lease
+                    ?? (authorityKey != card.TaskKey ? leases.Peek(card.TaskKey).Lease : null)
                 : null;
-            var backlogRun = revokeToBacklog
-                ? authority.GetTaskProjection(live?.TaskKey ?? card.Key ?? card.TaskKey).CurrentRunAttempt
+            var currentRun = revokeToBacklog || revokeFromProgress
+                ? authority.GetTaskProjection(live?.TaskKey ?? authorityKey).CurrentRunAttempt
                     ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
                 : null;
             if (live is not null && intent is null)
@@ -134,8 +142,10 @@ public static partial class TaskCrudEndpoints
                 operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
                 expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
                 requireVerifiedPublication: requireVerifiedPublication);
+            checks.Dispose();
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
+            using var followUp = TaskSwitchTrace.Span("move.follow-up");
             if (moved.Status != MoveJobStatus.Success
                 && TimelineActors.IsHuman(OperatorActor(context)))
                 timeline.Append(card.FolderPath, TimelineEventKinds.OwnerMoveRefused,
@@ -164,8 +174,8 @@ public static partial class TaskCrudEndpoints
             }
             // A lease can expire before the move while retaining finalization
             // custody. A settled run in Progress can still own the engine handoff.
-            var revokeRun = backlogRun is not null && (backlogRun.State == AttemptLifecycleState.Leased
-                || backlogRun.CompletionPending || card.State == TaskStates.Progress) ? backlogRun : null;
+            var revokeRun = currentRun is not null && (currentRun.State == AttemptLifecycleState.Leased
+                || currentRun.CompletionPending || card.State == TaskStates.Progress) ? currentRun : null;
             if (moved.Status == MoveJobStatus.Success && (revokeRun?.AttemptId ?? live?.AttemptId) is { } attemptId
                 && intent == RunMoveIntent.Revoke)
             {
@@ -196,6 +206,7 @@ public static partial class TaskCrudEndpoints
         }
         finally
         {
+            checks.Dispose();
             LeaseEndpoints.ClaimGate.Release();
         }
     }

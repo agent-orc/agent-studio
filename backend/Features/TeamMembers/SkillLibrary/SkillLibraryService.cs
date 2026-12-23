@@ -7,12 +7,12 @@ using AgentStudio.Shared;
 namespace AgentStudio.TeamMembers;
 
 /// <summary>
-/// AGT-5076: the Skill library. It lists the skill packages this installation delivers
-/// (<see cref="RunSkillSelector.InstalledPackages"/>) through the sidecar validator, and per
-/// skill the cards of one workspace whose runs recorded it in their version set.
+/// AGT-5076: the Skill library. It lists the skill packages runs in one workspace can receive,
+/// the product packages and the workspace's own (AGT-5259, <see cref="WorkspaceSkillStore.Catalogue(string)"/>),
+/// through the sidecar validator, and per skill the cards of the workspace whose runs recorded it in their version set.
 /// </summary>
 internal sealed class SkillLibraryService(StudioDecisionStore decisions, ProjectRegistry projects, ITaskScanner scanner,
-    AgentStudio.Runtime.BuildIdentity build)
+    AgentStudio.Runtime.BuildIdentity build, WorkspaceSkillStore workspaceSkills)
 {
     /// <summary>
     /// AGT-5268: the export archive of one installed skill version and the skills it requires,
@@ -30,7 +30,8 @@ internal sealed class SkillLibraryService(StudioDecisionStore decisions, Project
                 .Select(entry => entry.DecisionId).Distinct(StringComparer.Ordinal).ToArray());
     }
 
-    internal IReadOnlyList<SkillLibraryEntry> List() => SkillLibrary.Entries(RunSkillSelector.InstalledPackages());
+    internal IReadOnlyList<SkillLibraryEntry> List(string workspaceId) =>
+        SkillLibrary.Entries(workspaceSkills.Catalogue(workspaceId));
 
     /// <summary>
     /// The skill and its cards in the workspace, newest use first, or null for an id the
@@ -38,7 +39,7 @@ internal sealed class SkillLibraryService(StudioDecisionStore decisions, Project
     /// </summary>
     internal SkillLibraryDetail? Detail(string workspaceId, string skillId, Func<string, bool> shows)
     {
-        if (List().FirstOrDefault(entry => entry.Id == skillId) is not { } skill) return null;
+        if (List(workspaceId).FirstOrDefault(entry => entry.Id == skillId) is not { } skill) return null;
         var inWorkspace = projects.List().Where(project => project.WorkspaceId == workspaceId && shows(project.Id)).ToArray();
         if (inWorkspace.Length == 0) return new(skill, [], []);
 
@@ -73,7 +74,7 @@ internal sealed class SkillLibraryService(StudioDecisionStore decisions, Project
     /// </summary>
     internal SkillRevisionProposal? Proposal(string workspaceId, string skillId, string? version, Func<string, bool> shows)
     {
-        if (List().FirstOrDefault(entry => entry.Id == skillId) is not { OwnerRoleId: { } owner } skill) return null;
+        if (List(workspaceId).FirstOrDefault(entry => entry.Id == skillId) is not { OwnerRoleId: { } owner } skill) return null;
         var inWorkspace = projects.List().Where(project => project.WorkspaceId == workspaceId && shows(project.Id)).ToArray();
         var findings = Findings(skillId, inWorkspace)
             .FirstOrDefault(entry => string.Equals(entry.Version, version, StringComparison.Ordinal));

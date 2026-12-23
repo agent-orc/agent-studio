@@ -186,6 +186,11 @@ public static class RunSkillPolicy
             if (skill.GetProperty("kind").GetString() is "task-procedure" or "project-knowledge")
                 ids.Add(skill.GetProperty("id").GetString()!);
         }
+        // A replacement takes the class of the declaration it fills.
+        foreach (var package in selection.Packages)
+        {
+            if (package.Replaces is { } replaced && ids.Contains(replaced)) ids.Add(package.SkillId);
+        }
         return ids;
     }
 

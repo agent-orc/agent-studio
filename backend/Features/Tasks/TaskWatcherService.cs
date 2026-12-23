@@ -60,6 +60,12 @@ public class TaskWatcherService : BackgroundService
     /// task index by itself.
     /// </summary>
     public event Action<string>? OnPathChanged;
+    /// <summary>
+    /// A task folder watcher reported an error, such as a kernel queue
+    /// overflow, or was started again after it stopped. Events may have been
+    /// lost, so the task index has to rescan (AGT-5341).
+    /// </summary>
+    public event Action? OnWatchError;
 
     private static StringComparer PathComparer =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -91,7 +97,11 @@ public class TaskWatcherService : BackgroundService
         lock (_lock)
         {
             if (!_disposed)
-                _archiveReconcileTimer = new Timer(_ => ReconcileArchivedCards(), null,
+                _archiveReconcileTimer = new Timer(_ =>
+                {
+                    RestartStoppedWatchers();
+                    ReconcileArchivedCards();
+                }, null,
                     _archiveReconcileInterval, _archiveReconcileInterval);
         }
         stoppingToken.Register(DisposeResources);
@@ -152,11 +162,7 @@ public class TaskWatcherService : BackgroundService
                 watchPath,
                 directory => IsArchivedCardFolder(watchPath, directory),
                 change => HandleChange(watchPath, change.FullPath, change.ChangeType, change.OldFullPath),
-                error =>
-                {
-                    lock (_lock) _lastError = error.Message;
-                    _logger.LogWarning(error, "Task folder watcher error for {Path}", watchPath);
-                },
+                error => HandleWatcherError(entry, error),
                 _logger);
             bool added;
             lock (_lock)
@@ -184,6 +190,71 @@ public class TaskWatcherService : BackgroundService
             _logger.LogError(ex, "Failed to start watcher for {Path}", entry.Path);
             return false;
         }
+    }
+
+    /// <summary>
+    /// A watcher error means events may be lost: ask for a rescan. A watcher
+    /// that stopped is dropped and started again, so file events resume
+    /// without a process restart. If the new start fails, the periodic
+    /// archive reconciliation retries it.
+    /// </summary>
+    private void HandleWatcherError(WatchPathEntry entry, Exception error)
+    {
+        lock (_lock) _lastError = error.Message;
+        _logger.LogWarning(error, "Task folder watcher error for {Path}", entry.Path);
+        RaiseWatchError();
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.Path));
+        SelectiveDirectoryWatcher[] stopped;
+        bool restartNow;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            stopped = _watchers.Where(watcher => watcher.IsFaulted
+                && string.Equals(watcher.Root, root, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (stopped.Length == 0) return;
+            foreach (var watcher in stopped) _watchers.Remove(watcher);
+            _restartEntries[root] = entry;
+            // A watcher that keeps failing right after its start waits for
+            // the periodic retry instead of restarting in a tight loop.
+            var now = DateTime.UtcNow;
+            restartNow = !_restartedAt.TryGetValue(root, out var last) || now - last >= _archiveReconcileInterval;
+            if (restartNow) _restartedAt[root] = now;
+        }
+        foreach (var watcher in stopped)
+        {
+            try { watcher.Dispose(); }
+            catch (Exception ex) { SilentCatch.Note(ex, "TaskWatcherService: faulted watcher dispose"); }
+        }
+        // Start the replacement off the failed watcher's reader thread.
+        if (restartNow) ThreadPool.QueueUserWorkItem(_ => RestartStoppedWatchers());
+    }
+
+    private void RestartStoppedWatchers()
+    {
+        // The timer and an error can both ask; one restart per root at a time.
+        lock (_restartGate)
+        {
+            KeyValuePair<string, WatchPathEntry>[] entries;
+            lock (_lock)
+            {
+                if (_disposed) return;
+                entries = _restartEntries.ToArray();
+            }
+            foreach (var (root, entry) in entries)
+            {
+                if (!EnsureWatching(entry)) continue;
+                lock (_lock) _restartEntries.Remove(root);
+                _logger.LogInformation("Task folder watcher restarted for {Path}", entry.Path);
+                // Changes between the failure and the restart raised no event.
+                RaiseWatchError();
+            }
+        }
+    }
+
+    private void RaiseWatchError()
+    {
+        try { OnWatchError?.Invoke(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "OnWatchError subscriber threw"); }
     }
 
     private void EnsureWikiWatching(WatchPathEntry entry)
@@ -266,6 +337,10 @@ public class TaskWatcherService : BackgroundService
     private readonly Dictionary<string, PendingWikiDispatch> _pendingWikiDispatches =
         new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
+    /// <summary>Watch paths whose task folder watcher stopped and is not running again yet.</summary>
+    private readonly Dictionary<string, WatchPathEntry> _restartEntries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _restartedAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _restartGate = new();
 
     private sealed class PendingDispatch(string path, Timer timer)
     {
@@ -372,7 +447,7 @@ public class TaskWatcherService : BackgroundService
     internal bool IsWatchingFolder(string watchPath, string folder)
         => FindWatcher(watchPath)?.IsWatching(folder) == true;
 
-    private SelectiveDirectoryWatcher? FindWatcher(string watchPath)
+    internal SelectiveDirectoryWatcher? FindWatcher(string watchPath)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
         lock (_lock)

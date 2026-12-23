@@ -32,6 +32,7 @@ AgentStudio.Cli.CodexOneShot | Singleton | AgentStudio.Cli.CodexOneShot
 AgentStudio.Cli.CombinedOneShotJobs | Singleton | AgentStudio.Cli.CombinedOneShotJobs
 AgentStudio.Cli.DistributionFeed | Singleton | AgentStudio.Cli.DistributionFeed
 AgentStudio.Cli.DistributionRoundService | Singleton | AgentStudio.Cli.DistributionRoundService
+AgentStudio.Cli.FitOutcomeService | Singleton | AgentStudio.Cli.FitOutcomeService
 AgentStudio.Cli.GenericCliExecutionService [key: claude] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: codex] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
 AgentStudio.Cli.GenericCliExecutionService [key: gemini] | Singleton | factory -> AgentStudio.Cli.GenericCliExecutionService
@@ -42,6 +43,7 @@ AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.ClaudeUsageParser
 AgentStudio.Cli.ICliUsageParser | Singleton | AgentStudio.Cli.CodexUsageParser
 AgentStudio.Cli.IDistributionMoveApplier | Singleton | AgentStudio.Cli.DistributionMoveApplier
 AgentStudio.Cli.IDistributionRoundInputs | Singleton | AgentStudio.Cli.DistributionRoundInputs
+AgentStudio.Cli.IFitOutcomeSource | Singleton | AgentStudio.Cli.FitOutcomeSource
 AgentStudio.Cli.IMarkdownRenderer | Singleton | AgentStudio.Cli.MarkdigRenderer
 AgentStudio.Cli.IModelEquivalenceCatalog | Singleton | AgentStudio.Cli.ModelEquivalenceCatalog
 AgentStudio.Cli.IModelSelectionLedger | Singleton | factory -> AgentStudio.Cli.IModelSelectionLedger
@@ -837,6 +839,8 @@ AgentStudio.Tasks.TaskIntegrationStatusService | Singleton | AgentStudio.Tasks.T
 AgentStudio.Tasks.TaskKeyResolver | Singleton | AgentStudio.Tasks.TaskKeyResolver
 AgentStudio.Tasks.TaskListGitProjectionCache | Singleton | AgentStudio.Tasks.TaskListGitProjectionCache
 AgentStudio.Tasks.TaskLiveStatusProjection | Singleton | AgentStudio.Tasks.TaskLiveStatusProjection
+AgentStudio.Tasks.TaskMoveFollowUpHandler | Singleton | AgentStudio.Tasks.TaskMoveFollowUpHandler
+AgentStudio.Tasks.TaskMoveFollowUpQueue | Singleton | AgentStudio.Tasks.TaskMoveFollowUpQueue
 AgentStudio.Tasks.TaskMutationService | Singleton | AgentStudio.Tasks.TaskMutationService
 AgentStudio.Tasks.TaskProvenanceService | Singleton | AgentStudio.Tasks.TaskProvenanceService
 AgentStudio.Tasks.TaskReader | Singleton | AgentStudio.Tasks.TaskReader
@@ -927,6 +931,7 @@ AgentStudio.TeamMembers.TeamMemberSchedulingService | Singleton | AgentStudio.Te
 AgentStudio.TeamMembers.TeamMemberSweepCoordinator | Singleton | AgentStudio.TeamMembers.TeamMemberSweepCoordinator
 AgentStudio.TeamMembers.TeamRetirements | Singleton | AgentStudio.TeamMembers.TeamRetirements
 AgentStudio.TeamMembers.TeamTemplateCatalog | Singleton | AgentStudio.TeamMembers.TeamTemplateCatalog
+AgentStudio.TeamMembers.WorkspaceSkillStore | Singleton | AgentStudio.TeamMembers.WorkspaceSkillStore
 AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials
 AgentStudio.Telemetry.ITelemetryEnvironmentDirectory | Singleton | AgentStudio.Telemetry.DeclaredTelemetryEnvironments
 AgentStudio.Telemetry.ITelemetryIngestCredentials | Singleton | AgentStudio.Telemetry.AccessStoreTelemetryIngestCredentials
@@ -1112,6 +1117,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.DecisionRe
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.DeliveryChainReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BatchMoveJobCoordinator
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskIndexCacheDiagnosticsService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskMoveFollowUpWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.MemoryFootprintCensusService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiMemoryMonitor
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiLatencyMonitor

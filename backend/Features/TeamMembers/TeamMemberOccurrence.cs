@@ -342,6 +342,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly WorkspaceSettingsService? _workspaceSettings;
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
+    private readonly WorkspaceSkillStore? _workspaceSkills;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -359,8 +360,9 @@ public sealed partial class TeamMemberOccurrenceService
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null)
+        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null)
     {
+        _workspaceSkills = workspaceSkills;
         _versions = versions;
         _managers = managers;
         _scheduling = scheduling; _activations = activations; _items = items; _reports = reports;
@@ -585,7 +587,8 @@ public sealed partial class TeamMemberOccurrenceService
                             && scopedProjects.Any(p => WatchPathComparison.PathsEqual(p.StorageLocation, source.WatchPath))
                             ? source.ProjectName : null;
                         var walk = DesignWalkSession.Grounds(id, walkInput, proposalProject, activation, _reports.List(workspace));
-                        walkSkills = TeamMemberSessionSkills.Select(activation, TeamMemberSessionSkills.DesignWalk, runId);
+                        walkSkills = TeamMemberSessionSkills.Select(activation, TeamMemberSessionSkills.DesignWalk, runId,
+                            catalogue: _workspaceSkills?.Catalogue(workspace));
                         try
                         {
                             var renderedWalkPrompt = DesignWalkSession.Prompt(_prompts, walk, walkInput,
@@ -621,7 +624,8 @@ public sealed partial class TeamMemberOccurrenceService
                 // Occurrence sessions name no repository-relative paths: dossier sources are citable
                 // documents and investigation paths are checkout roots, so skills match on role and mode.
                 var skills = walkMaterial is not null ? walkSkills : TeamMemberSessionSkills.Select(activation,
-                    TeamMemberSessionSkills.Kind(fleet, false, grounds.CardPlanning is not null, investigation), runId);
+                    TeamMemberSessionSkills.Kind(fleet, false, grounds.CardPlanning is not null, investigation), runId,
+                    catalogue: _workspaceSkills?.Catalogue(workspace));
                 var skillPreface = TeamMemberSessionSkills.Preface(skills);
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
                 (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null || grounds.GoalOccurrence is not null

@@ -82,6 +82,19 @@ registration, or have the Owner enter an existing absolute checkout path on the
 Studio server in the project form. The path must name a Git checkout that the
 backend service user can read and write. The project settings page also lets an
 Owner repair the path of a project registered before this checkout step existed.
+For a project whose repository URL was added later, save the URL in Project
+basics and choose **Create server checkout** in the **No server checkout**
+notice. Studio uses the same server Git access and managed checkout location
+as registration. Progress is shown until the checkout is registered, and a
+failure shows the reason and **Try again**. An occupied checkout destination
+is reported without modifying it. A manually supplied checkout path is
+preserved. The integration branch setting accepts Git branch names such as
+`main` or `develop`, or a blank value to follow the default branch.
+
+The Owner-only `GET /api/projects/{projectId}/server-checkout` reports the
+checkout state; `POST` starts the clone and returns HTTP 202. Poll GET until
+the state is `ready` (with the registered path) or `failed` (with an error).
+Both routes also work on the local profile.
 Use the project's repository URL as its origin and ensure the integration branch
 exists on that remote. A Runner checkout on another host does not replace the
 monolith checkout, which owns integration worktrees and refs.
