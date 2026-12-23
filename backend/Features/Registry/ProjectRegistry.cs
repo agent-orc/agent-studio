@@ -729,6 +729,18 @@ public sealed partial class ProjectRegistry
             trimmed == null ? "repository-path-cleared" : "repository-path-set");
     }
 
+    internal ProjectRecord RegisterServerCheckout(ProjectRecord expected, string checkout)
+    {
+        var path = ValidateRepositoryPath(checkout);
+        return MutateLocked(expected.Id, current =>
+        {
+            if (!string.IsNullOrWhiteSpace(current.RepositoryPath)
+                || RemoteProjectRepositoryResolver.ResolveRepositoryUrl(current) != RemoteProjectRepositoryResolver.ResolveRepositoryUrl(expected))
+                throw new InvalidOperationException("The project repository registration changed during checkout.");
+            return current with { RepositoryPath = path, RootPath = string.IsNullOrWhiteSpace(current.RootPath) ? path : current.RootPath };
+        }, "server-checkout-registered");
+    }
+
     /// <summary>
     /// Create or replace one component ownership declaration. The declaration
     /// must live on its primary project, carries that project's ticket prefix,

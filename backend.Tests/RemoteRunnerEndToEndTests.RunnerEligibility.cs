@@ -56,7 +56,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Second_runner_is_refused_while_the_lease_is_held()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Contended", "Prompt.");
+        SeedTask(TaskStates.Progress, TaskKey, "Contended", "Prompt.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var httpA = factory.CreateClient();
@@ -68,6 +68,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         await runnerA.RegisterAsync("runner-a remote", "service", ct);
         await runnerB.RegisterAsync("runner-b remote", "service", ct);
 
+        StartInProgress(factory, TaskKey);
         var a = await runnerA.AcquireLeaseAsync(
             new RAcquire(TaskKey, "runner-a", ProjectName, "host-a", 1, "claude"), ct);
         Assert.True(a.Granted);

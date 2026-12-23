@@ -658,7 +658,7 @@ static void PrintUsage()
         agent-host - standalone remote task host (RM-5)
 
         Usage:
-          agent-host <TASK-KEY> [options]
+          agent-host <TASK-KEY> [options]   (one-shot run of a card already in Progress)
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
           agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...
