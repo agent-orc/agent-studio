@@ -24,7 +24,7 @@ test('durable stop receipt stays correlated in task status, timeline and operato
     const id = `e2e-steering-feedback-${Date.now()}`;
     let lease: Lease | null = null;
     await createJob({ id, title: 'Correlated steering feedback', watchPath: watch.path,
-      targetState: '2-ready', fixture: false });
+      targetState: '3-progress', fixture: false });
     try {
       const detail = await getJobDetail(id, watch.path);
       const taskKey = (detail.info as typeof detail.info & { taskKey: string }).taskKey;

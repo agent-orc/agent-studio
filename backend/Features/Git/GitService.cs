@@ -3442,6 +3442,8 @@ public partial class GitService : IApiBudgetedCache
         string integrationBranch,
         CancellationToken cancellationToken = default)
     {
+        if (RepairCheckoutIntegrity(repoRoot, cancellationToken) is { } damage)
+            return new(IntegrationBranchSyncOutcome.Error, damage);
         var fetched = FetchIntegrationBranch(repoRoot, integrationBranch, cancellationToken);
         if (!fetched.Success) return fetched;
         if (fetched.Outcome == IntegrationBranchSyncOutcome.NoRemote)
@@ -3459,9 +3461,14 @@ public partial class GitService : IApiBudgetedCache
                 $"Could not resolve local and origin tips for integration branch '{integrationBranch}'.");
         if (string.Equals(localTip, remoteTip, StringComparison.OrdinalIgnoreCase))
             return new(IntegrationBranchSyncOutcome.UpToDate);
-        if (IsAncestor(repoRoot, remoteIntegrationRef, integrationBranch))
+        var localContainsRemote = TryIsAncestor(repoRoot, remoteIntegrationRef, integrationBranch);
+        var remoteContainsLocal = TryIsAncestor(repoRoot, integrationBranch, remoteIntegrationRef);
+        if (localContainsRemote is null || remoteContainsLocal is null)
+            return new(IntegrationBranchSyncOutcome.Error,
+                $"{CheckoutDamagePrefix} at {repoRoot}: could not compare {localTip} and {remoteTip}.");
+        if (localContainsRemote == true)
             return new(IntegrationBranchSyncOutcome.LocalAhead);
-        if (IsAncestor(repoRoot, integrationBranch, remoteIntegrationRef))
+        if (remoteContainsLocal == true)
             return new(IntegrationBranchSyncOutcome.RemoteAhead);
 
         var detail =
@@ -3567,6 +3574,8 @@ public partial class GitService : IApiBudgetedCache
         CancellationToken cancellationToken,
         IIntegrationLaneDeliveryLineage? lineage)
     {
+        if (RepairCheckoutIntegrity(repoRoot, cancellationToken) is { } damage)
+            return new(IntegrationBranchSyncOutcome.Error, damage);
         var fetched = FetchIntegrationBranch(repoRoot, integrationBranch, cancellationToken);
         if (!fetched.Success) return fetched;
 
@@ -3577,11 +3586,16 @@ public partial class GitService : IApiBudgetedCache
         var laneTip = GetBranchTip(repoRoot, lane);
         var publishedTip = GetBranchTip(repoRoot, publishedRef);
         var bothKnown = laneTip is not null && publishedTip is not null;
+        var laneContainsPublished = bothKnown ? TryIsAncestor(repoRoot, publishedTip!, laneTip!) : false;
+        var publishedContainsLane = bothKnown ? TryIsAncestor(repoRoot, laneTip!, publishedTip!) : false;
+        if (laneContainsPublished is null || publishedContainsLane is null)
+            return new(IntegrationBranchSyncOutcome.Error,
+                $"{CheckoutDamagePrefix} at {repoRoot}: could not compare {laneTip} and {publishedTip}.");
         var action = IntegrationLanePolicy.DecideSync(new IntegrationLaneSyncState(
             laneTip,
             publishedTip,
-            LaneContainsPublished: bothKnown && IsAncestor(repoRoot, publishedTip!, laneTip!),
-            PublishedContainsLane: bothKnown && IsAncestor(repoRoot, laneTip!, publishedTip!)));
+            LaneContainsPublished: laneContainsPublished == true,
+            PublishedContainsLane: publishedContainsLane == true));
 
         switch (action)
         {
@@ -3685,10 +3699,13 @@ public partial class GitService : IApiBudgetedCache
         var published = FetchPublishedIntegrationTip(repoRoot, branch, cancellationToken);
         if (published is null) return PublishedDeliveryContainment.Unavailable;
         return (exactCommit
-            ? IsAncestor(repoRoot, deliverySha, published)
-            : IsDeliveryPublished(repoRoot, deliverySha, published))
-            ? PublishedDeliveryContainment.Contained
-            : PublishedDeliveryContainment.Missing;
+            ? TryIsAncestor(repoRoot, deliverySha, published)
+            : TryIsDeliveryPublished(repoRoot, deliverySha, published)) switch
+        {
+            true => PublishedDeliveryContainment.Contained,
+            false => PublishedDeliveryContainment.Missing,
+            null => PublishedDeliveryContainment.Unavailable,
+        };
     }
 
     /// <summary>
@@ -4083,7 +4100,11 @@ public partial class GitService : IApiBudgetedCache
             return new("error", holder, branch, localSha, publishedSha, behind, dirty, lockPath, dirtyError.Trim());
         if (string.Equals(localSha, publishedSha, StringComparison.OrdinalIgnoreCase))
             return new("up-to-date", holder, branch, localSha, publishedSha, 0, dirty, lockPath, null);
-        if (!IsAncestor(holder, localSha, publishedSha))
+        var contained = TryIsAncestor(holder, localSha, publishedSha);
+        if (contained is null)
+            return new("error", holder, branch, localSha, publishedSha, behind, dirty, lockPath,
+                $"{CheckoutDamagePrefix}: could not compare {localSha} and {publishedSha} at {holder}.");
+        if (contained == false)
             return new("diverged", holder, branch, localSha, publishedSha, behind, dirty, lockPath,
                 $"Local {branch} has commits outside origin/{branch}.");
         var reason = lockPath is not null ? $"Index lock exists: {lockPath}"

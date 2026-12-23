@@ -6,7 +6,17 @@ using AgentStudio.TeamMembers;
 namespace AgentStudio.Runner;
 
 internal sealed record InstalledSkillPackage(string Package, SkillSidecarV1? Sidecar,
-    string? MainText, string? Bundle, string? Error);
+    string? MainText, string? Bundle, string? Error)
+{
+    /// <summary>
+    /// <see cref="SkillCatalogue.ProductScope"/> for packages embedded in this installation,
+    /// <see cref="SkillCatalogue.WorkspaceScope"/> for packages stored for one workspace (AGT-5259).
+    /// </summary>
+    public string Scope { get; init; } = SkillCatalogue.ProductScope;
+
+    /// <summary>The product skill id a valid workspace package is delivered instead of, or null.</summary>
+    internal string? Replacing => Scope == SkillCatalogue.WorkspaceScope && Error is null ? Sidecar?.Replaces : null;
+}
 
 /// <summary>A file of an installed package folder, with its path relative to the folder.</summary>
 internal sealed record SkillPackageFile(string Path, byte[] Content);
@@ -17,6 +27,10 @@ internal static class SkillCatalogue
     internal const string DuplicateId = "duplicate-skill-id";
     internal const string DependencyMissing = "skill-dependency-missing";
     internal const string DependencyCycle = "skill-dependency-cycle";
+    internal const string IdTaken = "skill-id-taken";
+    internal const string ReplacesWorkspaceOnly = "skill-replaces-workspace-only";
+    internal const string ProductScope = "product";
+    internal const string WorkspaceScope = "workspace";
     private const string Prefix = "RoleSkills.";
     private const string SidecarSuffix = "/skill.json";
 
@@ -38,17 +52,43 @@ internal static class SkillCatalogue
             .GroupBy(package => package.Sidecar!.Id, StringComparer.Ordinal)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         return ValidateRelations(packages.Select(package => package.Sidecar is { } sidecar && duplicates.Contains(sidecar.Id)
-            ? package with { Error = DuplicateId } : package).ToArray());
+            ? package with { Error = DuplicateId }
+            : package is { Error: null, Sidecar.Replaces: not null }
+                ? package with { Error = $"{ReplacesWorkspaceOnly}: only a workspace package can replace a product skill." }
+                : package).ToArray());
+    }
+
+    /// <summary>
+    /// AGT-5259: the catalogue of runs in one workspace's projects, the product packages
+    /// followed by that workspace's packages. A workspace package whose id a product
+    /// package also uses has the error <c>skill-id-taken</c>, so an equal name never
+    /// shadows a product skill; replacement needs <c>replaces</c>. Relations are checked
+    /// over the merged set, so a workspace package can require a product package.
+    /// </summary>
+    internal static IReadOnlyList<InstalledSkillPackage> Merge(IReadOnlyList<InstalledSkillPackage> product,
+        IEnumerable<InstalledSkillPackage> workspace)
+    {
+        var productIds = product.Select(package => package.Sidecar?.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var added = workspace.Select(package => package.Scope == WorkspaceScope && package.Error is null
+                && package.Sidecar is { } sidecar && productIds.Contains(sidecar.Id)
+                ? package with { Error = $"{IdTaken}: a product skill already uses {sidecar.Id}; declare replaces with another id." }
+                : package).ToArray();
+        return added.Length == 0 ? product : ValidateRelations([.. product, .. added]);
     }
 
     /// <summary>
     /// True when the catalogue refused the package as a whole: run selection
     /// skips it. Packages with a valid sidecar but missing content stay
-    /// candidates and record <c>source-missing</c>.
+    /// candidates and record <c>source-missing</c>. A workspace package with
+    /// any error is rejected: its upload stored complete content, so an
+    /// error means the stored package can no longer be read.
     /// </summary>
     internal static bool IsRejected(InstalledSkillPackage package) => package.Error is { } error
         && (error == DuplicateId || error.StartsWith(DependencyMissing, StringComparison.Ordinal)
-            || error.StartsWith(DependencyCycle, StringComparison.Ordinal));
+            || error.StartsWith(DependencyCycle, StringComparison.Ordinal)
+            || error.StartsWith(IdTaken, StringComparison.Ordinal)
+            || error.StartsWith(ReplacesWorkspaceOnly, StringComparison.Ordinal)
+            || package.Scope == WorkspaceScope);
 
     /// <summary>
     /// Rejects every package on a <c>requires</c> cycle and every package whose
@@ -116,7 +156,7 @@ internal static class SkillCatalogue
         return false;
     }
 
-    private static InstalledSkillPackage LoadPackage(string folder, Func<string, string?> read)
+    internal static InstalledSkillPackage LoadPackage(string folder, Func<string, string?> read)
     {
         SkillSidecarV1 sidecar;
         try

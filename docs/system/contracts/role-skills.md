@@ -30,7 +30,7 @@ sessions receive the declared skills as described in Team member sessions.
 ## Package sidecar
 
 `skill.json` is a JSON object with the following fields. All fields are required
-except `generatedFrom`, `requires` and `conflictsWith`. Readers reject unknown
+except `generatedFrom`, `requires`, `conflictsWith` and `replaces`. Readers reject unknown
 fields and duplicate JSON properties. The
 [skill sidecar schema](../../app/schemas/skill-sidecar.schema.json) describes the
 same shape; a test validates every installed sidecar with both the schema and
@@ -49,6 +49,7 @@ same shape; a test validates every installed sidecar with both the schema and
 | `deliveryFiles` | Array of distinct package-relative file paths for additional instructional content. Use `[]` when there are no additional files. |
 | `requires` | Optional array of objects with `id`, a qualified skill id, and `version`, a range in the grammar of the role declarations. Each id appears at most once and never names the skill itself. Absent means `[]`. |
 | `conflictsWith` | Optional array of distinct qualified skill ids that must not be delivered in the same run. It never names the skill itself or a required id. Absent means `[]`. |
+| `replaces` | Optional qualified id of the product skill a [workspace package](#workspace-skill-packages) is delivered instead of. It names another id and no id in `conflictsWith`. Readers reject an explicit `null`. |
 
 `schemaVersion` stays `1` with the relation fields (AGT-5254). Readers reject an
 explicit `null` for either field, a `requires` entry without `id` or `version`
@@ -84,6 +85,10 @@ error rows. A conflict holds in both directions: a package conflicts with the
 ids it declares and with every package that declares it. An unknown id in
 `conflictsWith` is allowed and has no effect. `design/editorial` and
 `design/playful` 1.1.0 declare each other.
+
+A product package that declares `replaces` has the error
+`skill-replaces-workspace-only: ...` and cannot be selected; only a workspace
+package can replace a product skill.
 
 Operator and task-api are installed for listing and versioning and are declared
 by no role. The operator skill is the core `studio/operator` 2.0.0 and six
@@ -244,16 +249,20 @@ sessions in this map.
 
 ## Skill library
 
-The Skill library (AGT-5076) shows the skill packages this installation
-delivers and the cards that used them. It opens from the Team page next to the
-Team catalog. Both routes are read-only, declare `workspace.read` and answer
+The Skill library (AGT-5076) shows the skill packages runs in a workspace can
+receive and the cards that used them. It opens from the Team page next to the
+Team catalog. Its read routes declare `workspace.read` and answer
 404 with `unknown-workspace` for a workspace that does not exist.
 
-`GET /api/workspaces/{workspaceId}/skills` returns one row per installed
-package: `package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
-`modes` and `error`. `paths` lists the distinct globs of all `triggers.anyOf`
+`GET /api/workspaces/{workspaceId}/skills` returns one row per package of the
+workspace's catalogue, the installed product packages and the active
+[workspace packages](#workspace-skill-packages):
+`package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
+`modes`, `error`, `scope` and `replaces`. `scope` is `product` or `workspace`
+(AGT-5259); `replaces` is the product id a valid workspace package replaces, or
+null. A workspace row's `package` is `<id>@<version>`. `paths` lists the distinct globs of all `triggers.anyOf`
 selectors; a path matching any of them triggers the skill. Rows come from the
-same installed catalogue that run selection uses. An invalid sidecar, missing
+same catalogue that run selection uses for the workspace's projects. An invalid sidecar, missing
 delivery content or duplicate id answers a row with only `package` and the
 error message in `error`; its other fields are null or empty. Folders without
 a sidecar have no row. Valid rows come first, ordered
@@ -272,6 +281,13 @@ runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
 The detail also returns `findings`, described in
 [Skill review findings](#skill-review-findings).
+
+## Workspace skill packages
+
+A workspace administrator can add skill packages that only the runs of that
+workspace's projects receive (AGT-5259). The store, the `POST` and `DELETE`
+routes, the catalogue merge and replacement selection are described in
+[Workspace skill packages](workspace-skill-packages.md).
 
 ## Skill export
 

@@ -24,7 +24,7 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
         if (polling)
         {
             var confirmed = git.FetchPublishedIntegrationTip(repo, branch);
-            if (confirmed is null || records.Any(record => git.IsAncestor(repo, record.IntegrationSha!, confirmed)))
+            if (confirmed is null || records.Any(record => git.TryIsAncestor(repo, record.IntegrationSha!, confirmed) != false))
                 return null;
         }
         return $"The operator-accepted containing tree {records[^1].IntegrationSha} is no longer in published {branch}; publication was rewritten. The acceptance must return to Human Review.";
@@ -75,14 +75,14 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
             && IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch));
     }
 
-    internal static string? CurrentDeliverySha(TaskInfo job)
+    internal static string? CurrentDeliverySha(TaskInfo job, bool includeCompletionClaim = true)
     {
         var resolved = DeliveryRefResolver.Resolve(job.Id, job.FolderPath).ExpectedResultSha;
         if (ReviewSubjectStore.IsValidResultSha(resolved)) return resolved;
         var subject = ReviewSubjectStore.Read(job.FolderPath)?.ResultSha;
         return ReviewSubjectStore.IsValidResultSha(subject)
             ? subject
-            : job.CompletionClaim?.ResultSha;
+            : includeCompletionClaim ? job.CompletionClaim?.ResultSha : null;
     }
 
     /// <summary>
@@ -145,6 +145,8 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
     public static bool KeepCompleted(TaskInfo job, string branch, string? failureCode, GitService? git,
         AgentMessageBusBridge? bus, ILogger logger, bool recoveryMerge = false)
     {
+        if (job.State == TaskStates.Completed && failureCode == AcceptedIntegrationFailureCodes.ServerCheckoutDamaged)
+            return true;
         if (recoveryMerge && KeepCompletedAfterRecoveryMerge(job, branch, failureCode, git, logger)) return true;
         if (job.State != TaskStates.Completed || git is null ||
             failureCode is not (AcceptedIntegrationFailureCodes.BranchSyncFailed or

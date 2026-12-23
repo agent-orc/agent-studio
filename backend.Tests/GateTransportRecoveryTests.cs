@@ -334,7 +334,7 @@ public sealed class GateTransportRecoveryTests : IDisposable
         var (id, folder, key, deliverySha) = SeedCard(stack, label);
         Directory.CreateDirectory(Path.Combine(folder, "post-steps"));
         File.WriteAllText(Path.Combine(folder, "post-steps", "pre-develop-build-gate-1.log"),
-            GateFailureTriagePolicyTests.Fixture(fixture));
+            GateFailureRouterTests.BindDelivery(GateFailureTriagePolicyTests.Fixture(fixture), deliverySha));
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
         {
             TaskKey = key,

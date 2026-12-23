@@ -1864,14 +1864,17 @@ public sealed class TaskIndexCache : IDisposable
                 _folderStamps.Remove(folder);
                 continue;
             }
-            if (!forced.Contains(folder) && _scanner.FolderStampIsSettled(folder)
+            // Project names are registry facts, independent of task file stamps.
+            var identityChanged = _folderFacts.TryGetValue(folder, out var previous)
+                && previous.ProjectName != source.Entry.Name;
+            if (!identityChanged && !forced.Contains(folder) && _scanner.FolderStampIsSettled(folder)
                 && _folderStamps.TryGetValue(folder, out var prior) && Equals(prior, stamp))
             {
                 RefreshVolatileMarkers(folder);
                 continue;
             }
             var task = _scanner.ScanJobFolder(folder, source.Entry, source.State,
-                bypassMemo: forced.Contains(folder));
+                bypassMemo: identityChanged || forced.Contains(folder));
             Interlocked.Increment(ref FolderReloads);
             if (task is null)
             {

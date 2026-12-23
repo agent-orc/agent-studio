@@ -216,6 +216,13 @@ public static partial class LeaseEndpoints
                 if (cardAdmission is null || !Directory.Exists(task.FolderPath))
                     return Results.NotFound(new RunLeaseResponse("TaskNotFound", false, null,
                         $"Task '{req.TaskKey}' is being deleted."));
+                // AGT-5331: a direct start runs only a card the claim or an
+                // operator already moved to Progress. It never moves the card.
+                if (task.State != TaskStates.Progress)
+                    return Results.Conflict(new RunLeaseResponse("NotInProgress", false, null,
+                        $"Task '{req.TaskKey}' is in {task.State}; a direct start needs a card in {TaskStates.Progress}."));
+                // One card holds one run under one name, whichever name the caller used.
+                var leaseKey = TaskIdentity.AuthorityKey(task);
                 if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal)
                 {
                     var settingsProject = settings.Get(task.ProjectName);
@@ -252,6 +259,7 @@ public static partial class LeaseEndpoints
                                ?? context.Request.Headers["X-Client-Id"].ToString();
                 var canonical = StampIdentity(req, identity) with
                 {
+                    TaskKey = leaseKey,
                     RepositoryId = repository?.RepositoryId
                                    ?? (string.IsNullOrWhiteSpace(project?.Id) ? task.ProjectName : project.Id),
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
@@ -260,7 +268,7 @@ public static partial class LeaseEndpoints
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch, () => leases.TryAcquire(canonical));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
-                        req.TaskKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
+                        leaseKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
                 return Results.Ok(acquired);
             }
             finally
@@ -1736,8 +1744,7 @@ public static partial class LeaseEndpoints
                             RegistrationFingerprint: registrationFingerprint)));
                     }
 
-                    var taskKey = candidate.Key ?? candidate.TaskKey;
-                    if (string.IsNullOrWhiteSpace(taskKey)) taskKey = candidate.Id;
+                    var taskKey = TaskIdentity.AuthorityKey(candidate);
                     // From here the claim writes into the candidate's folder and
                     // moves it to Progress. Hold this card's admission mark until the
                     // claim ends so a draft deletion of this card refuses at once.

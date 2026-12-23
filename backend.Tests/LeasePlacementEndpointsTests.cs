@@ -75,12 +75,12 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     [Fact]
     public async Task Direct_lease_on_a_class_project_requires_a_fresh_class_capability()
     {
-        SeedTask(TaskStates.Ready, "LP-CLASS-1");
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await RegisterCodingRunnerAsync(client, http, platformClass: null);
         await AssignAsync(http, "class:linux");
+        SeedStartedTask(factory, "LP-CLASS-1");
 
         var refused = await AcquireAsync(http, client, "LP-CLASS-1");
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
@@ -97,7 +97,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     public async Task Direct_lease_is_refused_when_the_class_project_has_no_free_slot()
     {
         SeedTask(TaskStates.Ready, "LP-BUSY-1", order: 1);
-        SeedTask(TaskStates.Ready, "LP-NEXT-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -106,6 +105,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
         var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("busy"));
         Assert.Equal(RClaimStatus.Claimed, busy.Status);
+        SeedStartedTask(factory, "LP-NEXT-2", order: 2);
 
         var full = await AcquireAsync(http, client, "LP-NEXT-2");
         Assert.Equal(HttpStatusCode.Conflict, full.Status);
@@ -122,7 +122,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     public async Task Direct_lease_on_a_pinned_project_keeps_its_host_slot_admission()
     {
         SeedTask(TaskStates.Ready, "LP-PIN-BUSY-1", order: 1);
-        SeedTask(TaskStates.Ready, "LP-PIN-NEXT-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -131,6 +130,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
         var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("pin-busy"));
         Assert.Equal(RClaimStatus.Claimed, busy.Status);
+        SeedStartedTask(factory, "LP-PIN-NEXT-2", order: 2);
 
         var next = await AcquireAsync(http, client, "LP-PIN-NEXT-2");
         Assert.Equal(HttpStatusCode.OK, next.Status);
@@ -211,7 +211,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         const string plain = "lease-placement-runner-plain";
         SeedTask(TaskStates.Ready, "LP-SHARE-1", order: 1);
         SeedTask(TaskStates.Ready, "LP-SHARE-2", order: 2);
-        SeedTask(TaskStates.Ready, "LP-SHARE-3", order: 3);
         using var factory = BuildFactory();
         using var httpA = factory.CreateClient();
         using var httpB = factory.CreateClient();
@@ -239,6 +238,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var held = await clientA.ClaimAsync(Claim("share-a-2"), CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, held.Status);
 
+        SeedStartedTask(factory, "LP-SHARE-3", order: 3);
         var denied = await AcquireAsync(httpPlain, clientPlain, "LP-SHARE-3", plain);
         Assert.Equal(HttpStatusCode.Forbidden, denied.Status);
         Assert.Equal("ProjectDenied", denied.Body.Outcome);
@@ -456,6 +456,16 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         }));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), prompt);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");
+    }
+
+    /// <summary>
+    /// AGT-5331: a direct lease start needs a card already in Progress. Seed it
+    /// after startup so boot recovery does not requeue a card without a run.
+    /// </summary>
+    private void SeedStartedTask(WebApplicationFactory<Program> factory, string key, int order = 1)
+    {
+        SeedTask(TaskStates.Progress, key, order);
+        factory.Services.GetRequiredService<AgentStudio.Tasks.TaskIndexCache>().ForceRefresh();
     }
 
     private void SeedOrchestratorSessions()
