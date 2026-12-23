@@ -1,0 +1,42 @@
+.recovery {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  h2 { margin: 0 0 var(--studio-spacing-2); font-size: var(--studio-compat-type-23); }
+  h3 { margin: 0; font-size: var(--studio-compat-type-17); font-weight: 500; }
+  h3 small, li small { font-weight: normal; color: var(--studio-text-secondary); }
+  p { margin: 0; color: var(--studio-text-secondary); }
+}
+.recovery__unclean {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin-bottom: var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-5);
+  background: var(--studio-surface);
+  &[data-down='true'] { background: color-mix(in srgb, var(--studio-warn) 8%, var(--studio-surface)); }
+  ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--studio-spacing-1); }
+  li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+}
+.recovery__host { display: grid; gap: var(--studio-spacing-1); }
+// A timestamp or duration never breaks at its hyphens; the table scrolls on a narrow screen instead.
+.recovery__time { white-space: nowrap; }
+.recovery__name { font-weight: 500; overflow-wrap: anywhere; }
+.recovery__table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-5);
+}
+.recovery table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  background: var(--studio-surface);
+  th, td {
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border-bottom: 1px solid var(--studio-border);
+    vertical-align: top;
+  }
+  thead { color: var(--studio-text-secondary); font-size: var(--studio-compat-type-17); }
+  thead th { white-space: nowrap; }
+}

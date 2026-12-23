@@ -260,6 +260,38 @@ test('Runbooks switches projects and Incidents displays an open health incident'
   await expect(page.getByTestId('run-operations-backups')).toBeVisible();
 });
 
+test('Monitoring lists Studio outages and the services that did not come back after an unclean stop', async ({ page }) => {
+  await mockDeployReads(page);
+  await page.route('**/api/system/host-recovery', route => route.fulfill({
+    json: {
+      outages: [{
+        outage: { id: 'a1', watcherHost: 'kori', healthUrl: 'https://studio.example/healthz', startedAt: '2026-12-22T11:44:00Z',
+          detectedAt: '2026-12-22T11:49:00Z', endedAt: '2026-12-22T12:15:00Z', failedChecks: 31, symptoms: ['no-connection'] },
+        durationSeconds: 1860,
+      }],
+      previousRun: { verdict: 'SilentKill', previousStartedAt: '2026-12-20T08:00:00Z', unclean: true },
+      hosts: [{ host: 'runner-01', reportedAt: '2026-12-22T12:18:00Z', bootedAt: '2026-12-22T12:15:00Z', checkedCount: 5,
+        notRunning: [{ kind: 'unit', name: 'agent-studio-website.service', state: 'failed', running: false, detail: 'result exit-code' }] }],
+    },
+  }));
+  await page.goto('/#/operations/monitoring');
+  const panel = page.getByTestId('host-recovery');
+  await expect(panel.getByTestId('host-recovery-outage')).toContainText('31 min');
+  await expect(panel.getByTestId('host-recovery-unclean')).toContainText('Unclean stop');
+  await expect(panel.getByTestId('host-recovery-stopped')).toContainText('agent-studio-website.service');
+  // AGT-5350 visual review: the panel in both themes at desktop and phone width.
+  for (const theme of ['light', 'dark'] as Theme[]) {
+    await setTheme(page, theme);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await panel.scrollIntoViewIfNeeded();
+    await panel.screenshot({ path: resolve(RESULTS, `host-recovery-${theme}.png`) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.scrollIntoViewIfNeeded();
+    await expect.poll(() => panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await panel.screenshot({ path: resolve(RESULTS, `host-recovery-phone-${theme}.png`) });
+  }
+});
+
 test('both Security tabs render the posture and can refresh it', async ({ page }) => {
   const snapshot = securityPostureFixture();
   let requests = 0;

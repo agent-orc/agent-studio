@@ -1,0 +1,55 @@
+<section class="recovery" aria-labelledby="recovery-title" data-testid="host-recovery">
+  <h2 id="recovery-title">Studio outages</h2>
+  @if (error(); as message) { <p role="status">{{ message }}</p> }
+
+  @if (unclean()) {
+    <div class="recovery__unclean" data-testid="host-recovery-unclean" [attr.data-down]="stillDown()">
+      <p><app-status-indicator [tone]="stillDown() ? 'warning' : 'neutral'" label="Unclean stop" [compact]="true" />
+        {{ uncleanText() }}</p>
+      @if (!hosts().length) {
+        <sui-empty-state [compact]="true" testid="host-recovery-no-report"
+          title="No Studio host has reported its services yet"
+          body="Enable agent-host-services-report.timer on the Studio host; see docs/operations/setup/studio-outage-watch.md." />
+      }
+      @for (host of hosts(); track host.host) {
+        <div class="recovery__host" [attr.data-testid]="'host-recovery-host-' + host.host">
+          <h3>{{ host.host }} <small><span class="recovery__time">reported {{ utc(host.reportedAt) }}</span>@if (host.bootedAt) { · <span class="recovery__time">booted {{ utc(host.bootedAt) }}</span> }</small></h3>
+          @if (!host.notRunning.length) {
+            <p data-testid="host-recovery-all-running">All {{ host.checkedCount }} services and containers run.</p>
+          } @else {
+            <ul>
+              @for (service of host.notRunning; track service.kind + ':' + service.name) {
+                <li data-testid="host-recovery-stopped">
+                  <app-status-indicator tone="danger" [label]="service.state" [compact]="true" />
+                  <span class="recovery__name">{{ service.name }}</span>
+                  <small>{{ service.kind === 'container' ? 'Container' : 'Unit' }}@if (service.detail) { · {{ service.detail }} }</small>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      }
+    </div>
+  }
+
+  @if (view() && !outages().length) {
+    <sui-empty-state [compact]="true" testid="host-recovery-no-outages"
+      title="No outage recorded"
+      body="The outage watch on the second host hands each closed outage over here. Install agent-studio-watch.service on KORI if this stays empty after an outage." />
+  } @else if (outages().length) {
+    <div class="recovery__table-wrap"><table>
+      <thead><tr><th scope="col">Start</th><th scope="col">End</th><th scope="col">Duration</th><th scope="col">Symptoms</th><th scope="col">Seen by</th></tr></thead>
+      <tbody>
+        @for (item of outages(); track item.outage.id) {
+          <tr data-testid="host-recovery-outage">
+            <td class="recovery__time">{{ utc(item.outage.startedAt) }}</td>
+            <td class="recovery__time">{{ utc(item.outage.endedAt) }}</td>
+            <td class="recovery__time">{{ duration(item.durationSeconds) }}</td>
+            <td>{{ symptoms(item.outage.symptoms) }}</td>
+            <td>{{ item.outage.watcherHost }}</td>
+          </tr>
+        }
+      </tbody>
+    </table></div>
+  }
+</section>
