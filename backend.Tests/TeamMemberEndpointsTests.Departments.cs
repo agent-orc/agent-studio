@@ -15,7 +15,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Theory]
     [InlineData("production-lead")]

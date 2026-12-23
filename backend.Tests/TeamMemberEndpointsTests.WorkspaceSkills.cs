@@ -14,7 +14,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5259: workspace skill packages are stored through the API and reach only that workspace's runs.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     private const string DesignReplacement = "Acme design rules: use the Acme palette and spacing scale.";
 

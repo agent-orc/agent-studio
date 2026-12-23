@@ -15,55 +15,8 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    private static readonly string Green = new('a', 40), Trial = new('b', 40), Restored = new('d', 40), HumanEdit = new('e', 40);
-
-    /// <summary>
-    /// A linear integration line. A revision contains every commit at or before it; the tested
-    /// declaration of a revision is the value of the latest commit at or before it that set one.
-    /// </summary>
-    private sealed class FakeSteeringHistory : ISteeringRevisionHistory
-    {
-        private readonly List<(string Commit, string? Declaration)> _line = [];
-        public bool Readable { get; set; } = true;
-
-        public void Add(string commit, string? declaration) => _line.Add((commit, declaration));
-
-        private int Index(string sha) => _line.FindIndex(row => string.Equals(row.Commit, sha, StringComparison.OrdinalIgnoreCase));
-
-        public bool? Contains(ProjectRecord project, string revision, string commit)
-            => !Readable || Index(revision) < 0 || Index(commit) < 0 ? null : Index(commit) <= Index(revision);
-
-        public IReadOnlyList<string>? ChangedPaths(ProjectRecord project, string commit)
-            => Index(commit) >= 0 && _line[Index(commit)].Declaration is not null ? [SteeringDeclaration] : [];
-
-        public IReadOnlyList<SteeringInterveningEdit>? Edits(ProjectRecord project, string from, string to,
-            IReadOnlyList<string> paths, string? excludeChangeOf)
-        {
-            if (!Readable || Index(from) < 0 || Index(to) < 0) return null;
-            return _line.Skip(Index(from) + 1).Take(Index(to) - Index(from))
-                .Where(row => row.Declaration is not null && row.Commit != excludeChangeOf && paths.Contains(SteeringDeclaration))
-                .Select(row => new SteeringInterveningEdit(row.Commit, [SteeringDeclaration])).ToArray();
-        }
-
-        public bool? SameContent(ProjectRecord project, string left, string right, IReadOnlyList<string> paths)
-            => !Readable || Index(left) < 0 || Index(right) < 0 ? null : Declared(left) == Declared(right);
-
-        private string? Declared(string revision)
-            => _line.Take(Index(revision) + 1).LastOrDefault(row => row.Declaration is not null).Declaration;
-    }
-
-    private sealed record SteeringTrialFixture(WebApplicationFactory<Program> Factory, ProjectRecord Project, HttpClient Owner,
-        FixedSteeringRevision Head, FakeSteeringHistory History, FixedSteeringDiff Diffs, string ConditionKey)
-    {
-        public SteeringCaseCards Cards => Factory.Services.GetRequiredService<SteeringCaseCards>();
-        public SteeringCaseLedger Ledger => Factory.Services.GetRequiredService<SteeringCaseLedger>();
-        public TaskScannerService Scanner => Factory.Services.GetRequiredService<TaskScannerService>();
-        public SteeringExperimentRecord Experiment => Ledger.Find(Project.WorkspaceId, ConditionKey)!.Experiment!;
-        public Task ReconcileAsync() => Cards.ReconcileAsync(Project.WorkspaceId, default);
-    }
-
     [Fact]
     public async Task Steering_trial_starts_on_the_deployed_declaration_stops_on_a_new_unsafe_event_and_closes_only_on_a_verified_revert()
     {
@@ -278,12 +231,62 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Null(fixture.Experiment.Revert);
         Assert.Single(SteeringCards(fixture.Scanner, fixture.Project));
     }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly string Green = new('a', 40), Trial = new('b', 40), Restored = new('d', 40), HumanEdit = new('e', 40);
+
+    /// <summary>
+    /// A linear integration line. A revision contains every commit at or before it; the tested
+    /// declaration of a revision is the value of the latest commit at or before it that set one.
+    /// </summary>
+    private protected sealed class FakeSteeringHistory : ISteeringRevisionHistory
+    {
+        private readonly List<(string Commit, string? Declaration)> _line = [];
+        public bool Readable { get; set; } = true;
+
+        public void Add(string commit, string? declaration) => _line.Add((commit, declaration));
+
+        private int Index(string sha) => _line.FindIndex(row => string.Equals(row.Commit, sha, StringComparison.OrdinalIgnoreCase));
+
+        public bool? Contains(ProjectRecord project, string revision, string commit)
+            => !Readable || Index(revision) < 0 || Index(commit) < 0 ? null : Index(commit) <= Index(revision);
+
+        public IReadOnlyList<string>? ChangedPaths(ProjectRecord project, string commit)
+            => Index(commit) >= 0 && _line[Index(commit)].Declaration is not null ? [SteeringDeclaration] : [];
+
+        public IReadOnlyList<SteeringInterveningEdit>? Edits(ProjectRecord project, string from, string to,
+            IReadOnlyList<string> paths, string? excludeChangeOf)
+        {
+            if (!Readable || Index(from) < 0 || Index(to) < 0) return null;
+            return _line.Skip(Index(from) + 1).Take(Index(to) - Index(from))
+                .Where(row => row.Declaration is not null && row.Commit != excludeChangeOf && paths.Contains(SteeringDeclaration))
+                .Select(row => new SteeringInterveningEdit(row.Commit, [SteeringDeclaration])).ToArray();
+        }
+
+        public bool? SameContent(ProjectRecord project, string left, string right, IReadOnlyList<string> paths)
+            => !Readable || Index(left) < 0 || Index(right) < 0 ? null : Declared(left) == Declared(right);
+
+        private string? Declared(string revision)
+            => _line.Take(Index(revision) + 1).LastOrDefault(row => row.Declaration is not null).Declaration;
+    }
+
+    private protected sealed record SteeringTrialFixture(WebApplicationFactory<Program> Factory, ProjectRecord Project, HttpClient Owner,
+        FixedSteeringRevision Head, FakeSteeringHistory History, FixedSteeringDiff Diffs, string ConditionKey)
+    {
+        public SteeringCaseCards Cards => Factory.Services.GetRequiredService<SteeringCaseCards>();
+        public SteeringCaseLedger Ledger => Factory.Services.GetRequiredService<SteeringCaseLedger>();
+        public TaskScannerService Scanner => Factory.Services.GetRequiredService<TaskScannerService>();
+        public SteeringExperimentRecord Experiment => Ledger.Find(Project.WorkspaceId, ConditionKey)!.Experiment!;
+        public Task ReconcileAsync() => Cards.ReconcileAsync(Project.WorkspaceId, default);
+    }
 
     /// <summary>
     /// Opens one Steering card from a Fleet operator case with two OOM kills at the green revision, then
     /// completes it with the trial revision integrated, and pins its experiment.
     /// </summary>
-    private async Task<SteeringTrialFixture> StartSteeringTrialAsync(int baselinePasses = 0)
+    private protected async Task<SteeringTrialFixture> StartSteeringTrialAsync(int baselinePasses = 0)
     {
         var head = new FixedSteeringRevision();
         var history = new FakeSteeringHistory();
@@ -325,7 +328,7 @@ public sealed partial class TeamMemberEndpointsTests
     /// Standing grants last seven days; a lapsed grant stops Steering reads, so a trial window that outlives it
     /// is measured only after the Owner renews it with a fresh step-up.
     /// </summary>
-    private void RenewSteeringGrant(SteeringTrialFixture fixture)
+    private protected void RenewSteeringGrant(SteeringTrialFixture fixture)
     {
         var security = fixture.Factory.Services.GetRequiredService<AccessSecurityStore>();
         var session = security.Login("first.owner", Password, "steering-renewal", CurrentCode(), requireSecondFactor: true);
@@ -334,7 +337,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Single(security.RenewTeamMemberTeamGrants(fixture.Project.WorkspaceId, [SteeringPolicy.Id], owner));
     }
 
-    private void CompleteSteeringCard(SteeringTrialFixture fixture, TaskInfo card, string commit)
+    private protected void CompleteSteeringCard(SteeringTrialFixture fixture, TaskInfo card, string commit)
     {
         var file = Path.Combine(card.FolderPath, "task.json");
         var json = JsonNode.Parse(File.ReadAllText(file))!;
@@ -360,7 +363,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal((TaskStates.Completed, commit), (reread.State, reread.CompletionClaim?.CommitSha));
     }
 
-    private static void RecordSteeringStage(WebApplicationFactory<Program> factory, ProjectRecord project, string run,
+    private protected static void RecordSteeringStage(WebApplicationFactory<Program> factory, ProjectRecord project, string run,
         string revision, GateStageOutcome outcome, DateTimeOffset at, string? declaration = VerifyPlan.SourceProjectDefinition,
         string host = "gate-1")
     {

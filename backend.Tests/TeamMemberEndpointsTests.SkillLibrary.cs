@@ -15,10 +15,8 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5076: the Skill library lists the installed skill packages and the cards whose runs used them.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
-
     [Fact]
     public async Task Skill_library_lists_every_installed_skill_package_with_its_sidecar_fields()
     {
@@ -286,4 +284,9 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal("Delivery file is missing: references/guide.md",
             entries.Single(entry => entry.Package == "missing-file").Error);
     }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
 }

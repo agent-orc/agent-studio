@@ -14,6 +14,19 @@ public sealed class TeamMemberSchedulingTests : IDisposable
     private static readonly TeamMemberAdmissionFacts Open = new("ok", true, ["runner-a", "runner-b"], true);
 
     [Fact]
+    public void Goal_event_bursts_are_debounced_across_sweeps_and_restart()
+    {
+        var activation = Warden();
+        var scheduler = new TeamMemberSchedulingService(_root);
+        var reference = GoalOccurrence.Reference("PROJ-002", "AGT-G1");
+        scheduler.Sweep("main", Now, null, [activation], Events(new TeamMemberTrigger(Now, GoalOccurrence.Event, reference)), _ => Open);
+        var restarted = new TeamMemberSchedulingService(_root);
+        restarted.Sweep("main", Now.AddMinutes(20), null, [activation],
+            Events(new TeamMemberTrigger(Now.AddMinutes(20), GoalOccurrence.Event, reference)), _ => Open);
+        Assert.Single(restarted.Receipts("main").Where(row => row.WakeCause == GoalOccurrence.Event));
+    }
+
+    [Fact]
     public void Trigger_waits_in_the_inbox_after_restart_and_is_read_only_after_success()
     {
         var activation = Warden();

@@ -516,6 +516,7 @@
 /api/system/gate-capacity	free	-	-	-
 /api/system/gate-slots	free	-	-	-
 /api/system/readiness	free	-	-	-
+/api/system/host-recovery	free	-	-	-
 /api/system/version	free	-	-	-
 /api/tags/	free	-	-	-
 /api/tasks/	free	-	-	-

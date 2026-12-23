@@ -8,6 +8,7 @@ import { laneAge } from '../../../../models/work-lanes';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
 import { BackupStatusPanelComponent, isBackupOverview, overviewLabel, overviewTone, type BackupOverview } from '../../../backups';
 import { EnvironmentHealthOverviewComponent } from '../../../environment-health';
+import { HostRecoveryPanelComponent } from '../../../host-recovery';
 import { ServerReadinessPanelComponent } from '../../../server-readiness';
 import { taskReference } from '../../../work-area';
 import { deployNumber, formatUtc, infrastructureEscalations, infrastructureKind, liveDeploy, shortSha, studioInstallation } from '../../models/run-figures';
@@ -24,7 +25,7 @@ import { recentDeployRecords } from '../../models/run-deploy-records';
  */
 @Component({
   selector: 'app-run-operations',
-  imports: [BackupStatusPanelComponent, EnvironmentHealthOverviewComponent, ServerReadinessPanelComponent, StatusIndicatorComponent],
+  imports: [BackupStatusPanelComponent, EnvironmentHealthOverviewComponent, HostRecoveryPanelComponent, ServerReadinessPanelComponent, StatusIndicatorComponent],
   templateUrl: './run-operations.html',
   styleUrl: './run-operations.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

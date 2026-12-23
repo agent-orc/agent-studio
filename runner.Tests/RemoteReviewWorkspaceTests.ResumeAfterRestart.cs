@@ -8,8 +8,9 @@ namespace AgentRunner.Tests;
 /// <summary>
 /// AGT-5334: a review whose worker is relaunched resumes from its checkpoint
 /// in the kept workspace and ends with the verdict of an uninterrupted review.
+/// Own port range 27100-27129 so the class runs beside the other split classes.
 /// </summary>
-public sealed partial class RemoteReviewWorkspaceTests
+public sealed class RemoteReviewWorkspaceResumeTests : RemoteReviewWorkspaceTests
 {
     // A checkpoint exists only once a step completed; a worker that dies
     // after the preparation and before the first step starts the plan anew.
@@ -30,7 +31,7 @@ public sealed partial class RemoteReviewWorkspaceTests
             AspectCommand("aspect-1"),
             AspectCommand("aspect-2"),
         ];
-        RemoteReviewWorkspace CreateWorkspace() => Workspace("attempt-resume-preparation", sha, commands, 24130,
+        RemoteReviewWorkspace CreateWorkspace() => Workspace("attempt-resume-preparation", sha, commands, 27100,
             integrationRef: "refs/heads/main", preparation: [preparation], codexCliBin: fakeCodex,
             reviewAspectParallelism: 1, deliveryRange: new(sha)).Workspace;
         var workspace = CreateWorkspace();
@@ -69,7 +70,7 @@ public sealed partial class RemoteReviewWorkspaceTests
             BaselineCommand("if grep -q subject product.txt; then "
                 + "printf '  Failed Product.NewFailure [1 ms]\\n'; exit 1; fi; exit 0"),
         ];
-        RemoteReviewWorkspace CreateWorkspace() => Workspace("attempt-resume-baseline", subjectSha, commands, 24140,
+        RemoteReviewWorkspace CreateWorkspace() => Workspace("attempt-resume-baseline", subjectSha, commands, 27110,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main").Workspace;
         var workspace = CreateWorkspace();
         await workspace.PrepareAsync(null!, default);
@@ -120,7 +121,7 @@ public sealed partial class RemoteReviewWorkspaceTests
             new("aspect-2", "pass", "verified", "Touched evidence.", EvidenceChecked: "product.txt"),
             new("aspect-3", "block", "finding", "Previous problem in product.txt.", EvidenceChecked: "product.txt"),
         ]);
-        RemoteReviewWorkspace CreateWorkspace() => Workspace("attempt-resume-scoped", subjectSha, commands, 24150,
+        RemoteReviewWorkspace CreateWorkspace() => Workspace("attempt-resume-scoped", subjectSha, commands, 27120,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main", codexCliBin: fakeCodex,
             reviewAspectParallelism: 1, deliveryRange: new(baselineSha), scopedReview: scoped).Workspace;
         var workspace = CreateWorkspace();

@@ -19,25 +19,8 @@ using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    private const string SteeringDeclaration = ".agent-studio/project.yml";
-    private const string SteeringScript = ".agent-studio/build/canary.sh";
-
-    private sealed class FixedSteeringRevision : ISteeringProjectRevision
-    {
-        public string? Value { get; set; } = new('c', 40);
-        public string? Current(ProjectRecord project) => Value;
-    }
-
-    /// <summary>Deterministic delivery diffs keyed by result SHA; the Git reader has its own machine-bound proof.</summary>
-    private sealed class FixedSteeringDiff : ISteeringDeliveryDiff
-    {
-        public Dictionary<string, IReadOnlyList<SteeringPathChange>> Changes { get; } = new(StringComparer.Ordinal);
-        public IReadOnlyList<SteeringPathChange>? Read(string repositoryRoot, string baseRef, string resultSha, string? fetchRef)
-            => Changes.GetValueOrDefault(resultSha);
-    }
-
     [Fact]
     public async Task Steering_case_with_stage_evidence_creates_one_linked_card_and_steers_it_through_the_ordinary_paths()
     {
@@ -185,8 +168,28 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Single(SteeringCards(scanner, project));
         Assert.Equal(SteeringDiffReasons.AuthorityNotCurrent, scope.Check(card, repository, baseSha, declared)!.Reason);
     }
+}
 
-    private async Task<(ProjectRecord Project, string Principal, HttpClient Owner)> ActivateSteeringAsync(
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected const string SteeringDeclaration = ".agent-studio/project.yml";
+    private protected const string SteeringScript = ".agent-studio/build/canary.sh";
+
+    private protected sealed class FixedSteeringRevision : ISteeringProjectRevision
+    {
+        public string? Value { get; set; } = new('c', 40);
+        public string? Current(ProjectRecord project) => Value;
+    }
+
+    /// <summary>Deterministic delivery diffs keyed by result SHA; the Git reader has its own machine-bound proof.</summary>
+    private protected sealed class FixedSteeringDiff : ISteeringDeliveryDiff
+    {
+        public Dictionary<string, IReadOnlyList<SteeringPathChange>> Changes { get; } = new(StringComparer.Ordinal);
+        public IReadOnlyList<SteeringPathChange>? Read(string repositoryRoot, string baseRef, string resultSha, string? fetchRef)
+            => Changes.GetValueOrDefault(resultSha);
+    }
+
+    private protected async Task<(ProjectRecord Project, string Principal, HttpClient Owner)> ActivateSteeringAsync(
         WebApplicationFactory<Program> factory)
     {
         var config = factory.Services.GetRequiredService<IConfiguration>();
@@ -213,7 +216,7 @@ public sealed partial class TeamMemberEndpointsTests
         return (project, principal, owner);
     }
 
-    private static async Task RecordFleetCaseAsync(WebApplicationFactory<Program> factory, ProjectRecord project,
+    private protected static async Task RecordFleetCaseAsync(WebApplicationFactory<Program> factory, ProjectRecord project,
         string revision, string subject, DateTimeOffset observed)
     {
         var body = JsonSerializer.SerializeToElement(new
@@ -239,7 +242,7 @@ public sealed partial class TeamMemberEndpointsTests
             new(project.Id, "create", Body: body), project.WorkspaceId, "fleet-fixture", default);
     }
 
-    private static void RecordGateStage(WebApplicationFactory<Program> factory, ProjectRecord project, string run,
+    private protected static void RecordGateStage(WebApplicationFactory<Program> factory, ProjectRecord project, string run,
         GateStageOutcome outcome, DateTimeOffset at, long? peakRss)
     {
         var revision = new string('a', 40);
@@ -252,7 +255,7 @@ public sealed partial class TeamMemberEndpointsTests
             null, 0, null, null, null));
     }
 
-    private static IReadOnlyList<TaskInfo> SteeringCards(TaskScannerService scanner, ProjectRecord project)
+    private protected static IReadOnlyList<TaskInfo> SteeringCards(TaskScannerService scanner, ProjectRecord project)
         => scanner.ScanWatchPathRaw(project.StorageLocation)
             .Where(task => SteeringCardPolicy.IsSteering(task.CreationSource)).ToArray();
 }

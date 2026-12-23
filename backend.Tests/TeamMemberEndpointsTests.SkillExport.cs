@@ -16,7 +16,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5268: a skill version and the skills it requires export as a deterministic archive.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Skill_export_returns_identical_bytes_with_a_manifest_whose_hashes_match_the_files()
@@ -174,15 +174,18 @@ public sealed partial class TeamMemberEndpointsTests
             Assert.True(CredentialRedactor.Redact(text) == text, $"{path} holds a credential-shaped value.");
         }
     }
+}
 
-    private static async Task<byte[]> ReadOkBytes(Task<HttpResponseMessage> request)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static async Task<byte[]> ReadOkBytes(Task<HttpResponseMessage> request)
     {
         using var response = await request;
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await response.Content.ReadAsByteArrayAsync();
     }
 
-    private static Dictionary<string, byte[]> ReadArchive(byte[] bytes)
+    private protected static Dictionary<string, byte[]> ReadArchive(byte[] bytes)
     {
         using var archive = new ZipArchive(new MemoryStream(bytes));
         var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -197,7 +200,7 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     /// <summary>Every archive file is listed with its SHA-256 and size, and the manifest lists nothing else.</summary>
-    private static void AssertManifestMatchesArchive(SkillExportManifest manifest, IReadOnlyDictionary<string, byte[]> entries)
+    private protected static void AssertManifestMatchesArchive(SkillExportManifest manifest, IReadOnlyDictionary<string, byte[]> entries)
     {
         var listed = manifest.Skills.SelectMany(skill => skill.Files.Select(file => (Path: skill.Package + "/" + file.Path, file)))
             .ToArray();
