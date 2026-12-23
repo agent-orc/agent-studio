@@ -134,8 +134,9 @@ public static class EndpointMapping
         {
             app.MapLocalFirstRunRepositoryEndpoints();
             app.MapLocalFirstRunGitSetupEndpoints();
-            app.MapProjectServerCheckoutEndpoints();
         }
+        if (!SecurityProfiles.IsPublicDemo(app.Configuration))
+            app.MapProjectServerCheckoutEndpoints();
         app.MapWorkspaceEndpoints();
         app.MapWorkspaceSettingsEndpoints();
         app.MapWorkspaceQuotaEndpoints();
