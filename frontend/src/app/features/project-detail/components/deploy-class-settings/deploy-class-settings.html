@@ -17,7 +17,7 @@
     @if (current.canEdit) {
       <button type="button" class="btn btn--primary" [disabled]="saving()"
               (click)="save($any(selected.value), hold.checked)">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
-    }
+    } @else { <p>You need permission to change deploy approval.</p> }
     @if (message()) { <p role="status">{{ message() }}</p> }
   } @else if (!error()) {
     <p role="status">Loading deploy settings…</p>

@@ -189,7 +189,7 @@ test('delete is blocked + tooltipped while the workspace still has jobs', async 
   test.skip(busyName === null, 'No populated workspace available to exercise the busy-delete guard.');
 
   const slug = slugFor(busyName!);
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/general`);
   await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('project-detail-workspace')).toBeVisible();
 

@@ -31,7 +31,7 @@ export class ServerCheckoutRemedyComponent {
     const ref = /Integration worktree base '([^']+)' is unavailable after fetch/.exec(reason)?.[1];
     return ref?.replace(/^refs\/(?:remotes|heads)\//, '') ?? null;
   });
-  readonly settingsHref = computed(() => `/#/projects/${studioProjectSlug(this.info().projectName)}/settings`);
+  readonly settingsHref = computed(() => `/#/projects/${studioProjectSlug(this.info().projectName)}/settings/repository?field=server-checkout`);
   readonly retrying = signal(false);
   readonly outcome = signal<string | null>(null);
   readonly error = signal<string | null>(null);

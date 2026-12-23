@@ -99,7 +99,6 @@ import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent, ProjectDragDropService } from '../shell';
 import { EnvironmentFlowComponent } from './components/environment-flow/environment-flow.component';
 import { WorkspaceDeploymentDashboardComponent } from '../deployments';
-import { TaskDefaultsControlComponent } from './components/task-defaults-control/task-defaults-control';
 import { CapacityLineComponent } from '../board/components/capacity-line/capacity-line.component';
 import { DevelopStateIndicatorComponent } from './components/develop-state-indicator/develop-state-indicator.component';
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
@@ -128,7 +127,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -136,8 +135,6 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 })
 export class StudioShellComponent {
   readonly environmentOpen = signal(false);
-  readonly defaultCliChange = output<import('../../models/task.model').CliType>();
-  readonly defaultModelChange = output<{ cliType: import('../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   private readonly jobService = inject(TaskService);
   readonly clientService = inject(ClientService);
   /**
@@ -1156,6 +1153,7 @@ export class StudioShellComponent {
 
   private projectAreaLabel(section: string | undefined): string | null {
     const rail = resolveProjectSection(section).rail;
+    if (rail.startsWith('settings/')) return 'Settings';
     if (rail === 'deploy') return 'Deploy';
     if (rail === 'operations') return 'Operations';
     if (rail === 'studio-releases' || rail === 'releases') return 'Releases';

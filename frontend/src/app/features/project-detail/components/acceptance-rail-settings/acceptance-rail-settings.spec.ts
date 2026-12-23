@@ -110,7 +110,9 @@ describe('AcceptanceRailSettingsComponent', () => {
 
   it('keeps the settings owner-only', () => {
     const { fixture, http } = setup(false);
-    expect(fixture.nativeElement.querySelector('section')).toBeNull();
+    expect(fixture.nativeElement.querySelector('section')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('input').disabled).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('You need permission');
     fixture.componentInstance.save();
     http.expectNone(url);
     http.verify();

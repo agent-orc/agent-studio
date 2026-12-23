@@ -114,7 +114,7 @@ for (const initialMode of ['auto', 'manual'] as const) {
     }
     await openProjectDirectory(page);
     await expect(explorer).toHaveAttribute('aria-label', nextMode === 'auto' ? 'Auto-pickup active' : 'Auto-pickup paused');
-    await page.goto('/#/projects/remote-pickup/settings');
+    await page.goto('/#/projects/remote-pickup/settings/execution');
     const card = page.getByTestId('project-execution-card');
     await expect(card.getByTestId(`project-pickup-mode-${nextMode}`)).toHaveAttribute('aria-pressed', 'true');
   });

@@ -4,107 +4,76 @@ import * as path from 'path';
 import { api } from '../helpers/api';
 import { setTheme } from '../helpers/theme';
 
-/**
- * Verifies the per-project Settings rail renders the real
- * <app-project-settings-panel> (not the shell placeholder) when
- * deep-linked, mirrors the global Workspace-settings home, and surfaces
- * the inherited global defaults read-only with working deep-links into
- * the matching global Workspace-settings sections.
- *
- * The default-agent card now labels the workspace value as a fallback because
- * Project Basics owns the editable per-project override. Usage caps remain
- * inherited and read-only. We assert both scope badges and that the "Open
- * Workspace settings" / "Manage usage caps" links open the global settings page on
- * the right section. AGT-1812 adds a third,
- * editable "Orchestrator" card (workspace-default model + autonomy); we
- * assert it renders with interactive controls. The embedded project-detail
- * overrides (workspace dropdown) must still render below. Every branch only
- * reads (no edit is submitted), so the spec is non-billable and idempotent.
- */
-
 interface WatchPath { name: string; path: string }
+const results = process.env.JOB_RESULTS_DIR || path.resolve(__dirname, '../../playwright-screenshots/project-settings-panel');
+const topics = [
+  ['general', ['project-basics-card', 'project-settings-wiki-source', 'project-detail-workspace']],
+  ['repository', ['project-basics-card', 'project-repository-card', 'project-integration-branch']],
+  ['agents', ['project-settings-default-agent', 'project-settings-orchestrator', 'project-detail-orch-model']],
+  ['execution', ['project-settings-usage-caps', 'project-settings-quota-wait']],
+  ['review', ['project-detail-auto-commit', 'project-detail-testing-strategy']],
+  ['deploy', ['url-preview-quick-setup']],
+] as const;
+const blocks = {
+  general: ['app-project-basics-card', 'app-project-detail'],
+  repository: ['app-project-basics-card', 'app-project-repository-card', 'app-server-checkout-notice'],
+  agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail'],
+  execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
+  review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
+  deploy: ['app-deploy-class-settings', 'app-incident-webhook-settings', 'app-workload-trust-settings', 'app-project-urls-panel'],
+} as const;
+let slug: string;
+test.beforeAll(async () => {
+  fs.mkdirSync(results, { recursive: true });
+  const projects = await api<WatchPath[]>('/api/watch-paths');
+  expect(projects.length).toBeGreaterThan(0);
+  slug = projects[0].name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+});
 
-const SCREENSHOT_DIR = (() => {
-  const fromEnv = process.env.PROJECT_SHELL_RESULTS_DIR;
-  if (fromEnv && fromEnv.trim()) return fromEnv;
-  return path.resolve(__dirname, '..', '..', 'playwright-screenshots', 'project-settings-panel');
-})();
+test('each settings topic opens from its address and contains the existing controls', async ({ page }) => {
+  await page.goto(`/#/projects/${slug}/settings`);
+  await expect(page.getByTestId('project-settings-desc')).toBeVisible();
+  for (const [topic, controls] of topics) {
+    await page.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/' + topic);
+    await expect(page).toHaveURL(new RegExp('/settings/' + topic));
+    for (const id of controls) await expect(page.getByTestId(id)).toBeVisible();
+    for (const selector of blocks[topic]) await expect(page.getByTestId('project-settings-panel').locator(selector)).not.toHaveCount(0);
+  }
+  await page.goto(`/#/projects/${slug}/settings-defaults`);
+  await expect(page.getByTestId('project-settings-default-agent')).toBeVisible();
+  await page.goto(`/#/projects/${slug}/settings-overrides`);
+  await expect(page.getByTestId('project-detail-testing-strategy')).toBeVisible();
+});
 
-let projectName = '';
+test('inherited workspace values open their editing surfaces', async ({ page }) => {
+  await page.goto(`/#/projects/${slug}/settings/agents`);
+  await expect(page.getByTestId('project-settings-orchestrator-inherited')).toHaveText('Workspace default');
+  await page.getByRole('button', { name: 'Edit in Workspace settings' }).click();
+  await expect(page.getByTestId('workspace-orchestrator-defaults')).toBeVisible();
+  await expect(page.getByTestId('workspace-orchestrator-model')).toBeVisible();
+  await expect(page.getByTestId('workspace-orchestrator-autonomy')).toBeVisible();
+});
 
-function slugFor(name: string): string {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1440, 1024, 390]) {
+    test(`settings topics at ${width} in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/#/projects/${slug}/settings`);
+      await setTheme(page, theme);
+      for (const topic of ['overview', ...topics.map(([key]) => key)]) {
+        await page.goto(`/#/projects/${slug}/settings${topic === 'overview' ? '' : '/' + topic}`);
+        const panel = page.getByTestId('project-settings-panel');
+        await expect(panel).toBeVisible();
+        const overflow = await panel.evaluate(element => element.scrollWidth > element.clientWidth + 1);
+        expect(overflow).toBe(false);
+        if (width !== 1024) await page.screenshot({ path: path.join(results, `settings-${topic}-${theme}-${width}.png`), fullPage: true });
+      }
+    });
+  }
 }
 
-test.beforeAll(async () => {
-  fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  const paths = await api<WatchPath[]>('/api/watch-paths');
-  expect(paths.length).toBeGreaterThanOrEqual(1);
-  const preferred = paths.find(p => /agent.?task|software.?studio/i.test(p.name)) ?? paths[0];
-  projectName = preferred.name;
-});
-
-test('settings rail renders the real panel mirroring the global defaults', async ({ page }) => {
-  const slug = slugFor(projectName);
-  await page.goto(`/#/projects/${slug}/settings`);
-
-  await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 10_000 });
-  // The shell mounts the real panel as the settings rail content.
-  await expect(page.getByTestId('project-shell-panel-settings')).toBeVisible();
-  const panel = page.getByTestId('project-settings-panel');
-  await expect(panel).toBeVisible();
-
-  // Header mirrors the global home: title + "this project" scope chip.
-  await expect(panel.getByTestId('project-settings-title')).toHaveText('Settings');
-  await expect(panel.getByTestId('project-settings-desc')).toBeVisible();
-
-  // Default-agent card: workspace fallback beneath the editable Project Basics override.
-  const agentCard = panel.getByTestId('project-settings-default-agent');
-  await expect(agentCard).toBeVisible();
-  await expect(panel.getByTestId('project-settings-default-agent-inherited')).toHaveText('Workspace fallback');
-  await expect(panel.getByTestId('project-settings-default-agent-chip')).toBeVisible();
-  await expect(panel.getByTestId('project-settings-open-workspace')).toBeVisible();
-
-  // Usage-caps card: inherited, read-only summary + deep-link.
-  const capsCard = panel.getByTestId('project-settings-usage-caps');
-  await expect(capsCard).toBeVisible();
-  await expect(panel.getByTestId('project-settings-usage-caps-inherited')).toHaveText('Inherited');
-  await expect(panel.getByTestId('project-settings-open-caps')).toBeVisible();
-
-  // Project overrides still render below (embedded project-detail).
-  await expect(page.getByTestId('project-detail-workspace')).toBeVisible();
-
-  await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-settings-panel.png'), fullPage: true });
-});
-
-test('workspace-default Orchestrator card is editable in the Workspace defaults section', async ({ page }) => {
-  // AGT-1812: the third Workspace-defaults card is the new editable
-  // orchestrator tier (model + autonomy) that writes the owning workspace's
-  // defaults. A project override still wins and lives in the section below.
-  const slug = slugFor(projectName);
-  await page.goto(`/#/projects/${slug}/settings`);
-  await expect(page.getByTestId('project-settings-panel')).toBeVisible({ timeout: 10_000 });
-
-  const orchCard = page.getByTestId('project-settings-orchestrator');
-  await expect(orchCard).toBeVisible();
-  // Unlike the read-only fallback/inherited cards, this one is an editable workspace default.
-  await expect(page.getByTestId('project-settings-orchestrator-editable')).toHaveText('Workspace default');
-  // Both controls render and are interactive (no run in flight -> not disabled).
-  const modelSelect = page.getByTestId('project-settings-orchestrator-model');
-  const autonomySelect = page.getByTestId('project-settings-orchestrator-autonomy');
-  await expect(modelSelect).toBeVisible();
-  await expect(autonomySelect).toBeVisible();
-  await expect(modelSelect).toBeEnabled();
-  await expect(autonomySelect).toBeEnabled();
-  // The autonomy select offers the platform-default sentinel plus 0..4 stops.
-  await expect(autonomySelect.locator('option')).toHaveCount(6);
-
-  await orchCard.screenshot({ path: path.join(SCREENSHOT_DIR, '04-orchestrator-card--real.png') });
-});
-
 test('default-agent link opens the global Workspace-settings home', async ({ page }) => {
-  const slug = slugFor(projectName);
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/agents`);
   await expect(page.getByTestId('project-settings-panel')).toBeVisible({ timeout: 10_000 });
 
   await page.getByTestId('project-settings-open-workspace').click();
@@ -112,12 +81,11 @@ test('default-agent link opens the global Workspace-settings home', async ({ pag
   await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
 
-  await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-workspace-home.png'), fullPage: true });
+  await page.screenshot({ path: path.join(results, '02-workspace-home.png'), fullPage: true });
 });
 
 test('usage-caps link opens the global usage-caps section', async ({ page }) => {
-  const slug = slugFor(projectName);
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/execution`);
   await expect(page.getByTestId('project-settings-panel')).toBeVisible({ timeout: 10_000 });
 
   await page.getByTestId('project-settings-open-caps').click();
@@ -125,7 +93,7 @@ test('usage-caps link opens the global usage-caps section', async ({ page }) => 
   await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   await expect(page.getByTestId('cli-admin-panel')).toBeVisible();
 
-  await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-usage-caps.png'), fullPage: true });
+  await page.screenshot({ path: path.join(results, '03-usage-caps.png'), fullPage: true });
 });
 
 test('owner can configure and test a production incident webhook', async ({ page }) => {
@@ -144,7 +112,7 @@ test('owner can configure and test a production incident webhook', async ({ page
     }
     await route.fulfill({ json: { configured: !!destination, destination } });
   });
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/deploy`);
   const settings = page.getByTestId('incident-webhook-settings');
   await expect(settings).toBeVisible();
   await settings.getByTestId('incident-webhook-url').fill('https://hooks.example/incident?token=secret');
@@ -154,7 +122,7 @@ test('owner can configure and test a production incident webhook', async ({ page
   await settings.getByTestId('incident-webhook-test').click();
   await expect(settings).toContainText('Test message delivered.');
   expect(tests).toBe(1);
-  await settings.screenshot({ path: path.join(SCREENSHOT_DIR, '05-incident-webhook.png') });
+  await settings.screenshot({ path: path.join(results, '05-incident-webhook.png') });
 });
 
 
@@ -167,7 +135,7 @@ test('Owner changes the deploy class and automatic hold', async ({ page }) => {
     }
     await route.fulfill({ json: { ...settings, canEdit: true } });
   });
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/deploy`);
   const section = page.getByTestId('deploy-class-settings');
   await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
   await section.getByLabel('Deploy class').selectOption('K1');
@@ -175,7 +143,7 @@ test('Owner changes the deploy class and automatic hold', async ({ page }) => {
   await section.getByRole('button', { name: 'Save deploy settings' }).click();
   await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
   expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true });
-  const dir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
@@ -209,14 +177,14 @@ test('Owner changes the automatic acceptance setting and daily cap', async ({ pa
     await route.fulfill({ json: settings });
   });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/review`);
   const section = page.getByTestId('acceptance-rail-settings');
   const save = section.getByTestId('acceptance-rail-save');
   await expect(section.getByRole('switch')).not.toBeChecked();
   await expect(section.getByLabel('Daily cap (UTC)')).toHaveValue('10');
   await section.getByRole('switch').check();
   await section.getByLabel('Daily cap (UTC)').fill('5');
-  const dir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await setTheme(page, 'light');
@@ -248,7 +216,78 @@ test('Owner changes the automatic acceptance setting and daily cap', async ({ pa
     && response.request().method() === 'GET');
   await page.reload();
   await loaded;
-  await expect(section).toHaveCount(0);
+  await expect(section).toBeVisible();
+  await expect(section.getByRole('switch')).toBeDisabled();
+  await expect(section).toContainText('You need permission');
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('workspace edits are reflected as inherited values on the project', async ({ page }) => {
+  const workspaces = await api<{ id: string; displayName: string; projects: { displayName: string }[] }[]>('/api/v1/workspaces');
+  const workspace = workspaces.find(ws => ws.projects.some(project =>
+    project.displayName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') === slug))!;
+  expect(workspace).toBeTruthy();
+  let defaults = { defaultCliType: 'claude', defaultModel: '', defaultThinkingLevel: null as string | null };
+  let orchestration = { orchestratorModel: null as string | null, orchestratorThinkingLevel: null, autonomyLevel: null as number | null,
+    defaultOrchestratorModel: 'claude-sonnet-4-6', defaultAutonomyLevel: 2, autoApplyModelMigrations: true };
+  const caps = { defaultCapPct: 95, caps: { codex: { Weekly: 85 } } };
+  const now = new Date();
+  await page.route('**/api/clients/*/defaults', route => {
+    if (route.request().method() === 'PUT') defaults = { ...defaults, ...route.request().postDataJSON() };
+    return route.fulfill({ json: defaults });
+  });
+  await page.route('**/api/cli/*/models*', route => {
+    const codex = route.request().url().includes('/codex/');
+    return route.fulfill({ json: { source: 'fixture', models: [{
+      id: codex ? 'gpt-5.3-codex' : 'claude-sonnet-4-6',
+      label: codex ? 'Codex model' : 'Sonnet', available: true, isDefault: true, multiplier: null, vendor: null,
+    }] } });
+  });
+  await page.route('**/api/workspaces/*/settings', route => route.fulfill({ json: orchestration }));
+  await page.route('**/api/workspaces/*/orchestrator-model', route => {
+    orchestration = { ...orchestration, orchestratorModel: route.request().postDataJSON().model };
+    return route.fulfill({ json: orchestration });
+  });
+  await page.route('**/api/workspaces/*/autonomy', route => {
+    orchestration = { ...orchestration, autonomyLevel: route.request().postDataJSON().level };
+    return route.fulfill({ json: orchestration });
+  });
+  await page.route('**/api/cli/quota', route => route.fulfill({ json: {
+    at: now.toISOString(), ttlSeconds: 600, snapshots: [{ cliType: 'codex', fetchedAt: now.toISOString(), plan: 'Pro',
+      source: 'fixture', error: null, windows: [{ label: 'Weekly', windowHours: 168, usedPct: 20,
+        used: null, limit: null, unit: '%', resetAt: new Date(now.getTime() + 86400_000).toISOString() }] }],
+  } }));
+  await page.route('**/api/cli/quota/caps', route => {
+    if (route.request().method() === 'PUT') caps.caps.codex.Weekly = route.request().postDataJSON().capPct;
+    return route.fulfill({ json: caps });
+  });
+
+  await page.goto('/#/workspace/settings');
+  await page.getByTestId('workspace-default-agent').click();
+  await page.getByTestId('workspace-default-agent-picker-cli-codex').click();
+  await page.getByTestId('workspace-default-agent-picker-model-gpt-5.3-codex').click();
+  await page.getByTestId('workspace-default-agent-picker-done').click();
+  await expect.poll(() => defaults.defaultModel).toBe('gpt-5.3-codex');
+
+  await page.goto('/#/workspace/settings/workspaces');
+  const editor = page.getByTestId('workspace-orchestrator-defaults');
+  await editor.getByRole('combobox').first().selectOption(workspace.id);
+  await editor.getByTestId('workspace-orchestrator-model').selectOption('claude-sonnet-4-6');
+  await expect.poll(() => orchestration.orchestratorModel).toBe('claude-sonnet-4-6');
+  await editor.getByTestId('workspace-orchestrator-autonomy').selectOption('4');
+  await expect.poll(() => orchestration.autonomyLevel).toBe(4);
+
+  await page.goto('/#/workspace/settings/guardrails');
+  const slider = page.getByRole('slider', { name: 'Cap percent for Codex Weekly' });
+  await expect(slider).toHaveValue('85');
+  await slider.press('ArrowRight');
+  await expect.poll(() => caps.caps.codex.Weekly).toBe(86);
+
+  await page.goto(`/#/projects/${slug}/settings/agents`);
+  await expect(page.getByTestId('project-settings-default-agent-chip')).toHaveAttribute('data-model', 'gpt-5.3-codex');
+  await expect(page.getByTestId('project-settings-orchestrator')).toContainText('claude-sonnet-4-6');
+  await expect(page.getByTestId('project-settings-orchestrator')).toContainText('Autonomy: 4');
+  await page.goto(`/#/projects/${slug}/settings/execution`);
+  await expect(page.getByTestId('project-settings-caps-list')).toContainText('Weekly · 86%');
 });

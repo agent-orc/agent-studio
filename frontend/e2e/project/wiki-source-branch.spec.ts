@@ -235,7 +235,7 @@ test('branch source is visible and read-only in both themes', async ({ page }) =
 });
 
 test('project setting is legible in enabled and disabled states in both themes', async ({ page }) => {
-  await page.goto('/#/projects/demo/settings', { waitUntil: 'domcontentloaded' });
+  await page.goto('/#/projects/demo/settings/general', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
   const select = page.getByTestId('project-settings-wiki-source-select');
   await expect(select).toBeVisible({ timeout: 10_000 });

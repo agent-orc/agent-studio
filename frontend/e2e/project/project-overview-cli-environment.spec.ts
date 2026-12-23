@@ -123,7 +123,7 @@ test('overview is operator-only and settings owns CLI environment details', asyn
     fullPage: true,
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`);
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/agents`);
   await expect(page.getByTestId('project-settings-panel')).toBeVisible({ timeout: 10_000 });
 
   const cliEnv = page.getByTestId('project-detail-cli-environment');

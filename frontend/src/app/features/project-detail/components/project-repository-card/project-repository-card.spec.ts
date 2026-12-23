@@ -114,6 +114,30 @@ describe('ProjectRepositoryCardComponent', () => {
     http.verify();
   });
 
+  it('stages repository edits and retries only a failed write from the page save', async () => {
+    const { fixture, http } = await render({ repositoryVisibility: 'public', integrationBranch: 'main' });
+    fixture.componentRef.setInput('pageSave', true);
+    fixture.detectChanges();
+    const card = fixture.componentInstance;
+    card.setVisibility('private');
+    card.branch.set('develop');
+    http.expectNone('/api/projects/Demo/repository-visibility');
+    card.saveChanges();
+    http.expectOne('/api/projects/Demo/repository-visibility').flush({ repositoryVisibility: 'private' });
+    http.expectOne('/api/projects/Demo/integration-branch').flush(
+      { error: 'Branch refused' }, { status: 400, statusText: 'Bad Request' });
+    expect(card.changes()).toEqual(['Integration branch']);
+    expect(card.error()).toBe('Branch refused');
+    card.saveChanges();
+    http.expectNone('/api/projects/Demo/repository-visibility');
+    http.expectOne('/api/projects/Demo/integration-branch').flush({ integrationBranch: 'develop' });
+    expect(card.changes()).toEqual([]);
+    card.branch.set('other');
+    card.discard();
+    expect(card.branch()).toBe('develop');
+    http.verify();
+  });
+
   it('restores the previous visibility when the save fails', async () => {
     const { fixture, http, root } = await render({ repositoryVisibility: 'public' });
 

@@ -790,6 +790,32 @@ calibration, stacking, review test level, timeout, and advisor mode. Enabling
 the gate while the scope is Documentation switches the scope to Code and says
 so; the operator can switch it back before saving. A link at the top of the
 project settings page jumps to the section (AGT-3592).
+
+### Project settings topics
+
+The Project Hub settings overview is at `#/projects/<id>/settings`. It links
+to missing setup fields and the individual topics. The topic route suffixes
+are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
+The Project Hub URL service resolves the immutable project id and accepts
+legacy name slugs. The former `settings-defaults` and `settings-overrides`
+routes resolve to Agents and models and Review and integration respectively.
+A topic may carry a `?field=<setting-key>` query. The setting-focus directive
+waits for the matching `data-setting-key` element, scrolls it into view, and
+focuses it.
+
+Project basics uses the existing registry form on General, Repository and
+Agents and models, with only the corresponding form section visible.
+Repository contains the checkout notice, paths, URL, visibility, integration
+branch and human co-author. Its save bar stages the registry fields and
+repository metadata and applies their existing writes in sequence. Failed
+writes remain in the draft for retry or discard. Workspace default agent and usage caps are
+summarised under Agents and models and Execution and quota. Workspace
+orchestrator model and autonomy are read-only on the project and editable
+under Workspace settings / Workspaces, using the existing workspace settings
+API. The Models and CLIs section offers the existing default-task-agent
+selector, with the header Task defaults shortcut opening that section. Existing project-specific save endpoints and defaults retain
+their semantics.
+
 Code scope includes code and documentation follow-ups from concept work;
 Documentation scope includes only documentation follow-ups. A save that enables
 batch verification requires the remote SSH gate host and worker path, and an

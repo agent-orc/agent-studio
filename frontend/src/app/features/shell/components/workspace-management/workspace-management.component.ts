@@ -24,6 +24,7 @@ import { MenuComponent, type MenuItem, type MenuItemClickEvent } from '@studio/u
 import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { WorkspaceSettingsService } from '../../state/workspace-settings.service';
 import { WorkspaceQuotaDisclosureComponent } from '../../../quota/lazy';
+import { WorkspaceOrchestratorDefaultsComponent } from '../workspace-orchestrator-defaults/workspace-orchestrator-defaults.component';
 import { OperatorAttentionService } from '../../../operator-attention';
 
 interface WorkspaceProjectDragData {
@@ -31,16 +32,14 @@ interface WorkspaceProjectDragData {
   sourceWorkspaceId: string | null;
 }
 
-interface WorkspaceManagementRow extends RegistryWorkspaceListItem {
-  synthetic?: 'unassigned';
-}
+interface WorkspaceManagementRow extends RegistryWorkspaceListItem { synthetic?: 'unassigned'; }
 
 /** Global workspace registry section. Reloads when the manager's registry
  * revision changes; inline rename, drag, and delete use WorkspaceSettingsService. */
 @Component({
   selector: 'app-workspace-management',
   standalone: true,
-  imports: [StatusIndicatorComponent, CdkDrag, CdkDropList, CdkDropListGroup, FormsModule, TooltipDirective, SectionHeaderComponent, MenuComponent, WorkspaceQuotaDisclosureComponent],
+  imports: [WorkspaceOrchestratorDefaultsComponent, StatusIndicatorComponent, CdkDrag, CdkDropList, CdkDropListGroup, FormsModule, TooltipDirective, SectionHeaderComponent, MenuComponent, WorkspaceQuotaDisclosureComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-management.component.html',
   styleUrl: './workspace-management.component.scss',

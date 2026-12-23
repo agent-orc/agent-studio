@@ -1,24 +1,24 @@
 @if (settings(); as current) {
-  @if (current.canEdit) {
     <section aria-labelledby="acceptance-rail-heading" data-testid="acceptance-rail-settings">
       <h3 id="acceptance-rail-heading">Automatic acceptance</h3>
       <label class="acceptance-rail__toggle">
-        <input #enabled type="checkbox" role="switch" [checked]="draftEnabled()" [disabled]="saving()"
+        <input #enabled type="checkbox" role="switch" [checked]="draftEnabled()" [disabled]="saving() || !current.canEdit"
                (change)="draftEnabled.set(enabled.checked)" />
         Acceptance rail may accept
       </label>
       <label class="acceptance-rail__field">
         Daily cap (UTC)
         <input #cap type="number" min="1" max="2147483647" step="1" required
-               [value]="draftDailyCap()" [disabled]="saving()" (input)="draftDailyCap.set(cap.value)" />
+               [value]="draftDailyCap()" [disabled]="saving() || !current.canEdit" (input)="draftDailyCap.set(cap.value)" />
       </label>
       <p>Accepts coding cards with a current Pass review and verified integration. Project autonomy and holds apply.</p>
+      @if (current.canEdit) {
       <button type="button" data-testid="acceptance-rail-save" class="btn btn--primary" [appPendingButton]="saving()" pendingLabel="Saving acceptance settings…"
               (click)="save()">Save acceptance settings</button>
+      } @else { <p>You need permission to change automatic acceptance.</p> }
       @if (message()) { <p role="status">{{ message() }}</p> }
       @if (error()) { <p role="alert">{{ error() }}</p> }
     </section>
-  }
 } @else if (error()) {
   <p role="alert">{{ error() }}</p>
 }

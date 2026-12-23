@@ -39,7 +39,7 @@ test('Project Settings copies provider trust and shows the exchange verdict', as
 
   await context.grantPermissions(['clipboard-write', 'clipboard-read']);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/#/projects/agent-studio-worktree/settings', { waitUntil: 'domcontentloaded' });
+  await page.goto('/#/projects/agent-studio-worktree/settings/deploy', { waitUntil: 'domcontentloaded' });
   const section = page.getByTestId('workload-trust-settings');
   await expect(section.getByRole('heading', { name: 'IAM role trust policy' })).toBeVisible();
   await expect(section.getByText('Stored secret (long-lived)', { exact: true })).toBeVisible();

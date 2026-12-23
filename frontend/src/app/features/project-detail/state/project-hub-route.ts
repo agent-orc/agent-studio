@@ -32,7 +32,7 @@ export interface ProjectHubRouteTarget {
 }
 
 const PROJECTS_PREFIX = '/projects/';
-const RETIRED_SECTIONS: ReadonlySet<string> = new Set(['deployment', 'pipeline', 'observability']);
+const RETIRED_SECTIONS: ReadonlySet<string> = new Set(['deployment', 'pipeline', 'observability', 'settings-defaults', 'settings-overrides']);
 
 /** Deploy-owned query that keeps the Run steps view in the route. */
 export const DEPLOY_STEPS_QUERY = '?view=steps';
@@ -86,6 +86,11 @@ export function parseProjectHubRoute(
     const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
     params.set('version', version);
     return { project, section: 'releases', legacySlug: byId == null, query: `?${params}`, workbenchId: null, legacySection: true };
+  }
+  if (parts[1] === 'settings' && parts.length === 3) {
+    const section = 'settings/' + parts[2];
+    if (!isProjectRailKey(section)) return null;
+    return { project, section, legacySlug: byId == null, query, workbenchId: null };
   }
   if (parts.length === 3 && (parts[1] !== 'workbenches' || !parts[2])) return null;
   const workbenchId = parts.length >= 3 ? safeDecode(parts[2]) : null;

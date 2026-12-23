@@ -71,7 +71,7 @@ async function openAdminCliModes(page: import('@playwright/test').Page) {
   // AGT-5019: the per-project CLI permission modes live in the project hub's
   // Settings section (the Agents / CLI sidebar panel was retired).
   const slug = projectName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/agents`);
   const adminCliModes = page.getByTestId('studio-cli-permission-modes');
   await expect(adminCliModes).toBeVisible({ timeout: 20_000 });
   return adminCliModes;

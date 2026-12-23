@@ -122,7 +122,7 @@ test('URL project creates a server checkout and its first coding card integrates
     await expect(dialog).toHaveCount(0, { timeout: 60_000 });
     await page.reload();
 
-    await page.goto('/#/projects/networked-checkout-proof/settings');
+    await page.goto('/#/projects/networked-checkout-proof/settings/repository');
     const basics = page.getByTestId('project-basics-card');
     await expect(basics.getByTestId('project-basics-repository-path'))
       .toHaveValue(/repository-checkouts\/PROJ-\d+/, { timeout: 30_000 });

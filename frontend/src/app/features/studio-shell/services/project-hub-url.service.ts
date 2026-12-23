@@ -139,6 +139,7 @@ export class ProjectHubUrlService {
         projectName: target.project.displayName,
         section: runSteps ? 'pipeline' : target.section,
         ...(target.section === 'wiki' ? { wikiTarget: wikiTargetFromQuery(target.query) } : {}),
+        ...(target.section.startsWith('settings/') && new URLSearchParams(target.query).get('field') ? { settingKey: new URLSearchParams(target.query).get('field')! } : {}),
       });
     }
     this.appliedRevision.update(revision => revision + 1);
@@ -171,7 +172,7 @@ export class ProjectHubUrlService {
         ? wikiTargetQuery(tab.wikiTarget)
         : section === 'deploy'
           ? (deployView === 'steps' ? DEPLOY_STEPS_QUERY : (sameDestination ? current.query : ''))
-          : (sameDestination ? current.query : '');
+          : section.startsWith('settings/') ? (tab.settingKey ? '?field=' + encodeURIComponent(tab.settingKey) : '') : (sameDestination ? current.query : '');
       const sameTarget = sameDestination && current?.query === query;
       const next = withProjectHubRoute(window.location.hash, project.id, section, query);
       this.writeHash(next, sameTarget && current?.legacySlug ? 'replace' : 'push');

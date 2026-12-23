@@ -146,10 +146,9 @@
                     cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
               <app-develop-state-indicator [project]="activeProjectName()" />
             </button>
-            @defer (on immediate) {
-              <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
-                                         (modelChange)="defaultModelChange.emit($event)" />
-            }
+            <button type="button" class="studio-button studio-button--ghost" data-testid="studio-titlebar-defaults"
+                    (click)="headerMoreOpen.set(false); openWorkspaceSettingsSection('overview')"
+                    cacTooltip="Edit default coding agent in Workspace settings">Task defaults</button>
           }
           <button type="button"
                   class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__theme"

@@ -11,7 +11,7 @@
   <fieldset class="repository-card__field" data-setting-key="repository-visibility"
             data-testid="project-repository-visibility">
     <legend>Repository visibility</legend>
-    <app-segmented-control [options]="visibilityOptions" [value]="visibility() ?? ''" [disabled]="saving()"
+    <app-segmented-control [options]="visibilityOptions" [value]="visibility() ?? ''" [disabled]="disabled() || saving()"
                            ariaLabel="Repository visibility" (valueChange)="setVisibility($any($event))" />
     @if (visibility() === null) {
       <small data-testid="project-repository-visibility-unrecorded">
@@ -24,10 +24,12 @@
     <label for="project-integration-branch-input">Integration branch</label>
     <div class="repository-card__branch">
       <input id="project-integration-branch-input" type="text" spellcheck="false" placeholder="origin/HEAD"
-             data-testid="project-integration-branch-input" [value]="branch()" [disabled]="saving()"
-             (input)="branch.set($any($event.target).value)" (keydown.enter)="saveBranch()" />
-      <button type="button" data-testid="project-integration-branch-save"
-              [disabled]="saving() || branch().trim() === savedBranch()" (click)="saveBranch()">Save</button>
+             data-testid="project-integration-branch-input" [value]="branch()" [disabled]="disabled() || saving()"
+             (input)="branch.set($any($event.target).value)" (keydown.enter)="pageSave() ? null : saveBranch()" />
+      @if (!pageSave()) {
+      <button type="button" title="Save when the integration branch has changed" data-testid="project-integration-branch-save"
+              [disabled]="disabled() || saving() || branch().trim() === savedBranch()" (click)="saveBranch()">Save</button>
+      }
     </div>
     <small>Leave empty to follow the repository's origin/HEAD.</small>
   </div>
@@ -36,15 +38,18 @@
     <legend>Human co-author</legend>
     <div class="repository-card__co-author">
       <input type="text" spellcheck="false" placeholder="Name" aria-label="Co-author name"
-             data-testid="project-commit-co-author-name" [value]="coAuthorName()" [disabled]="saving()"
-             (input)="coAuthorName.set($any($event.target).value)" (keydown.enter)="saveCoAuthor()" />
+             data-testid="project-commit-co-author-name" [value]="coAuthorName()" [disabled]="disabled() || saving() || coAuthorLocked()"
+             (input)="coAuthorName.set($any($event.target).value)" (keydown.enter)="pageSave() ? null : saveCoAuthor()" />
       <input type="email" spellcheck="false" placeholder="12345+login@users.noreply.github.com"
              aria-label="Co-author email" data-testid="project-commit-co-author-email"
-             [value]="coAuthorEmail()" [disabled]="saving()"
-             (input)="coAuthorEmail.set($any($event.target).value)" (keydown.enter)="saveCoAuthor()" />
+             [value]="coAuthorEmail()" [disabled]="disabled() || saving() || coAuthorLocked()"
+             (input)="coAuthorEmail.set($any($event.target).value)" (keydown.enter)="pageSave() ? null : saveCoAuthor()" />
+      @if (!pageSave()) {
       <button type="button" data-testid="project-commit-co-author-save"
-              [disabled]="saving() || coAuthorUnchanged()" (click)="saveCoAuthor()">Save</button>
+              [disabled]="disabled() || saving() || coAuthorLocked() || coAuthorUnchanged()" (click)="saveCoAuthor()">Save</button>
+      }
     </div>
+    @if (coAuthorLocked()) { <small>Only the Owner can change this setting.</small> }
     <small>
       Every commit Studio and its runners write for this project names this person in a
       Co-authored-by line; the agents stay author and committer. Use your GitHub noreply address

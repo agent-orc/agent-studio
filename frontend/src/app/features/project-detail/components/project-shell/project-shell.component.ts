@@ -122,7 +122,7 @@ export class ProjectShellComponent {
     });
 
     effect(() => {
-      this.ensureActiveRailVisible(this.activeRail());
+      this.ensureActiveRailVisible(this.activeRailItemKey());
       untracked(() => this.collapseSetupOnPhone());
     });
   }
@@ -152,9 +152,11 @@ export class ProjectShellComponent {
     });
   });
 
+  readonly activeRailItemKey = computed(() => this.activeRail().startsWith('settings/') ? 'settings' : this.activeRail());
+
   /** Panel descriptor for the currently selected rail key. */
   readonly activeItem = computed<ProjectRailItem>(() => {
-    const key = this.activeRail();
+    const key = this.activeRailItemKey();
     return PROJECT_RAIL_ITEMS.find(i => i.key === key) ?? PROJECT_RAIL_ITEMS[0];
   });
 
@@ -170,7 +172,7 @@ export class ProjectShellComponent {
 
   /** Give setup the phone viewport while keeping project navigation expandable. */
   collapseSetupOnPhone(width = window.innerWidth): void {
-    if (this.activeRail() === 'settings' && width <= 720) this.setRailCollapsed(true);
+    if ((this.activeRail() === 'settings' || this.activeRail().startsWith('settings/')) && width <= 720) this.setRailCollapsed(true);
   }
 
   setRailCollapsed(collapsed: boolean): void {

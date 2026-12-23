@@ -1,0 +1,31 @@
+<section class="defaults" data-testid="workspace-orchestrator-defaults">
+  <h3>Orchestrator defaults</h3>
+  <p>These values apply to projects that inherit this workspace's settings.</p>
+  <label>Workspace
+    <select [value]="workspaceId()" [disabled]="saving()" (change)="selected.set($any($event.target).value)">
+      @for (workspace of workspaces(); track workspace.id) {
+        <option [value]="workspace.id" [selected]="workspace.id === workspaceId()">{{ workspace.displayName }}</option>
+      }
+    </select>
+  </label>
+  @if (settings(); as value) {
+    <label>Model
+      <select #modelSelect data-testid="workspace-orchestrator-model" [value]="value.orchestratorModel ?? ''" [disabled]="saving() || locked()" (change)="saveModel(modelSelect)">
+        <option value="" [selected]="!value.orchestratorModel">Platform default ({{ value.defaultOrchestratorModel }})</option>
+        @for (model of models(); track model.id) {
+          <option [value]="model.id" [selected]="model.id === value.orchestratorModel">{{ model.label }}</option>
+        }
+      </select>
+    </label>
+    <label>Autonomy
+      <select #autonomySelect data-testid="workspace-orchestrator-autonomy" [value]="value.autonomyLevel ?? -1" [disabled]="saving() || locked()" (change)="saveAutonomy(autonomySelect)">
+        <option value="-1" [selected]="value.autonomyLevel === null">Platform default ({{ value.defaultAutonomyLevel }})</option>
+        @for (stop of stops; track stop.level) {
+          <option [value]="stop.level" [selected]="stop.level === value.autonomyLevel">{{ stop.name }}</option>
+        }
+      </select>
+    </label>
+  }
+  @if (locked()) { <p>You need workspace settings permission to edit these defaults.</p> }
+  <p aria-live="polite">{{ message() }}</p>
+</section>

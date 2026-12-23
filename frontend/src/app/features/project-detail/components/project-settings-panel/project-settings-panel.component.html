@@ -1,9 +1,78 @@
 <section class="ps-settings" data-testid="project-settings-panel">
-  <app-project-setup-header (reviewAspects)="openReviewAspects()" (release)="openRelease()" />
+  <h2 data-testid="project-settings-title">{{ section() === 'settings' ? 'Settings' : topicTitle() }}</h2>
+  <nav aria-label="Project settings topics">
+    <label class="ps-settings__topic-picker">
+      <span>Topic</span>
+      <select aria-label="Project settings topic" [value]="section()" (change)="openTopic($any($event.target).value)">
+        @for (topic of topics(); track topic.key) {
+          <option [value]="topic.key" [selected]="topic.key === section()">{{ topic.label }}</option>
+        }
+      </select>
+    </label>
+  </nav>
+  @if (locked()) { <p role="status">Your access allows you to view project settings. A project Admin or the Owner can edit them.</p> }
+  <fieldset class="ps-settings__content" [disabled]="locked() && section() !== 'settings'">
+  @switch (section()) {
+    @case ('settings') {
+      <p data-testid="project-settings-desc">Manage project configuration and inherited workspace defaults.</p>
+      @if (setupItems().length) {
+        <section>
+          <h3>Finish project setup</h3>
+          @for (item of setupItems(); track item.key) {
+            <p class="ps-settings__setup-item"><button type="button" class="studio-button studio-button--secondary" (click)="openTopic(item.topic, item.key)">{{ item.label }}</button><app-status-indicator tone="warning" label="Missing" /></p>
+          }
+        </section>
+      }
+      @for (topic of topics().slice(1); track topic.key) {
+        <button type="button" class="studio-button studio-button--secondary ps-settings__topic" (click)="openTopic(topic.key)">
+          {{ topic.label }} <span>{{ topic.summary }}</span>
+        </button>
+      }
+      <button type="button" class="studio-button studio-button--ghost" data-testid="project-settings-review-aspects" (click)="openReviewAspects()">Review aspects in Deploy / Run steps</button>
+      <button type="button" class="studio-button studio-button--ghost" data-testid="project-settings-release" (click)="openRelease()">Release in Deploy</button>
+    }
+    @case ('settings/general') {
+      <app-project-basics-card [projectName]="projectName()" topic="general" />
+    @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
+      <div data-testid="project-retention-rules">
+        <app-retention-rules-table scope="project" [projectId]="id" />
+      </div>
+    }
+      <article class="ps-settings__card ps-settings__card--wiki-source"
+               data-testid="project-settings-wiki-source">
+        <div class="ps-settings__card-head">
+          <span class="ps-settings__card-title">Wiki source</span>
+        </div>
+        <p class="ps-settings__card-desc"
+           data-testid="project-settings-wiki-source-description">
+          Select the git branch that supplies the complete Wiki. Checkout keeps
+          the legacy local view. A branch source is read-only and never switches
+          this instance's working tree.
+        </p>
+        <label class="ps-settings__field">
+          <span class="ps-settings__field-label"
+                data-testid="project-settings-wiki-source-label">Source branch</span>
+          <select class="ps-settings__select ps-settings__select--wiki-source"
+                  data-testid="project-settings-wiki-source-select"
+                  [disabled]="wikiSourceSaving() || !projectId()"
+                  (change)="setWikiSourceBranch($any($event.target).value)">
+            <option value="" [selected]="wikiSourceBranch() === ''">Checkout (instance branch)</option>
+            @for (branch of wikiBranchOptions(); track branch) {
+              <option [value]="branch" [selected]="branch === wikiSourceBranch()">{{ branch }}</option>
+            }
+          </select>
+        </label>
+        @if (wikiSourceError(); as error) {
+          <p class="ps-settings__error" data-testid="project-settings-wiki-source-error">{{ error }}</p>
+        }
+      </article>
+      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="general" />
+    }
+    @case ('settings/repository') {
   <section class="ps-settings__section" id="project-setup-checkout" aria-label="Checkout and integration branch">
-    <app-project-basics-card [projectName]="projectName()" (pathsSaved)="reloadBuildProfileGate()" />
+    <app-project-basics-card [projectName]="projectName()" topic="repository" (pathsSaved)="reloadBuildProfileGate()" />
     @if (buildProfileGate(); as gate) {
-      @if (!gate.gateApplicable || gate.verifyDefinition?.state === 'checkout-missing') {
+      @if (gate.verifyDefinition?.state === 'checkout-missing') {
         <app-project-build-profile-notice [summary]="gate" [projectName]="projectName()" />
       }
       @if (gate.contradictions && gate.contradictions.length > 0) {
@@ -11,49 +80,12 @@
       }
     }
   </section>
-  <section id="project-setup-verify" aria-label="Detected stack and verify commands">
-    <app-project-execution-definition [projectName]="projectName()" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
-  </section>
-  <section id="project-setup-execution" aria-label="Execution host and pickup mode">
-    <app-execution-assignment-card [projectName]="projectName()" />
-  </section>
-  <app-quality-studio-connection-settings />
-  <app-deploy-class-settings [projectName]="projectName()" />
-  <app-acceptance-rail-settings [projectName]="projectName()" />
-  <app-incident-webhook-settings [projectName]="projectName()" />
-  <app-workload-trust-settings [projectName]="projectName()" />
-  <app-batch-settings [project]="projectName()" />
-  @if (workspaceId() && projectId()) {
-    @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> }
-  }
-  <section class="ps-settings__section ps-settings__section--preview"
-           id="url-preview-quick-setup"
-           aria-labelledby="ps-settings-url-preview"
-           data-testid="url-preview-quick-setup">
-    <header class="ps-settings__section-head">
-      <h3 id="ps-settings-url-preview" class="ps-settings__section-title">URL Preview quick setup</h3>
-      <p class="ps-settings__section-desc">
-        Detect, test, and save the command and readiness target used by embedded previews.
-      </p>
-    </header>
-    <app-project-urls-panel [projectName]="projectName()" [quickSetup]="true" />
-  </section>
-  <section class="ps-settings__section" aria-labelledby="ps-settings-inherited">
-    <header class="ps-settings__section-head">
-      <h3 id="ps-settings-inherited" class="ps-settings__section-title">Workspace defaults</h3>
-      <p class="ps-settings__section-desc">
-        Defaults that apply to every project in this workspace. The Orchestrator
-        card is editable here and writes the workspace default (a per-project
-        override in the section below still wins). Default agent and usage caps
-        remain read-only here. The default agent is the workspace fallback;
-        a project-specific agent selected in Project basics wins over it.
-      </p>
-    </header>
-
-    <div class="ps-settings__cards">
+      <button type="button" class="studio-button studio-button--secondary" (click)="openGithub()">GitHub App access in Workspace settings</button>
+    }
+    @case ('settings/agents') {
+      <app-project-basics-card [projectName]="projectName()" topic="agents" />
       <article class="ps-settings__card" data-testid="project-settings-default-agent">
         <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">◈</span>
           <span class="ps-settings__card-title">Default agent</span>
           <span class="ps-settings__badge" data-testid="project-settings-default-agent-inherited">Workspace fallback</span>
         </div>
@@ -78,9 +110,43 @@
                 (click)="openWorkspaceSettings()">Open Workspace settings →</button>
       </article>
 
+      @if (workspaceId()) {
+        <article class="ps-settings__card" data-testid="project-settings-orchestrator">
+          <div class="ps-settings__card-head">
+            <span class="ps-settings__card-title">Orchestrator</span>
+            <span class="ps-settings__badge"
+                  data-testid="project-settings-orchestrator-inherited">Workspace default</span>
+          </div>
+          <p class="ps-settings__card-desc">
+            The model and autonomy the orchestrator uses by default across
+            <strong>{{ workspaceName() }}</strong>. A per-project override in the
+            section below wins over these.
+          </p>
+          <p>Model: {{ orchModel() || orchestratorSettings()?.defaultOrchestratorModel || 'Platform default' }}</p>
+          <p>Autonomy: {{ orchAutonomy() < 0 ? orchestratorSettings()?.defaultAutonomyLevel : orchAutonomy() }}</p>
+          <button type="button" class="studio-button studio-button--secondary" (click)="openWorkspaceDefaults()">Edit in Workspace settings</button>
+        </article>
+      }
+      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="agents" />
+      <section data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
+        <app-project-detail [projectName]="projectName()" view="cli" />
+      </section>
+    }
+    @case ('settings/execution') {
+      @if (buildProfileGate(); as gate) {
+        @if (!gate.gateApplicable && gate.verifyDefinition?.state !== 'checkout-missing') {
+          <app-project-build-profile-notice [summary]="gate" [projectName]="projectName()" />
+        }
+      }
+  <section id="project-setup-verify" data-setting-key="verify-definition" aria-label="Detected stack and verify commands">
+    <app-project-execution-definition [projectName]="projectName()" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
+  </section>
+  <section id="project-setup-execution" aria-label="Execution host and pickup mode">
+    <app-execution-assignment-card [projectName]="projectName()" />
+  </section>
+      <app-parallel-execution-card [projectName]="projectName()" />
       <article class="ps-settings__card" data-testid="project-settings-usage-caps">
         <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">⚙</span>
           <span class="ps-settings__card-title">Usage caps</span>
           <span class="ps-settings__badge" data-testid="project-settings-usage-caps-inherited">Inherited</span>
         </div>
@@ -116,101 +182,8 @@
                 (click)="openUsageCaps()">Manage usage caps →</button>
       </article>
 
-      @if (workspaceId(); as wsId) {
-        <article class="ps-settings__card" data-testid="project-settings-orchestrator">
-          <div class="ps-settings__card-head">
-            <span class="ps-settings__card-icon" aria-hidden="true">◆</span>
-            <span class="ps-settings__card-title">Orchestrator</span>
-            <span class="ps-settings__badge ps-settings__badge--editable"
-                  data-testid="project-settings-orchestrator-editable">Workspace default</span>
-          </div>
-          <p class="ps-settings__card-desc">
-            The model and autonomy the orchestrator uses by default across
-            <strong>{{ workspaceName() }}</strong>. A per-project override in the
-            section below wins over these.
-          </p>
-          <div class="ps-settings__orch-controls">
-            <label class="ps-settings__field">
-              <span class="ps-settings__field-label">Model</span>
-              <select class="ps-settings__select"
-                      data-testid="project-settings-orchestrator-model"
-                      [disabled]="orchSaving()"
-                      (change)="onWorkspaceModelChange($any($event.target).value)">
-                @for (opt of orchModelOptions(); track opt.id) {
-                  <option [value]="opt.id" [selected]="opt.id === orchModel()">{{ opt.label }}</option>
-                }
-              </select>
-            </label>
-            <label class="ps-settings__field">
-              <span class="ps-settings__field-label">Autonomy</span>
-              <select class="ps-settings__select"
-                      data-testid="project-settings-orchestrator-autonomy"
-                      [disabled]="orchSaving()"
-                      (change)="onWorkspaceAutonomyChange(+$any($event.target).value)">
-                <option [value]="-1" [selected]="orchAutonomy() < 0">Platform default (Balanced)</option>
-                @for (stop of autonomyStops; track stop.level) {
-                  <option [value]="stop.level" [selected]="stop.level === orchAutonomy()">
-                    {{ stop.level }} · {{ stop.name }}
-                  </option>
-                }
-              </select>
-            </label>
-          </div>
-        </article>
-      }
-    </div>
-  </section>
-
-  <section class="ps-settings__section" aria-labelledby="ps-settings-overrides">
-    <header class="ps-settings__section-head">
-      <h3 id="ps-settings-overrides" class="ps-settings__section-title">Project overrides</h3>
-      <p class="ps-settings__section-desc">
-        Settings that apply only to this project and win over the global
-        defaults above.
-      </p>
-    </header>
-    @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
-      <div data-testid="project-retention-rules">
-        <app-retention-rules-table scope="project" [projectId]="id" />
-      </div>
-    }
-    <div class="ps-settings__execution-grid">
-      <article class="ps-settings__card ps-settings__card--wiki-source"
-               data-testid="project-settings-wiki-source">
-        <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">◇</span>
-          <span class="ps-settings__card-title">Wiki source</span>
-        </div>
-        <p class="ps-settings__card-desc"
-           data-testid="project-settings-wiki-source-description">
-          Select the git branch that supplies the complete Wiki. Checkout keeps
-          the legacy local view. A branch source is read-only and never switches
-          this instance's working tree.
-        </p>
-        <label class="ps-settings__field">
-          <span class="ps-settings__field-label"
-                data-testid="project-settings-wiki-source-label">Source branch</span>
-          <select class="ps-settings__select ps-settings__select--wiki-source"
-                  data-testid="project-settings-wiki-source-select"
-                  [disabled]="wikiSourceSaving() || !projectId()"
-                  (change)="setWikiSourceBranch($any($event.target).value)">
-            <option value="" [selected]="wikiSourceBranch() === ''">Checkout (instance branch)</option>
-            @for (branch of wikiBranchOptions(); track branch) {
-              <option [value]="branch" [selected]="branch === wikiSourceBranch()">{{ branch }}</option>
-            }
-          </select>
-        </label>
-        @if (wikiSourceError(); as error) {
-          <p class="ps-settings__error" data-testid="project-settings-wiki-source-error">{{ error }}</p>
-        }
-      </article>
-      <!-- Renders only for locally executing projects: remote concurrency is a
-           host ceiling (AGT-2302 / AGT-2376), local concurrency is still this. -->
-      <app-parallel-execution-card [projectName]="projectName()" />
-      <app-brief-check-settings-card [projectName]="projectName()" />
       <article class="ps-settings__card" data-testid="project-settings-quota-wait">
         <div class="ps-settings__card-head">
-          <span class="ps-settings__card-icon" aria-hidden="true">◴</span>
           <span class="ps-settings__card-title">Quota reset wait</span>
           <span class="ps-settings__badge">{{ projectQuotaWait()?.source === 'project' ? 'Project override' : 'Inherited' }}</span>
         </div>
@@ -248,8 +221,33 @@
           </label>
         </div>
       </article>
-    </div>
-
-    <app-project-detail [projectName]="projectName()" view="settings" />
+      @if (workspaceId() && projectId()) { @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> } }
+      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="execution" />
+    }
+    @case ('settings/review') {
+      <app-quality-studio-connection-settings />
+      <app-acceptance-rail-settings [projectName]="projectName()" />
+      <app-batch-settings [project]="projectName()" />
+      <app-brief-check-settings-card [projectName]="projectName()" />
+      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="review" />
+    }
+    @case ('settings/deploy') {
+      <app-deploy-class-settings [projectName]="projectName()" />
+      <app-incident-webhook-settings [projectName]="projectName()" />
+      <app-workload-trust-settings [projectName]="projectName()" />
+  <section class="ps-settings__section ps-settings__section--preview"
+           id="url-preview-quick-setup"
+           aria-labelledby="ps-settings-url-preview"
+           data-testid="url-preview-quick-setup">
+    <header class="ps-settings__section-head">
+      <h3 id="ps-settings-url-preview" class="ps-settings__section-title">URL Preview quick setup</h3>
+      <p class="ps-settings__section-desc">
+        Detect, test, and save the command and readiness target used by embedded previews.
+      </p>
+    </header>
+    <app-project-urls-panel [projectName]="projectName()" [quickSetup]="true" />
   </section>
+    }
+  }
+  </fieldset>
 </section>

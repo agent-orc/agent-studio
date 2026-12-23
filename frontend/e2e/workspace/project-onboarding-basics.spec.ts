@@ -336,8 +336,14 @@ test.describe('project onboarding and editable project basics', () => {
       if (route.request().method() === 'GET') return fulfillJson(route, allProjects());
       const body = route.request().postDataJSON();
       created = { ...first, ...body, id: 'PROJ-024', storageLocation: '/store/projects/PROJ-024/tasks',
-        urls: [], repositoryPath: '/work/second-project', rootPath: '/work/second-project' };
+        urls: [], repositoryUrl: null, repositoryPath: '/work/second-project', rootPath: '/work/second-project' };
       return fulfillJson(route, created, 201);
+    });
+    await page.route('**/api/projects/PROJ-024', route => {
+      if (route.request().method() !== 'PUT' || !created) return route.fallback();
+      const changes = route.request().postDataJSON();
+      created = { ...created, ...changes, urls: [{ id: 'repo', label: 'Repository', url: changes.repositoryUrl, sortOrder: 0, startRule: null }] };
+      return fulfillJson(route, created);
     });
     await page.route('**/api/projects/*/build-profile', route => fulfillJson(route, {
       profile: null, gateApplicable: false, verifyPlan: { source: 'none', commands: [] },
@@ -370,15 +376,30 @@ test.describe('project onboarding and editable project basics', () => {
     await expect(dialog).not.toBeVisible();
     const setup = page.getByTestId('project-settings-panel');
     await expect(setup).toBeVisible();
+    await expect(setup.getByText('Finish project setup')).toBeVisible();
+    await setup.getByRole('button', { name: 'Repository URL', exact: true }).click();
+    const repositoryUrl = setup.getByTestId('project-basics-repository-url');
+    await expect(repositoryUrl).toBeFocused();
+    await repositoryUrl.fill('https://github.com/example/second-project');
+    await setup.getByTestId('project-basics-save').click();
+    await expect(setup.getByTestId('project-basics-save-success')).toBeVisible();
+    await setup.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings');
+    await expect(setup.getByText('Finish project setup')).toHaveCount(0);
+    await setup.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/general');
     await expect(setup.getByTestId('project-basics-display-name')).toHaveValue('Second Project');
+    await setup.getByTestId('project-basics-short-code').fill('NEW');
+    await setup.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(setup.getByTestId('project-basics-short-code')).toHaveValue('SP');
+    await setup.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/repository');
     await expect(setup.getByTestId('project-integration-branch-input')).toHaveAttribute('placeholder', 'origin/HEAD');
+    await setup.getByTestId('project-integration-branch-input').fill('develop');
+    await setup.getByTestId('project-basics-save').click();
+    await expect.poll(() => savedBranch).toEqual({ branch: 'develop' });
+    await setup.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/execution');
     await expect(setup.getByTestId('execution-definition-preview')).toContainText('Build profile for node');
     await expect(setup.getByTestId('execution-definition-preview')).toContainText('npm test');
     await expect(setup.getByTestId('project-pickup-mode-control')).toBeAttached();
     await expect(setup.getByTestId('project-execution-host-select')).toBeAttached();
-    await setup.getByTestId('project-integration-branch-input').fill('develop');
-    await setup.getByTestId('project-integration-branch-save').click();
-    await expect.poll(() => savedBranch).toEqual({ branch: 'develop' });
     // The project directory lists the new project, and its Settings destination is independently usable.
     await openProjectDirectory(page);
     await expect(page.getByTestId('studio-explorer-project-Second Project')).toBeVisible();
@@ -395,11 +416,11 @@ test.describe('project onboarding and editable project basics', () => {
         await setTheme(page, theme);
         await setup.getByTestId('project-settings-title').scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(results, `project-setup-round2-${width}-${theme}--mocked.png`) });
-        await setup.getByTestId('project-settings-jump-verify').click();
+        await setup.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/execution');
         await expect(setup.getByTestId('execution-definition-preview')).toBeInViewport();
         await page.screenshot({ path: join(results, `project-setup-round2-verify-${width}-${theme}--mocked.png`) });
         await setup.getByTestId('project-settings-title').scrollIntoViewIfNeeded();
-        await setup.getByTestId('project-settings-jump-execution').click();
+        await setup.getByTestId('project-pickup-mode-control').scrollIntoViewIfNeeded();
         await expect(setup.getByTestId('project-pickup-mode-control')).toBeInViewport();
         await page.screenshot({ path: join(results, `project-setup-round2-host-${width}-${theme}--mocked.png`) });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -739,20 +760,17 @@ test.describe('project onboarding and editable project basics', () => {
         await fulfillJson(route, { ...project, configurationAppliesAfterJobIds: pending ? ['active-card'] : [] });
       });
 
-      await page.goto('/#/projects/existing-project/settings');
+      await page.goto('/#/projects/existing-project/settings/repository');
       await dismissDevErrorDialog(page);
 
       const card = page.getByTestId('project-basics-card');
       await expect(card).toBeVisible();
-      await expect(card.getByTestId('project-basics-display-name')).toHaveValue('Existing Project');
       await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('C:/Projects/existing-project');
       await expect(card.getByTestId('project-basics-root-path')).toHaveValue('C:/Projects/existing-project/frontend');
       await expect(card.getByTestId('project-basics-repository-url')).toHaveValue(
         'https://github.com/example/existing-project',
       );
-      await expect(card.getByTestId('project-basics-display-name')).toBeEnabled();
 
-      await card.getByTestId('project-basics-short-code').fill('EX2');
       await card.getByTestId('project-basics-repository-path').fill('D:/Work/quality-studio-next');
       await card.getByTestId('project-basics-root-path').fill('D:/Work/quality-studio-next/apps/web');
       await card.getByTestId('project-basics-repository-url').fill('https://github.com/example/quality-studio-next');
@@ -771,7 +789,7 @@ test.describe('project onboarding and editable project basics', () => {
       expect(submitted).toMatchObject({
         workspaceId: 'ws-default',
         displayName: 'Existing Project',
-        shortCode: 'EX2',
+        shortCode: project.shortCode,
         color: '#569cd6',
         repositoryPath: 'D:/Work/quality-studio-next',
         clearRepositoryPath: false,
@@ -783,7 +801,6 @@ test.describe('project onboarding and editable project basics', () => {
       });
       expect(submitted).not.toHaveProperty('storageLocation');
 
-      await expect(card.getByTestId('project-basics-short-code')).toHaveValue('EX2');
       await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('D:/Work/quality-studio-next');
       await expect(page.getByTestId('notification-message').filter({ hasText: 'Project basics saved.' })).toBeHidden({ timeout: 10000 });
       await page.setViewportSize({ width: 1440, height: 1100 });
@@ -814,7 +831,7 @@ test.describe('project onboarding and editable project basics', () => {
       urls: [],
     };
 
-    await page.goto('/#/projects/existing-project/settings');
+    await page.goto('/#/projects/existing-project/settings/repository');
     await dismissDevErrorDialog(page);
 
     const card = page.getByTestId('project-basics-card');
@@ -859,7 +876,7 @@ test.describe('project onboarding and editable project basics', () => {
       });
     });
 
-    await page.goto('/#/projects/existing-project/settings');
+    await page.goto('/#/projects/existing-project/settings/repository');
     await dismissDevErrorDialog(page);
     const card = page.getByTestId('project-basics-card');
     await expect(card.getByTestId('project-checkout-lag')).toContainText('7 commits behind origin', { timeout: 30_000 });
@@ -899,7 +916,7 @@ test.describe('project onboarding and editable project basics', () => {
         dirtyFiles: [], lockFile: null, reason: null,
       });
     });
-    await page.goto('/#/projects/existing-project/settings');
+    await page.goto('/#/projects/existing-project/settings/repository');
     await dismissDevErrorDialog(page);
     const card = page.getByTestId('project-basics-card');
     await expect(card.getByTestId('project-checkout-switch')).toHaveText('Switch checkout to develop');

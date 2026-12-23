@@ -1,3 +1,5 @@
+@use '../../../styles/mixins' as m;
+
 :host {
   display: block;
 }
@@ -71,26 +73,9 @@
 }
 
 .pbf__input {
-  box-sizing: border-box;
+  @include m.form-control;
+
   width: 100%;
-  min-width: 0;
-  min-height: 36px;
-  border: 1px solid var(--studio-border-strong);
-  border-radius: var(--studio-compat-radius-7);
-  background: var(--studio-bg-surface);
-  color: var(--studio-fg);
-  padding: 0 var(--studio-spacing-2);
-  font: inherit;
-}
-
-.pbf__input:hover:not(:disabled) {
-  border-color: var(--studio-fg-muted);
-}
-
-.pbf__input:focus-visible {
-  border-color: var(--studio-accent);
-  outline: 2px solid color-mix(in srgb, var(--studio-accent) 35%, transparent);
-  outline-offset: 1px;
 }
 
 .pbf__input[aria-invalid='true'] {
@@ -185,5 +170,44 @@
 @media (prefers-reduced-motion: no-preference) {
   .pbf__swatch {
     transition: transform var(--studio-compat-duration-1) ease;
+  }
+}
+
+
+.pbf--settings .pbf__grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pbf--settings .pbf__field {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  border-bottom: 1px solid var(--studio-border);
+  padding-block: var(--studio-spacing-2);
+}
+
+.pbf--settings .pbf__label,
+.pbf--settings .pbf__hint {
+  grid-column: 1;
+}
+
+.pbf--settings .pbf__input,
+.pbf--settings .pbf__swatches {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.pbf--settings .pbf__error {
+  grid-column: 2;
+}
+
+@media (max-width: 640px) {
+  .pbf--settings .pbf__field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pbf--settings .pbf__input,
+  .pbf--settings .pbf__swatches,
+  .pbf--settings .pbf__error {
+    grid-column: 1;
+    grid-row: auto;
   }
 }

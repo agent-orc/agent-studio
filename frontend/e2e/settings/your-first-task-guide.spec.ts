@@ -145,7 +145,7 @@ test.describe('your first task guide', () => {
     // A deferred chunk can miss its first load right after the project
     // appears (NG0750); a reload recovers.
     await expect(async () => {
-      await page.goto(`/#/projects/${slug}/settings`);
+      await page.goto(`/#/projects/${slug}/settings/execution`);
       await page.reload();
       await expect(card).toBeVisible({ timeout: 15_000 });
     }).toPass({ timeout: 90_000 });

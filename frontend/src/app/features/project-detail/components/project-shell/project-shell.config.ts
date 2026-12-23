@@ -42,6 +42,12 @@ export type ProjectRailKey =
   | 'audits'
   | 'proposals'
   | 'settings'
+  | 'settings/general'
+  | 'settings/repository'
+  | 'settings/agents'
+  | 'settings/execution'
+  | 'settings/review'
+  | 'settings/deploy'
   | 'settings-defaults'
   | 'settings-overrides'
   | 'ownership-routing'
@@ -362,6 +368,7 @@ export const PROJECT_RAIL_PARENT_KEYS: readonly ProjectRailKey[] = Array.from(
 // project-level Deploy and Operations areas instead of the Deck rail.
 const RAIL_KEY_SET = new Set<string>([
   ...PROJECT_RAIL_ITEMS.map(i => i.key),
+  'settings/general', 'settings/repository', 'settings/agents', 'settings/execution', 'settings/review', 'settings/deploy',
   'deploy', 'operations', 'studio-releases', 'releases', 'pipeline', 'observability',
 ]);
 
@@ -387,12 +394,15 @@ export function resolveProjectSection(section: string | null | undefined): Proje
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') {
     return { rail: 'deploy', deployView: section === 'pipeline' ? 'steps' : 'overview' };
   }
+  if (section === 'settings-defaults') return { rail: 'settings/agents', deployView: 'overview' };
+  if (section === 'settings-overrides') return { rail: 'settings/review', deployView: 'overview' };
   if (section === 'observability') return { rail: 'operations', deployView: 'overview' };
   return { rail: isProjectRailKey(section) ? section : DEFAULT_PROJECT_RAIL_KEY, deployView: 'overview' };
 }
 
 /** Canonical user-facing label for a Deck rail section. */
 export function projectRailLabel(section: string | null | undefined): string {
+  if (section?.startsWith('settings/')) return 'Settings';
   if (section === 'studio-releases') return 'Releases';
   if (section === 'releases') return 'Release pages';
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') return 'Deploy';

@@ -104,7 +104,7 @@ describe('ProjectOperationsComponent', () => {
     await fixture.whenStable();
     const warning = () => host.querySelector('[data-testid="operations-post-merge-warning"]');
     expect(warning()?.textContent).toContain('No post-merge run was ever reported for demo');
-    expect(warning()?.querySelector('a')?.getAttribute('href')).toBe('#/projects/demo/settings');
+    expect(warning()?.querySelector('a')?.getAttribute('href')).toBe('#/projects/demo/settings/review');
 
     fixture.componentInstance.load('demo');
     requests.match('/api/develop-states').forEach(request => request.flush([]));

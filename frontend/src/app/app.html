@@ -37,8 +37,6 @@
                         [runSecurityContent]="runSecurity"
                         [runInfrastructureContent]="runInfrastructure"
                         (chatToggle)="toggleOrchestratorChat()"
-                        (defaultCliChange)="onDefaultCliChange($event)"
-                        (defaultModelChange)="onDefaultModelChange($event)"
                         (toggleAuto)="onToggleAuto($event)">
         <app-status-bar studioStatusbar [projectNames]="projectNames()"
           (openUsageDetail)="studioShell.headerCockpit.onUsage($event)" />
@@ -387,6 +385,8 @@
             @case ('workspace-settings') {
               <app-workspace-overlays-host [open]="workspaceOverlaysOpen()"
                                       [watchPaths]="watchPaths()"
+                                      (defaultCliChange)="onDefaultCliChange($event)"
+                                      (defaultModelChange)="onDefaultModelChange($event)"
                                       (openTask)="onOpenTaskFromReel($event)"
                                       (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"
                                       (openJobDetail)="onOpenTaskFromSession($event)" />

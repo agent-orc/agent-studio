@@ -1,6 +1,8 @@
 @defer (when open()) {
   <app-workspace-overlays
     [watchPaths]="watchPaths()"
+    (defaultCliChange)="defaultCliChange.emit($event)"
+    (defaultModelChange)="defaultModelChange.emit($event)"
     (openTask)="openTask.emit($event)"
     (openProjectSettings)="openProjectSettings.emit($event)"
     (openJobDetail)="openJobDetail.emit($event)" />

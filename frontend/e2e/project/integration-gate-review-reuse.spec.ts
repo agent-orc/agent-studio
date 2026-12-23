@@ -42,7 +42,7 @@ test('integration gate reuse choices persist and render in both themes', async (
   await page.addInitScript(projectName => {
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
-      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings' }],
+      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings/review' }],
       activeKey: `hub:${projectName}`,
     }));
   }, project);

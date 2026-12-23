@@ -43,7 +43,7 @@ test.beforeAll(async () => {
 
 test('workspace dropdown lists every watch path with the current one selected', async ({ page }) => {
   const slug = slugFor(projectName);
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/general`);
   await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('project-detail-workspace')).toBeVisible();
 
@@ -64,7 +64,7 @@ test('workspace dropdown lists every watch path with the current one selected', 
 
 test('selecting a different workspace enables Save and confirm dialog opens', async ({ page }) => {
   const slug = slugFor(projectName);
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/general`);
   await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('project-detail-workspace')).toBeVisible();
 

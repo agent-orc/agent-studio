@@ -169,7 +169,7 @@ test.describe('wait on nearby quota reset', () => {
     await expect(page.getByTestId('workspace-settings-inline')).toHaveCount(0);
 
     const [project] = await api<WatchPath[]>(devBackend.baseUrl, '/api/watch-paths');
-    await page.goto(`/#/projects/${slugFor(project.name)}/settings`);
+    await page.goto(`/#/projects/${slugFor(project.name)}/settings/execution`);
     await page.reload();
     await hideRecoveryOverlay(page);
 

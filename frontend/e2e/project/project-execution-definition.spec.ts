@@ -60,7 +60,7 @@ test('Execution settings show unused-cache warning and justified override guard 
   await page.addInitScript(projectName => {
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
-      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings' }],
+      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings/execution' }],
       activeKey: `hub:${projectName}`,
     }));
   }, project);

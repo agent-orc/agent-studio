@@ -147,7 +147,7 @@ test('Project Settings hosts the per-project CLI permission modes', async ({ pag
   // AGT-5019: the Agents / CLI sidebar panel was retired; the same control
   // renders in the project hub's Settings section.
   const slug = projectName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/agents`);
   const adminCliModes = page.getByTestId('studio-cli-permission-modes');
   await expect(adminCliModes).toBeVisible({ timeout: 20_000 });
   await expect(adminCliModes.getByTestId('project-detail-cli-modes')).toBeVisible();

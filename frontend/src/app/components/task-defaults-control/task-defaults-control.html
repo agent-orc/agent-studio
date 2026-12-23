@@ -1,0 +1,4 @@
+<app-cli-model-selector [cliType]="cli()" [model]="model()" [thinkingLevel]="thinking()"
+  [disabled]="locked() || saving()" [disabledReason]="saving() ? 'Saving default coding agent…' : 'You need workspace settings permission to change the default agent.'"
+  eyebrow="Defaults for new tasks" [triggerTestid]="triggerTestid()"
+  [pickerTestidPrefix]="triggerTestid() + '-picker'" (commit)="commit($event)" />

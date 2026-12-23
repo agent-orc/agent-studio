@@ -92,7 +92,7 @@ test('a second URL project creates its server checkout from the UI and integrate
 
   // Settings: one actionable notice before the first card runs.
   const verifyGate = page.waitForResponse(response => response.url().endsWith('/build-profile'));
-  await page.goto(`/#/projects/${encodeURIComponent(name.toLowerCase().replaceAll(' ', '-'))}/settings`);
+  await page.goto(`/#/projects/${encodeURIComponent(name.toLowerCase().replaceAll(' ', '-'))}/settings/repository`);
   const basics = page.getByTestId('project-basics-card');
   const settingsNotice = basics.getByTestId('server-checkout-notice');
   await expect(settingsNotice).toHaveAttribute('data-state', 'missing', { timeout: 30_000 });

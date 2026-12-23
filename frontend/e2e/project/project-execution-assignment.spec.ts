@@ -38,7 +38,7 @@ test('fresh local installation shows no invented runner and explains unavailable
   await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({
     status: 200, contentType: 'application/json', body: '[]',
   }));
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   const select = card.getByTestId('project-execution-host-select');
@@ -151,7 +151,7 @@ test('keeps pickup mode and execution location as independent controls', async (
     });
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   await expect(card.getByTestId('project-pickup-mode-auto')).toHaveAttribute('aria-pressed', 'true');
@@ -244,7 +244,7 @@ test('shows the assigned host project delivery failure beside provider refusals'
     }]),
   }));
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   const failure = card.getByTestId('project-delivery-preflight');
   const refusal = card.getByTestId('project-provider-refusal');
@@ -306,7 +306,7 @@ test('shows server readiness for a main integration branch beside passed deliver
     ]) });
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card.getByTestId('project-delivery-preflight')).toContainText('Delivery preflight passed');
   await card.getByTestId('project-execution-probe').click();
@@ -372,7 +372,7 @@ test('selects Any Linux host, lists qualifying hosts, and switches back to one h
     ]) });
   });
 
-  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings/execution`, { waitUntil: 'domcontentloaded' });
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   const select = card.getByTestId('project-execution-host-select');

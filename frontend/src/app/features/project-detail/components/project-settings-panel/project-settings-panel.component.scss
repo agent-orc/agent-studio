@@ -33,17 +33,6 @@
   font-size: var(--studio-compat-type-12);
   max-width: 64ch;
 }
-.ps-settings__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: var(--studio-deck-panel-gap);
-}
-.ps-settings__execution-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: var(--studio-deck-panel-gap);
-  align-items: start;
-}
 .ps-settings__card {
   @include m.deck-panel;
 
@@ -63,10 +52,6 @@
   align-items: center;
   gap: var(--studio-spacing-2);
 }
-.ps-settings__card-icon {
-  font-size: var(--studio-compat-type-39);
-  line-height: 1;
-}
 .ps-settings__card-title {
   font-weight: 600;
   color: var(--studio-fg-strong);
@@ -76,7 +61,6 @@
   margin-left: auto;
   font-size: var(--studio-compat-type-15);
   letter-spacing: 0.04em;
-  text-transform: uppercase;
   padding: var(--studio-spacing-1) var(--studio-spacing-2);
   border-radius: var(--studio-compat-radius-2);
   border: 1px solid var(--studio-card-muted-border);
@@ -148,16 +132,6 @@
 }
 .ps-settings__link:hover { color: var(--studio-fg-strong); }
 
-/* AGT-1812: editable workspace-default orchestrator card */
-.ps-settings__badge--editable {
-  border-color: var(--studio-accent, var(--studio-border-strong));
-  color: var(--studio-accent, var(--studio-fg-strong));
-}
-.ps-settings__orch-controls {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-3);
-}
 .ps-settings__field {
   display: flex;
   flex-direction: column;
@@ -167,20 +141,12 @@
   font-size: var(--studio-compat-type-17);
   font-weight: 600;
   color: var(--studio-fg-muted);
-  text-transform: uppercase;
   letter-spacing: 0.03em;
 }
 .ps-settings__card--wiki-source .ps-settings__field-label { color: var(--studio-wiki-source-label-fg); }
 .ps-settings__select {
-  font: inherit;
-  font-size: var(--studio-compat-type-26);
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border-radius: var(--studio-compat-radius-7);
-  border: 1px solid var(--studio-card-muted-border);
-  background: var(--studio-card-muted-bg);
-  color: var(--studio-fg);
+  @include m.form-control;
 }
-.ps-settings__select:disabled { opacity: 0.6; cursor: progress; }
 .ps-settings__select--wiki-source {
   border-color: var(--studio-wiki-source-control-border);
   background: var(--studio-wiki-source-control-bg);
@@ -231,3 +197,44 @@
   font: inherit;
 }
 .ps-settings__number-field input:disabled { opacity: 0.6; cursor: not-allowed; }
+
+
+.ps-settings__topic-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+.ps-settings__topic-picker select {
+  @include m.form-control;
+
+  min-width: 0;
+  max-width: 100%;
+}
+.ps-settings__topic {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+  text-align: start;
+  white-space: normal;
+}
+.ps-settings__topic span {
+  color: var(--studio-fg-muted);
+}
+
+.ps-settings__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-5);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ps-settings__setup-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}

@@ -33,17 +33,18 @@ test.describe('Status bar default picker (unified chip)', () => {
     const trigger = page.getByTestId('studio-titlebar-defaults');
     await expect(trigger).toBeVisible();
     await trigger.click();
+    await page.getByTestId('workspace-default-agent').click();
 
-    const picker = page.getByTestId('studio-titlebar-defaults-picker');
+    const picker = page.getByTestId('workspace-default-agent-picker');
     await expect(picker).toBeVisible();
     await expect(picker).toHaveAttribute('role', 'dialog');
 
     // Both sections present in one popover.
-    await expect(picker.getByTestId('studio-titlebar-defaults-picker-cli-pills')).toBeVisible();
-    await expect(picker.getByTestId('studio-titlebar-defaults-picker-model-pills')).toBeVisible();
+    await expect(picker.getByTestId('workspace-default-agent-picker-cli-pills')).toBeVisible();
+    await expect(picker.getByTestId('workspace-default-agent-picker-model-pills')).toBeVisible();
 
     await page.screenshot({
-      path: 'test-results/studio-titlebar-defaults-picker-open.png',
+      path: 'test-results/workspace-default-agent-picker-open.png',
       fullPage: false,
     });
 

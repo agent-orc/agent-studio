@@ -15,6 +15,8 @@ import { WorkspaceOverlaysComponent } from '../workspace-overlays/workspace-over
 export class WorkspaceOverlaysHostComponent {
   readonly open = input(false);
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
+  readonly defaultCliChange = output<import('../../../../models/task.model').CliType>();
+  readonly defaultModelChange = output<{ cliType: import('../../../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   readonly openTask = output<TaskScreenshot>();
   readonly openProjectSettings = output<string>();
   readonly openJobDetail = output<{ jobId: string; watchPath: string; projectId?: string }>();
