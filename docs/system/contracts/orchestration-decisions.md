@@ -991,7 +991,12 @@ RT-5 (AGT-4006) adopts these hold rules in both integration hosts.
 names the blocking quarantine, test and folder. Scope facts include the test
 file, covering folders, confirmed suspect files, recursive fallback areas,
 expiry and repair, revert and owner exemptions. No latest-red predicate limits
-these holds. `IntegrationResultPolicy` maps both the wire and local held outcome
+these holds. `IntegrationQueuePriorityPolicy` recognizes the repair card from
+the active held quarantine facts independently of the develop disposition, as
+well as the existing open red-develop incident registration. The local queue
+uses the hold decision before selecting a delivery or planning a train, and
+rechecks pending deliveries on queue changes and the hold interval.
+`IntegrationResultPolicy` maps both the wire and local held outcome
 to requeue, with a thirty-second recheck and no repair round. Hosts apply that
 decision through `MonolithTransitionAdapter`; dispatcher consumption remains
 for DS-6. The shared contracts `TestQuarantinePolicy` owns file parsing and
