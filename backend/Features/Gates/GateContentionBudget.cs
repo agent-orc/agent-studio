@@ -21,7 +21,7 @@ public sealed record GateBudgetExtensionEvidence(long OriginalLimitMs, long Effe
 
 /// <summary>One allowance shared by every verification command in a gate run.</summary>
 /// <remarks>Parallel test shards (AGT-3232) read and extend it concurrently.</remarks>
-internal sealed class GateContentionBudget(TimeSpan originalLimit)
+internal sealed class GateContentionBudget(TimeSpan originalLimit, GateRunDeadline? deadline = null)
 {
     private readonly object _sync = new();
     private TimeSpan _limit = originalLimit;
@@ -35,6 +35,8 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
 
     internal TimeSpan OriginalLimit { get; } = originalLimit;
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }
+    internal TimeSpan Consumed(TimeSpan commandElapsed) => deadline?.Elapsed ?? commandElapsed;
+    internal TimeSpan Remaining(TimeSpan commandElapsed) => deadline?.Remaining ?? Limit - commandElapsed;
     internal bool FailedTestsObserved
     {
         get { lock (_sync) return _failedTestsObserved; }
