@@ -334,10 +334,23 @@ admission (GP-D7 B). A project without declarations runs every stage on the
 shared default.
 
 A single-host full gate that declares parallel groups acquires free eligible gate slots at each phase
-boundary. The processor partition includes the dedicated integration lane.
-The acquired capacity is divided among the phase's lanes, each with a
-baseline slot share. Longer declared suite durations receive additional
-processors. Each command still needs its own memory admission. A full,
+boundary. The processor partition includes the dedicated integration lane:
+the host's cores split into one share per gate slot plus one for the lane.
+At each phase boundary the gate takes every processor that no other admitted
+check holds (AGT-5342): its own share, the borrowed slots, free slots it may
+not borrow, and the remainder of the division. It locks only the borrowed
+slots, so a check that starts later is still admitted with its own share and
+counts as held at the next phase boundary. The phase runs at least three
+lanes once that share gives each lane three processors. Each lane gets at
+least one slot share where the processors allow it, and longer suites receive
+the remaining processors. A suite's expected duration is the median of its
+last ten green full-gate runs on the host once it has three of them, otherwise
+its declared `expectedDurationSeconds`. The gate output names the plan of
+each phase (`# full-check plan:` with cores, slot share, borrowed slots,
+shares held by other checks, processors, lanes and the modelled duration) and
+one `# full-check suite:` line per command with its lane, processors,
+estimate and source, start, end and result. Each command still needs its own
+memory admission. A full,
 explicitly grouped test command includes the tests its narrower guard-only
 invocation would select, so the redundant guard-only invocation is omitted. Full gates with no group declaration keep command ordering.
 

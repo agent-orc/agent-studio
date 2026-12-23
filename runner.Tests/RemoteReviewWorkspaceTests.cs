@@ -323,7 +323,8 @@ public abstract partial class RemoteReviewWorkspaceTests : IDisposable
         bool productionTempBase = false,
         string? planCommitSha = null,
         IReadOnlyList<ProjectTestQuarantine>? quarantines = null,
-        ReviewDeliveryRange? deliveryRange = null)
+        ReviewDeliveryRange? deliveryRange = null,
+        ScopedReviewPlanDto? scopedReview = null)
     {
         var repositoryId = TaskServerClient.RepositoryIdentity(_origin)!;
         var subject = new ReviewSubjectDto(
@@ -344,6 +345,7 @@ public abstract partial class RemoteReviewWorkspaceTests : IDisposable
                 IntegrationRef: integrationRef,
                 Preparation: preparation,
                 PreserveGlobs: preserveGlobs,
+                ScopedReview: scopedReview,
                 PlanCommitSha: planCommitSha) { Quarantines = quarantines ?? [] },
             DateTime.UtcNow) { DeliveryRange = deliveryRange };
         var lease = new ReviewLeaseDto(

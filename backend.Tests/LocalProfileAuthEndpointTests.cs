@@ -19,6 +19,21 @@ public sealed class LocalProfileAuthEndpointTests : IDisposable
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "studio-local-auth-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Local_checkout_routes_remain_available()
+    {
+        using var factory = BuildFactory();
+        using var client = CreateClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects",
+            new { workspaceId = "ws-default", displayName = "Local Checkout" });
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        using var read = await client.GetAsync($"/api/projects/{id}/server-checkout");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        using var start = await client.PostAsJsonAsync($"/api/projects/{id}/server-checkout", new { });
+        Assert.Equal(HttpStatusCode.Conflict, start.StatusCode);
+    }
+
+    [Fact]
     public async Task Local_profile_status_bootstrap_and_login_report_the_local_profile()
     {
         using var factory = BuildFactory();

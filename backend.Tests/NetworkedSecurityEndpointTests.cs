@@ -143,6 +143,73 @@ public sealed class NetworkedSecurityEndpointTests
         => publicCloudflareEdge ? _publicEdge.Ready(remoteIp, clock) : _host.Ready(remoteIp, clock);
 
     [Fact]
+    public async Task Repository_url_added_later_offers_owner_checkout_and_preserves_occupied_target()
+    {
+        var factory = Ready();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = store.Bootstrap(new BootstrapRequest("checkout.owner", "correct horse battery staple!", null));
+        var user = store.CreateUser(new CreateUserRequest("checkout.operator", "Operator", StudioRoles.Operator, ["*"], "temporary pass phrase!"));
+        var op = store.Login(user.User.Username, user.TemporaryPassword, "ops|127.0.0.1");
+        store.ChangePassword(store.AuthenticateSession(op.SessionToken)!,
+            new ChangePasswordRequest(user.TemporaryPassword, "new permanent pass phrase!"));
+
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null, bool asOwner = true)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            request.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={(asOwner ? owner.SessionToken : op.SessionToken)}");
+            request.Headers.Add("X-CSRF-Token", asOwner ? owner.CsrfToken : op.CsrfToken);
+            if (body is not null) request.Content = JsonContent.Create(body);
+            return await client.SendAsync(request);
+        }
+
+        using var created = await Send(HttpMethod.Post, "/api/projects",
+            new { workspaceId = DefaultWorkspace.Id, displayName = "Later Checkout" });
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var route = $"/api/projects/{id}/server-checkout";
+        using var unavailable = await Send(HttpMethod.Get, route);
+        Assert.Equal(HttpStatusCode.OK, unavailable.StatusCode);
+        Assert.Equal("unavailable", (await unavailable.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>())!.State);
+        using var saved = await Send(HttpMethod.Put, $"/api/projects/{id}",
+            new { repositoryUrl = "https://example.test/later.git" });
+        saved.EnsureSuccessStatusCode();
+        using var missing = await Send(HttpMethod.Get, route);
+        Assert.Equal(HttpStatusCode.OK, missing.StatusCode);
+        Assert.Equal("missing", (await missing.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>())!.State);
+        using var forbidden = await Send(HttpMethod.Post, route, new { }, asOwner: false);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var badBranch = await Send(HttpMethod.Put, "/api/projects/Later%20Checkout/integration-branch",
+            new { branch = "https://example.test/later.git" });
+        Assert.Equal(HttpStatusCode.BadRequest, badBranch.StatusCode);
+        Assert.Contains("valid Git branch name", await badBranch.Content.ReadAsStringAsync());
+
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var project = registry.FindById(id)!;
+        Assert.Null(project.RepositoryPath);
+        var target = ProjectServerCheckoutService.ManagedPath(project);
+        Directory.CreateDirectory(target);
+        var marker = Path.Combine(target, "keep.txt");
+        File.WriteAllText(marker, "keep");
+        using var started = await Send(HttpMethod.Post, route, new { });
+        Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        ProjectServerCheckoutStatus? status;
+        do
+        {
+            await Task.Delay(50, deadline.Token);
+            using var read = await Send(HttpMethod.Get, route);
+            status = await read.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>();
+        } while (status!.State == "running");
+        Assert.Equal("failed", status.State);
+        Assert.Contains("already exists", status.Error);
+        Assert.Equal("keep", File.ReadAllText(marker));
+        Assert.Null(registry.FindById(id)!.RepositoryPath);
+    }
+
+    [Fact]
     public async Task Bootstrap_and_invitation_routes_record_the_browser_and_resolved_address()
     {
         var factory = Ready("203.0.113.15");

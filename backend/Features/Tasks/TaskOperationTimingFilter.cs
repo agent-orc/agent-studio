@@ -66,9 +66,7 @@ internal sealed class TaskOperationTimingFilter : IEndpointFilter
         }
         var traceRequested = http.Request.Headers["X-Task-Switch-Trace"] == "1";
         var boardRead = IsBoardRead(route, http.Request.Method);
-        var mutation = (http.Request.Method == "POST" && route == "/api/tasks/")
-            || (http.Request.Method == "PUT" && route is
-                "/api/tasks/{jobId}/model" or "/api/tasks/{jobId}/cli-type" or "/api/tasks/{jobId}/thinking-level");
+        var mutation = IsTracedMutation(route, http.Request.Method);
         var traceEnabled = boardRead
             ? traceRequested || SampleBoardRead()
             : mutation || traceRequested
@@ -164,6 +162,17 @@ internal sealed class TaskOperationTimingFilter : IEndpointFilter
             }
         }
     }
+
+    /// <summary>
+    /// Mutations whose timing line carries a stage breakdown. AGT-5318 adds
+    /// the card move, continue and attention routes, so a slow answer names
+    /// its lock waits, Git work, file writes, projection and events.
+    /// </summary>
+    internal static bool IsTracedMutation(string? route, string method)
+        => (method == "POST" && route is "/api/tasks/" or "/api/tasks/{jobId}/move"
+               or "/api/tasks/{jobId}/continue" or "/api/tasks/{jobId}/attention")
+           || (method == "PUT" && route is
+               "/api/tasks/{jobId}/model" or "/api/tasks/{jobId}/cli-type" or "/api/tasks/{jobId}/thinking-level");
 
     internal static int? StatusCodeOf(object? result)
         => result is IStatusCodeHttpResult { StatusCode: { } statusCode } ? statusCode : null;

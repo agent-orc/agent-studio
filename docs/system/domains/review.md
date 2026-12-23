@@ -2275,15 +2275,17 @@ makes that call itself before the card may park.
 `gate-environment-failure`, `gate-evidence-undecidable`, and `gate-interrupted` card to `GateFailureRouter`
 (`backend/Features/Gates/GateFailureTriage/`). The router reads the newest
 `post-steps/pre-develop-build-gate-N.log` (or `pre-main-test-gate-N.log`) and
-the pure `GateFailureTriagePolicy` assigns one class:
+the pure `GateFailureTriagePolicy` assigns one class. The log header must bind the
+reviewed delivery SHA captured before the gate to the current delivery. Legacy
+logs without that binding and older delivery logs require a fresh gate run.
 
 | Class | Decided by | Route |
 |---|---|---|
 | `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. A used-up gate-run budget without a red test parks at once (see below). Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
-| `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
+| `integration-branch` | A recorded baseline run on the integration commit with `baseline=red` and `baseline-same-failure=true` | Opens or joins the cause card for the fingerprint; the card waits on it |
 | `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
-| `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
+| `undecidable` | Conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
 
 For frontend builds, triage uses the first Angular error or TypeScript
 compiler diagnostic from the failed command. An Angular bundle budget error
@@ -2353,7 +2355,9 @@ log is kept in `post-steps/gate-triage.json`, so a reconciler tick repeats a
 side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place
 for the next reconciler sweep, and a legacy receipt without a cause key is
-retried rather than treated as completed.
+retried rather than treated as completed. When the sole origin integrates or its
+current gate passes, its automatic shared cause is archived with the recovery
+reason in lane history. Causes with multiple origins remain open.
 
 **Used-up run budget (AGT-5316).** A gate stopped by its own gate-run budget
 (`violated gate-run budget` or `budget=gate-run`) before any test or build step

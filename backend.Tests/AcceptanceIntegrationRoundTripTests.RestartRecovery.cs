@@ -872,6 +872,77 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             File.ReadAllText(Path.Combine(returned.FolderPath, "status.md")));
     }
 
+    /// <summary>
+    /// AGT-5338 - the lane's one gate on the published tip stopped without a
+    /// verdict (a held test hit its timeout). The backstop used to replay the
+    /// merge on every sweep. On the same tip it now leaves the card Completed,
+    /// says so once on the card, and a restarted backstop neither replays nor
+    /// repeats the message. A new tip asks for one new run.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Backstop_UnresolvedGateOnTheCurrentTip_WaitsForANewTipWithOneMessage()
+    {
+        var deliverySha = PublishDelivery("held-gate.txt", "gated once, the gate timed out\n");
+        RunGit(_repo, "push", "-q", "origin", $"{deliverySha}:refs/heads/develop");
+        var gate = new CountingBuildTestGateRunner();
+        var deps = Build(deliverySha, gateRunner: gate);
+        var completed = CompleteAsAlreadyMergedWithoutEvidence(deps);
+        IntegrationVerificationStore.Write(completed.FolderPath, new IntegrationVerificationRecord
+        {
+            State = IntegrationVerificationStates.Unverified,
+            Sha = deliverySha,
+            IntegrationBranch = "develop",
+            Evidence = IntegrationVerificationEvidence.GateRun,
+            GateVerdict = nameof(BuildTestGateVerdict.Fail),
+            GateFailed = false,
+            Reason = $"The gate on the current branch tip {deliverySha[..7]} stopped before it reached a verdict (Timeout).",
+        });
+        AcceptedIntegrationBackstopHostedService Backstop() => new(
+            deps.Scanner,
+            deps.Settings,
+            VerifyingRunner(deps, gate),
+            deps.Integration,
+            deps.Mutations,
+            deps.Configuration,
+            NullLogger<AcceptedIntegrationBackstopHostedService>.Instance,
+            deps.Transitions,
+            deps.Timeline,
+            deps.Pipeline,
+            git: new GitService(NullLogger<GitService>.Instance, deps.Scanner, deps.Configuration));
+        AcceptedIntegrationRecoveryAction Recovery()
+        {
+            var job = deps.Scanner.FindJob(Slug, _watchPath)!;
+            return deps.Integration.ResolveAcceptedIntegrationRecovery(job, deps.Integration.BuildLookup([job])[job.TaskKey]).Action;
+        }
+        Assert.Equal(AcceptedIntegrationRecoveryAction.AwaitBranchChange, Recovery());
+
+        var backstop = Backstop();
+        backstop.RunOnce();
+        backstop.RunOnce();
+        Backstop().RunOnce();
+
+        // A replay would have returned the card to Human Review as a no-op
+        // integration without evidence; it stays Completed and nothing ran.
+        Assert.Equal(0, gate.Invocations);
+        var waiting = deps.Scanner.FindJob(Slug, _watchPath)!;
+        Assert.Equal(TaskStates.Completed, waiting.State);
+        var message = Assert.Single(deps.Timeline.ReadAll(waiting.FolderPath),
+            entry => entry.Kind == TimelineEventKinds.IntegrationRecoveryAwaitingBranchChange);
+        Assert.Equal(deliverySha, message.Details?.GetValueOrDefault("sha"));
+        Assert.Contains("runs again only when the branch advances", message.Summary);
+
+        RunGit(_repo, "checkout", "-q", "--detach", deliverySha);
+        File.WriteAllText(Path.Combine(_repo, "next-card.txt"), "another card\n");
+        RunGit(_repo, "add", "-A");
+        RunGit(_repo, "commit", "-q", "-m", "Integrate another card");
+        RunGit(_repo, "push", "-q", "origin", "HEAD:refs/heads/develop");
+        RunGit(_repo, "checkout", "-q", "main");
+        RunGit(_repo, "fetch", "-q", "origin");
+
+        Assert.Equal(AcceptedIntegrationRecoveryAction.Retry, Recovery());
+    }
+
     [Fact]
     public void Backstop_CompletedAlreadyMergedWithStaleVerifiedRecord_StaysUnverifiedWithoutAGate()
     {

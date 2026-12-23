@@ -165,9 +165,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     const fixture = TestBed.createComponent(ProjectBasicsCardComponent);
     fixture.componentRef.setInput('projectName', 'Demo');
     fixture.detectChanges();
-    TestBed.inject(HttpTestingController)
-      .expectOne('/api/projects/Demo/checkout/status')
-      .flush({ status: 'up-to-date', branch: 'develop', behind: 0, dirtyFiles: [], lockFile: null, reason: null });
+    TestBed.inject(HttpTestingController).expectNone('/api/projects/Demo/checkout/status');
     await fixture.whenStable();
     fixture.detectChanges();
 

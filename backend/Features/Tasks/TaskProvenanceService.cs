@@ -175,59 +175,153 @@ public sealed class TaskProvenanceService
     }
 
     /// <summary>
-    /// The ONE recording hook. Appends a single <see cref="TaskProvenanceTransition"/>
-    /// anchor for the lane the task just entered, pinning the
-    /// <c>task/&lt;id&gt;</c> tip and the integration-branch head at that instant.
-    /// The <see cref="TaskProvenance.Base"/> fork point is captured once, on the
-    /// first anchor that can see the branch. Best-effort: any failure is logged
-    /// and swallowed so the move that already landed is never undone.
+    /// The ONE recording hook, in one call: captures the anchor now and writes
+    /// it. Lane moves split it (AGT-5318): <see cref="CaptureAnchor"/> runs in
+    /// the move request, <see cref="CompleteTransition"/> runs after the
+    /// answer through <see cref="TaskMoveFollowUpQueue"/>. Best-effort: any
+    /// failure is logged and swallowed so the move that already landed is
+    /// never undone.
     /// </summary>
     public void RecordTransition(TaskInfo info, string targetLane)
+        => CompleteTransition(info, CaptureAnchor(info, targetLane, DateTime.UtcNow));
+
+    /// <summary>
+    /// Pins the lane anchor at the instant of the move without starting Git
+    /// (AGT-5318): the <c>task/&lt;id&gt;</c> tip and the integration head are read
+    /// from the ref files when those settle the answer. A ref the files cannot
+    /// answer stays unread and <see cref="CompleteTransition"/> asks Git for
+    /// it later. Reading the tip here keeps the ASS-1752 contract: a worktree
+    /// teardown right after the move can no longer erase the anchored tip.
+    /// </summary>
+    public TaskProvenanceAnchor CaptureAnchor(TaskInfo info, string targetLane, DateTime atUtc)
     {
+        var branch = WorktreeTaskLifecycle.BranchFor(info.Id);
+        var configured = "";
         try
         {
+            configured = _settings.Get(info.ProjectName).IntegrationBranch ?? "";
             var repoRoot = _git.ResolveRepoRootForWatchPath(info.WatchPath);
-            if (string.IsNullOrWhiteSpace(repoRoot)) return;
-
-            var branch = WorktreeTaskLifecycle.BranchFor(info.Id);
-            var integrationBranch = ResolveIntegrationBranch(info, repoRoot);
-
-            var branchTip = _git.GetBranchTip(repoRoot, branch);
-            var workBranchHead = HeadOf(repoRoot, integrationBranch);
-
-            var existing = info.Provenance;
-            // Capture the fork point once, the first time the branch is visible.
-            var baseSha = existing?.Base;
-            if (string.IsNullOrWhiteSpace(baseSha) && branchTip != null)
-                baseSha = _git.GetMergeBase(repoRoot, branch, integrationBranch)
-                          ?? _git.GetMergeBase(repoRoot, branch, "origin/" + integrationBranch);
-
-            var transition = new TaskProvenanceTransition
-            {
-                Lane = targetLane,
-                AtUtc = DateTime.UtcNow,
-                BranchTip = branchTip,
-                WorkBranchHead = workBranchHead,
-            };
-
-            var merged = AppendTransition(existing, branch, baseSha, transition);
-            _mutations.SetProvenanceOnFolder(info.FolderPath, merged);
-
-            _logger.LogInformation(
-                "provenance-recorded job={JobId} lane={Lane} branch={Branch} branchTip={BranchTip} base={Base}",
-                info.Id, targetLane, branch,
-                branchTip == null ? "(none)" : Short(branchTip),
-                baseSha == null ? "(none)" : Short(baseSha));
+            if (string.IsNullOrWhiteSpace(repoRoot))
+                return new TaskProvenanceAnchor(targetLane, atUtc, null, branch, configured);
+            var tip = ReadRefFiles(repoRoot, branch);
+            var head = string.IsNullOrWhiteSpace(configured)
+                ? (Sha: null, Read: false)
+                : PinnedIntegrationHead(ReadRefFiles(repoRoot, configured), ReadRefFiles(repoRoot, "origin/" + configured));
+            return new TaskProvenanceAnchor(targetLane, atUtc, repoRoot, branch, configured,
+                tip.Sha, tip.Read, head.Sha, head.Read);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "provenance-record failed for {JobId} entering {Lane}", info.Id, targetLane);
+            _logger.LogWarning(ex, "provenance-capture failed for {JobId} entering {Lane}", info.Id, targetLane);
+            return new TaskProvenanceAnchor(targetLane, atUtc, null, branch, configured);
         }
     }
 
     /// <summary>
+    /// The integration head the ref files settle, from the configured branch's
+    /// local and <c>origin/</c> answers. Mirrors <c>ResolveIntegrationBranch</c>
+    /// and <c>HeadOf</c>: the local ref wins, an absent local ref falls back to
+    /// <c>origin/</c>, and anything the files leave open (or both refs absent,
+    /// where Git picks a fallback branch) stays unread for Git to answer.
+    /// </summary>
+    public static (string? Sha, bool Read) PinnedIntegrationHead(
+        (string? Sha, bool Read) local, (string? Sha, bool Read) remote)
+        => local switch
+        {
+            { Read: true, Sha: not null } => local,
+            { Read: true, Sha: null } when remote is { Read: true, Sha: not null } => remote,
+            _ => (null, false),
+        };
+
+    /// <summary>True when <paramref name="existing"/> already holds the anchor of this lane and instant; a replay writes nothing.</summary>
+    public static bool HasAnchor(TaskProvenance? existing, string lane, DateTime atUtc)
+        => existing?.Transitions.Any(t => t.Lane == lane && t.AtUtc == atUtc) == true;
+
+    private static (string? Sha, bool Read) ReadRefFiles(string repoRoot, string name)
+        => GitRefFiles.TryResolve(repoRoot, name, out var objectId) switch
+        {
+            GitRefFileAnswer.Found => (objectId, true),
+            GitRefFileAnswer.Absent => (null, true),
+            _ => (null, false),
+        };
+
+    /// <summary>
+    /// Writes the anchor captured by <see cref="CaptureAnchor"/>: reads the refs
+    /// the files left open through Git, captures the <see cref="TaskProvenance.Base"/>
+    /// fork point once, and inserts the transition in time order. The write
+    /// re-reads <c>task.json</c> under the card's write lock, so a concurrent
+    /// provenance write is kept, and a replay of the same anchor (same lane and
+    /// instant) after a restart writes nothing. Returns false when the anchor
+    /// could not be written; the caller may retry.
+    /// </summary>
+    public bool CompleteTransition(TaskInfo info, TaskProvenanceAnchor anchor)
+    {
+        try
+        {
+            var repoRoot = anchor.RepoRoot ?? _git.ResolveRepoRootForWatchPath(info.WatchPath);
+            if (string.IsNullOrWhiteSpace(repoRoot)) return true;
+
+            var branch = anchor.Branch;
+            var integrationBranch = anchor.WorkBranchHeadRead
+                ? anchor.IntegrationBranch
+                : ResolveIntegrationBranch(info, repoRoot);
+            var branchTip = anchor.BranchTipRead ? anchor.BranchTip : _git.GetBranchTip(repoRoot, branch);
+            var workBranchHead = anchor.WorkBranchHeadRead ? anchor.WorkBranchHead : HeadOf(repoRoot, integrationBranch);
+
+            // Capture the fork point once, the first time the branch is visible.
+            // The pinned tip stays resolvable after the branch is deleted.
+            var baseSha = ReadProvenance(info.FolderPath)?.Base ?? info.Provenance?.Base;
+            if (string.IsNullOrWhiteSpace(baseSha) && branchTip != null)
+                baseSha = _git.GetMergeBase(repoRoot, branchTip, integrationBranch)
+                          ?? _git.GetMergeBase(repoRoot, branchTip, "origin/" + integrationBranch);
+
+            var transition = new TaskProvenanceTransition
+            {
+                Lane = anchor.Lane,
+                AtUtc = anchor.AtUtc,
+                BranchTip = branchTip,
+                WorkBranchHead = workBranchHead,
+            };
+
+            lock (TaskJsonFile.SyncRoot(info.FolderPath))
+            {
+                var existing = ReadProvenance(info.FolderPath) ?? info.Provenance;
+                if (HasAnchor(existing, anchor.Lane, anchor.AtUtc))
+                    return true;
+                var merged = AppendTransition(existing, branch, baseSha, transition);
+                if (!_mutations.SetProvenanceOnFolder(info.FolderPath, merged)) return false;
+            }
+
+            _logger.LogInformation(
+                "provenance-recorded job={JobId} lane={Lane} branch={Branch} branchTip={BranchTip} base={Base}",
+                info.Id, anchor.Lane, branch,
+                branchTip == null ? "(none)" : Short(branchTip),
+                baseSha == null ? "(none)" : Short(baseSha));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "provenance-record failed for {JobId} entering {Lane}", info.Id, anchor.Lane);
+            return false;
+        }
+    }
+
+    /// <summary>The provenance block as it is on disk now; null without one.</summary>
+    private static TaskProvenance? ReadProvenance(string folderPath)
+    {
+        var path = Path.Combine(folderPath, "task.json");
+        if (!File.Exists(path)) return null;
+        return TaskJsonFile.ReadFields(path).TryGetValue("provenance", out var value)
+               && value.ValueKind == System.Text.Json.JsonValueKind.Object
+            ? System.Text.Json.JsonSerializer.Deserialize<TaskProvenance>(value, TaskJsonFile.ReadOpts)
+            : null;
+    }
+
+    /// <summary>
     /// Pure append: returns a new <see cref="TaskProvenance"/> with
-    /// <paramref name="transition"/> added to the end of the transition list. The
+    /// <paramref name="transition"/> added in time order, after every anchor at
+    /// the same or an earlier instant (AGT-5318: anchors are written after the
+    /// answer, so two moves of one card may be written out of order). The
     /// <see cref="TaskProvenance.Base"/> fork point is write-once (an existing base
     /// is never overwritten); <see cref="TaskProvenance.Merge"/> is carried through
     /// untouched (it is owned by sibling slice ASS-1721). Side-effect-free so it is
@@ -242,7 +336,9 @@ public sealed class TaskProvenanceService
         var transitions = existing?.Transitions is { Count: > 0 }
             ? new List<TaskProvenanceTransition>(existing.Transitions)
             : new List<TaskProvenanceTransition>();
-        transitions.Add(transition);
+        var at = transitions.Count;
+        while (at > 0 && transitions[at - 1].AtUtc > transition.AtUtc) at--;
+        transitions.Insert(at, transition);
 
         return new TaskProvenance
         {
@@ -278,8 +374,15 @@ public sealed class TaskProvenanceService
                 AtUtc = DateTime.UtcNow,
             };
 
-            var merged = WithMerge(info.Provenance, WorktreeTaskLifecycle.BranchFor(info.Id), merge);
-            _mutations.SetProvenanceOnFolder(info.FolderPath, merged);
+            // Re-read under the write lock: an anchor written after a move
+            // answer (AGT-5318) must not be lost to a stale TaskInfo.
+            lock (TaskJsonFile.SyncRoot(info.FolderPath))
+            {
+                var current = ReadProvenance(info.FolderPath) ?? info.Provenance;
+                if (current?.Merge?.MergeCommit is { Length: > 0 }) return;
+                var merged = WithMerge(current, WorktreeTaskLifecycle.BranchFor(info.Id), merge);
+                _mutations.SetProvenanceOnFolder(info.FolderPath, merged);
+            }
 
             _logger.LogInformation(
                 "provenance-merge-recorded job={JobId} mergeCommit={Merge} before={Before}",

@@ -218,7 +218,7 @@ A per-task gate whose targeted repeat confirms named test failures compares
 only those tests on the integration merge base, with the necessary preparation
 and builds. Each test that passes or is absent on the base counts against the
 card. If every confirmed test also fails on the base, the gate records
-`baseline=red` and triage assigns the integration branch as the cause. Mixed
+`baseline=red` and `baseline-same-failure=true` and triage assigns the integration branch as the cause. Mixed
 results record `baseline=green` and only the card's failures in the diagnosis.
 An unavailable base records `baseline=unavailable` with the cause and charges
 the card. The narrow comparison bypasses the whole-baseline verdict cache
@@ -229,10 +229,11 @@ fingerprint history is unavailable.
 A completed merge-gate command that fails again on the same candidate in a
 fresh checkout is a deterministic product failure. The gate runs or reuses
 the integration baseline for that command, using the pre-merge tip supplied
-with the delivery diff when an explicit integration ref is absent. A red
-comparison assigns `integration-branch`, a green comparison assigns `product`
+with the delivery diff in preference to a moving integration ref. A red
+comparison with the same failing fingerprint assigns `integration-branch`, a green comparison assigns `product`
 to the delivery, and an unavailable comparison assigns `undecidable` with the
-missing baseline evidence. These verdicts enter the product failure path and
+missing baseline evidence, unless a compiler error points to a file changed by
+the delivery, which is product evidence. These verdicts enter the product failure path and
 spend no gate host repair attempt, even if the command reports no named tests
 or compiler errors. A baseline cache hit must prove the same command ran
 successfully. Crash evidence takes precedence over a reproduced failure,
@@ -495,7 +496,10 @@ connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
 On the coding host a suite starts only while at most half of its coding slots
-are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). Above that share
+are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). The share counts
+only the coding slots of that runner, the slots a reservation can hold; slots of
+other runners, reviews and gates on the same machine are left to the load and
+memory checks (AGT-5344). Above that share
 the run waits also when its window is due, logs
 `post-merge waiting: coding slots 6/8 in use, above the post-merge share of 50%`,
 and reports that sentence as the window's admission reason. Its test commands

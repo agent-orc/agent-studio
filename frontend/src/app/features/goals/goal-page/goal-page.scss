@@ -62,37 +62,59 @@
 .goal-page__facts dd { margin: 0; color: var(--studio-fg-strong); font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .goal-page__fine { display: block; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 400; }
 
+// U5 beside U6 and U7: the journal takes the wide column, team and costs
+// stack in a narrow one. Below 1100px the compact team and costs come first
+// (their DOM order), so a long journal does not push them off the page.
+.goal-page__lower {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+  align-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+.goal-page__journal { grid-row: 1; grid-column: 1; }
+.goal-page__side { display: flex; flex-direction: column; grid-row: 1; grid-column: 2; gap: var(--studio-spacing-4); min-width: 0; }
+
+@media (width < 1100px) {
+  .goal-page__lower { grid-template-columns: minmax(0, 1fr); }
+  .goal-page__journal,
+  .goal-page__side { grid-row: auto; grid-column: auto; }
+}
+
 @media (width < 720px) {
   .goal-page__header { grid-template-columns: minmax(0, 1fr); }
   .goal-page__continues p { font-size: var(--studio-font-size-lg); }
   .goal-page__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-// AGT-5289: U1 and U2 across the page, then U3 beside U4. On a phone U4
-// follows U1, so an owner escalation stands before the timeline.
+// AGT-5289: U1 and U2 across the page, then U3 beside U4, then U5 to U7
+// (AGT-5290) across the page. On a phone U4 follows U1, so an owner
+// escalation stands before the timeline.
 .goal-page__grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   grid-template-areas:
     'u1 u1'
     'u2 u2'
-    'u3 u4';
+    'u3 u4'
+    'u5 u5';
   align-items: start;
   gap: var(--studio-spacing-4);
 }
 
-.goal-page__grid--no-u2 { grid-template-areas: 'u1 u1' 'u3 u4'; }
+.goal-page__grid--no-u2 { grid-template-areas: 'u1 u1' 'u3 u4' 'u5 u5'; }
 
 .goal-page__header { grid-area: u1; }
 .goal-page__u2 { grid-area: u2; }
 .goal-page__u3 { grid-area: u3; }
 .goal-page__u4 { grid-area: u4; }
+.goal-page__lower { grid-area: u5; }
 
 @media (width < 960px) {
   .goal-page__grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'u1' 'u4' 'u2' 'u3';
+    grid-template-areas: 'u1' 'u4' 'u2' 'u3' 'u5';
   }
 
-  .goal-page__grid--no-u2 { grid-template-areas: 'u1' 'u4' 'u3'; }
+  .goal-page__grid--no-u2 { grid-template-areas: 'u1' 'u4' 'u3' 'u5'; }
 }

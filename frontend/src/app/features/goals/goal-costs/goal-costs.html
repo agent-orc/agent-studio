@@ -1,0 +1,42 @@
+<section class="costs" aria-labelledby="goal-costs-title" data-testid="goal-costs" [attr.aria-busy]="state() === 'loading' || state() === 'resolving'">
+  <header class="costs__head"><h2 id="goal-costs-title">Costs</h2></header>
+  @switch (state()) {
+    @case ('ready') {
+      @if (costs(); as costs) {
+        <dl class="costs__facts">
+          <div><dt class="studio-label">Spent</dt><dd class="costs__figure" data-testid="goal-costs-spent">
+            {{ costs.unpriced ? 'At least ' : '' }}{{ costs.spentUsd | number: '1.2-2' }} USD</dd></div>
+          <div><dt class="studio-label">Budget</dt><dd class="costs__none" data-testid="goal-costs-budget">No budget set</dd></div>
+          <div><dt class="studio-label">Share</dt><dd class="costs__none" data-testid="goal-costs-share">No budget set</dd></div>
+          <div><dt class="studio-label">Unpriced</dt><dd class="costs__figure" data-testid="goal-costs-unpriced-count">{{ costs.unpriced }}</dd></div>
+        </dl>
+        @if (costs.unpriced) {
+          <p class="costs__note" data-testid="goal-costs-unpriced">
+            Spend is at least this amount: {{ costs.unpriced }} {{ costs.unpriced === 1 ? 'entry has' : 'entries have' }} no price.
+          </p>
+        }
+        @if (costs.ledgerWarning) {
+          <p class="costs__note" role="status" data-testid="goal-costs-ledger">{{ costs.ledgerWarning }}</p>
+        }
+      }
+    }
+    @case ('not-available') {
+      <p class="costs__quiet" data-testid="goal-costs-unavailable">Cost account not available yet</p>
+    }
+    @case ('forbidden') {
+      <p class="costs__quiet" data-testid="goal-costs-forbidden">Only the Owner reads the cost account.</p>
+    }
+    @case ('unknown-project') {
+      <p class="costs__quiet" data-testid="goal-costs-unknown-project">The project {{ projectId() }} is not in the registry, so its cost account cannot be read.</p>
+    }
+    @case ('failed') {
+      <div class="costs__notice" role="alert" data-testid="goal-costs-error">
+        <p>The cost account could not be read.</p>
+        <div><button type="button" class="studio-button studio-button--secondary" (click)="reload()">Read again</button></div>
+      </div>
+    }
+    @default {
+      <p class="costs__quiet" data-testid="goal-costs-loading">Reading the cost account…</p>
+    }
+  }
+</section>
