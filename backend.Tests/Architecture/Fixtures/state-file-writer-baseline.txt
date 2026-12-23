@@ -7,6 +7,9 @@
 # and reports, run-scoped markers and journals whose readers tolerate a torn file,
 # and writers that flush their temp file themselves. The list only shrinks: a
 # converted writer lowers or removes its line, and a new writer uses the helper.
+# AGT-5371 reconciles the three files integrated before AGT-5348 but absent
+# from its branch: GateSuiteDurationHistory (8e8f6f978f), TaskMoveFollowUpQueue
+# (d549bae6b0) and WorkspaceSkillStore (4afd1efc84).
 
 backend/Features/Cli/Execution/CliExecutionServiceBase.cs 1
 backend/Features/Cli/Execution/DurableLocalCliProcess.cs 1
@@ -24,6 +27,8 @@ backend/Features/Deploy/Previews/CardPreviewStore.cs 1
 backend/Features/Deploy/Registry/ReleaseArtifactRegistry.cs 3
 backend/Features/Deploy/StudioReleases/StudioReleasesService.cs 1
 backend/Features/Design/ProjectProposalService.cs 1
+# HostRecoveryStore's remaining move only sets aside an unreadable existing file.
+backend/Features/Diagnostics/HostRecovery/HostRecoveryStore.cs 1
 backend/Features/Diagnostics/RouteUsage/RouteUsageStore.cs 2
 backend/Features/Dispatch/DispatchStore.Conflicts.cs 1
 backend/Features/Dispatch/DispatchStore.cs 1
@@ -47,6 +52,7 @@ backend/Features/Gates/GateFailureTriage/GateFailureRouter.cs 1
 backend/Features/Gates/GateFairness/GateDurationHistory.cs 1
 backend/Features/Gates/GateResultCache.cs 2
 backend/Features/Gates/GateSharding/GateShardTimingStore.cs 1
+backend/Features/Gates/GateSuiteDurationHistory.cs 1
 backend/Features/Gates/PullGateStore.cs 4
 backend/Features/Gates/RemoteGateRunRegistry.cs 2
 backend/Features/Gates/RemoteGateWorker.cs 1
@@ -137,6 +143,8 @@ backend/Features/Tasks/BoardSource/BoardShadowLedger.cs 1
 backend/Features/Tasks/BriefVersionStore.cs 1
 backend/Features/Tasks/DeliveryFailureEvidence.cs 1
 backend/Features/Tasks/JobStatsMetadataCache.cs 1
+# AGT-5318 deliberately avoids a disk flush in the move request's hot path.
+backend/Features/Tasks/MoveFollowUps/TaskMoveFollowUpQueue.cs 2
 backend/Features/Tasks/NeedsInputArtifact.cs 1
 backend/Features/Tasks/OlderBriefDeliveryStore.cs 1
 backend/Features/Tasks/ParkedCards/ParkedBlockerMarker.cs 1
@@ -145,6 +153,7 @@ backend/Features/Tasks/Results/ResultVersionStore.cs 1
 backend/Features/Tasks/SupersededCommitSweep.cs 1
 backend/Features/Tasks/TaskLayoutIndex.cs 1
 backend/Features/TeamMembers/OpsPostureSnapshotStore.cs 1
+backend/Features/TeamMembers/SkillLibrary/WorkspaceSkillStore.cs 1
 backend/Features/TeamMembers/TeamMemberActivationStore.cs 1
 backend/Features/TeamMembers/TeamMemberItems.cs 1
 backend/Features/TeamMembers/TeamMemberManagerService.cs 1
