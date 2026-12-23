@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -99,6 +100,40 @@ public sealed class TaskMoveFollowUpPolicyTests : IDisposable
         Assert.Equal(0, handler.Calls);
         Assert.False(File.Exists(path));
         Assert.True(File.Exists(Path.Combine(queue.Directory!, "failed", Path.GetFileName(path))));
+    }
+
+    [Fact]
+    public async Task Parking_replaces_an_existing_failed_file_and_removes_the_pending_item()
+    {
+        var queue = Queue();
+        Assert.True(queue.TryEnqueue(FollowUp(anchor: Anchor)));
+        var path = Assert.Single(queue.Pending());
+        var content = File.ReadAllText(path);
+        var failed = Path.Combine(queue.Directory!, "failed", Path.GetFileName(path));
+        Directory.CreateDirectory(Path.GetDirectoryName(failed)!);
+        File.WriteAllText(failed, "old failure");
+
+        queue.Park(path, "failed");
+        var handler = new CountingHandler(done: true);
+        Assert.Null(await Worker(queue, handler).RunPendingAsync(CancellationToken.None));
+
+        Assert.Empty(queue.Pending());
+        Assert.Equal(content, File.ReadAllText(failed));
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [Fact]
+    public void An_enqueued_file_with_unconfirmed_directory_flush_stays_owned_by_the_queue()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var queue = Queue();
+        var flushAttempts = 0;
+        using var fault = AtomicFilePublication.OverrideDirectoryOperationsForTests(
+            _ => { flushAttempts++; return -1; }, _ => 0, _ => { });
+
+        Assert.True(queue.TryEnqueue(FollowUp(anchor: Anchor)));
+        Assert.Single(queue.Pending());
+        Assert.Equal(1, flushAttempts);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
@@ -98,12 +99,9 @@ public sealed class HostRecoveryStore
 
     private void Save(HostRecoveryDocument next)
     {
-        var temp = FilePath + ".tmp";
         try
         {
-            Directory.CreateDirectory(_folder);
-            File.WriteAllText(temp, JsonSerializer.Serialize(next, Json));
-            File.Move(temp, FilePath, overwrite: true);
+            DurableFile.WriteAllText(FilePath, JsonSerializer.Serialize(next, Json));
         }
         catch (UnauthorizedAccessException error)
         {
@@ -125,7 +123,7 @@ public sealed class HostRecoveryStore
         {
             // Keep the unreadable file for an operator instead of overwriting it with the next record.
             _logger?.LogWarning(error, "host_recovery_unreadable path={Path}", FilePath);
-            try { File.Move(FilePath, FilePath + ".unreadable", overwrite: true); }
+            try { DurableFile.Move(FilePath, FilePath + ".unreadable"); }
             catch (Exception moveError) when (moveError is IOException or UnauthorizedAccessException)
             {
                 _logger?.LogWarning(moveError, "host_recovery_set_aside_failed path={Path}", FilePath);

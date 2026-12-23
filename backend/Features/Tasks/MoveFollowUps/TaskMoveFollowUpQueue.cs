@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using System.Text.Json;
 using System.Threading.Channels;
 
@@ -11,10 +12,7 @@ namespace AgentStudio.Tasks;
 /// its sequence. <see cref="TaskMoveFollowUpWorker"/> runs the files in name
 /// order and deletes each one only after it succeeded, so a restart between
 /// the answer and the work loses nothing: the next start runs what is left.
-/// The file is published by an atomic rename without a disk flush: it must
-/// survive a process restart, and a flush on a busy host cost the move answer
-/// up to 1.5 s in the AGT-5318 measurement. A host power loss can drop a
-/// pending anchor, which stays best-effort as before.
+/// The file is published durably before the worker is woken.
 /// <para>Without a task repository, or when the file cannot be written,
 /// <see cref="TryEnqueue"/> returns false and the caller runs the work in the
 /// request, as before.</para>
@@ -68,9 +66,17 @@ public sealed class TaskMoveFollowUpQueue
                 item = followUp with { Sequence = sequence };
                 System.IO.Directory.CreateDirectory(Directory);
                 var path = PathFor(item);
-                var temporary = path + ".tmp";
-                File.WriteAllText(temporary, JsonSerializer.Serialize(item, Json));
-                File.Move(temporary, path);
+                try
+                {
+                    if (!DurableFile.TryCreate(path, JsonSerializer.SerializeToUtf8Bytes(item, Json)))
+                        throw new IOException($"Follow-up already exists at {path}.");
+                }
+                catch (DirectoryDurabilityException ex)
+                {
+                    // Publication is already visible. The queue retains ownership so the
+                    // caller cannot run the same follow-up alongside the worker.
+                    _logger.LogWarning(ex, "move-follow-up-durability-unconfirmed file={File}", Path.GetFileName(path));
+                }
             }
             _wake.Writer.TryWrite(true);
             return true;
@@ -96,7 +102,7 @@ public sealed class TaskMoveFollowUpQueue
     internal void RemoveAbandonedTemporaryFiles(TimeSpan olderThan)
     {
         if (Directory is null || !System.IO.Directory.Exists(Directory)) return;
-        foreach (var path in System.IO.Directory.EnumerateFiles(Directory, "*.json.tmp", SearchOption.TopDirectoryOnly))
+        foreach (var path in System.IO.Directory.EnumerateFiles(Directory, "*.tmp", SearchOption.TopDirectoryOnly))
         {
             try
             {
@@ -116,7 +122,7 @@ public sealed class TaskMoveFollowUpQueue
         {
             var failed = Path.Combine(Path.GetDirectoryName(path)!, "failed");
             System.IO.Directory.CreateDirectory(failed);
-            File.Move(path, Path.Combine(failed, Path.GetFileName(path)), overwrite: true);
+            DurableFile.Move(path, Path.Combine(failed, Path.GetFileName(path)));
             _logger.LogError("move-follow-up-parked file={File} reason={Reason}", Path.GetFileName(path), reason);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

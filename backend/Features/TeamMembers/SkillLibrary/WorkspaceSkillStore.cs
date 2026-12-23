@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Registry;
@@ -225,16 +226,8 @@ public sealed class WorkspaceSkillStore
 
     private static void WriteAtomic(string path, byte[] content)
     {
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllBytes(temporary, content);
-            File.Move(temporary, path, overwrite: false);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
+        if (!DurableFile.TryCreate(path, content))
+            throw new IOException($"Skill retirement already exists at {path}.");
     }
 
     private string VersionFolder(string workspaceId, string skillId, string version)

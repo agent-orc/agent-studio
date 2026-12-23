@@ -121,6 +121,20 @@ internal static class AtomicFilePublication
     internal static bool TryCreate(string path, ParentDirectoryPolicy parent, Action<Stream> writeContent)
         => Publish(path, parent, AtomicPublishMode.CreateOnly, writeContent, beforePublish: null);
 
+    internal static void MoveExisting(string source, string destination)
+    {
+        if (FlushesToDisk && !OperatingSystem.IsWindows())
+        {
+            using var handle = File.OpenHandle(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            RandomAccess.FlushToDisk(handle);
+        }
+        MoveWithRetry(source, destination, AtomicPublishMode.Replace);
+        FlushDirectory(destination);
+        if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(source)),
+                Path.GetDirectoryName(Path.GetFullPath(destination)), StringComparison.Ordinal))
+            FlushDirectory(source);
+    }
+
     private static bool Publish(
         string path,
         ParentDirectoryPolicy parent,

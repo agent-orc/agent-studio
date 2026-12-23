@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -44,9 +45,8 @@ internal sealed class GateSuiteDurationHistory
                 if (runs.Count > GateFullSuiteSchedule.RecordWindow)
                     runs.RemoveRange(0, runs.Count - GateFullSuiteSchedule.RecordWindow);
             }
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(stored, Json), ct).ConfigureAwait(false);
-            File.Move(temporary, path, overwrite: true);
+            ct.ThrowIfCancellationRequested();
+            DurableFile.WriteAllText(path, JsonSerializer.Serialize(stored, Json));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
