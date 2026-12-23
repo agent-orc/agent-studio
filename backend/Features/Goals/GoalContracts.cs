@@ -149,6 +149,15 @@ public static partial class GoalContracts
         if (string.IsNullOrWhiteSpace(goal["title"]?.GetValue<string>())) throw new InvalidDataException("title is required.");
         if (!IsState(type!, goal["state"]?.GetValue<string>()))
             throw new InvalidDataException($"state is not a {type} state.");
+        if (goal.ContainsKey("mode") && Text(goal["mode"]) is not ("shadow" or "active"))
+            throw new InvalidDataException("mode must be shadow or active.");
+        if (goal.ContainsKey("shadowSince"))
+        {
+            ValidateTimestamp(goal["shadowSince"], "shadowSince", required: true);
+            if (!Text(goal["shadowSince"])!.EndsWith("Z", StringComparison.Ordinal)
+                && !Text(goal["shadowSince"])!.EndsWith("+00:00", StringComparison.Ordinal))
+                throw new InvalidDataException("shadowSince must be UTC.");
+        }
         if (goal["pausedUntil"] is { } pausedUntil
             && (Text(goal["state"]) != "paused" || Text(pausedUntil) is not { } date || !IsDate(date)))
             throw new InvalidDataException("pausedUntil must be a date yyyy-MM-dd on a paused Outcome.");
@@ -375,6 +384,8 @@ public sealed record GoalView
     public string? Team { get; init; }
     public string? TeamLeadRole { get; init; }
     public string? TeamLeadInstance { get; init; }
+    public string Mode { get; init; } = "shadow";
+    public string? ShadowSince { get; init; }
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
     /// <summary>The stored hand-set health of older Outcomes; readable, no longer writable (owner decision E3).</summary>
