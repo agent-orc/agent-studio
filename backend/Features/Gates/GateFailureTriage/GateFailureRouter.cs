@@ -130,10 +130,11 @@ public sealed class GateFailureRouter
 
         var deliverySha = DeliverySha(card);
         var step = _integrationStatus.ReadLatestMergeStep(card);
-        var newest = HasNoGateLog(status) ? null : NewestGateLog(card.FolderPath);
+        var newest = HasNoGateLog(status) || deliverySha is null ? null : NewestGateLog(card.FolderPath, deliverySha);
         var logName = LogName(status, newest);
         var receipt = ReadReceipt(card.FolderPath);
         var settled = receipt?.Triage is not null && receipt.Route is not null
+            && (newest is not null || HasNoGateLog(status))
             && string.Equals(receipt.LogName, logName, StringComparison.Ordinal)
             && string.Equals(receipt.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase)
             && (receipt.Route.Action != GateFailureRouteAction.AttachToCause
@@ -143,7 +144,7 @@ public sealed class GateFailureRouter
         if (receipt?.Route?.Action == GateFailureRouteAction.WaitForGateHost
             && receipt.MergeCompletedAt != step?.CompletedAt)
             settled = false;
-        var triage = settled && receipt!.Triage!.Class != GateFailureClasses.Undecidable
+        var triage = settled && receipt!.Triage!.Class is not (GateFailureClasses.Undecidable or GateFailureClasses.IntegrationBranch)
             ? receipt!.Triage!
             : Classify(status.Failure?.Code, newest, step);
         // A side-effecting route already ran for this exact log; repeat its answer.
@@ -153,7 +154,7 @@ public sealed class GateFailureRouter
             return new GateFailureRouting(triage,
                 new GateFailureRoute(GateFailureRouteAction.WaitForGate, null, "gate-transport-in-flight"), null);
         var outage = _hostHealth?.Current;
-        if (settled && triage.Class != GateFailureClasses.Undecidable
+        if (settled && triage.Class == receipt!.Triage!.Class && triage.Class != GateFailureClasses.Undecidable
             && receipt!.Route!.Action != GateFailureRouteAction.ReplayGate
             && (receipt.Route.Action != GateFailureRouteAction.WaitForGateHost || outage is null))
             return new GateFailureRouting(receipt.Triage!, receipt.Route, receipt.ParkReason, receipt.CauseKey);
@@ -299,7 +300,7 @@ public sealed class GateFailureRouter
         }
     }
 
-    internal static string? NewestGateLog(string folder)
+    internal static string? NewestGateLog(string folder, string? deliverySha = null)
     {
         var dir = Path.Combine(folder, "post-steps");
         if (!Directory.Exists(dir)) return null;
@@ -307,7 +308,35 @@ public sealed class GateFailureRouter
             .SelectMany(prefix => Directory.EnumerateFiles(dir, prefix + "-*.log"))
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .ThenByDescending(path => path, StringComparer.Ordinal)
-            .FirstOrDefault();
+            .FirstOrDefault(path => deliverySha is null || MatchesDelivery(path, deliverySha));
+    }
+
+    private static bool MatchesDelivery(string path, string deliverySha)
+    {
+        try
+        {
+            using var reader = new StreamReader(path);
+            _ = reader.ReadLine();
+            return reader.ReadLine()?.Split(' ').Contains("deliverySha=" + deliverySha,
+                StringComparer.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal void CloseRecoveredCause(TaskInfo card, TaskIntegrationStatus? status)
+    {
+        if (_interventions is null || card.References.BlockedBy.Count == 0)
+            return;
+        var integrated = status?.Status == IntegrationStatuses.Integrated;
+        var green = !integrated && DeliverySha(card) is { } sha
+            && NewestGateLog(card.FolderPath, sha) is { } log
+            && Classify(null, log, null).Kind == GateUndecidableKinds.GreenLog;
+        if (integrated || green)
+            _interventions.CloseRecoveredGateCause(card,
+                integrated ? "The sole origin integrated." : "The sole origin's current merge gate passed.");
     }
 
     private bool ReplayBudgetLeft(TaskInfo card, string? deliverySha, TaskIntegrationStatus status,
@@ -363,7 +392,7 @@ public sealed class GateFailureRouter
         // A new gate run records a new merge step, so a step that already
         // carries a triage line was typed for exactly this log.
         var reason = step.Reason ?? string.Empty;
-        if (step.FailureCode == code && reason.StartsWith("[gate-triage ", StringComparison.Ordinal)) return;
+        if (step.FailureCode == code && reason.StartsWith($"[gate-triage {triage.Class}] ", StringComparison.Ordinal)) return;
         _pipelineLog.RecordStep(card.FolderPath, step with
         {
             FailureCode = code,
@@ -502,7 +531,7 @@ public sealed class GateFailureRouter
         return receipt is { Route.GateHostOutageSinceUtc: not null, DeliverySha: not null }
             && receipt.MergeCompletedAt == step.CompletedAt
             && string.Equals(receipt.DeliverySha, DeliverySha(card), StringComparison.OrdinalIgnoreCase)
-            && receipt.LogName == Path.GetFileName(NewestGateLog(card.FolderPath))
+            && receipt.LogName == Path.GetFileName(NewestGateLog(card.FolderPath, receipt.DeliverySha))
             ? receipt : null;
     }
 

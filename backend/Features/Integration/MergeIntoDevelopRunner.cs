@@ -1710,6 +1710,7 @@ public sealed partial class MergeIntoDevelopRunner
         IntegrationGateJournal.Open(jobFolderPath, new IntegrationGateJournalEntry
         {
             Owner = journalOwner,
+            DeliverySha = reviewedDelivery?.ReviewedResultSha,
             Project = project,
             JobId = jobId,
             RepoRoot = developerRoot,
@@ -2463,6 +2464,7 @@ public sealed partial class MergeIntoDevelopRunner
         string releaseBranch,
         CancellationToken ct)
     {
+        var deliverySha = ReviewSubjectStore.Read(jobFolderPath)?.ResultSha;
         var workLine = _git.IntegrationLineRef(repoRoot, workBranch);
         var releaseLine = _git.IntegrationLineRef(repoRoot, releaseBranch);
         var sourceSha = _git.GetBranchTip(repoRoot, workLine);
@@ -2517,7 +2519,7 @@ public sealed partial class MergeIntoDevelopRunner
                 ExpectedSha = sourceSha,
                 TestedSha = sourceSha,
             };
-            IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", gate, _timeline);
+            IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", gate, _timeline, deliverySha: deliverySha);
             _logger.LogInformation(
                 "merge-into-main develop-candidate docs-only light gate for project={Project} job={JobId} changedPaths={Count}",
                 project,
@@ -2533,12 +2535,13 @@ public sealed partial class MergeIntoDevelopRunner
                     jobFolderPath, workBranch, preMainTimeoutSource) with
                 {
                     TestExecution = settings.TestExecution,
+                    DiffBaseSha = targetSha,
                 },
                 settings.BuildProfile,
                 preMainTimeout,
                 ct).ConfigureAwait(false);
             if (gate.FailureKind != BuildTestGateFailureKind.Cancellation)
-                IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", gate, _timeline);
+                IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", gate, _timeline, deliverySha: deliverySha);
             if (VerifyDefinitionPolicy.IsMissingDefinition(gate))
                 return (MissingVerifyDefinition(repoRoot, settings.BuildProfile), gate);
             if (!VerifyDefinitionPolicy.AdmitsMerge(gate))
@@ -2661,7 +2664,7 @@ public sealed partial class MergeIntoDevelopRunner
             {
                 ExpectedSha = sourceSha,
             };
-            IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", lightGate, _timeline);
+            IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", lightGate, _timeline, deliverySha: sourceSha);
             _logger.LogInformation(
                 "merge-into-main docs-only light gate for project={Project} job={JobId} changedPaths={Count}",
                 project, jobId, changedPaths.Count);
@@ -2699,7 +2702,7 @@ public sealed partial class MergeIntoDevelopRunner
             preMainTimeout,
             ct).ConfigureAwait(false);
         if (gate.FailureKind != BuildTestGateFailureKind.Cancellation)
-            IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", gate, _timeline);
+            IntegrationGateReceipts.Record(jobFolderPath, "pre-main-test-gate", gate, _timeline, deliverySha: sourceSha);
 
         // AGT-3428: no gate ran, so this is neither a red gate nor something the
         // gate failure router can classify. Only a declared empty definition

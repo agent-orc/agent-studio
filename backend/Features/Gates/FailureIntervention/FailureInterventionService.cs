@@ -75,6 +75,7 @@ public sealed class FailureInterventionService
     private readonly CliOneShotRegistry? _oneShots;
     private readonly PipelineExecutionLog? _pipelineLog;
     private readonly DecisionCardRequests? _decisionRequests;
+    private readonly TaskStateMachine? _states;
 
     /// <summary>LLM classification seam used only when deterministic policy returns null.</summary>
     public Func<FailureCommandEvidence, Task<FailureClassificationResult>>? AmbiguousClassifier { get; set; }
@@ -91,7 +92,7 @@ public sealed class FailureInterventionService
         PipelineStepEconomyAdvisor? economy = null,
         CliOneShotRegistry? oneShots = null,
         PipelineExecutionLog? pipelineLog = null,
-        DecisionCardRequests? decisionRequests = null)
+        DecisionCardRequests? decisionRequests = null, TaskStateMachine? states = null)
     {
         _mutations = mutations;
         _scanner = scanner;
@@ -105,6 +106,7 @@ public sealed class FailureInterventionService
         _oneShots = oneShots;
         _pipelineLog = pipelineLog;
         _decisionRequests = decisionRequests;
+        _states = states;
     }
 
     public async Task<FailureInterventionResult> RaiseAsync(
@@ -332,6 +334,33 @@ public sealed class FailureInterventionService
                 result.EffectiveThinkingLevel ?? thinking,
                 economy is not null ? "economy" : resolved?.Source ?? PipelineStepConfigResolver.ModelSourceRuntime),
         };
+    }
+
+    internal void CloseRecoveredGateCause(TaskInfo origin, string reason)
+    {
+        if (_states is null) return;
+        lock (_gate)
+        {
+            var records = Read(origin.WatchPath);
+            var record = records.FirstOrDefault(item => item.Status == "open" && item.FailureClass == "gate/shared-cause"
+                && item.AffectedCards.Count == 1
+                && string.Equals(item.AffectedCards[0], origin.Key ?? origin.Id, StringComparison.OrdinalIgnoreCase));
+            if (record is null) return;
+            var cause = _scanner.FindJob(record.FollowUpTaskId, origin.WatchPath);
+            if (cause is null) return;
+            if (!IsTerminal(cause.State))
+            {
+                // A cause with work in progress must go through the normal lane admission checks.
+                var moved = _states.MoveJob(cause.Id, TaskStates.Archive, origin.WatchPath,
+                    cause: TimelineActors.System, expectedSourceState: cause.State, reason: reason);
+                if (moved.Status != MoveJobStatus.Success) return;
+            }
+            records[records.IndexOf(record)] = record with
+            {
+                Status = "closed", ResolvedAt = _time.GetUtcNow().UtcDateTime,
+            };
+            Write(origin.WatchPath, records);
+        }
     }
 
     public IReadOnlyList<FailureInterventionRecord> List(string watchPath, bool openOnly = false)

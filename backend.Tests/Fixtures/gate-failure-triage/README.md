@@ -19,7 +19,8 @@ are copied unchanged from the frozen workspace snapshot of 2026-09-25.
 Derived fixtures exist because no captured log has that evidence yet:
 
 - `integration-branch.derived-from-AGT-2752.log` is the AGT-2752 log with the
-  AGT-2916 diagnosis suffix (`diagnosis=... baseline=red ...`) appended to its
+  AGT-2916 diagnosis suffix (`diagnosis=... baseline=red ...`) with a synthetic
+  confirmation that the baseline reproduced the same failing fingerprint appended to its
   `reason=` line. Every captured log predates the diagnosis contract.
 - `environment-transport.derived.log` uses the current header format with a
   git transport failure as its output. No captured gate log failed on transport.
