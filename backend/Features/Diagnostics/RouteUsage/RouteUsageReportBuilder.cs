@@ -111,6 +111,7 @@ public static class RouteUsageMarks
         ("POST", "/api/projects/p1/goals/AGT-G1/move"),
         ("POST", "/api/projects/p1/goals/AGT-G1/continue-as-guardrail"),
         ("PUT", "/api/projects/p1/goals/AGT-G1/governance"),
+        ("POST", "/api/projects/p1/goals/AGT-G1/journal"),
         ("POST", "/api/projects/p1/goals/AGT-G1/milestones"),
         ("PUT", "/api/projects/p1/goals/AGT-G1/milestones/M1"),
         ("POST", "/api/projects/p1/goals/AGT-G1/milestones/M1/criteria/C1"),

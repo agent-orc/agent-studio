@@ -152,7 +152,8 @@ public class TaskStateMachine
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
-        IReadOnlyDictionary<string, object>? acceptedResearchFields = null)
+        IReadOnlyDictionary<string, object>? acceptedResearchFields = null,
+        TaskCompletionClaim? checkoutIncidentAcceptance = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -240,6 +241,15 @@ public class TaskStateMachine
             return new MoveJobOutcome(MoveJobStatus.Failure,
                 "Historical acceptance repair requires a written operator override on a Human Review card.");
 
+        var checkoutIncidentRepair = checkoutIncidentAcceptance is not null
+            && targetState == TaskStates.Completed && cause == TimelineActors.System
+            && _timeline is not null && _mutations is not null
+            && checkoutIncidentAcceptance.IntegrationBranch is { Length: > 0 } checkoutBranch
+            && AgentStudio.Integration.CheckoutIncidentAcceptanceRecovery.ReadClaim(recheck, _timeline, checkoutBranch)
+                == checkoutIncidentAcceptance;
+        if (checkoutIncidentAcceptance is not null && !checkoutIncidentRepair)
+            return new MoveJobOutcome(MoveJobStatus.Failure, "Checkout incident acceptance repair no longer matches the card.");
+
         if (_guardedDelivery && _integrationStatus is not null && !archiveOverrideRollback
             && !(targetState == TaskStates.Archive && recutArchive?.Allows(recheck) == true))
         {
@@ -255,7 +265,7 @@ public class TaskStateMachine
             var admission = DeliveryLanePolicy.Decide(recheck.State, targetState,
                 AcceptanceIntegrationPolicy.IsIntegrationRequired(recheck), status?.Status,
                 archiveOverride, authorizedPark);
-            if (!admission.Allowed && !historicalAcceptanceRepair)
+            if (!admission.Allowed && !historicalAcceptanceRepair && !checkoutIncidentRepair)
             {
                 if (recheck.State == TaskStates.AutoReview && targetState == TaskStates.HumanReview
                     && recheck.Phase != LifecyclePhases.Integrating)
@@ -288,6 +298,8 @@ public class TaskStateMachine
         // inside the lane lock so a failed write leaves the source lane intact.
         if (beforeMove?.Invoke(recheck) is { } resultFailure)
             return resultFailure;
+        if (checkoutIncidentRepair && !_mutations!.SetCompletionClaimOnFolder(recheck.FolderPath, checkoutIncidentAcceptance))
+            return new MoveJobOutcome(MoveJobStatus.Failure, "The earlier acceptance could not be recorded.");
 
         // BP-03: Ready opens a reissue generation and Progress opens an
         // execution generation. A folder-scoped remote review subject belongs

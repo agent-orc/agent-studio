@@ -129,7 +129,7 @@ export class ProjectRepositoryCardComponent implements OnInit {
     this.notice.set(null);
     request.subscribe({
       next: () => { applied?.(); this.saving.set(false); this.notice.set(`${done} Recheck readiness to confirm.`); },
-      error: () => { rollback(); this.saving.set(false); this.error.set(failure); },
+      error: (response: { error?: { error?: string } }) => { rollback(); this.saving.set(false); this.error.set(response?.error?.error ?? failure); },
     });
   }
 

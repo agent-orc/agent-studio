@@ -39,6 +39,7 @@ public static class OperatorDecisionTypes
     public const string ReviewHostDrift = "review-host.drift";
     public const string ReviewRetrySchedulerStalled = "review-retry.scheduler-stalled";
     public const string EnvironmentIncidentOpen = "environment.incident-open";
+    public const string ServerCheckoutDamaged = "server-checkout.damaged";
     public const string ServerCheckoutBehind = "server-checkout.behind";
     /// <summary>AGT-3965: a fast or balanced project whose develop moved without a post-merge run.</summary>
     public const string PostMergeRunsMissing = "post-merge.missing";
@@ -57,7 +58,7 @@ public static class OperatorDecisionTypes
         EscalationOpened, HumanReviewReady, AcceptanceCandidateChanged, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
-        PostMergeRedIncident, ServerCheckoutBehind,
+        PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
         CapacityUnderused, ChainHeadHolding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
@@ -123,6 +124,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
         OperatorDecisionTypes.ReviewRetrySchedulerStalled => [StallsInspect, CardInspect],
         OperatorDecisionTypes.EnvironmentIncidentOpen => [CardInspect],
+        OperatorDecisionTypes.ServerCheckoutDamaged => [OwnerDecide, PushInspect],
         OperatorDecisionTypes.ServerCheckoutBehind => [PushInspect],
         // The repair is the post-merge timers on a host, or the strategy, both the owner's (AGT-3965).
         OperatorDecisionTypes.PostMergeRunsMissing => [OwnerDecide],

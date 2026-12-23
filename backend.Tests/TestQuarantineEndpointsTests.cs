@@ -217,12 +217,23 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
         Assert.Contains("Tests.Fails", blocked);
         Assert.Contains("backend/Features/Pipeline", blocked);
         Assert.Null(local.QuarantineHoldReason("demo", card, tasks, repo, "develop", "delivery"));
+        var deliverySha = (await Runner::AgentRunner.ProcessRunner.RunAsync("git", ["rev-parse", "delivery"], repo,
+            ct: CancellationToken.None)).StdOut.Trim();
+        var queued = new RemoteDeliveryIntegrationRequest("demo", "ordinary", tasks, repo, "develop",
+            IntegrationStrategies.DirectMerge, PipelineTypes.Task, _clock.GetUtcNow(), ReviewedResultSha: deliverySha);
+        Assert.Contains("Tests.Fails", local.QueuedQuarantineHoldReason(queued));
+        Assert.Null(local.QueuedQuarantineHoldReason(queued with { JobId = card }));
+        var priority = local.ReadQueuePriorityFacts("demo")!;
+        Assert.Contains(priority.ActiveQuarantines, hold => hold.RepairCardId == card);
         await Git("checkout", "-qb", "unrelated", "develop");
         Directory.CreateDirectory(Path.Combine(repo, "frontend"));
         File.WriteAllText(Path.Combine(repo, "frontend", "safe.ts"), "safe");
         await Git("add", ".");
         await Git("commit", "-qm", "unrelated");
         Assert.Null(local.QuarantineHoldReason("demo", "ordinary", tasks, repo, "develop", "unrelated"));
+        var unrelatedSha = (await Runner::AgentRunner.ProcessRunner.RunAsync("git", ["rev-parse", "unrelated"], repo,
+            ct: CancellationToken.None)).StdOut.Trim();
+        Assert.Null(local.QueuedQuarantineHoldReason(queued with { ReviewedResultSha = unrelatedSha }));
         var release = factory.Services.GetRequiredService<DeployService>().CreateRelease("demo", "image", new string('a', 40), "owner");
         Assert.Equal(DeployOutcomeKind.Conflict, release.Kind);
         Assert.Equal("test-quarantine-held", release.Reason);

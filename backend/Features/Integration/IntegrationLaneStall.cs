@@ -19,6 +19,7 @@ public sealed record IntegrationLaneStall(
 public interface IIntegrationLaneStallAlarm
 {
     void IntegrationLaneStalled(IntegrationLaneStall stall);
+    void CheckoutIntegrityObserved(string project, string? watchPath, string? damage, DateTime atUtc) { }
     void IntegrationLaneRecovered(string project, string branch, DateTime recoveredAtUtc);
 }
 

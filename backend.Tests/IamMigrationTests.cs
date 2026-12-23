@@ -277,16 +277,15 @@ public sealed class IamMigrationTests : IDisposable
         StoreWithLegacyState(Legacy("usr_owner", "first.owner", StudioRoles.Owner, []),
             Legacy("usr_ops", "ops.alpha", StudioRoles.Operator, ["alpha"]));
         var original = File.ReadAllText(StatePath);
-        // A directory where the save writes its temp file makes the save fail
-        // after the migrated copy and the backup exist.
-        Directory.CreateDirectory(StatePath + ".tmp");
+        // A failing state write makes the save fail after the migrated copy and the backup exist.
         var store = NewStore();
+        store.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
 
         Assert.ThrowsAny<SystemException>(() => store.ReadIamSnapshot());
         Assert.ThrowsAny<SystemException>(() => store.ReadIamSnapshot());
 
         Assert.Equal(original, File.ReadAllText(StatePath));
-        Directory.Delete(StatePath + ".tmp");
+        store.StateWriteFailureForTests = null;
         _clock.Advance(TimeSpan.FromSeconds(1));
         var snapshot = store.ReadIamSnapshot();
         Assert.Equal(["admin@project:alpha"], Grants(snapshot, "usr_ops"));

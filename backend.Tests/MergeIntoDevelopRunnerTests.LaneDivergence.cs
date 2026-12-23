@@ -15,6 +15,46 @@ namespace AgentStudio.Tests;
 public sealed partial class MergeIntoDevelopRunnerTests
 {
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [Trait("Category", "MachineBound")]
+    public void CheckoutDamage_PublishedObjectsAreRecoveredWithoutMovingRefs(bool published, bool blobOnly)
+    {
+        var (repo, _) = SeedRepoWithOrigin("checkout-damage-" + published);
+        File.WriteAllText(Path.Combine(repo, "damage.txt"), "new content");
+        Commit(repo, "new commit");
+        var tip = RunGit(repo, "rev-parse HEAD").Out.Trim();
+        var tree = RunGit(repo, "rev-parse HEAD^{tree}").Out.Trim();
+        var blob = RunGit(repo, "rev-parse HEAD:damage.txt").Out.Trim();
+        if (published) Assert.Equal(0, RunGit(repo, "push origin main").Code);
+        foreach (var sha in blobOnly ? new[] { blob } : new[] { tip, tree, blob })
+        {
+            var objectPath = Path.Combine(repo, ".git", "objects", sha[..2], sha[2..]);
+            Assert.True(File.Exists(objectPath));
+            File.Delete(objectPath);
+            File.WriteAllBytes(objectPath, []);
+        }
+        var (git, _, _) = BuildWithSettings(repo);
+        var result = git.SynchronizeIntegrationBranch(repo, "main");
+
+        if (published)
+        {
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(0, RunGit(repo, "fsck --connectivity-only").Code);
+            Assert.Equal(tip, RunGit(repo, "rev-parse HEAD").Out.Trim());
+        }
+        else
+        {
+            Assert.False(result.Success);
+            Assert.Equal(IntegrationBranchSyncOutcome.Error, result.Outcome);
+            Assert.Contains(GitService.CheckoutDamagePrefix, result.Error);
+            Assert.Contains(tip, result.Error);
+            Assert.Equal(tip, File.ReadAllText(Path.Combine(repo, ".git", "refs", "heads", "main")).Trim());
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void LaneDivergence_NetChangeAlreadyOnOrigin_RestartsAndKeepsBackup(bool legacySubject)

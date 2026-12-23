@@ -75,6 +75,12 @@ public static class MonolithTransitionAdapter
     internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
         => ReviewCapabilityBlockerPolicy.Reason(missing);
 
+    internal static bool IsCheckoutIncidentCandidate(string project, string state)
+        => CheckoutIncidentRecoveryPolicy.IsCandidate(project, state);
+
+    internal static bool MatchesCheckoutIncident(CheckoutIncidentRecoveryFacts facts)
+        => CheckoutIncidentRecoveryPolicy.Matches(facts);
+
     internal static bool AutomaticAcceptancePermits(int autonomyLevel)
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 

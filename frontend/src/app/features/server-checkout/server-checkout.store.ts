@@ -11,7 +11,7 @@ import { serverCheckoutView, type ServerCheckoutStatus, type ServerCheckoutView 
 const POLL_MS = 1_000;
 
 /**
- * AGT-3809 - the server checkout of local-profile URL projects. Settings,
+ * AGT-3809 - the server checkout of URL projects. Settings,
  * the board, Ready cards, the create flow, and the first-run checklist read
  * one state here, so a checkout started on one surface shows its progress and
  * resulting path on every other one.
@@ -25,9 +25,12 @@ export class ServerCheckoutStore {
   private readonly manager = inject(WorkspaceManagerService);
   private readonly statuses = signal<ReadonlyMap<string, ServerCheckoutStatus>>(new Map());
   private readonly polls = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly starts = new Set<string>();
 
-  /** Only the local profile creates checkouts from the UI; the networked one clones on registration. */
-  readonly enabled = computed(() => this.auth.status()?.profile === 'local');
+  /** The Owner can create a checkout on either writable profile. */
+  readonly enabled = computed(() => this.auth.status()?.profile === 'local'
+    || (this.auth.status()?.profile === 'networked' && !this.auth.status()?.standaloneTaskServer
+      && this.auth.status()?.user?.role === 'owner'));
 
   /** Projects whose notice is visible: missing a checkout, or with a live or just finished job. */
   readonly noticeProjects = computed(() => this.enabled()
@@ -50,23 +53,35 @@ export class ServerCheckoutStore {
 
   /** Reads the backend fact for one project; Settings calls it on open. */
   load(projectId: string): void {
-    if (!this.enabled()) return;
+    if (!this.enabled() || this.starts.has(projectId)) return;
+    const previous = this.statusFor(projectId);
     this.http.get<ServerCheckoutStatus>(this.url(projectId)).subscribe({
-      next: status => this.apply(status),
-      error: () => void 0,
+      next: status => {
+        if (this.statusFor(projectId) === previous) this.apply(status);
+      },
+      error: () => {
+        if (previous?.state === 'running' && this.statusFor(projectId) === previous) this.schedulePoll(projectId);
+      },
     });
   }
 
   start(projectId: string): void {
     if (!this.enabled() || this.statusFor(projectId)?.state === 'running') return;
     const project = this.lookup.allProjects().find(item => item.id === projectId);
+    this.starts.add(projectId);
     this.apply({ projectId, state: 'running', step: 'clone', repositoryUrl: project ? project.repositoryUrl : null,
-      repositoryPath: null, branch: null, error: null });
+      repositoryPath: null, branch: null, error: null }, false);
     this.http.post<ServerCheckoutStatus>(this.url(projectId), {}).subscribe({
-      next: status => this.apply(status),
-      error: (error: unknown) => this.apply({ projectId, state: 'failed', step: null,
-        repositoryUrl: project?.repositoryUrl ?? null, repositoryPath: null, branch: null,
-        error: startError(error) }),
+      next: status => {
+        this.starts.delete(projectId);
+        this.apply(status);
+      },
+      error: (error: unknown) => {
+        this.starts.delete(projectId);
+        this.apply({ projectId, state: 'failed', step: null,
+          repositoryUrl: project?.repositoryUrl ?? null, repositoryPath: null, branch: null,
+          error: startError(error) });
+      },
     });
   }
 
@@ -75,17 +90,26 @@ export class ServerCheckoutStore {
     this.refreshRegistry(() => this.start(projectId));
   }
 
-  private apply(status: ServerCheckoutStatus): void {
+  private apply(status: ServerCheckoutStatus, poll = true): void {
     const previous = this.statusFor(status.projectId)?.state;
     this.statuses.update(map => new Map(map).set(status.projectId, status));
     const timer = this.polls.get(status.projectId);
     if (timer) clearTimeout(timer);
     this.polls.delete(status.projectId);
-    if (status.state === 'running') {
-      this.polls.set(status.projectId, setTimeout(() => this.load(status.projectId), POLL_MS));
+    if (status.state === 'running' && poll) {
+      this.schedulePoll(status.projectId);
     } else if (previous === 'running' && (status.state === 'ready' || status.state === 'present')) {
       this.refreshRegistry();
     }
+  }
+
+  private schedulePoll(projectId: string): void {
+    const timer = this.polls.get(projectId);
+    if (timer) clearTimeout(timer);
+    this.polls.set(projectId, setTimeout(() => {
+      this.polls.delete(projectId);
+      this.load(projectId);
+    }, POLL_MS));
   }
 
   /** The new repository path reaches every surface through the registry read. */

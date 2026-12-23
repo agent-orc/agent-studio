@@ -61,6 +61,8 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
     [InlineData("green", "none", GateFailureClasses.Product)]
     [InlineData("unavailable", "none", GateFailureClasses.Undecidable)]
     [InlineData("other-command", "none", GateFailureClasses.Undecidable)]
+    [InlineData("different-error", "none", GateFailureClasses.Undecidable)]
+    [InlineData("different-error", "changed-file", GateFailureClasses.Product)]
     [InlineData("red", "both", GateFailureClasses.Environment)]
     [InlineData("green", "both", GateFailureClasses.Environment)]
     [InlineData("green", "clean-only", GateFailureClasses.Environment)]
@@ -116,10 +118,11 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             "test-assertion-tail" => "echo '  Failed Product.Tests.ReportsCrash [12 ms]'\n" +
                 "i=0; while [ \"$i\" -lt 310 ]; do echo 'assertion detail'; i=$((i + 1)); done\n" +
                 "echo 'Expected: System.ExecutionEngineException'\nexit 1\n",
+            "changed-file" => "echo 'changed.cs(1,1): error CS1503: wrong argument' >&2\nexit 1\n",
             _ => codeFailure,
         };
         Write(".agent-studio/base-check", verify + "exit 0\n");
-        Write(".agent-studio/verify-build", verify + (baselineState == "green" ? "exit 0\n" : failed));
+        Write(".agent-studio/verify-build", verify + (baselineState == "green" ? "exit 0\n" : baselineState == "different-error" ? "echo 'different baseline failure' >&2\nexit 1\n" : failed));
         Git("init");
         Git("config", "user.email", "gate-diagnosis@example.invalid");
         Git("config", "user.name", "Gate Diagnosis Test");
@@ -144,13 +147,13 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             JobId = "AGT-gate-diagnosis",
             DiffBaseSha = baselineState == "unavailable" ? null : baseline,
         };
-        var result = await runner.RunAsync(request, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+        var result = await runner.RunAsync(request, crashMode == "changed-file" ? ["changed.cs"] : null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
 
         Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
         Assert.Equal(expectedClass, result.Diagnosis?.Classification);
         Assert.Equal(expectedClass == GateFailureClasses.Product, result.Diagnosis!.ChargesCard);
         Assert.Equal(crash ? BuildTestGateFailureKind.Environment : BuildTestGateFailureKind.Code, result.FailureKind);
-        Assert.Contains("baseline=" + (baselineState == "other-command" ? "unavailable" : baselineState), result.Diagnosis.Evidence[1]);
+        Assert.Contains("baseline=" + (baselineState is "other-command" or "different-error" ? "unavailable" : baselineState), result.Diagnosis.Evidence[1]);
         Assert.Contains("clean-repeat=red", result.Diagnosis.Evidence[2]);
         Assert.Contains(result.Diagnosis.Evidence,
             evidence => evidence.Contains("restored-dependency-cache=false", StringComparison.Ordinal));

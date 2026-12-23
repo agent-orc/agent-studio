@@ -2209,6 +2209,8 @@ export interface RegistryProjectSummary {
   storageLocation: string;
   repositoryPath: string | null;
   rootPath: string | null;
+  /** Local cards retaining their starting configuration after a settings update. */
+  configurationAppliesAfterJobIds?: string[];
   /** Well-known repository URL (`urls[id=repo]`) projected for project basics editing. */
   repositoryUrl: string | null;
   /** Optional read-only git ref supplying the complete project Wiki. */

@@ -51,6 +51,51 @@ public sealed class ProjectRunnerModeTests : IDisposable
         try { Directory.Delete(_workspaceRoot, recursive: true); } catch { /* best-effort */ }
     }
 
+    [Fact]
+    public async Task PendingConfiguration_RejectsNewStartsAndUsesLatestSaveAfterDrain()
+    {
+        WriteJob(TaskStates.Progress, "job-a");
+        WriteJob(TaskStates.Ready, "job-b");
+        var runner = BuildRunner();
+        var original = runner.Entry;
+        runner.SetActiveJobForTest("job-a");
+
+        runner.UpdateConfiguration(original with { Name = "Renamed", RootPath = _workspaceRoot });
+        Assert.Equal(original, runner.Entry);
+        Assert.Equal("Renamed", runner.GetStatus().ProjectName);
+        Assert.Equal(["job-a"], runner.PendingConfigurationJobIds());
+
+        var start = await runner.StartJobManualAsync("job-b", CancellationToken.None);
+        Assert.Equal(RunRejectReason.ProjectBusy, start.Rejection?.Reason);
+
+        var latest = original with { Name = "Renamed again", RepositoryPath = _workspaceRoot, RootPath = _workspaceRoot };
+        runner.UpdateConfiguration(latest);
+        Assert.Equal(original, runner.Entry);
+        Assert.Equal(["job-a"], runner.PendingConfigurationJobIds());
+        Assert.True(runner.ClearActiveJobIfMatches("job-a", "test drain"));
+        Assert.Equal(latest, runner.Entry);
+        Assert.Equal("Renamed again", runner.GetStatus().ProjectName);
+        Assert.Empty(runner.PendingConfigurationJobIds());
+    }
+
+    [Fact]
+    public void PendingConfiguration_SavingOriginalCancelsDeferredChange()
+    {
+        WriteJob(TaskStates.Progress, "job-a");
+        var runner = BuildRunner();
+        var original = runner.Entry;
+        runner.SetActiveJobForTest("job-a");
+
+        runner.UpdateConfiguration(original with { Name = "Temporary rename" });
+        Assert.Equal(["job-a"], runner.PendingConfigurationJobIds());
+        runner.UpdateConfiguration(original);
+        Assert.Empty(runner.PendingConfigurationJobIds());
+        Assert.Equal(original.Name, runner.GetStatus().ProjectName);
+
+        Assert.True(runner.ClearActiveJobIfMatches("job-a", "test drain"));
+        Assert.Equal(original, runner.Entry);
+    }
+
     /// <summary>
     /// Test (a): auto-continuous + N drained ticks - mode must NOT flip.
     /// Drives <see cref="ProjectRunner.TickAsync"/> directly with an empty
