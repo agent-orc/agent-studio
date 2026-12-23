@@ -368,6 +368,7 @@ AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.F
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorApprovalFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostModelFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource

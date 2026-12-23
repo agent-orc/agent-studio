@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Registry;
 
@@ -377,11 +378,9 @@ public sealed class WorkspaceRegistry
         if (_taskRepositoryRoot == null) return;
         try
         {
-            Directory.CreateDirectory(RegistryPaths.MetadataDir(_taskRepositoryRoot));
             var path = RegistryPaths.WorkspacesFilePath(_taskRepositoryRoot);
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_state, JsonOpts));
-            File.Move(tmp, path, overwrite: true);
+            // AGT-5348: flushed before the rename, so a power loss keeps the old or the new registry.
+            DurableFile.WriteAllText(path, JsonSerializer.Serialize(_state, JsonOpts));
             _lastWriteUtc = File.GetLastWriteTimeUtc(path);
         }
         catch (Exception ex)

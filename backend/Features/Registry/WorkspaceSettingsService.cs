@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Registry;
 
@@ -218,15 +219,13 @@ public sealed class WorkspaceSettingsService
         if (path == null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var payload = new WorkspaceSettingsFile
             {
                 Version = 1,
                 Workspaces = new Dictionary<string, WorkspaceSettings>(_cache, StringComparer.OrdinalIgnoreCase),
             };
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(payload, JsonOpts));
-            File.Move(tmp, path, overwrite: true);
+            // AGT-5348: flushed before the rename, so a power loss keeps the old or the new settings.
+            DurableFile.WriteAllText(path, JsonSerializer.Serialize(payload, JsonOpts));
         }
         catch (Exception ex)
         {
