@@ -448,6 +448,17 @@ public sealed partial class MergeIntoDevelopRunner
                 : await _refMutationLeases.AcquireAsync(
                     project, developerRoot, branch, ct, handoffOwner).ConfigureAwait(false);
 
+            var checkoutDamage = _git.RepairCheckoutIntegrity(developerRoot, ct,
+                damage => _laneStallAlarm?.CheckoutIntegrityObserved(project, watchPath, damage, DateTime.UtcNow));
+            _laneStallAlarm?.CheckoutIntegrityObserved(project, watchPath, checkoutDamage, DateTime.UtcNow);
+            if (checkoutDamage is not null)
+            {
+                return await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, UnresolvedDelivery, branch, strategy,
+                    MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ServerCheckoutDamaged, checkoutDamage),
+                    null, null, startedAt, ct).ConfigureAwait(false);
+            }
+
             if (_interruptedGateRecovery is not null && refMutationLease is not null)
                 _interruptedGateRecovery.ReconcileBeforeMerge(
                     developerRoot, branch, refMutationLease, ct, handoffOwner);
@@ -1454,19 +1465,48 @@ public sealed partial class MergeIntoDevelopRunner
         }
     }
 
+    internal IntegrationRedDevelopFacts? ReadQueuePriorityFacts(string project)
+        => _postMergeMode?.ReadState(project) is { } state
+            ? RemoteDeliveryIntegrationCoordinator.RedDevelopFacts(state, _gateTime.GetUtcNow()) : null;
+
+    internal string? QueuedQuarantineHoldReason(RemoteDeliveryIntegrationRequest request)
+    {
+        if (request.IntegrationStrategy == IntegrationStrategies.PullRequest) return null;
+        var state = _postMergeMode?.ReadState(request.Project);
+        var holds = state is null ? [] : MonolithTransitionAdapter.ActiveQuarantineHolds(state.Quarantines, _gateTime.GetUtcNow());
+        if (holds.Count == 0) return null;
+        var repository = _git.ResolveRepoRootForWatchPath(request.WatchPath) ?? request.WatchPath;
+        if (string.IsNullOrWhiteSpace(repository)) return null;
+        var branch = _git.ResolveIntegrationBranch(repository, request.IntegrationBranch);
+        if (IsReleaseBranch(branch) && HasDevelopLine(repository)) branch = "develop";
+        var delivery = DeliveryRefResolver.Resolve(request.JobId, request.JobFolderPath);
+        var deliveryRef = request.ReviewedResultSha ?? delivery.ExpectedResultSha ?? delivery.Ref;
+        if (delivery.IsRemote && ReviewSubjectStore.IsValidResultSha(deliveryRef)
+            && !_git.HasCommitObject(repository, deliveryRef))
+            _git.FetchFencedDeliveryForInspection(repository, delivery.Ref, deliveryRef, CancellationToken.None);
+        return QuarantineHoldReason(request.JobId, request.WatchPath, repository, branch, deliveryRef, holds);
+    }
+
     internal string? QuarantineHoldReason(string project, string jobId, string? watchPath,
         string repository, string branch, string deliveryRef)
     {
         var state = _postMergeMode?.ReadState(project);
         if (state is null) return null;
         var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(state.Quarantines, _gateTime.GetUtcNow());
+        return QuarantineHoldReason(jobId, watchPath, repository, branch, deliveryRef, holds);
+    }
+
+    private string? QuarantineHoldReason(string jobId, string? watchPath, string repository, string branch,
+        string deliveryRef, IReadOnlyList<AgentStudio.TaskServer.Contracts.TestQuarantineHoldFact> holds)
+    {
         var task = _taskScanner?.FindJob(jobId, watchPath);
         var aliases = new[] { task?.Id, task?.Key, task?.TaskKey }
             .Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id!).ToArray();
         var paths = holds.Count == 0 ? Array.Empty<string>()
             : _git.ChangedPathsAgainstMergeBase(repository, _git.IntegrationBaseRef(repository, branch), deliveryRef);
         var reason = holds.Count == 0 ? null : paths is null
-            ? "Active quarantine hold: delivery merge-base paths are unavailable."
+            ? "Active quarantine hold: delivery merge-base paths are unavailable. Waiting for "
+                + string.Join(", ", holds.Select(hold => $"{hold.Test} repair {hold.RepairCardId}")) + "."
             : MonolithTransitionAdapter.QuarantineIntegrationBlock(paths, holds, jobId, aliases);
         if (task is not null && _timeline is not null)
             GuardianIntegrationWaitJournal.Record(_timeline, task.FolderPath, reason is not null,

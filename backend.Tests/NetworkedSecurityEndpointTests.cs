@@ -609,7 +609,7 @@ public sealed class NetworkedSecurityEndpointTests
         Directory.CreateDirectory(Path.Combine(projectPath, "2-ready"));
         File.WriteAllText(Path.Combine(taskPath, "task.json"), JsonSerializer.Serialize(new
         {
-            id = taskKey, title = "Networked runner smoke", state = "3-progress",
+            id = taskKey, key = taskKey, title = "Networked runner smoke", state = "3-progress",
             order = 1, agent = "codex", kind = "task",
         }));
         File.WriteAllText(Path.Combine(taskPath, "prompt.md"), "Complete the fixture task.");

@@ -1328,9 +1328,15 @@ and never extends its expiry.
 
 A refusal names the quarantine id, test, folder and repair. Remote publication
 keeps `blocked-failing-area` and its existing retry-budget exemption. The local
-merge records a pending `BlockedFailingArea` result. Its delivery coordinator
-requeues it after thirty seconds without completing the delivery or starting a
-repair round, so unrelated deliveries and repairs can pass. The runner state
+delivery coordinator checks the same hold scope before dequeue,
+train planning and speculative integration. Held deliveries remain pending outside
+the runnable lane, with the blocking test and repair card shown in their queue
+position. When only held deliveries wait, the lane has no runnable delivery and
+rechecks admission on queue changes or the thirty-second hold interval. A repair
+named by an active held quarantine receives the repair tier regardless of develop
+state. Conflict-recovery ordering is unchanged. The local merge retains its
+`BlockedFailingArea` check as a final admission check and requeues a delivery
+if a hold was introduced after admission. The runner state
 route exposes typed `holds` with paths, expiry and exemptions. DS-6 has not landed
 in this checkout, so dispatcher admission is unchanged; those facts are its
 future pick-gate input.
@@ -3281,6 +3287,29 @@ comparison before Quality Studio's verdict contract can decide a review.
   subject, card attribution, or local task branch, including local deliveries
   with no review subject. A contained delivery stays Completed and a lane-scoped
   operator feed warning replaces the per-card fallback.
+  Before integration, Studio checks Git object connectivity in the server
+  checkout, including unpublished refs. A damaged object store raises the
+  project-scoped `server-checkout-damaged` alarm. Empty loose objects are
+  quarantined under the Git common directory's `studio-damaged-objects/` folder.
+  Studio fetches the advertised origin refs without moving local refs and resumes
+  integration only after `git fsck --connectivity-only` succeeds. Unrecoverable
+  damage leaves accepted cards in Completed. The acceptance backstop checks
+  registered checkouts at startup and on its periodic sweep, including after an
+  unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
+  lane-change reason, incident interval and current delivery containment to
+  restore earlier acceptances with a recovery history entry.
+  For the 2026-12-22 incident, deploy the updated Studio backend and allow
+  the acceptance backstop to run (at startup and every
+  `Integration:BackstopIntervalMinutes`, 15 minutes by default). It checks
+  Human Review cards in Coding Agent Runner whose last lane change was a
+  system acceptance-integration failure between 12:15Z and 12:36Z, naming
+  the divergence and `a645c0e`. It requires an earlier Completed lane entry
+  and verifies that the current delivery is contained in the published
+  integration branch. It restores Completed with the earlier acceptance
+  actor and time and appends the lane-change qualifier
+  `server-checkout-damage-repair-2026-12-22`. Verify those fields in the card
+  history after the sweep. Cards with a later delivery, later lane change,
+  or unavailable containment remain in Human Review for inspection.
   Repository identity (default
   line, delivery attribution) is still read from the registered checkout,
   because a detached worktree cannot answer it. See

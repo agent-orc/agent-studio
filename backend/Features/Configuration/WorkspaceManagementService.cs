@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Configuration;
 
@@ -478,10 +479,8 @@ public sealed class WorkspaceManagementService
     {
         var path = OverrideFilePath;
         var serialized = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, serialized);
-        try { File.Replace(temp, path, destinationBackupFileName: null); }
-        catch (FileNotFoundException) { File.Move(temp, path); }
+        // AGT-5348: flushed before the rename, so a power loss keeps the old or the new override file.
+        DurableFile.WriteAllText(path, serialized);
     }
 
     private void ReloadConfiguration()

@@ -158,6 +158,36 @@ public sealed class IntegrationLaneDivergencePolicyTests
         }
     }
 
+    [Fact]
+    public void CheckoutDamage_RaisesOneProjectAlarmAndClearsAfterRepair()
+    {
+        var watchPath = Path.Combine(Path.GetTempPath(), "checkout-damage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(watchPath);
+        try
+        {
+            var (service, log) = HealthService(watchPath);
+            var project = Path.GetFileName(watchPath);
+            var now = new DateTime(2026, 12, 22, 12, 34, 0, DateTimeKind.Utc);
+            var damage = $"Server checkout damaged at {watchPath}: object {Lane} is empty";
+            service.CheckoutIntegrityObserved(project, watchPath, damage, now);
+            service.CheckoutIntegrityObserved(project, watchPath, damage, now.AddMinutes(20));
+            Assert.Single(log.Read(watchPath));
+            var alert = Assert.Single(service.Snapshot(project, now)!.Alerts);
+            Assert.Equal(PipelineHealthConventions.ServerCheckoutDamagedKind, alert.Kind);
+            Assert.Contains(Lane, alert.Detail);
+            Assert.Equal("alarm", service.Snapshot(project, now)!.Status);
+            Assert.Single(service.ReadCheckoutDamageAlerts());
+
+            service.CheckoutIntegrityObserved(project, watchPath, null, now.AddMinutes(21));
+            Assert.Empty(service.Snapshot(project, now)!.Alerts);
+            Assert.Empty(service.ReadCheckoutDamageAlerts());
+        }
+        finally
+        {
+            Directory.Delete(watchPath, recursive: true);
+        }
+    }
+
     private static (PipelineHealthService Service, OrchestratorLog Log) HealthService(string watchPath)
     {
         var configuration = new ConfigurationBuilder()

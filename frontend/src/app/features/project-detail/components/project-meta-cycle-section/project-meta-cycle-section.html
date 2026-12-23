@@ -11,8 +11,7 @@
   } @else if (!enabled()) {
     <p class="studio-empty" data-testid="project-meta-cycle-disabled">
       The meta-cycle is off. Enable it via <code>Supervisor:MetaCycleEnabled</code>
-      in <code>backend/appsettings.Local.json</code> and restart the backend, then
-      opt this project in via per-project settings. Off by default; see
+      in the orchestrator configuration, then opt this project in via per-project settings. Off by default; see
       <code>docs/mockups/orchestrator-meta-cycle/</code> for the full design.
     </p>
   } @else if (reports().length === 0) {

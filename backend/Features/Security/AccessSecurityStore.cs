@@ -108,6 +108,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         lock (_gate)
         {
             File.Delete(StatePath);
+            File.Delete(Path.Combine(SecurityFolder, RecoveryNoticeFileName));
+            foreach (var copy in StateCopies(SecurityFolder)) File.Delete(copy.Path);
             _state = null;
             _lastSeenDirty = false;
             _clientLoginAttempts.Clear();
@@ -1132,7 +1134,11 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
                 RetiredAt = retiredAt,
             };
             state.Runners[state.Runners.IndexOf(runner)] = updated;
-            SaveLocked(state);
+            // AGT-5348: an unclaimed poll arrives every two seconds per host and only moves
+            // the last-seen time and slot counts, so it is persisted on the background
+            // last-seen flush. A claim and a completed retirement are saved at once.
+            if (claimed || retiredAt != runner.RetiredAt) SaveLocked(state);
+            else _lastSeenDirty = true;
             return updated;
         }
     }
@@ -1393,9 +1399,12 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         Directory.CreateDirectory(SecurityFolder);
         RestrictDirectoryPermissions(SecurityFolder);
         var persisted = File.Exists(StatePath);
-        SecurityState loaded;
-        try { loaded = persisted ? JsonSerializer.Deserialize<SecurityState>(File.ReadAllText(StatePath), Json) ?? new() : new(); }
-        catch (Exception ex) { throw new InvalidOperationException($"Security state at '{StatePath}' cannot be read safely.", ex); }
+        PendingStateRecovery? recovery = null;
+        // AGT-5348: an empty or unreadable file starts from the newest good copy; without one the load fails
+        // and nothing is written, so a damaged file never becomes an empty state.
+        var loaded = persisted ? ReadStateOrCopyLocked(out recovery) : new();
+        if (recovery is not null)
+            CompleteStateRecoveryLocked(loaded, recovery);
         var legacyTotp = loaded.Users.Any(user => user.TotpSecret is { Length: > 0 } value && !value.StartsWith(TotpPrefix, StringComparison.Ordinal));
         // Sealed seeds stay sealed in memory and open only where a code is verified, so commands that
         // never check a code, such as the out-of-band kill switch, work without the secret store key.
@@ -1442,14 +1451,13 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         var factorCancelled = CancelEndedSessionApprovalsLocked(state, factorEnded, Now, "confirming person has no second factor");
         Directory.CreateDirectory(SecurityFolder);
         RestrictDirectoryPermissions(SecurityFolder);
-        var temp = StatePath + ".tmp";
         var persisted = Copy(state);
         persisted = persisted with { Users = state.Users.Select(user => user with { TotpSecret = SealTotp(user) }).ToList() };
-        File.WriteAllText(temp, JsonSerializer.Serialize(persisted, Json));
-        RestrictPermissions(temp);
-        File.Move(temp, StatePath, true);
-        RestrictPermissions(StatePath);
+        // AGT-5348: flushed to the disk before the rename, so a power loss leaves the old or the new file.
+        var content = JsonSerializer.SerializeToUtf8Bytes(persisted, Json);
+        WriteStateFile(StatePath, content);
         _state = state;
+        KeepLastGoodCopyLocked(content);
         AuditEndedSignInSessions(null, factorEnded, "confirming person has no second factor", factorCancelled);
     }
 
@@ -1482,6 +1490,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         if (File.Exists(active)) yield return active;
         foreach (var path in Directory.EnumerateFiles(securityRoot, "access-state.v*.json").Order(StringComparer.Ordinal))
             yield return path;
+        // The last good copies hold sealed seeds too; a copy left on the old key could not be used for a restore.
+        foreach (var copy in StateCopies(securityRoot).Select(copy => copy.Path).Order(StringComparer.Ordinal))
+            yield return copy;
     }
 
     internal static byte[] RewrapTotpFile(string path, KeyEncryptionKey current, KeyEncryptionKey replacement)
@@ -1551,11 +1562,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
                 TotpSecret = user.TotpSecret is { Length: > 0 } value && !value.StartsWith(TotpPrefix, StringComparison.Ordinal)
                     ? SealTotp(user) : user.TotpSecret
             }).ToList() };
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(sealedSnapshot, Json));
-            RestrictPermissions(temp);
-            File.Move(temp, path, true);
-            RestrictPermissions(path);
+            WriteOwnerOnly(path, JsonSerializer.SerializeToUtf8Bytes(sealedSnapshot, Json));
         }
     }
 

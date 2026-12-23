@@ -5,7 +5,8 @@ public static class BackupCredentialInventory
 {
     public static void RejectPlaintextTotp(string member, string snapshotPath, string? secretKeyId)
     {
-        if (!IsAccessState(member)) return;
+        // A damaged file kept after a start with a copy (AGT-5348) is evidence, not a state to check.
+        if (!IsAccessState(member) || member.Contains(AgentStudio.Security.AccessSecurityStore.DamagedStateMarker, StringComparison.Ordinal)) return;
         try
         {
             using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(snapshotPath));
