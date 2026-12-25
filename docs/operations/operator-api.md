@@ -525,6 +525,10 @@ with a written `reason` and an `idempotencyKey` chosen by the caller. Send
 lease. Human sessions use their project review permission for accept and
 send-back and need the normal card override permission for an override.
 
+If the reviewed delivery names a different attempt from the live run,
+acceptance returns HTTP 409 and names the current RunAttempt in the receipt's
+`failure.error`. The card stays in its lane and the live run keeps its lease.
+
 Operator sessions use the card move or continue permission for the chosen
 action. Acceptance uses the `gate.bypass` approval tier of a direct move
 into Completed. A reasoned override uses `card.accept-override` and a
