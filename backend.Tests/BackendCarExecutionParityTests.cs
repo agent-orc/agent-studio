@@ -6,6 +6,7 @@ using AgentStudio.TestSupport;
 using CodingAgentRunner.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -483,6 +484,80 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         }
     }
 
+    [SkippableFact]
+    public async Task Stop_during_a_car_quota_wait_ends_the_run_as_stopped_and_frees_its_slot()
+    {
+        // CodingAgentRunner 0.10.0 (CAR-47): a Stop during a quota wait ends the
+        // run instead of starting the CLI again at the reset. CAR has already
+        // stopped the CLI for the wait, so Studio must forward the Stop although
+        // no process is live.
+        RequireNode();
+        var fixture = Fixture.Load("p22-rate-limit.codex.fixture");
+        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        var quota = new CodingAgentRunner.Quota.QuotaService([new ResetSoonProbe(CliTypes.Codex, now)]);
+        var waitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = await StartFixtureAsync(
+            fixture,
+            new RunSettings
+            {
+                JobKey = "car-quota-wait-stop",
+                WaitOnQuota = new WaitOnQuotaOptions
+                {
+                    Enabled = true,
+                    Threshold = TimeSpan.FromMinutes(30),
+                    QuotaService = quota,
+                    TimeProvider = new FakeTimeProvider(now),
+                    DelayAsync = (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct),
+                },
+            },
+            onRunEvent: (_, _, evt) =>
+            {
+                if (evt is CliRunEvent.QuotaWaitStarted) waitStarted.TrySetResult();
+            });
+
+        await waitStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True(SpinWait.SpinUntil(() => run.Spawner.SpawnedProcess?.HasExited == true, TimeSpan.FromSeconds(10)),
+            "CAR did not stop the CLI for the quota wait.");
+        Assert.False(run.Finished.IsCompleted);
+
+        Assert.True(run.Service.Stop(run.JobKey, RunStopReason.UserStop));
+        var final = await run.Finished.WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(RunStatuses.Stopped, final.Status);
+        Assert.Equal(1, run.Spawner.SpawnCount);
+        Assert.DoesNotContain(run.Events, evt => evt is CliRunEvent.QuotaWaitEnded);
+        Assert.NotEqual(RunStatuses.Running, run.Service.GetExecution(run.JobKey)?.Status);
+
+        // The slot is free: the same job starts again at once.
+        var next = await StartFixtureAsync(
+            Fixture.Load("p1-happy-done.codex.fixture"),
+            new RunSettings { JobKey = run.JobKey },
+            run.Service);
+        Assert.Equal(RunStatuses.Completed, (await next.Finished.WaitAsync(TimeSpan.FromSeconds(20))).Status);
+        Assert.Equal(1, run.Spawner.SpawnCount);
+    }
+
+    private sealed class ResetSoonProbe(string cliType, DateTime now) : CodingAgentRunner.Quota.IQuotaProbe
+    {
+        public string CliType => cliType;
+
+        public Task<CodingAgentRunner.Quota.QuotaSnapshot> ProbeAsync(CancellationToken ct)
+            => Task.FromResult(new CodingAgentRunner.Quota.QuotaSnapshot
+            {
+                CliType = cliType,
+                FetchedAt = now,
+                Windows =
+                [
+                    new CodingAgentRunner.Quota.QuotaWindow
+                    {
+                        Label = "5-hour",
+                        UsedPct = 100,
+                        ResetAt = now.AddMinutes(10),
+                    },
+                ],
+            });
+    }
+
     private async Task<StartedRun> StartFixtureAsync(
         Fixture fixture,
         RunSettings? settings = null,
@@ -519,6 +594,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         service.CarOptionsCustomizer = options => options with
         {
             Spawner = spawner,
+            WaitOnQuota = settings.WaitOnQuota ?? options.WaitOnQuota,
         };
 
         var jobKey = settings.JobKey ?? $"car-parity-{Guid.NewGuid():N}";
@@ -607,6 +683,8 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         public IReadOnlyList<string>? PreparedArgv { get; private set; }
         public IReadOnlyDictionary<string, string>? PreparedEnvironment { get; private set; }
         public Process? SpawnedProcess { get; private set; }
+        public int SpawnCount => _spawnCount;
+        private int _spawnCount;
 
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -630,6 +708,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
 
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.Start();
+            Interlocked.Increment(ref _spawnCount);
             SpawnedProcess = process;
             return new CliSpawn(
                 process,
@@ -660,6 +739,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         public bool ResumeSession { get; init; }
         public string? JobKey { get; init; }
         public IReadOnlyDictionary<string, string>? FakeEnvironment { get; init; }
+        public WaitOnQuotaOptions? WaitOnQuota { get; init; }
     }
 
     private sealed record Fixture(

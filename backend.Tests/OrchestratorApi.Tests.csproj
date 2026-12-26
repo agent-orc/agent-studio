@@ -86,7 +86,8 @@
   <!-- Block 6: same library-type aliases as the app, so tests resolve the adopted
        types to the CodingAgentRunner package too. -->
   <ItemGroup>
-    <Using Include="CodingAgentRunner.Model.CliTypes" Alias="CliTypes" />
+    <!-- CliTypes is Studio-owned since CAR 0.9.0 dropped "gemini" (Antigravity's persisted id). -->
+    <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionFlags" Alias="CliPermissionFlags" />
     <Using Include="CodingAgentRunner.Model.CliContextModes" Alias="CliContextModes" />
@@ -103,7 +104,6 @@
     <Using Include="CodingAgentRunner.Events.PlanItemStatus" Alias="PlanItemStatus" />
     <Using Include="CodingAgentRunner.Adapters.ClaudeEventAdapter" Alias="ClaudeEventAdapter" />
     <Using Include="CodingAgentRunner.Adapters.CodexEventAdapter" Alias="CodexEventAdapter" />
-    <Using Include="CodingAgentRunner.Adapters.GeminiEventAdapter" Alias="GeminiEventAdapter" />
   </ItemGroup>
 
   <ItemGroup>
