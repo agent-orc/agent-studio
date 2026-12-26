@@ -142,6 +142,22 @@ internal static class SkillLibraryEndpoints
                 return Results.Ok(SkillLibrary.Entry(package with { ReleaseStatus = request.Status }));
             }))
             .WithMetadata(new TeamDelegation("skill.release"));
+        group.MapPost("/import", async (string workspaceId, HttpContext context, WorkspaceRegistry workspaces,
+            WorkspaceSkillStore store) =>
+        {
+            var query = context.Request.Query;
+            var dryRun = true;
+            if (query.TryGetValue("dryRun", out var value) && !bool.TryParse(value, out dryRun))
+                return Refuse(new(400, "invalid-dry-run", "Use true or false for dryRun."));
+            if (workspaces.Find(workspaceId) is not { } workspace) return UnknownWorkspace();
+            var body = await ReadBoundedAsync(context.Request, SkillImport.MaxBytes, context.RequestAborted);
+            if (body is null) return Refuse(SkillImport.Limit());
+            var request = new SkillImportRequest(body, dryRun,
+                query.TryGetValue("trust", out var trust) ? trust.ToString() : null);
+            var (response, refusal) = store.Import(workspace.Id, request,
+                AccessSecurityMiddleware.ActorId(context, "local-owner"));
+            return response is null ? Refuse(refusal!) : Results.Ok(response);
+        });
         group.MapPost("", async (string workspaceId, HttpContext context, WorkspaceRegistry workspaces,
             WorkspaceSkillStore store) =>
         {

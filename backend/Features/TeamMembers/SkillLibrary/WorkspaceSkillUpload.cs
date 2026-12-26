@@ -89,19 +89,26 @@ internal static class WorkspaceSkillUpload
         if (files.Keys.FirstOrDefault(path => !declared.Contains(path)) is { } extra)
             return (null, new(400, FileUndeclared, $"File {extra} is not skill.json, SKILL.md or a declared delivery file."));
 
+        var conflict = Conflict(sidecar, product, active);
+        return conflict is null ? (new(sidecar, bytes, Digest(bytes)), null) : (null, conflict);
+    }
+
+    internal static WorkspaceSkillRefusal? Conflict(SkillSidecarV1 sidecar,
+        IReadOnlyList<InstalledSkillPackage> product, IEnumerable<InstalledSkillPackage> active)
+    {
         if (product.Any(package => package.Sidecar?.Id == sidecar.Id))
-            return (null, new(409, SkillCatalogue.IdTaken,
-                $"A product skill already uses {sidecar.Id}. Use another id and declare replaces: {sidecar.Id}."));
+            return new(409, SkillCatalogue.IdTaken,
+                $"A product skill already uses {sidecar.Id}. Use another id and declare replaces: {sidecar.Id}.");
         if (sidecar.Replaces is { } replaced)
         {
             if (!product.Any(package => package.Error is null && package.Sidecar?.Id == replaced))
-                return (null, new(400, ReplacesUnknown, $"replaces names {replaced}, which is no valid product skill."));
+                return new(400, ReplacesUnknown, $"replaces names {replaced}, which is no valid product skill.");
             if (active.FirstOrDefault(package => package.Sidecar is { } other && other.Id != sidecar.Id
                     && other.Replaces == replaced) is { } holder)
-                return (null, new(409, ReplacementTaken,
-                    $"Workspace skill {holder.Sidecar!.Id} already replaces {replaced}. Retire it first."));
+                return new(409, ReplacementTaken,
+                    $"Workspace skill {holder.Sidecar!.Id} already replaces {replaced}. Retire it first.");
         }
-        return (new(sidecar, bytes, Digest(bytes)), null);
+        return null;
     }
 
     /// <summary>SHA-256 over the sorted manifest of paths and file digests; changed bytes change it.</summary>
