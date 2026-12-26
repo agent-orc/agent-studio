@@ -81,7 +81,16 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         var key = new SessionKey(signIn, turn.ContextKey, turn.Member?.InstanceId);
-        var session = await AcquireAsync(key, turn, lifetime.Token);
+        var ready = new TaskCompletionSource<Func<SendOrchestratorChatRequest, Task<bool>>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (turn.Stream is { } stream)
+            stream.SteerAsync = async request => await (await ready.Task)(request);
+        Session session;
+        try { session = await AcquireAsync(key, turn, lifetime.Token); }
+        catch
+        {
+            ready.TrySetResult(_ => Task.FromException<bool>(new IOException("The chat session could not be opened.")));
+            throw;
+        }
         var connection = session.Server.Connection;
         var observer = new CodexAppServerTurn(turn);
         session.Server.Turns[session.ThreadId] = observer;
@@ -110,7 +119,30 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
             JsonElement terminal;
             try
             {
-                await starting.WaitAsync(lifetime.Token);
+                var started = await starting.WaitAsync(lifetime.Token);
+                var turnId = started.GetProperty("turn").GetProperty("id").GetString()!;
+                ready.TrySetResult(async request =>
+                {
+                    if (observer.Completed.IsCompleted) return false;
+                    var steeringInput = new List<object> { new { type = "text", text = request.Text, text_elements = Array.Empty<object>() } };
+                    AddImages(steeringInput, turn with { Attachments = request.Attachments });
+                    try
+                    {
+                        await connection.RequestAsync("turn/steer", new
+                        {
+                            threadId = session.ThreadId, expectedTurnId = turnId, input = steeringInput,
+                        }, _shutdown.Token);
+                        return true;
+                    }
+                    catch (CodexAppServerRequestException ex) when (SteerTargetEnded(observer.Completed.IsCompletedSuccessfully, ex.Detail))
+                    {
+                        return false;
+                    }
+                    catch (CodexAppServerRequestException ex)
+                    {
+                        throw new OrchestratorChatSteeringRefusedException(ex);
+                    }
+                });
                 session.Grounds = turn.Grounds;
                 session.MemberInstructions = turn.Member?.Instructions;
                 session.NeedsContinuity = false;
@@ -130,10 +162,26 @@ public sealed class CodexAppServerChatRuntime : IAsyncDisposable, IDisposable
         }
         finally
         {
+            ready.TrySetResult(_ => Task.FromException<bool>(new IOException("The chat session could not start a provider turn.")));
+            if (turn.Stream is { } completedStream)
+            {
+                await completedStream.SteeringGate.WaitAsync();
+                completedStream.SteerAsync = observer.Completed.IsCompletedSuccessfully
+                    ? _ => Task.FromResult(false)
+                    : _ => Task.FromException<bool>(new IOException("The chat session ended without a provider terminal event."));
+                completedStream.SteeringGate.Release();
+            }
             session.Server.Turns.TryRemove(session.ThreadId, out _);
             _ = ReleaseAsync(session);
         }
     }
+
+    // A provider refusal only becomes a new turn when its target has ended.
+    internal static bool SteerTargetEnded(bool completed, string? detail) =>
+        completed
+        || detail?.Contains("no active turn", StringComparison.OrdinalIgnoreCase) == true
+        || detail?.Contains("turn has ended", StringComparison.OrdinalIgnoreCase) == true
+        || detail?.Contains("turn is not running", StringComparison.OrdinalIgnoreCase) == true;
 
     private static void AddImages(List<object> input, ChatRuntimeTurn turn)
     {

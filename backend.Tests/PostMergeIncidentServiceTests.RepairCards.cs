@@ -148,6 +148,26 @@ public sealed partial class PostMergeIncidentServiceTests
         Assert.Empty(source.Collect(Now.AddMinutes(13).UtcDateTime));
     }
 
+    [Fact]
+    public void No_missing_repair_card_attention_before_the_board_is_read_after_a_restart()
+    {
+        var (project, _, scanner, _, states, store, service) = Setup();
+        Record(store, service, project, Red());
+        var id = store.Read(project.Id).Incidents!.Single().RepairCardId;
+        states.MoveJob(id, TaskStates.Progress, project.StorageLocation);
+        var boardRead = false;
+        // As registered: the lane comes from the published board, which is absent until the first scan.
+        var source = new AgentStudio.Operator.OperatorPostMergeRedIncidentFactSource(
+            () => [(project.DisplayName, store.Read(project.Id))],
+            cardState: (_, card) => boardRead ? scanner.FindJob(card, project.StorageLocation)?.State : null,
+            boardReady: () => boardRead);
+
+        Assert.Null(source.Collect(Now.AddMinutes(30).UtcDateTime));
+
+        boardRead = true;
+        Assert.Empty(source.Collect(Now.AddMinutes(31).UtcDateTime)!);
+    }
+
     [Theory]
     [InlineData(TaskStates.Preparation)]
     [InlineData(TaskStates.Ready)]

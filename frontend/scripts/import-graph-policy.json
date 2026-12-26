@@ -102,6 +102,9 @@
     "server-checkout": [
       "features/server-checkout/index.ts"
     ],
+    "host-recovery": [
+      "features/host-recovery/index.ts"
+    ],
     "server-readiness": [
       "features/server-readiness/index.ts"
     ],

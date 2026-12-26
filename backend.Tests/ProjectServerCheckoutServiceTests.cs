@@ -33,13 +33,15 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         _settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
     }
 
-    [Fact]
-    public async Task Url_project_without_checkout_is_cloned_onto_its_integration_branch_and_registered()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Url_project_without_checkout_is_cloned_onto_its_integration_branch_and_registered(bool networked)
     {
         SeedOrigin(publishDevelop: true);
         var project = AddUrlProject("Second project");
         _settings.SetIntegrationBranch(project.DisplayName, "develop");
-        var service = Service();
+        var service = Service(networked);
         Assert.Equal("missing", service.Get(project.Id)?.State);
 
         var started = service.Start(project.Id);
@@ -108,6 +110,30 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         Assert.Equal("keep me", File.ReadAllText(Path.Combine(occupied, "notes.txt")));
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Existing_matching_clone_and_manual_path_are_preserved_on_networked_profile()
+    {
+        SeedOrigin(publishDevelop: false);
+        var project = AddUrlProject("Existing checkout");
+        var target = ProjectServerCheckoutService.ManagedPath(project);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        Git(_root, "clone", _origin, target);
+        Git(target, "remote", "set-url", "origin", Url);
+        File.WriteAllText(Path.Combine(target, "README.md"), "owner edit");
+        var service = Service(networked: true);
+
+        var failed = await service.RunAsync(project.Id, CancellationToken.None);
+        Assert.Equal("failed", failed.State);
+        Assert.Contains("already exists", failed.Error);
+        Assert.Equal("owner edit", File.ReadAllText(Path.Combine(target, "README.md")));
+
+        _projects.SetRepositoryPath(project.Id, target);
+        Assert.Equal("present", service.Get(project.Id)?.State);
+        Assert.Throws<InvalidOperationException>(() => service.Start(project.Id));
+        Assert.Equal(target, _projects.FindById(project.Id)!.RepositoryPath);
+        Assert.Equal("owner edit", File.ReadAllText(Path.Combine(target, "README.md")));
+    }
+
     [Fact]
     public void Project_without_url_offers_no_checkout()
     {
@@ -124,7 +150,7 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private ProjectServerCheckoutService Service()
+    private ProjectServerCheckoutService Service(bool networked = false)
     {
         var credentials = new LocalFirstRunGitSetup(_projects,
             new LocalFirstRunRepositoryProbe(new FakeTimeProvider()),
@@ -137,7 +163,7 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
                 ["GIT_CONFIG_COUNT"] = "1",
                 ["GIT_CONFIG_KEY_0"] = $"url.file://{_origin}.insteadOf",
                 ["GIT_CONFIG_VALUE_0"] = Url,
-            });
+            }, networked);
     }
 
     private ProjectRecord AddUrlProject(string name, string? url = Url)

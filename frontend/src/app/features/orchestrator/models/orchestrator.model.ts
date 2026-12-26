@@ -198,7 +198,14 @@ export interface OrchestratorContextDigest {
  * failed orchestrator turn so the UI can surface what went wrong without
  * losing the user's text.
  */
+export interface OrchestratorChatSteeringMessage {
+  id: string;
+  at: string;
+  text: string;
+}
+
 export interface OrchestratorChatTurn {
+  steeringMessages?: OrchestratorChatSteeringMessage[];
   id: string;
   ts: string;
   role: 'user' | 'orchestrator';
@@ -381,6 +388,7 @@ export interface OrchestratorChatSendNowAccepted {
   turnId: string;
   status: OrchestratorChatTurnStatus;
   stoppedTurnId: string | null;
+  sessionSend?: boolean;
 }
 
 /**
@@ -392,7 +400,7 @@ export interface OrchestratorChatTurnStreamEvent {
   type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
     | 'turn.finished' | 'turn.stopped' | 'turn.failed'
     /** AGT-5165: the turn stored an artifact version; the label reads "wrote <name>/v<N>". */
-    | 'artifact.version';
+    | 'artifact.version' | 'steering.message';
   contextKey: string;
   turnId: string;
   seq: number;
@@ -456,6 +464,10 @@ export interface StudioChatTurnMetadata {
   queuedAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** First output of any kind of the run (backend `ChatTurnMetadata.FirstEventAt`). */
+  firstEventAt?: string | null;
+  /** First visible answer text of the run (backend `ChatTurnMetadata.FirstTextAt`). */
+  firstTextAt?: string | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   outputTokens?: number | null;

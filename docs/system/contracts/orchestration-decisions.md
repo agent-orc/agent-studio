@@ -150,6 +150,15 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For the 2026-12-22 server checkout incident (AGT-5349), the acceptance
+backstop applies an earlier acceptance after the checkout is repaired. The
+`CheckoutIncidentRecoveryPolicy` validates the recorded lane history and
+review timestamp through `MonolithTransitionAdapter`. The host verifies the
+current delivery's published containment and the state machine rechecks the
+acceptance claim and source-card fences before applying the recovery. This is
+an application-recovery operation for an existing acceptance, so it uses the
+backstop's existing recovery authority.
+
 For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
 optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
 subject identity. False holds an integrating Auto Review card, and true
@@ -982,7 +991,12 @@ RT-5 (AGT-4006) adopts these hold rules in both integration hosts.
 names the blocking quarantine, test and folder. Scope facts include the test
 file, covering folders, confirmed suspect files, recursive fallback areas,
 expiry and repair, revert and owner exemptions. No latest-red predicate limits
-these holds. `IntegrationResultPolicy` maps both the wire and local held outcome
+these holds. `IntegrationQueuePriorityPolicy` recognizes the repair card from
+the active held quarantine facts independently of the develop disposition, as
+well as the existing open red-develop incident registration. The local queue
+uses the hold decision before selecting a delivery or planning a train, and
+rechecks pending deliveries on queue changes and the hold interval.
+`IntegrationResultPolicy` maps both the wire and local held outcome
 to requeue, with a thirty-second recheck and no repair round. Hosts apply that
 decision through `MonolithTransitionAdapter`; dispatcher consumption remains
 for DS-6. The shared contracts `TestQuarantinePolicy` owns file parsing and

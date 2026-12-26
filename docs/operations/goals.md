@@ -99,6 +99,10 @@ An unknown project or goal returns 404.
 
 ## Storage
 
+Goals accept optional `mode` (shadow or active, default shadow) and
+`shadowSince` (ISO 8601 UTC timestamp). Reads expose both fields.
+Goal occurrences never write these fields.
+
 - One JSON file per goal in the installation's
   [Studio data repository](../system/contracts/studio-data-repository.md):
   `workspaces/<workspace>/projects/<project>/goals/<KEY>.json`, with the
@@ -308,8 +312,8 @@ milestone is at risk only once its due date has passed.
 
 **Unknown facts.** The goal spend share (`spendShare`) stays null until the
 goal cost account and budget of AGT-5014 T5 and T6 exist; a null spend share
-never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) stays null
-until AGT-5291 records it, so Q3 reads card progress only.
+never raises Q4. The last team-lead run (`lastTeamLeadRunAtUtc`) is the newest stored team-lead-report time and stays null
+until the first report, so Q3 reads card progress only until then.
 
 ### Problems
 
@@ -366,6 +370,20 @@ newest first; each has `id`, `at` (UTC), `author`, `authorKind`, `kind`,
 `authorKind` of a history entry is `owner` for a `human:` actor,
 `team-member` for a `@handle` and `operator` otherwise. A decision entry
 takes the kind of its last decider.
+
+Active Outcomes with a resolved team lead receive a goal occurrence at 08:00
+in the workspace time zone and on state changes, overdue milestones, new
+problems or decided goal decisions. Event occurrences are debounced to one per
+goal per hour. In this release the team lead assesses the goal and its
+ranked Guardrails in shadow and publishes one team-lead-report journal entry
+with the assessment and intended actions. The model response has
+`assessment` (up to 1,200 characters) and `intendedActions` (up to 20
+objects with `kind`, `target`, and `reason`). Kinds are `create-card`,
+`order-ready`, `follow-up-round`, `request-owner-decision`,
+`move-milestone`, and `none`. The journal report includes one line per
+intended action. The reader supplies the latest 20 journal entries, with
+excerpts for long texts when the occurrence input grows large. The report's
+UTC time supplies the computed state policy's last team-lead run.
 
 ### Writing a journal entry
 

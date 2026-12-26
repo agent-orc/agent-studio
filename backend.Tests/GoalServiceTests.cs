@@ -985,6 +985,68 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Empty(store.List(project.Id, other));
     }
 
+    [Theory]
+    [InlineData("shadow", "2026-12-21T08:00:00Z", true)]
+    [InlineData("active", "2026-12-21T08:00:00+00:00", true)]
+    [InlineData("live", "2026-12-21T08:00:00Z", false)]
+    [InlineData("shadow", "2026-12-21T08:00:00+01:00", false)]
+    public void Goal_mode_and_shadow_since_are_validated(string mode, string since, bool valid)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["mode"] = mode;
+        goal["shadowSince"] = since;
+        Assert.Equal(valid, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1") is null);
+    }
+
+    [Fact]
+    public void Goal_occurrence_reports_are_shadow_journal_entries_and_feed_last_run()
+    {
+        var (goals, lead, other, registry) = TeamLedProject();
+        var key = goals.Create("Project", TeamLedOutcome).Goal!.Key;
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Start." }).Success);
+        Assert.True(goals.Move("Project", other, new MoveGoalRequest { To = "active", Reason = "Start." }).Success);
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var (_, _, scanner, _) = Core();
+        var journalStore = new GoalJournalStore(Config());
+        var decisions = new StudioDecisionStore(Config(), registry);
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var clock = new FakeTimeProvider(Now.AddDays(1));
+        var state = new GoalStateService(goals, scanner, registry, timeline, decisions, clock, journal: journalStore);
+        var runtime = new TeamMemberGoals(goals, scanner, new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance),
+            Mutations(registry, scanner), registry, new RunLeaseService(NullLogger<RunLeaseService>.Instance),
+            Journal(goals, registry), state, decisions);
+        var before = DataFile(key);
+        Assert.Equal("shadow", goals.Get(project.Id, key)!.Mode);
+        Assert.Null(state.Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var triggers = runtime.GoalTriggers(lead, [project], now, TimeZoneInfo.Utc).ToArray();
+        Assert.Contains(triggers, trigger => trigger.Type == GoalOccurrence.Daily && trigger.At.Hour == 8);
+        Assert.Contains(triggers, trigger => trigger.Type == GoalOccurrence.Event);
+        Assert.All(triggers, trigger => Assert.Equal(GoalOccurrence.Reference(project.Id, key), trigger.Ref));
+        var response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(
+            """{"assessment":"Need evidence.","intendedActions":[{"kind":"move-milestone","target":"M1","reason":"Review date"}]}""",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        foreach (var trigger in triggers)
+        {
+            var receipt = new TeamMemberOccurrenceReceipt(trigger.Type, project.WorkspaceId, lead.TeamMemberId,
+                lead.RoleId!, lead.DescriptorRevision, trigger.At, now, TeamMemberOccurrenceStates.Completed, null,
+                [trigger.Ref], null) { WakeCause = trigger.Type };
+            var ground = runtime.OccurrenceGround(receipt, lead);
+            Assert.NotNull(ground);
+            var id = runtime.PublishOccurrence(lead, ground, response, now);
+            Assert.Equal(id, runtime.PublishOccurrence(lead, ground, response, now));
+            now = now.AddMinutes(1);
+        }
+        var entries = journalStore.List(project.Id, key);
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry => Assert.Equal("Need evidence.\nmove-milestone M1: Review date", entry.Text));
+        Assert.Equal(entries[0].At, state.Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        Assert.Equal(before, DataFile(key));
+        Assert.Empty(journalStore.List(project.Id, other));
+        Assert.Empty(decisions.ListGoal(project.Id, key));
+    }
+
     private IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
         ["TaskRepository"] = _root,

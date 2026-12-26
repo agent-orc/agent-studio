@@ -104,10 +104,18 @@ The project appears on the board immediately. For the API form, see
 
 Studio merges a delivery only when a check verified it, or when the repository
 declares on purpose that it has none. Until the repository has
-`.agent-studio/project.yml`, or a root `.sln`/`.csproj` or `package.json`
+`.agent-studio/project.yml`, or a root `.sln`/`.slnx`/`.csproj` or `package.json`
 scripts from which commands can be derived, Project Settings shows **No verify
 commands defined** with the badge **Merges refused** and a generated schema 2
 example for the repository's stack.
+
+For .NET auto-discovery, Studio derives `dotnet build` from the root solution
+or project. It derives `dotnet test` when a listed project sets
+`IsTestProject` to true or references the .NET test SDK or Microsoft Testing Platform,
+including shared MSBuild props. If no test project is found, the build command's
+selection reason explains why `dotnet test` was omitted. If project discovery
+is inconclusive, Studio retains the test command. Node build, test and lint
+scripts are derived independently.
 
 ![Project Settings notice No verify commands defined, Merges refused, with a generated project.yml example](./images/your-first-task/project-yml-missing.png)
 

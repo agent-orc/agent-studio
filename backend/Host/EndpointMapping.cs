@@ -134,8 +134,9 @@ public static class EndpointMapping
         {
             app.MapLocalFirstRunRepositoryEndpoints();
             app.MapLocalFirstRunGitSetupEndpoints();
-            app.MapProjectServerCheckoutEndpoints();
         }
+        if (!SecurityProfiles.IsPublicDemo(app.Configuration))
+            app.MapProjectServerCheckoutEndpoints();
         app.MapWorkspaceEndpoints();
         app.MapWorkspaceSettingsEndpoints();
         app.MapWorkspaceQuotaEndpoints();
@@ -144,6 +145,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.TeamDefinitionEditorEndpoints.MapTeamDefinitionEditorEndpoints(app);
         AgentStudio.TeamMembers.TeamTemplateEndpoints.MapTeamTemplateEndpoints(app);
         AgentStudio.TeamMembers.SkillLibraryEndpoints.MapSkillLibraryEndpoints(app);
+        AgentStudio.TeamMembers.SkillLibraryEndpoints.MapWorkspaceSkillEndpoints(app);
         AgentStudio.TeamMembers.InstallationModelWatchEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationDutyEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);
@@ -219,6 +221,7 @@ public static class EndpointMapping
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapFilesystemLayerEndpoints();
         app.MapSystemEndpoints();
         AgentStudio.Readiness.ServerReadinessEndpoints.MapServerReadinessEndpoints(app);
+        AgentStudio.Diagnostics.HostRecovery.HostRecoveryEndpoints.MapHostRecoveryEndpoints(app);
         app.MapCliEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDevToolsEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapUpdateServiceTokenEndpoints();

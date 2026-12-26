@@ -121,8 +121,8 @@ public partial class ProjectRunner
             run.SkillRun = extending;
             var (started, error) = await cli.StartAsync(task.Id, jobKey, prompt, run.WorkingDirectory ?? directory,
                 session, true, execution.Model, execution.ThinkingLevel, jobFolderPath: task.FolderPath,
-                permissionMode: _projectSettings.ResolveCliMode(ProjectName, cli.CliType).Mode,
-                contextMode: _projectSettings.ResolveContextMode(ProjectName, cli.CliType, task.ContextMode).Mode,
+                permissionMode: _projectSettings.ResolveCliMode(ConfiguredName, cli.CliType).Mode,
+                contextMode: _projectSettings.ResolveContextMode(ConfiguredName, cli.CliType, task.ContextMode).Mode,
                 environment: run.Preparation?.Environment, ct: CancellationToken.None);
             if (started is not null) return (true, null, execution);
             var reason = $"Could not start the skill extension. {error}";

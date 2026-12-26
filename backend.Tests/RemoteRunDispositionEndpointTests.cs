@@ -69,6 +69,131 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Move_to_ready_of_a_keyed_remote_run_revokes_it_and_refuses_the_next_renewal()
+    {
+        // AGT-5331: the claim files the run under the visible key, the board
+        // moved AGT-5310 to Ready and the host kept renewing.
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-ready-revoke";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331A");
+        Assert.NotEqual(taskKey, Current(factory, id).TaskKey);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(id),
+            new { targetState = TaskStates.Ready, runIntent = "revoke" });
+
+        Assert.True(moved.StatusCode == HttpStatusCode.OK, await moved.Content.ReadAsStringAsync());
+        Assert.Equal(TaskStates.Ready, Current(factory, id).State);
+        var run = factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, run.State);
+        Assert.Equal("operator-revoked", run.TerminalOutcome);
+        Assert.Equal("Free", leases.Peek(taskKey).Outcome);
+        var renewed = leases.Renew(new RunLeaseHeartbeatRequest(taskKey, attempt.Lease!.LeaseId, attempt.LastFence,
+            "runner-a", 120, attempt.AttemptId, attempt.AuthorityEpoch, "heartbeat-after-revoke"));
+        Assert.False(renewed.Granted);
+    }
+
+    [Fact]
+    public async Task Move_out_of_progress_of_a_keyed_remote_run_without_intent_is_refused()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-ready-no-intent";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331B");
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(id), new { targetState = TaskStates.Ready });
+
+        Assert.Equal(HttpStatusCode.BadRequest, moved.StatusCode);
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+        Assert.Equal(AttemptLifecycleState.Leased,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Outcome);
+    }
+
+    [Fact]
+    public async Task Stale_board_move_of_a_just_claimed_card_is_refused_and_keeps_the_run()
+    {
+        // AGT-5331: the board still shows the card in Ready; the claim moved it
+        // to Progress in between. The operator gets a refusal, not a silent revoke.
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-stale-board";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331C");
+
+        var moved = await http.PostAsJsonAsync(MoveRoute(id), new
+        {
+            targetState = TaskStates.Backlog, runIntent = "revoke", expectedSourceState = TaskStates.Ready,
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, moved.StatusCode);
+        Assert.Contains("lane-changed", await moved.Content.ReadAsStringAsync());
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+        Assert.Equal(AttemptLifecycleState.Leased,
+            factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Outcome);
+    }
+
+    [Fact]
+    public async Task Direct_start_under_another_name_of_a_claimed_card_is_refused()
+    {
+        // AGT-5331: the claim holds the run under the visible key; a one-shot
+        // host asks for the same card by its folder id.
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-second-acquire";
+        var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331D");
+        var card = Current(factory, id);
+
+        var acquired = await AcquireAsync(http, id, "runner-b");
+
+        var body = (await acquired.Content.ReadFromJsonAsync<RunLeaseResponse>())!;
+        Assert.False(body.Granted);
+        Assert.Equal("Held", body.Outcome);
+        Assert.Equal(attempt.AttemptId, body.Lease!.AttemptId);
+        var leases = factory.Services.GetRequiredService<RunLeaseService>();
+        Assert.Equal("Held", leases.Peek(taskKey).Outcome);
+        Assert.Equal("Free", leases.Peek(card.TaskKey).Outcome);
+        Assert.Equal("Free", leases.Peek(id).Outcome);
+    }
+
+    [Fact]
+    public async Task Direct_start_files_the_run_under_the_authority_key_of_a_card_in_progress()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-direct-start";
+        Seed(factory, id, "AGT-5331E", TaskStates.Progress);
+
+        var acquired = await AcquireAsync(http, id, "runner-b");
+
+        var body = (await acquired.Content.ReadFromJsonAsync<RunLeaseResponse>())!;
+        Assert.True(body.Granted, body.Message);
+        Assert.Equal("AGT-5331E", body.Lease!.TaskKey);
+        Assert.Equal("Held", factory.Services.GetRequiredService<RunLeaseService>().Peek("AGT-5331E").Outcome);
+        Assert.Equal(TaskStates.Progress, Current(factory, id).State);
+    }
+
+    [Fact]
+    public async Task Direct_start_of_a_ready_card_is_refused_and_leaves_it_in_ready()
+    {
+        await using var factory = BuildFactory();
+        using var http = Client(factory);
+        const string id = "keyed-ready-direct-start";
+        Seed(factory, id, "AGT-5331F", TaskStates.Ready);
+
+        var acquired = await AcquireAsync(http, "AGT-5331F", "runner-b");
+
+        Assert.Equal(HttpStatusCode.Conflict, acquired.StatusCode);
+        var body = (await acquired.Content.ReadFromJsonAsync<RunLeaseResponse>())!;
+        Assert.False(body.Granted);
+        Assert.Equal("NotInProgress", body.Outcome);
+        Assert.Equal(TaskStates.Ready, Current(factory, id).State);
+        Assert.Null(factory.Services.GetRequiredService<AttemptAuthorityService>()
+            .GetTaskProjection("AGT-5331F").CurrentRunAttempt);
+    }
+
+    [Fact]
     public async Task Late_fenced_delivery_is_recorded_as_abandoned_and_keeps_its_ref()
     {
         await using var factory = BuildFactory(engineCoding: true);
@@ -471,23 +596,34 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
 
     private (string TaskKey, RunAttemptDto Attempt) Claim(WebApplicationFactory<Program> factory, string id, string? referenceKey = null)
     {
-        var folder = Path.Combine(WatchPath, TaskStates.Progress, id);
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
-        {
-            id, key = referenceKey, title = "Disposition fixture", state = TaskStates.Progress, order = 1, agent = "codex",
-        }));
-        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Original brief");
-        File.WriteAllText(Path.Combine(folder, "status.md"), "Result: pending.");
-        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+        var folder = Seed(factory, id, referenceKey, TaskStates.Progress);
         var card = Current(factory, id);
-        var taskKey = card.Key ?? card.TaskKey;
+        var taskKey = TaskIdentity.AuthorityKey(card);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var claim = authority.AcquireRun(taskKey, "repo", null, "runner-a", "host-a", 120,
             "claim-" + id, briefVersion: BriefVersionStore.ReadOrCreate(folder));
         Assert.Equal(AttemptWriteStatus.Accepted, claim.Status);
         return (taskKey, claim.RunAttempt!);
     }
+
+    private string Seed(WebApplicationFactory<Program> factory, string id, string? referenceKey, string state)
+    {
+        var folder = Path.Combine(WatchPath, state, id);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id, key = referenceKey, title = "Disposition fixture", state, order = 1, agent = "codex",
+        }));
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Original brief");
+        File.WriteAllText(Path.Combine(folder, "status.md"), "Result: pending.");
+        factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+        return folder;
+    }
+
+    private static Task<HttpResponseMessage> AcquireAsync(HttpClient http, string taskKey, string runnerId)
+        => http.PostAsJsonAsync("/api/runner/lease/acquire", new RunLeaseAcquireRequest(
+            taskKey, runnerId, "Runner " + runnerId, "host-" + runnerId, 1, "codex",
+            IdempotencyKey: $"acquire:{runnerId}:{taskKey}"));
 
     private static RemoteRunCompletionRequest Completion(string taskKey, RunAttemptDto attempt) => new(
         taskKey, attempt.Lease!.LeaseId, attempt.LastFence, "runner-a", "blocked",

@@ -651,10 +651,35 @@ account role and does not use human sign-in.
   operator tokens from version 0 or 1 bind `operator-agent` directly and get
   the same entry. Service accounts created in the Access area keep their
   bindings. A networked server loads the state at start, so the migration
-  and its audit entries run before the first request; an unreadable state
-  file is logged and does not stop the start, and every request that reads it
-  answers 500 until the file is repaired. An older binary does not know the role and grants such a token
+  and its audit entries run before the first request. A state file that
+  cannot be opened (permissions, disk errors) is logged and does not stop the
+  start, and every request that reads it answers 500 until the file is
+  repaired. An empty or unreadable file starts from a last good copy, or stops
+  the start; see "Durable state and last good copies" below. An older binary does not know the role and grants such a token
   nothing until it is upgraded again.
+- Durable state and last good copies (AGT-5348): `access-state.json` and the
+  other state files of `.security` are replaced with `DurableFile` (temp file
+  flushed to the disk, one rename, folder flush on Linux), so a power loss
+  leaves the old or the new version. After every save the store writes a copy
+  `.security/access-state.good-<UTC>.json` (mode 600) when the newest copy is
+  an hour old, and keeps the newest `Security:StateCopies:Keep` copies
+  (default 24). Root key rotation rewraps the copies like the live file. At
+  start, and on the first read, an empty or unreadable `access-state.json` is
+  kept as `access-state.json.damaged-<UTC>`, the newest readable copy is
+  loaded, and every browser session, operator session, open approval, open
+  terminal sign-in and open break-glass window of the copy that is older than
+  the damaged file is ended. Studio writes an `access-state.restore` entry to
+  `iam-audit.jsonl` and the audit chain, logs the restore, and keeps
+  `.security/recovery-notice.access-state.json`, which shows the Needs you
+  item "Access state restored from a copy" (`audit.alert`, code
+  `access-state-restored`) until the Owner dismisses it. Changes made after
+  the copy (users, bindings, tokens, runners) are lost and must be checked.
+  Without a readable copy nothing is written: the start stops with one
+  message that names the file, and every later read refuses the same way, so
+  a damaged file never becomes an empty state. An unclaimed Runner claim poll
+  (every two seconds per host) no longer saves the file; its last-seen time
+  and slot counts are saved by the 30-second last-seen flush, while a claim
+  and a finished retirement are saved at once.
 - Each user record keeps `role`, `projects`, and `productionApprovalProjects`
   as a downgrade-safe summary: only Admin is summarized as `operator` (with
   the Admin projects), Product as `contributor`, everything else as `viewer`,

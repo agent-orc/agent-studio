@@ -93,6 +93,15 @@ public sealed class ProjectExecutionStageTests : IDisposable
               test:
                 - test -f first-done
                 - test -f second-done
+            testSuites:
+              - id: first-suite
+                category: routine
+                expectedDurationSeconds: 5
+                command: test -f first-done
+              - id: second-suite
+                category: routine
+                expectedDurationSeconds: 7
+                command: test -f second-done
             stages:
               - id: first
                 kind: build
@@ -136,6 +145,16 @@ public sealed class ProjectExecutionStageTests : IDisposable
         Assert.True(result.Processes[2].StartedAtUtc < result.Processes[1].CompletedAtUtc);
         Assert.True(result.Processes.Skip(3).Min(p => p.StartedAtUtc) >= result.Processes.Take(3).Max(p => p.CompletedAtUtc));
         Assert.True(result.TestSelection!.FullSuiteRan);
+        // AGT-5342: the check report names each phase's plan and each command's lane, estimate, start and end.
+        Assert.Contains("# full-check plan: group=compile lanes=2 processors=n/a", result.Output);
+        Assert.Contains("# full-check plan: group=tests lanes=2 processors=n/a modelled-ms=7000", result.Output);
+        Assert.Matches(@"# full-check suite: second-test lane=\d processors=n/a estimate=7s source=declared start=\S+ end=\S+ durationMs=\d+ result=passed",
+            result.Output);
+        Assert.Matches(@"# full-check suite: third lane=\d processors=n/a estimate=60s source=default ", result.Output);
+        // The green suites feed the recorded medians of later checks.
+        var recorded = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "cache", "suite-durations"), "*.json")));
+        Assert.Contains("\"first-suite\"", recorded);
+        Assert.Contains("\"second-suite\"", recorded);
     }
 
     [Fact]

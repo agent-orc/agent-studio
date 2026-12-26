@@ -10,9 +10,15 @@ public static class OlderBriefDeliveryStore
     public static OlderBriefDeliveryOffer? Read(string folder)
     {
         var path = Path.Combine(folder, RelativePath);
-        return TaskIndexWork.Exists(path)
-            ? JsonSerializer.Deserialize<OlderBriefDeliveryOffer>(TaskIndexWork.ReadText(path), Json)
-            : null;
+        if (!TaskIndexWork.Exists(path)) return null;
+        // Writes replace the file atomically, so a vanished or unparsable file
+        // is absent rather than a reason to fail a board refresh (AGT-5341).
+        try { return JsonSerializer.Deserialize<OlderBriefDeliveryOffer>(TaskIndexWork.ReadText(path), Json); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            SilentCatch.Note(ex, "OlderBriefDeliveryStore: unreadable offer");
+            return null;
+        }
     }
 
     public static void Write(string folder, OlderBriefDeliveryOffer offer)

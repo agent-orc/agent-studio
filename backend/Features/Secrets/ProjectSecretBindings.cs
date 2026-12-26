@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.Diagnostics;
 using AgentStudio.Projects;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Secrets;
 
@@ -178,15 +179,8 @@ public sealed class ProjectSecretBindings(IConfiguration configuration, ISecretP
     {
         var entries = bindings.ToArray();
         var path = PathFor(project, environment);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(entries, _json));
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            File.Move(temporary, path, true);
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        // AGT-5348: flushed before the rename, so a power loss keeps the old or the new bindings.
+        DurableFile.WriteAllText(path, JsonSerializer.Serialize(entries, _json), UnixFileMode.UserRead | UnixFileMode.UserWrite);
         foreach (var legacy in LegacyPaths(project, environment))
             if (File.Exists(legacy)) File.Delete(legacy);
     }

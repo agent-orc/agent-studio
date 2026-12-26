@@ -381,6 +381,23 @@ public sealed class StallInterventionScenarioTests : IDisposable
     }
 
     [Fact]
+    public async Task Two_passes_over_the_same_outdated_host_give_one_proposal()
+    {
+        // The probe reports the last heartbeat as the drift start, so every
+        // pass sees a newer value; the case keeps the episode start (AGT-5339).
+        for (var pass = 0; pass < 2; pass++)
+        {
+            _h.Raise(Snapshot(deployments: [new("kori-gate", "engine", "0.9.6", "0.9.5", _h.Now.AddSeconds(-30),
+                "ENGINE_SERVER_URL missing")]));
+            await _h.Service.RunOnceAsync();
+            _h.Clock.Advance(TimeSpan.FromMinutes(2));
+        }
+
+        var record = Assert.Single(_h.Store.All());
+        Assert.Equal((StallInterventionActions.ProposeDeployFix, StallInterventionStatuses.Proposed), (record.Action, record.Status));
+    }
+
+    [Fact]
     public async Task Failed_restart_never_loops_and_stays_with_a_person()
     {
         _h.Restarts.Allowed.Add(("kori-review-01", "review-daemon"));

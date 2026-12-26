@@ -3523,7 +3523,7 @@ export class TaskService {
   }
 
   /**
-   * Send now (CH-6): stop the running turn and start one turn with its
+   * Send now (CH-6/TM-12): steer a session turn, or stop a one-shot turn and start one turn with its
    * partial answer, finished steps, the other queued messages and this one.
    */
   sendOrchestratorChatFollowUpNow(contextKey: string, id: string) {

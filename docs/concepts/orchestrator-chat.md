@@ -434,7 +434,7 @@ Studio owns the turn transport and the Stopped marker.
 Slice CH-6 implements decision CH-D6 option A (owner release of
 13 December 2026): a message sent while a turn of the same context runs is
 queued as a follow-up, and Send now stops the running turn and continues
-with the new message. CH-D1 option A stays: every turn is one Codex exec.
+with the new message on the one-shot runtime. Session turns accept steering (TM-12).
 
 The queue lives server-side per context in
 `<watchPath>/.orchestrator/chat-follow-ups/<encoded context key>.json`
@@ -464,7 +464,14 @@ Routes, for the same `{contextKey}` forms as the turn routes:
 - `DELETE /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}`
   removes a message before it is sent and answers `204`.
 - `POST /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}/send-now`
-  answers `202` with `{ contextKey, turnId, status, stoppedTurnId }`.
+  answers `202` with `{ contextKey, turnId, status, stoppedTurnId, sessionSend }`.
+  `sessionSend` is true on the session path, which consumes only the chosen
+  message. On successful steering, `turnId` is the running turn and
+  `stoppedTurnId` is null. When the provider has ended, `turnId` names the next turn.
+  Only the initiating sender may steer the session (`400`, code
+  `sender-mismatch` otherwise). A provider refusal while the turn is active
+  answers `409` and restores the selected message to the queue in its
+  original order.
 
 Edit, remove and Send now answer `404` when the message was already sent
 or removed.
@@ -478,7 +485,14 @@ messages or sends one now. Host shutdown stops running turns without
 starting follow-ups; the stored queue waits for the next turn end, a new
 queued message or Send now.
 
-Send now stops the running turn through the CH-1 stop path (5 s wait),
+On the session runtime, Send now calls `turn/steer` with the provider thread and
+expected turn id. The accepted message is emitted as `steering.message` (id in
+`stepId`, text in `text`) and stored in the reply’s optional
+`steeringMessages` array of `{ id, at, text }`. Legacy replies omit the array.
+The side sheet shows the message inside the running turn and from history after
+completion. Other queued messages wait for the next turn.
+
+On the one-shot runtime, Send now stops the running turn through the CH-1 stop path (5 s wait),
 which stores the partial answer as that turn's reply. It then starts one
 turn whose text holds the stopped turn's answer text, its finished steps
 (`step.completed` labels, failed ones marked), the other messages still

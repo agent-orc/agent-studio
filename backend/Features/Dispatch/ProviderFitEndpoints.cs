@@ -27,10 +27,7 @@ public static class ProviderFitEndpoints
                 && card.State is TaskStates.Ready or TaskStates.Backlog);
             return Results.Ok(waiting.Select(card =>
             {
-                var scope = TaskScopePrediction.Predict(card).PredictedScope.Concat(card.CitedPaths).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                var forecast = TouchForecast.ForDecision(store.Read(entry.Name, card.TaskKey));
-                var fit = MonolithTransitionAdapter.ProviderFit(registry.Table, card.Key ?? card.TaskKey,
-                    scope, forecast, card.Mode, card.Title);
+                var fit = registry.Classify(card, store);
                 return new ProviderFitResponse(fit.CardKey, card.State, fit.Fit, fit.RuleIds, fit.TableRevision, fit.Evidence);
             }).ToArray());
         }).RequirePermission(IamPermissions.ProjectRead);

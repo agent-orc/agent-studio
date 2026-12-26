@@ -12,6 +12,10 @@ export interface SkillLibraryEntry {
   paths: string[];
   modes: string[];
   error: string | null;
+  /** `product` for packages of the installation, `workspace` for packages stored for this workspace (AGT-5259). */
+  scope: 'product' | 'workspace';
+  /** The product skill id a workspace package is delivered instead of, or null. */
+  replaces: string | null;
 }
 
 /** A card whose runs recorded the skill in their version set. */

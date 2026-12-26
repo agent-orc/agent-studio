@@ -59,10 +59,11 @@ public sealed class PromptEnrichmentService
         PipelineExecutionLog? pipelineLog = null,
         TimeProvider? time = null,
         AgentStudio.StudioData.StudioProjectData? projectData = null,
-        DispatchStore? dispatch = null)
+        DispatchStore? dispatch = null,
+        AgentStudio.TeamMembers.WorkspaceSkillStore? workspaceSkills = null)
     {
         _projectData = projectData;
-        _skills = new(dispatch);
+        _skills = new(dispatch, workspaceSkills);
         _pricing = pricing;
         _logger = logger;
         _projectSettings = projectSettings;

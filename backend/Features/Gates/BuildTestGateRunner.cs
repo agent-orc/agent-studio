@@ -488,9 +488,18 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     private readonly int _localGateSlots;
     private static readonly AsyncLocal<int?> ActiveSlot = new();
     private static readonly AsyncLocal<int?> ActiveProcessors = new();
+
+    /// <summary>Recorded suite wall times on this host that order the full check's lanes (AGT-5342).</summary>
+    private GateSuiteDurationHistory _suiteDurations = new();
+
+    /// <summary>One command of a full-check phase, with its lane and wall clock for the check report.</summary>
+    private sealed record ScheduledStep(int Index, BuildTestGateResult Step, int Lane, int? Processors,
+        DateTimeOffset StartedAt, DateTimeOffset CompletedAt);
+
     private static readonly AsyncLocal<TestEnvelopeWorkspace?> ActiveTestWorkspace = new();
     private readonly Func<int, IGateProcessResources> _resourceFactory = pid => new GateProcessResources(pid);
     private readonly Func<CancellationToken, Task<bool>> _composeRenderHost = ComposeRenderHostProbe.IsAvailableAsync;
+    internal TimeProvider DeadlineClock { get; set; } = TimeProvider.System;
     internal TimeSpan? ShardIdleBoundForTesting { get; set; }
     internal TimeSpan? ShardCompletedGraceForTesting { get; set; }
     /// <summary>AGT-4696: the stage stall window; <see cref="GateStageStallWatch.DefaultWindow"/> when unset.</summary>
@@ -532,7 +541,10 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         if (!string.IsNullOrWhiteSpace(preparationCacheRoot))
             _preparationCacheRoot = preparationCacheRoot;
         if (!string.IsNullOrWhiteSpace(preparationCacheRoot))
+        {
             _verdictCache = new GateResultCache(Path.Combine(preparationCacheRoot, "gate-results"));
+            _suiteDurations = new GateSuiteDurationHistory(Path.Combine(preparationCacheRoot, "suite-durations"));
+        }
     }
 
     internal BuildTestGateRunner(
@@ -558,7 +570,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // checkout, preparation, verification, baseline run and clean repeat.
         using var deadline = new GateRunDeadline(ct, (phase, elapsedMs) => _logger.LogInformation(
             "build_test_gate_phase gate_id={GateId} expected_sha={ExpectedSha} phase={Phase} elapsed_ms={ElapsedMs}",
-            request.GateId, request.ExpectedSha ?? "missing", phase, elapsedMs));
+            request.GateId, request.ExpectedSha ?? "missing", phase, elapsedMs), DeadlineClock);
         GateRunDeadline.Current = deadline;
         BuildTestGateResult result;
         try
@@ -1086,7 +1098,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         }
                         : await RunCommandsAsync(
                             workspace!, preparation, executionCommands,
-                            plan.Source, mode, GateRunDeadlinePolicy.StageBudget(timeout, deadline.Remaining),
+                            plan.Source, mode, timeout,
                             [], projectPreparation, ct, ShardContext(request),
                             guardFirst: request.NarrowCheck is null, serverQuarantines: request.Quarantines,
                             stageContext: StageContext(request, plan),
@@ -1393,7 +1405,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var confirmed = confirmedChecks.Count > 0;
         var failedCommand = DiagnosticRedCommand(original, workspaceRoot);
         var baselineSha = await ResolveDiagnosticBaselineAsync(
-            repositoryPath, request.ExpectedSha, request.IntegrationRef ?? request.DiffBaseSha,
+            repositoryPath, request.ExpectedSha, request.DiffBaseSha ?? request.IntegrationRef,
             infrastructureTimeout, ct).ConfigureAwait(false);
         // AGT-5317: both diagnosis sides share the run deadline. A side that
         // cannot start or finish before it is cut; the run's own verdict stands
@@ -1490,8 +1502,15 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var crash = originalCrash ?? DiagnosticCrashKind(clean);
         var repeated = !confirmed && crash is null && failedCommand is not null
             && failedCommand == DiagnosticRedCommand(clean, clean?.Workspace);
+        var sameBaselineFailure = baseline is { Verdict: BuildTestGateVerdict.Fail }
+            && DiagnosticCrashKind(baseline) is null
+            && DiagnosticRedCommand(baseline, baseline.Workspace) is not null
+            && string.Equals(fingerprint, DiagnosticFingerprint(baseline, baseline.Workspace, _preparationCacheRoot),
+                StringComparison.Ordinal);
         var baselinePassed = repeated ? DiagnosticCommandPassed(baseline, failedCommand!)
             : baseline is null ? (bool?)null : baseline.Verdict == BuildTestGateVerdict.Ok;
+        if (repeated && baselinePassed == false && !sameBaselineFailure) baselinePassed = null;
+        var changedFileError = GateFailureTriagePolicy.HasChangedFileError(original.Output, changedFiles);
         var parsedRepeat = !confirmed && BatchGateProbeClassifier.RepeatedCardTestRed(original, baseline, clean);
         var cleanPassed = clean?.Verdict == BuildTestGateVerdict.Ok ? true
             : repeated || parsedRepeat || (crash is not null && clean?.Verdict == BuildTestGateVerdict.Fail) ? false : (bool?)null;
@@ -1519,6 +1538,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 false => GateFailureClasses.IntegrationBranch,
                 null => GateFailureClasses.Undecidable,
             }, 1, diagnosis.Evidence.Concat(["completed command failed again on clean candidate"]).ToArray());
+        if (!confirmed && !sameBaselineFailure && changedFileError && crash is null)
+            diagnosis = new(DeliveryFailureDiagnosis.Product, 1,
+                diagnosis.Evidence.Concat(["delivery-file-error=true"]).ToArray());
         if (crash is not null)
             diagnosis = new(DeliveryFailureDiagnosis.Environment, 1,
                 diagnosis.Evidence.Concat([$"diagnostic-crash={crash}"]).ToArray());
@@ -1529,6 +1551,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             Evidence = diagnosis.Evidence.Concat(
             [
                 $"baseline-sha={baselineSha ?? "unavailable"}",
+                $"baseline-same-failure={sameBaselineFailure.ToString().ToLowerInvariant()}",
                 $"baseline-source={(baseline is null ? "unavailable" : baseline.Output == "# baseline cache hit" ? "cache" : "fresh")}",
                 "clean-repeat-workspace=fresh; restored-dependency-cache=false",
             ]).ToArray(),
@@ -1650,6 +1673,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (names.Length == 0)
             {
                 evidence.Add("baseline=red");
+                evidence.Add("baseline-same-failure=true");
                 evidence.Add("diagnosed-failed-tests=" + string.Join(",", checks.SelectMany(check => check.Tests)
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
                 return new(DeliveryFailureDiagnosis.Environment, 1, evidence);
@@ -2039,11 +2063,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var sw = Stopwatch.StartNew();
         // AGT-5317: the run's one contention extension moves its deadline; a
         // diagnosis side never extends the run.
-        var budget = new GateContentionBudget(timeout)
+        var runDeadline = diagnostic ? null : GateRunDeadline.Current;
+        var budget = new GateContentionBudget(timeout, runDeadline)
         {
             Stages = stageContext,
             AllowExtension = !accelerateFullSuite && !diagnostic,
-            Extended = diagnostic ? null : GateRunDeadline.Current is { } runDeadline ? runDeadline.Extend : null,
+            Extended = runDeadline is null ? null : runDeadline.Extend,
         };
         var output = new RingOutput(MaxOutputLines);
         var evidence = new List<BuildTestGateProcessEvidence>();
@@ -2064,6 +2089,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var shardSuites = sharding is null ? [] : stageContext?.Plan.Definition?.TestSuites ?? [];
         var testShards = new List<GateShardSuiteEvidence>();
         int? grantedProcessors = null;
+        var suiteHistory = accelerateFullSuite && stageContext is not null
+            ? _suiteDurations.Read(stageContext.Project)
+            : null;
 
         foreach (var command in preparation)
         {
@@ -2071,7 +2099,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (!Directory.Exists(workingDirectory))
             {
                 return WithFailure(new BuildTestGateResult(
-                    BuildTestGateVerdict.Fail, null, sw.ElapsedMilliseconds, output.Text,
+                    BuildTestGateVerdict.Fail, null, (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text,
                     $"dependency preparation directory is missing: {workingDirectory}",
                     ranBackend, ranFrontend)
                 {
@@ -2131,7 +2159,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     : BuildTestGateVerdict.Fail;
                 var reason = FailureReason($"dependency preparation `{command.Command}`", process);
                 return WithFailure(new BuildTestGateResult(
-                    verdict, process.ExitCode, sw.ElapsedMilliseconds, output.Text,
+                    verdict, process.ExitCode, (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text,
                     reason, ranBackend, ranFrontend)
                 {
                     Processes = evidence,
@@ -2162,26 +2190,34 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 : null;
             if (capacity?.Processors is { } granted)
                 grantedProcessors = Math.Max(grantedProcessors ?? 0, granted);
-            // Keep at least one slot's CPU allocation per active lane. With
-            // three or more slots, leave one share to accelerate the longest
-            // lane. Shorter lanes start their next independent command as
-            // soon as the preceding command settles.
-            var slots = capacity?.Count ?? 1;
-            var concurrency = capacity?.Processors is { } cores
-                ? Math.Min(cores, slots >= 3 ? slots - 1 : slots)
-                : slots;
-            var weights = group.Select(Weight).ToArray();
+            // AGT-5342: the share sets the lane count, at least three lanes
+            // once each gets three processors. Remaining processors go beside
+            // the longest lane. Shorter lanes start their next independent
+            // command as soon as the preceding command settles.
+            var concurrency = capacity?.Share?.Lanes ?? capacity?.Count ?? 1;
+            var estimates = group.Select(Estimate).ToArray();
+            var weights = estimates.Select(estimate => estimate.Seconds).ToArray();
             var lanes = GateFullSuiteSchedule.Lanes(weights, Math.Min(group.Count, concurrency));
-            var allocations = capacity?.Processors is { } processors
-                ? GateFullSuiteSchedule.Allocate(processors,
-                    lanes.Select(lane => lane.Sum(index => weights[index])).ToArray(),
-                    Math.Max(1, processors / slots))
+            var allocations = capacity?.Share is { } share
+                ? GateFullSuiteSchedule.Allocate(share.Processors,
+                    lanes.Select(lane => lane.Sum(index => weights[index])).ToArray(), share.LaneMinimum)
                 : null;
             var priorFindings = findings.Count > 0;
             var blocked = 0;
-            var runs = await Task.WhenAll(lanes.Select((lane, index) => RunLaneAsync(lane, allocations?[index])))
+            var runs = await Task.WhenAll(lanes.Select((lane, index) => RunLaneAsync(lane, index, allocations?[index])))
                 .ConfigureAwait(false);
-            var steps = runs.SelectMany(run => run).OrderBy(item => item.Index).Select(item => item.Step).ToArray();
+            var timeline = runs.SelectMany(run => run).OrderBy(item => item.Index).ToArray();
+            var steps = timeline.Select(item => item.Step).ToArray();
+            if (accelerateFullSuite && sharding?.Part is null && suiteHistory is not null)
+            {
+                var green = timeline
+                    .Where(item => item.Step.FailureKind == BuildTestGateFailureKind.None && item.Step.Findings.Count == 0)
+                    .Select(item => (Suite: SuiteFor(group[item.Index]), Seconds: (item.CompletedAt - item.StartedAt).TotalSeconds))
+                    .Where(item => item.Suite is not null)
+                    .GroupBy(item => item.Suite!.Id, StringComparer.Ordinal)
+                    .ToDictionary(item => item.Key, item => item.Sum(run => run.Seconds), StringComparer.Ordinal);
+                await _suiteDurations.RecordAsync(stageContext!.Project, green, ct).ConfigureAwait(false);
+            }
             foreach (var step in steps)
             {
                 if (step.Output.Length > 0)
@@ -2194,6 +2230,23 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 retryPerformed |= step.RetryPerformed;
                 ranBackend |= step.RanBackendBuild;
                 ranFrontend |= step.RanFrontendBuild;
+            }
+            // The plan and timeline follow the commands' own output so the
+            // bounded output ring keeps them.
+            if (group.Count > 1)
+            {
+                output.AppendLine($"# full-check plan: group={group[0].Stage?.ParallelGroup ?? "none"} " +
+                    $"{capacity?.Share?.Describe() ?? $"lanes={lanes.Count} processors=n/a"} " +
+                    $"modelled-ms={GateFullSuiteSchedule.ModelledMs(lanes, weights)}");
+                foreach (var item in timeline.OrderBy(item => item.StartedAt))
+                    output.AppendLine($"# full-check suite: {Label(group[item.Index])} lane={item.Lane + 1} " +
+                        $"processors={item.Processors?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "n/a"} " +
+                        $"estimate={estimates[item.Index].Seconds}s source={estimates[item.Index].Source} " +
+                        $"start={item.StartedAt:HH:mm:ss} end={item.CompletedAt:HH:mm:ss} " +
+                        $"durationMs={(long)(item.CompletedAt - item.StartedAt).TotalMilliseconds} " +
+                        $"result={(item.Step.FailureKind == BuildTestGateFailureKind.None ? "passed" : item.Step.FailureKind.ToString())}");
+                foreach (var index in Enumerable.Range(0, group.Count).Except(timeline.Select(item => item.Index)))
+                    output.AppendLine($"# full-check suite: {Label(group[index])} not started after a red lane");
             }
 
             // All started commands are awaited and their evidence retained.
@@ -2211,7 +2264,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     foreach (var line in failed.Output.Split('\n')) output.AppendLine(line.TrimEnd('\r'));
                 return WithFailure(failed with
                 {
-                    DurationMs = sw.ElapsedMilliseconds,
+                    DurationMs = (long)budget.Consumed(sw.Elapsed).TotalMilliseconds,
                     GrantedCores = grantedProcessors,
                     Output = output.Text,
                     Reason = QuarantineReason(failed.Reason, quarantined),
@@ -2228,15 +2281,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 }, failed.FailureKind);
             }
 
-            async Task<IReadOnlyList<(int Index, BuildTestGateResult Step)>> RunLaneAsync(
-                IReadOnlyList<int> lane, int? processorCount)
+            async Task<IReadOnlyList<ScheduledStep>> RunLaneAsync(
+                IReadOnlyList<int> lane, int laneIndex, int? processorCount)
             {
-                var results = new List<(int, BuildTestGateResult)>();
+                var results = new List<ScheduledStep>();
                 foreach (var index in lane)
                 {
                     if (Volatile.Read(ref blocked) != 0) break;
+                    var startedAt = DateTimeOffset.UtcNow;
                     var step = await RunScheduledStepAsync(group[index], processorCount, priorFindings).ConfigureAwait(false);
-                    results.Add((index, step));
+                    results.Add(new(index, step, laneIndex, processorCount, startedAt, DateTimeOffset.UtcNow));
                     if (step.FailureKind != BuildTestGateFailureKind.None)
                         Interlocked.Exchange(ref blocked, 1);
                 }
@@ -2244,8 +2298,18 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
         }
 
-        int Weight(VerifyCommand command) => shardSuites.FirstOrDefault(suite =>
-            suite.Command == command.Command)?.ExpectedDurationSeconds ?? 60;
+        ProjectTestSuite? SuiteFor(VerifyCommand command) => shardSuites.FirstOrDefault(suite =>
+            string.Equals(suite.Command.Trim(), command.Command.Trim(), StringComparison.Ordinal));
+
+        // AGT-5342: the recorded median of a suite outranks its declared time.
+        GateSuiteEstimate Estimate(VerifyCommand command)
+        {
+            var suite = SuiteFor(command);
+            return GateFullSuiteSchedule.Estimate(suite?.ExpectedDurationSeconds,
+                suite is not null && suiteHistory?.TryGetValue(suite.Id, out var recorded) == true ? recorded : null);
+        }
+
+        static string Label(VerifyCommand command) => command.Stage?.Id ?? command.Command;
 
         async Task<BuildTestGateResult> RunScheduledStepAsync(VerifyCommand command, int? processors, bool priorFindings)
         {
@@ -2271,7 +2335,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 : $"work-package gate passed with {findings.Count} separate non-blocking finding(s)";
         return new BuildTestGateResult(
             findings.Count == 0 ? BuildTestGateVerdict.Ok : BuildTestGateVerdict.Warn,
-            0, sw.ElapsedMilliseconds, output.Text,
+            0, (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text,
             QuarantineReason(FlakyReason(passedReason, flakyQuarantined), quarantined),
             ranBackend, ranFrontend)
         {
@@ -2307,7 +2371,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         if (!Directory.Exists(workingDirectory))
         {
             return WithFailure(new BuildTestGateResult(
-                BuildTestGateVerdict.Fail, null, sw.ElapsedMilliseconds, output.Text,
+                BuildTestGateVerdict.Fail, null, (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text,
                 $"verify command directory is missing: {workingDirectory}", ranBackend, ranFrontend)
             {
                 Processes = evidence,
@@ -2385,7 +2449,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 return PassedStep();
             }
             return WithFailure(new BuildTestGateResult(BuildTestGateVerdict.Fail, process.ExitCode,
-                sw.ElapsedMilliseconds, output.Text, FailureReason(Describe(command), process), ranBackend, ranFrontend)
+                (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text, FailureReason(Describe(command), process), ranBackend, ranFrontend)
             {
                 Processes = evidence,
             }, BuildTestGateFailureKind.Environment);
@@ -2443,7 +2507,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     kind,
                     command.Command,
                     $"{process.StandardOutput}\n{process.StandardError}",
-                    Remaining(budget.Limit, sw.Elapsed, allowExhausted: true));
+                    budget.Remaining(sw.Elapsed));
             if (shardedKind is null)
                 output.AppendLine(
                     $"# flaky re-run decision: {rerun.Reason} " +
@@ -2497,7 +2561,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     ? $"guard violation, full suite not run: {reason}"
                     : $"guard step failed without a failing guard test ({GuardStepFailure(kind, process)}), full suite not run: {reason}";
             return WithFailure(new BuildTestGateResult(
-                verdict, process.ExitCode, sw.ElapsedMilliseconds, output.Text,
+                verdict, process.ExitCode, (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text,
                 reason, ranBackend, ranFrontend)
             {
                 Processes = evidence,
@@ -2517,7 +2581,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         return PassedStep();
 
         BuildTestGateResult PassedStep() => new(BuildTestGateVerdict.Ok, 0,
-            sw.ElapsedMilliseconds, output.Text, "", ranBackend, ranFrontend)
+            (long)budget.Consumed(sw.Elapsed).TotalMilliseconds, output.Text, "", ranBackend, ranFrontend)
         {
             Processes = evidence,
             Findings = findings,
@@ -3322,12 +3386,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // and runs after every layer that builds this environment.
         HostListenerEnvironment.RemoveFrom(psi.Environment);
         var queueClock = Stopwatch.StartNew();
-        var admissionBudget = budget.Limit - elapsedBefore;
+        var admissionBudget = budget.Remaining(elapsedBefore);
         GateHostMemory.CapacityException? refusal = null;
         using var memory = await AcquireMemoryAsync().ConfigureAwait(false);
         queueClock.Stop();
         elapsedBefore += queueClock.Elapsed;
-        var remainingAtLaunch = budget.Limit - elapsedBefore;
+        var remainingAtLaunch = budget.Remaining(elapsedBefore);
         GateStageEvidence Receipt(GateStageOutcome outcome, long durationMs = 0, long? peak = null,
             string? peakMemoryMeasure = null)
             => new(context?.Project ?? "", context?.Plan.Revision, stageId, Environment.MachineName,
@@ -3358,7 +3422,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 TimedOut = expired,
                 Cancelled = cancelled,
                 TerminationSignal = cancelled ? "cancellation" : expired ? "timeout" : null,
-                ViolatedBudget = expired ? NewBudgetEvidence("gate-run", budget.Limit, elapsedBefore, phase) : null,
+                ViolatedBudget = expired ? NewBudgetEvidence("gate-run", budget.Limit, budget.Consumed(elapsedBefore), phase) : null,
             };
         }
 
@@ -3397,7 +3461,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
         }
         elapsedBefore += probeClock.Elapsed;
-        remainingAtLaunch = budget.Limit - elapsedBefore;
+        remainingAtLaunch = budget.Remaining(elapsedBefore);
         if (ct.IsCancellationRequested || remainingAtLaunch <= TimeSpan.Zero)
         {
             var cancelled = ct.IsCancellationRequested;
@@ -3408,7 +3472,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 TimedOut = !cancelled,
                 Cancelled = cancelled,
                 TerminationSignal = cancelled ? "cancellation" : "timeout",
-                ViolatedBudget = cancelled ? null : NewBudgetEvidence("gate-run", budget.Limit, elapsedBefore, phase),
+                ViolatedBudget = cancelled ? null : NewBudgetEvidence("gate-run", budget.Limit, budget.Consumed(elapsedBefore), phase),
             };
         }
 
@@ -3503,7 +3567,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         bounded.Cancel();
                         break;
                     }
-                    var remaining = budget.Limit - elapsedBefore - processClock.Elapsed;
+                    var remaining = budget.Remaining(elapsedBefore + processClock.Elapsed);
                     if (stageLimit is { } limit && limit - processClock.Elapsed <= remaining)
                     {
                         remaining = limit - processClock.Elapsed;
@@ -3612,7 +3676,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     : stageStall is not null
                     ? NewBudgetEvidence(GateStageStallEvidence.Reason, stallWatch.Window, consumed, phase)
                     : stageExpired ? NewBudgetEvidence("stage", stageLimit!.Value, consumed, phase)
-                    : NewBudgetEvidence("gate-run", budget.Limit, consumed, phase);
+                    : NewBudgetEvidence("gate-run", budget.Limit, budget.Consumed(consumed), phase);
                 output.AppendLine(
                     $"{fileName} violated {violatedBudget.Name} budget " +
                     $"limit={violatedBudget.LimitMs}ms consumed={violatedBudget.ConsumedMs}ms phase={phase}");
