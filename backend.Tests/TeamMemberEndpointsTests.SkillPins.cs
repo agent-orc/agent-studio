@@ -46,6 +46,13 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal((pinned.Id, PinnedSkill, "1.0.0", Sha(retained)), (stored.GetProperty("projectId").GetString(),
             stored.GetProperty("skillId").GetString(), stored.GetProperty("version").GetString(),
             stored.GetProperty("digest").GetString()));
+        await ReadOk(owner.PutAsJsonAsync(
+            $"/api/workspaces/{pinned.WorkspaceId}/skills/{PinnedSkill}/versions/1.0.0/status",
+            new { status = "paused", reason = "Pause outside the pinned project." }));
+        var live = new RunSkillSelector(null, pins, workspaceSkills: factory.Services.GetRequiredService<WorkspaceSkillStore>());
+        Assert.Equal(Sha(retained), Receipt(Card(pinned, "paused-pin"), live, "paused-pin").ContentDigest);
+        Assert.Equal("paused", Receipt(Card(unpinned, "paused-unpinned"), live, "paused-unpinned").Reason);
+
         Assert.False(string.IsNullOrEmpty(stored.GetProperty("setBy").GetString()));
         Assert.Equal(Sha(retained), (await ReadOk(owner.GetAsync(route))).GetProperty("digest").GetString());
 
@@ -114,6 +121,10 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         using (var refusedDelete = await scoped.DeleteAsync(route))
             Assert.Equal(HttpStatusCode.Forbidden, refusedDelete.StatusCode);
+        using var status = await scoped.PutAsJsonAsync(
+            $"/api/workspaces/{project.WorkspaceId}/skills/{PinnedSkill}/versions/1.0.0/status",
+            new { status = "paused", reason = "Read access alone cannot pause a skill." });
+        Assert.Equal(HttpStatusCode.Forbidden, status.StatusCode);
         Assert.Null(factory.Services.GetRequiredService<ProjectSkillPinService>().Find(project.Id, PinnedSkill));
         using (var read = await scoped.GetAsync(route))
             Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);

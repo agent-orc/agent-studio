@@ -76,12 +76,15 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         IReadOnlyDictionary<string, PinnedSkillText>? pinned)
     {
         var paths = runPaths?.Distinct(StringComparer.Ordinal).ToArray();
-        var installed = (catalogue ?? InstalledPackages())
+        var eligible = (catalogue ?? InstalledPackages())
             .Where(package => package.Sidecar is not null && !SkillCatalogue.IsRejected(package))
+            .Where(package => package.Replacing is not { } target || pinned?.ContainsKey(target) != true)
             .OrderBy(package => package.Sidecar!.Id, StringComparer.Ordinal).ToArray();
+        var installed = SkillReleases.ApplyRequirements(eligible, pinned);
         // AGT-5259: a workspace package that replaces a product skill fills the role's
         // declaration of that id. The product package stays available to requirements.
-        var replaced = installed.Select(package => package.Replacing is { } id && package.Sidecar!.Roles.Contains(role.Id) ? id : null)
+        var replaced = installed.Select(package => package.Replacing is { } id
+            && package.ReleaseStatus is null or "released" && package.Sidecar!.Roles.Contains(role.Id) ? id : null)
             .OfType<string>().ToHashSet(StringComparer.Ordinal);
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
@@ -97,7 +100,7 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
             if (pin is not null) pinnedIds.Add(sidecar.Id);
             var (frozen, candidate) = Freeze(package, installed, "", pin);
             packages.Add(frozen);
-            candidates.Add(candidate with { Reason = Reason(declaration, frozen, sidecar, mode, paths) });
+            candidates.Add(candidate with { Reason = Omission(package, pin) ?? Reason(declaration, frozen, sidecar, mode, paths) });
         }
 
         // Required skills need no role declaration. Freeze the whole closure so
@@ -111,7 +114,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
                 if (packages.Any(package => package.SkillId == id)
                     || installed.FirstOrDefault(package => package.Sidecar!.Id == id
                         && package.Sidecar.Roles.Contains(role.Id)) is not { } required) continue;
-                var (frozen, candidate) = Freeze(required, installed, RunSkillSelection.ExcludedDependency);
+                var pin = pinned?.GetValueOrDefault(id);
+                if (pin is not null) pinnedIds.Add(id);
+                var (frozen, candidate) = Freeze(required, installed,
+                    Omission(required, pin) ?? RunSkillSelection.ExcludedDependency, pin);
                 packages.Add(frozen);
                 candidates.Add(candidate);
                 pending.Enqueue(frozen);
@@ -137,11 +143,15 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         return selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.BudgetSkills(selection) } };
     }
 
+    private static string? Omission(InstalledSkillPackage package, PinnedSkillText? pin) =>
+        pin is null && package.ReleaseStatus is "paused" or "candidate" ? package.ReleaseStatus : null;
+
     private static (RunSkillPackage Package, RunSkillCandidate Candidate) Freeze(InstalledSkillPackage installed,
         IReadOnlyList<InstalledSkillPackage> catalogue, string reason, PinnedSkillText? pin = null)
     {
         var sidecar = installed.Sidecar!;
         var text = pin is null ? installed.Bundle : pin.Text;
+        if (Omission(installed, pin) is not null) text = null;
         var package = new RunSkillPackage(sidecar.Id, text, sidecar.Triggers.Modes,
             sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray())
         {
@@ -150,7 +160,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
             Replaces = installed.Replacing,
         };
         // The build's design rule revision describes only the build's own design skill text.
-        if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath && (pin is null || pin.Text == installed.Bundle))
+        if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath && text is not null
+            && text == SkillCatalogue.Installed.FirstOrDefault(item => item.Sidecar?.Id == sidecar.Id)?.Bundle)
             package = package with
             {
                 RuleVersion = DesignRulesRevision(),

@@ -1413,6 +1413,7 @@ var taskRunner = app.Services.GetRequiredService<TaskRunnerService>();
 taskRunner.OnRunnerStatusChanged += (projectName, status) =>
     ProjectEventClients(projectName).SendAsync("runnerStatusChanged", projectName, status.Mode, status.ActiveJobId);
 
+app.Services.GetRequiredService<WorkspaceSkillStore>().InitializeReleases();
 app.MapAllEndpoints();
 app.MapPost("/api/runner/model-calls/invocations",
     (HttpContext http, ClaimedModelInvocation claim, ModelInvocationPublisher publisher, CancellationToken ct) =>

@@ -8,7 +8,7 @@ namespace AgentStudio.TeamMembers;
 
 /// <summary>
 /// AGT-5076: the Skill library. It lists the skill packages runs in one workspace can receive,
-/// the product packages and the workspace's own (AGT-5259, <see cref="WorkspaceSkillStore.Catalogue(string)"/>),
+/// the product packages and the workspace's own (AGT-5259, <see cref="WorkspaceSkillStore.Library(string)"/>),
 /// through the sidecar validator, and per skill the cards of the workspace whose runs recorded it in their version set
 /// and the project pins of that workspace (AGT-5258).
 /// </summary>
@@ -32,7 +32,7 @@ internal sealed class SkillLibraryService(StudioDecisionStore decisions, Project
     }
 
     internal IReadOnlyList<SkillLibraryEntry> List(string workspaceId) =>
-        SkillLibrary.Entries(workspaceSkills.Catalogue(workspaceId));
+        SkillLibrary.Entries(workspaceSkills.Library(workspaceId));
 
     /// <summary>
     /// The skill and its cards in the workspace, newest use first, or null for an id the

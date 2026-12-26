@@ -12,7 +12,7 @@ function skill(id: string, overrides: Partial<SkillLibraryEntry> = {}): SkillLib
   return {
     package: id.replace('/', '-'), id, kind: 'area-best-practice', version: '1.0.0', ownerRoleId: 'quality-lead',
     roles: ['developer'], paths: ['backend/**'], modes: ['coding'], error: null,
-    scope: 'product', replaces: null, ...overrides,
+    scope: 'product', replaces: null, status: 'candidate', ...overrides,
   };
 }
 
@@ -42,6 +42,27 @@ describe('SkillLibraryComponent', () => {
     http.verify();
   });
 
+  it('updates the selected version from detail and tolerates missing or unfamiliar states', () => {
+    const { fixture, http, element } = setup();
+    http.expectOne(list).flush([
+      skill('studio/angular'), skill('studio/dotnet', { status: null }),
+      { ...skill('studio/design'), status: 'awaiting-review' },
+    ]);
+    fixture.detectChanges();
+    const angular = row(element, 'studio/angular');
+    expect(angular.textContent).toContain('Candidate');
+    expect(row(element, 'studio/dotnet').querySelector('app-status-indicator')).toBeNull();
+    expect(row(element, 'studio/design').textContent).toContain('Unknown');
+
+    http.expectOne(list + '/studio/angular').flush({
+      skill: skill('studio/angular', { status: 'paused' }), usage: [], pins: [], findings: [],
+    } satisfies SkillLibraryDetail);
+    fixture.detectChanges();
+    expect(row(element, 'studio/angular')).toBe(angular);
+    expect(angular.textContent).toContain('Paused');
+    expect(element.querySelector('[data-testid="skill-detail"]')?.textContent).toContain('Paused');
+  });
+
   it('selects the first skill, loads its detail and lists the cards that used it newest first', () => {
     const { fixture, http, element } = setup();
     http.expectOne(list).flush([skill('studio/angular'), skill('studio/dotnet')]);
@@ -62,6 +83,8 @@ describe('SkillLibraryComponent', () => {
     http.expectOne(list + '/studio/angular').flush(detail);
     fixture.detectChanges();
 
+    expect(row(element, 'studio/angular').textContent).toContain('Candidate');
+    expect(element.querySelector('[data-testid="skill-detail"]')?.textContent).toContain('Candidate');
     const cards = [...element.querySelectorAll('[data-testid="skill-usage"] li')].map(item => item.textContent ?? '');
     expect(cards).toHaveLength(2);
     expect(cards[0]).toContain('DEMO-2');
