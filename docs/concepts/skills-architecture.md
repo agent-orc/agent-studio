@@ -143,13 +143,13 @@ follow-up “Retire the remaining guide summaries once skills cover them”.
 
 ## AGT-3465 disposition
 
-On 26 December 2026, `GET /api/tasks/AGT-3465?project=PROJ-002` returned
-HTTP 401 `authentication-required`. The live lane and any later steering remain
-unverified. The [Dossier review record](../style-rule-delivery/workbench.json)
-quotes the decision of 6 December 2026 by AGT-4757 as “Archived on 6 December
-2026 (AGT-4757). AGT-W3470 is the umbrella for rule and skill delivery and
-reconciles the AGT-3465 criteria (SL-D2).” The Dossier records
-`archived` and verdict `superseded`.
+On 26 December 2026 at 22:05 UTC, the operator read AGT-3465 through the
+Task API and reported “`6-completed` (shown as Accepted) since 2026-11-27
+22:54 UTC.” The review verdict was `accept` and integration was `integrated`.
+The card itself is accepted and not archived.
+
+On 6 December 2026, AGT-4757 archived the
+[Dossier](../style-rule-delivery/workbench.json) with verdict `superseded`.
 The [review map](../portable-skill-library/review-map.md#agt-3465-continuity)
 preserves the original mapping and measurements. The portable library absorbs
 the overlapping work under SL-D2.
