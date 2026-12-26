@@ -410,6 +410,10 @@ failed sync is visible after the sweep. An ahead-only checkout warns when its
 oldest unpublished commit is more than one hour old. Both views include the
 repository path, local commit count, and oldest commit age where Git can read
 them. The notice clears when the checkout follows origin.
+A failed Git connectivity check is reported as a project-scoped
+`server-checkout.damaged` Needs you occurrence with the checkout path and
+object diagnostics. Studio attempts object-only recovery from origin and
+clears the occurrence after connectivity is restored.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.

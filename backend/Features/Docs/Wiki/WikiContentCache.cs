@@ -196,6 +196,8 @@ public sealed class WikiContentCache
         }
         catch (Exception ex)
         {
+            // A failed rebuild cannot keep a stale checkout snapshot published.
+            slot.Snapshot = null;
             _logger?.LogError(ex, "wiki-cache-fill-failed project={Project} reason={Reason}", projectName, reason);
             throw;
         }

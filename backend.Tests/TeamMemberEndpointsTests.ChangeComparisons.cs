@@ -17,12 +17,8 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock); every time is taken from it.
 
 /// <summary>AGT-4979: the optional comparison run of a prompt change on recent cases with stored inputs.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions ComparisonJson = new(JsonSerializerDefaults.Web);
-
-    private sealed record ComparisonView(StudioChangeComparisonPlan Plan, StudioChangeComparison? Result);
-
     [Fact]
     public async Task A_prompt_used_by_team_member_runs_is_compared_in_shadow_and_kept_on_its_change_record()
     {
@@ -282,12 +278,19 @@ public sealed partial class TeamMemberEndpointsTests
     [InlineData("No scores.")]
     public void A_judge_answer_without_valid_scores_is_no_verdict(string text) =>
         Assert.Null(ChangeComparisonService.ParseJudge(text));
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions ComparisonJson = new(JsonSerializerDefaults.Web);
+
+    private protected sealed record ComparisonView(StudioChangeComparisonPlan Plan, StudioChangeComparison? Result);
 
     /// <summary>
     /// Stub model: a replay answers by the version it was given, and the judge scores the result of the
     /// new version 5 and the other 2 wherever the blind order put it.
     /// </summary>
-    private sealed class ComparisonModel : IChangeComparisonModel
+    private protected sealed class ComparisonModel : IChangeComparisonModel
     {
         internal ConcurrentQueue<ChangeComparisonCall> Calls { get; } = new();
 
@@ -313,7 +316,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class ComparisonPricing : ITokenPricing
+    private protected sealed class ComparisonPricing : ITokenPricing
     {
         public TokenCostEstimate Estimate(string? modelId, long inputTokens, long outputTokens,
             long cacheReadTokens, long cacheCreationTokens, DateTime? recordedAt = null)

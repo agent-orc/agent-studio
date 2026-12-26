@@ -18,7 +18,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -277,8 +277,11 @@ public sealed partial class TeamMemberEndpointsTests
         WriteDataByHand(remote, path, "Hand edit.");
         Assert.Equal(new StudioDataFile("Hand edit.", GitNotes(remote, "rev-parse HEAD")), repository.Read(path));
     }
+}
 
-    private void WriteDataByHand(string repository, string path, string content)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected void WriteDataByHand(string repository, string path, string content)
     {
         var checkout = Path.Combine(_workspace + "-state", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.GetDirectoryName(checkout)!);
@@ -291,7 +294,7 @@ public sealed partial class TeamMemberEndpointsTests
         GitNotes(checkout, "push -q origin main");
     }
 
-    private async Task<TeamMemberActivationV1> CreateNoteTeamMember(HttpClient owner, string collection, TeamMemberCreateRequest request)
+    private protected async Task<TeamMemberActivationV1> CreateNoteTeamMember(HttpClient owner, string collection, TeamMemberCreateRequest request)
     {
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         using var response = await owner.PostAsJsonAsync(collection, request);
@@ -299,7 +302,7 @@ public sealed partial class TeamMemberEndpointsTests
         return (await response.Content.ReadFromJsonAsync<TeamMemberActivationV1>())!;
     }
 
-    private ProjectRecord SetNotesRepository(ProjectRegistry projects, ProjectRecord project)
+    private protected ProjectRecord SetNotesRepository(ProjectRegistry projects, ProjectRecord project)
     {
         var path = Path.Combine(_workspace + "-state", project.Id);
         Directory.CreateDirectory(path);
@@ -311,7 +314,7 @@ public sealed partial class TeamMemberEndpointsTests
         return projects.SetRepositoryPath(project.Id, path);
     }
 
-    private static void WriteGitNotes(ProjectRecord project, TeamMemberActivationV1 teamMember,
+    private protected static void WriteGitNotes(ProjectRecord project, TeamMemberActivationV1 teamMember,
         IReadOnlyList<TeamMemberNote> notes, bool legacyHeading = false)
     {
         var path = TeamMemberNotesMarkdown.PathFor(teamMember.Handle!);
@@ -322,9 +325,9 @@ public sealed partial class TeamMemberEndpointsTests
         GitNotes(project, "commit -qm owner-notes");
     }
 
-    private static string GitNotes(ProjectRecord project, string arguments) => GitNotes(project.RepositoryPath!, arguments);
+    private protected static string GitNotes(ProjectRecord project, string arguments) => GitNotes(project.RepositoryPath!, arguments);
 
-    private static string GitNotes(string root, string arguments)
+    private protected static string GitNotes(string root, string arguments)
     {
         var (output, error, code) = WorktreeRepositorySeed.RunGit(root, arguments);
         Assert.True(code == 0, error);

@@ -223,8 +223,8 @@ public static partial class GateFailureTriagePolicy
     /// <summary>The verdict when no gate evidence log exists.</summary>
     public static GateFailureTriage NoLog() => Undecidable(
         [],
-        "no merge-gate evidence log exists under post-steps",
-        []);
+        "no merge-gate evidence log exists for the current delivery under post-steps",
+        [], GateUndecidableKinds.MissingItems);
 
     public static GateFailureTriage Classify(string? gateLog)
     {
@@ -266,6 +266,12 @@ public static partial class GateFailureTriagePolicy
             return RunBudgetStop(log);
 
         var diagnosis = Diagnosis(log.Reason);
+        var diagnosisStart = log.Reason.LastIndexOf("; diagnosis=", StringComparison.Ordinal);
+        var diagnosisSuffix = diagnosisStart < 0 ? "" : log.Reason[diagnosisStart..];
+        var baselineFields = diagnosisSuffix.Split("; ", StringSplitOptions.RemoveEmptyEntries);
+        var baselineProven = baselineFields.Contains("baseline-same-failure=true", StringComparer.Ordinal)
+            && baselineFields.Any(field => field.StartsWith("baseline-sha=", StringComparison.Ordinal)
+                && ReviewSubjectStore.IsValidResultSha(field["baseline-sha=".Length..]));
         // The gate itself can kill a process at its budget. Its resulting
         // SIGKILL exit does not establish an independent memory crash.
         var crashExit = log.ExitCode == 137 && log.Budget is not ("" or "none") ? null : log.ExitCode;
@@ -273,8 +279,6 @@ public static partial class GateFailureTriagePolicy
             : CrashKind(crashExit, reason, commandOutput, environmentFailure, failedTestsObserved);
         // A diagnostic repeat can discover a crash even if the original
         // command's output did not contain its signature.
-        var diagnosisStart = log.Reason.LastIndexOf("; diagnosis=", StringComparison.Ordinal);
-        var diagnosisSuffix = diagnosisStart < 0 ? "" : log.Reason[diagnosisStart..];
         var diagnosticCrash = DiagnosticCrash().Match(diagnosisSuffix);
         // A crash marker from an older receipt can itself have been derived
         // from test text. Keep a marker with independent termination evidence
@@ -306,6 +310,8 @@ public static partial class GateFailureTriagePolicy
             if (names.Length > 0 && names.All(GateFlakyRerunPolicy.IsFilterable))
                 items = names.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         }
+        if (!baselineProven && items.Count > 0 && baselineFields.Contains("delivery-file-error=true", StringComparer.Ordinal))
+            return Product(items, ["delivery-file-error=true"]);
         if (diagnosis.CleanRepeat == "red")
         {
             var markers = new[] { "clean-repeat=red", $"baseline={diagnosis.Baseline ?? "unavailable"}" };
@@ -314,11 +320,12 @@ public static partial class GateFailureTriagePolicy
             if (items.Count == 0)
                 items = [log.Reason.Split("; diagnosis=", 2, StringSplitOptions.None)[0].TrimEnd('.')];
             if (diagnosis.Baseline == "green") return Product(items, markers);
-            if (diagnosis.Baseline == "red")
+            if (diagnosis.Baseline == "red" && baselineProven)
                 return IntegrationBranch(items, markers);
+            if (diagnosis.Baseline == "red") return Product(items, markers);
             return Undecidable(items, "the product failure repeated on the same tree and a develop baseline for the command is unavailable", markers);
         }
-        if (diagnosis.Baseline == "red")
+        if (diagnosis.Baseline == "red" && baselineProven)
         {
             var markers = new[] { "baseline=red" };
             return items.Count == 0
@@ -420,6 +427,22 @@ public static partial class GateFailureTriagePolicy
             if (build.Success) items.Add($"{build.Groups["file"].Value}: {build.Groups["code"].Value}");
         }
         return items.ToArray();
+    }
+
+    internal static bool HasChangedFileError(string output, IReadOnlyList<string>? changedFiles)
+    {
+        if (changedFiles is null) return false;
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = CleanOutputLine(raw).Replace('\\', '/').Trim();
+            var error = BuildError().Match(line);
+            if (!error.Success) continue;
+            var path = line[..(error.Groups["file"].Index + error.Groups["file"].Length)];
+            if (changedFiles.Any(changed => path.Equals(changed.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/" + changed.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
     }
 
     private static string CleanOutputLine(string line) =>

@@ -422,7 +422,7 @@ public sealed partial class BuildTestGateRunner
         // suite's own command is the base, so the re-run carries no shard filter.
         var decision = GateFlakyRerunPolicy.Decide(
             command.Kind, kind, command.Command, processOutput,
-            Remaining(budget.Limit, gateClock.Elapsed, allowExhausted: true));
+            budget.Remaining(gateClock.Elapsed));
         shardOutput.AppendLine(
             $"# flaky re-run decision: {decision.Reason} " +
             $"failed={(decision.FailedTests.Count == 0 ? "none" : string.Join(", ", decision.FailedTests))}");

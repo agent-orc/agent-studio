@@ -70,17 +70,17 @@ internal sealed partial record DotNetBuiltProjects
     }
 
     /// <summary>What a bare <c>dotnet build</c> picks in a folder: its one solution, else its one project.</summary>
-    private static string? DiscoveredTarget(string directory)
+    internal static string? DiscoveredTarget(string directory)
     {
-        var solutions = Directory.EnumerateFiles(directory, "*.sln")
-            .Concat(Directory.EnumerateFiles(directory, "*.slnx")).ToArray();
+        var solutions = Directory.EnumerateFiles(directory)
+            .Where(path => Path.GetExtension(path).ToLowerInvariant() is ".sln" or ".slnx").ToArray();
         if (solutions.Length > 0) return solutions.Length == 1 ? solutions[0] : null;
         var projects = Directory.EnumerateFiles(directory, "*.*proj").ToArray();
         return projects.Length == 1 ? projects[0] : null;
     }
 
     /// <summary>Full paths of the projects a solution lists, or the project itself; null when unreadable.</summary>
-    private static IReadOnlyList<string>? ProjectsOf(string file)
+    internal static IReadOnlyList<string>? ProjectsOf(string file)
     {
         var directory = Path.GetDirectoryName(file)!;
         try

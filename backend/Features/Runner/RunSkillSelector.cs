@@ -30,7 +30,7 @@ internal sealed record RunSkillRole(string Id, string Revision, IReadOnlyList<Ro
             JsonSerializer.Serialize(activation.Descriptor, Json));
 }
 
-internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
+internal sealed partial class RunSkillSelector(DispatchStore? dispatch, WorkspaceSkillStore? workspaceSkills = null)
 {
     private static string PinPath(string folder, string mode) =>
         Path.Combine(folder, "intake", $"developer-skill-selection-{TaskModes.Normalize(mode)}.json");
@@ -48,7 +48,8 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         var taskKey = string.IsNullOrWhiteSpace(task.TaskKey) ? task.Key ?? task.Id : task.TaskKey;
         var forecast = dispatch?.Read(task.ProjectName, taskKey);
         return Select(task.Key ?? taskKey, TaskModes.Normalize(task.Mode), forecast,
-            task.CitedPaths.Concat(BriefPath().Matches(authoredPrompt).Select(match => match.Value.TrimEnd('.'))));
+            task.CitedPaths.Concat(BriefPath().Matches(authoredPrompt).Select(match => match.Value.TrimEnd('.'))),
+            workspaceSkills?.Catalogue(task));
     }
 
     internal static RunSkillSelection Select(string taskKey, string mode, TouchForecastV1? forecast,
@@ -71,13 +72,18 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         var installed = (catalogue ?? InstalledPackages())
             .Where(package => package.Sidecar is not null && !SkillCatalogue.IsRejected(package))
             .OrderBy(package => package.Sidecar!.Id, StringComparer.Ordinal).ToArray();
+        // AGT-5259: a workspace package that replaces a product skill fills the role's
+        // declaration of that id. The product package stays available to requirements.
+        var replaced = installed.Select(package => package.Replacing is { } id && package.Sidecar!.Roles.Contains(role.Id) ? id : null)
+            .OfType<string>().ToHashSet(StringComparer.Ordinal);
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
         foreach (var package in installed)
         {
             var sidecar = package.Sidecar!;
-            if (!sidecar.Roles.Contains(role.Id)) continue;
-            var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == sidecar.Id);
+            if (!sidecar.Roles.Contains(role.Id) || replaced.Contains(sidecar.Id)) continue;
+            var declaration = role.Skills?.FirstOrDefault(skill => skill.Id == sidecar.Id)
+                ?? role.Skills?.FirstOrDefault(skill => skill.Id == package.Replacing);
             if (declaration is null) continue;
             var (frozen, candidate) = Freeze(package, installed, "");
             packages.Add(frozen);
@@ -128,6 +134,7 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
         {
             Requires = sidecar.RequiredSkills.Select(requirement => requirement.Id).ToArray(),
             ConflictsWith = SkillCatalogue.ConflictsOf(catalogue, sidecar.Id),
+            Replaces = installed.Replacing,
         };
         if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath)
             package = package with

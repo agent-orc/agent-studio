@@ -1,3 +1,7 @@
+@use '../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
 :host { display: block; }
 
 .checkout-notice {
@@ -40,30 +44,7 @@
   gap: var(--studio-spacing-1) var(--studio-spacing-2);
 }
 
-// Secondary chrome on a Ready card; the accent fill is the one primary action elsewhere.
-.checkout-notice__action {
-  min-height: 28px;
-  padding: 0 var(--studio-spacing-3);
-  border: 1px solid var(--studio-border-strong);
-  border-radius: var(--studio-action-radius-sm);
-  background: var(--studio-bg-surface);
-  color: var(--studio-fg);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-
-  &:hover { background: var(--studio-bg-hover); }
-
-  &:focus-visible {
-    outline: 2px solid var(--studio-accent);
-    outline-offset: 1px;
-  }
-}
-
-.checkout-notice__action--primary {
-  border-color: var(--studio-accent);
-  background: var(--studio-accent);
-  color: var(--studio-on-accent);
-
-  &:hover { background: color-mix(in srgb, var(--studio-accent) 88%, var(--studio-fg-strong)); }
+// The shared action recipe is compact on the board and touch-sized on phones.
+@media (max-width: 640px), (pointer: coarse) {
+  .btn { min-height: var(--studio-target-coarse-min); }
 }

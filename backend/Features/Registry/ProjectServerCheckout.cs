@@ -23,11 +23,11 @@ public sealed record ProjectServerCheckoutStatus(
 
 /// <summary>
 /// AGT-3809: creates the server checkout of a project registered by repository
-/// URL on the local profile. Before this, only the first-run checklist cloned a
+/// URL on either writable security profile. Before this, only the first-run checklist cloned a
 /// URL project, and only its first non-archived one, so every further URL
 /// project escalated its first card with <c>server-checkout-missing</c> and
 /// needed a shell on the Studio host. The clone uses the project's verified
-/// first-run credential when one exists, else the host's own Git access.
+/// first-run credential on the local profile when one exists, else the host's own Git access.
 /// </summary>
 public sealed class ProjectServerCheckoutService
 {
@@ -39,17 +39,19 @@ public sealed class ProjectServerCheckoutService
     private readonly IReadOnlyDictionary<string, string?> _environment;
     private readonly ConcurrentDictionary<string, ProjectServerCheckoutStatus> _jobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
+    private readonly bool _networked;
 
     public ProjectServerCheckoutService(ProjectRegistry projects,
         AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
-        AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Runner.TaskRunnerService runners)
-        : this(projects, settings, credentials, scanner, runners, null) { }
+        AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Runner.TaskRunnerService runners, IConfiguration configuration)
+        : this(projects, settings, credentials, scanner, runners, null, SecurityProfiles.IsNetworked(configuration)) { }
 
     internal ProjectServerCheckoutService(ProjectRegistry projects,
         AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
         AgentStudio.Tasks.TaskScannerService? scanner, AgentStudio.Runner.TaskRunnerService? runners,
-        IReadOnlyDictionary<string, string?>? environment)
+        IReadOnlyDictionary<string, string?>? environment, bool networked = false)
     {
+        _networked = networked;
         _projects = projects;
         _settings = settings;
         _credentials = credentials;
@@ -66,7 +68,7 @@ public sealed class ProjectServerCheckoutService
         var observed = Observe(project);
         if (!_jobs.TryGetValue(project.Id, out var job)) return observed;
         // A finished job keeps its branch and path while that checkout stays registered.
-        return job.State is "running" or "failed"
+        return job.State == "running" || job.State == "failed" && observed.State == "missing" && job.RepositoryUrl == observed.RepositoryUrl
             || job.State == "ready" && observed.State == "present" && observed.RepositoryPath == job.RepositoryPath
             ? job : observed;
     }
@@ -84,7 +86,7 @@ public sealed class ProjectServerCheckoutService
             if (_jobs.TryGetValue(project.Id, out var running) && running.State == "running")
                 return running;
             var observed = Observe(project);
-            if (observed.State == "present")
+            if (!string.IsNullOrWhiteSpace(project.RepositoryPath))
                 throw new InvalidOperationException("This project already has a server checkout.");
             if (observed.State == "unavailable")
                 throw new InvalidOperationException("Add a repository URL before creating a server checkout.");
@@ -98,33 +100,39 @@ public sealed class ProjectServerCheckoutService
     /// <summary>Runs one checkout to its end; the test seam awaits it directly.</summary>
     internal async Task<ProjectServerCheckoutStatus> RunAsync(string projectId, CancellationToken ct)
     {
-        var project = _projects.FindById(projectId)!;
-        var origin = RepositoryUrl(project)!;
+        var result = await RunCheckoutAsync(projectId, ct);
+        _jobs[projectId] = result;
+        return result;
+    }
+
+    private async Task<ProjectServerCheckoutStatus> RunCheckoutAsync(string projectId, CancellationToken ct)
+    {
+        var project = _projects.FindById(projectId)
+            ?? throw new KeyNotFoundException("Project is unavailable.");
+        var origin = RepositoryUrl(project);
         var checkout = ManagedPath(project);
         var cloned = false;
         try
         {
-            var (keyPath, credentialConfig) = _credentials.ResolveCredential(project.Id, origin);
+            if (origin is null) return Fail(project.Id, "Add a repository URL before creating a server checkout.");
+            var (keyPath, credentialConfig) = _networked ? ((string?)null, (string?)null) : _credentials.ResolveCredential(project.Id, origin);
             var transport = keyPath is null ? origin : "git@github.com:" + new Uri(origin).AbsolutePath.TrimStart('/');
             var environment = keyPath is null && credentialConfig is null
                 ? _environment
                 : LocalFirstRunRepositoryProbe.TransportEnvironment(keyPath, credentialConfig);
-            Directory.CreateDirectory(Path.GetDirectoryName(checkout)!);
+            if (!string.IsNullOrWhiteSpace(project.RepositoryPath))
+                return Fail(project.Id, "This project already has a repository path.");
             if (Directory.Exists(checkout) || File.Exists(checkout))
+                return Fail(project.Id, $"A folder already exists at {checkout}. Enter an existing checkout as the repository path in Project basics.");
+
+            try
             {
-                // A retry after a restart adopts its own earlier clone; any
-                // other folder is somebody's data and is never overwritten.
-                var (remoteRead, remote) = await GitAsync(checkout, ["config", "--get", "remote.origin.url"], environment, ct);
-                if (!remoteRead || remote.Trim() is var url && url != origin && url != transport)
-                    return Fail(project.Id, $"A folder already exists at {checkout}. Remove it, or enter an existing checkout as the repository path in Project basics.");
-            }
-            else
-            {
-                var (ok, _) = await GitAsync(Path.GetDirectoryName(checkout)!,
-                    ["clone", "--", transport, checkout], environment, ct);
+                await NetworkedRepositoryCheckout.CloneToPathAsync(transport, checkout, environment, ct);
                 cloned = true;
-                if (!ok)
-                    return Fail(project.Id, $"The Studio server could not clone {origin}. Give this host Git access to the repository (Verify repository access in the first-run checklist), then try again.");
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Fail(project.Id, $"The Studio server could not clone {origin}. {ex.Message}");
             }
             foreach (var args in LocalFirstRunGitSetup.CheckoutCredentialConfig(origin, transport, keyPath, credentialConfig))
                 if (!(await GitAsync(checkout, args, environment, ct)).Success)
@@ -135,15 +143,12 @@ public sealed class ProjectServerCheckoutService
             if (branch.Error is not null) return Fail(project.Id, branch.Error);
 
             Progress(project.Id, "register");
-            project = _projects.SetRepositoryPath(project.Id, checkout);
-            if (string.IsNullOrWhiteSpace(project.RootPath))
-                project = _projects.SetRootPath(project.Id, checkout);
+            project = _projects.RegisterServerCheckout(project, checkout);
             cloned = false;
             var entry = _scanner?.GetWatchPaths().FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, project.DisplayName, StringComparison.Ordinal));
             if (entry is not null) _runners?.EnsureRunner(entry);
             var ready = Observe(project) with { State = "ready", Branch = branch.Name };
-            _jobs[project.Id] = ready;
             return ready;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -152,7 +157,7 @@ public sealed class ProjectServerCheckoutService
         }
         finally
         {
-            if (cloned && Directory.Exists(checkout))
+            if (cloned && Directory.Exists(checkout) && _projects.FindById(project.Id)?.RepositoryPath != checkout)
             {
                 try { Directory.Delete(checkout, recursive: true); }
                 catch (IOException ex) { SilentCatch.Note(ex, "ProjectServerCheckout: a failed clone stays for the next attempt to report"); }
@@ -187,7 +192,7 @@ public sealed class ProjectServerCheckoutService
     {
         var url = RepositoryUrl(project);
         var path = project.RepositoryPath;
-        var present = !string.IsNullOrWhiteSpace(path) && Directory.Exists(path);
+        var present = !string.IsNullOrWhiteSpace(path);
         var state = present ? "present" : url is null ? "unavailable" : "missing";
         return new(project.Id, state, null, url, present ? path : null,
             _settings.Get(project.DisplayName).IntegrationBranch, null);
@@ -203,13 +208,11 @@ public sealed class ProjectServerCheckoutService
     {
         var project = _projects.FindById(projectId)!;
         var failed = Observe(project) with { State = "failed", Error = error };
-        _jobs[projectId] = failed;
         return failed;
     }
 
     private static string? RepositoryUrl(ProjectRecord project)
-        => project.Urls.FirstOrDefault(url =>
-            string.Equals(url.Id, "repo", StringComparison.OrdinalIgnoreCase))?.Url;
+        => AgentStudio.Tasks.RemoteProjectRepositoryResolver.ResolveRepositoryUrl(project);
 
     /// <summary>
     /// API-created storage is <c>&lt;task-repository&gt;/projects/&lt;id&gt;/tasks</c>,

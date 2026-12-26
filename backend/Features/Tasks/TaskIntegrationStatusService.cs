@@ -1928,7 +1928,7 @@ public sealed partial class TaskIntegrationStatusService
             {
                 // Older parks predate the replayable failure code.
                 var triage = GateFailureRouter.Classify(mergeFailure.Code,
-                    GateFailureRouter.NewestGateLog(job.FolderPath), step);
+                    GateFailureRouter.DeliverySha(job) is { } sha ? GateFailureRouter.NewestGateLog(job.FolderPath, sha) : null, step);
                 var previous = GateFailureRouter.ReadReceipt(job.FolderPath);
                 var repeatsRetryablePark = previous is { Triage.CanReplayEvidence: true,
                     Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }

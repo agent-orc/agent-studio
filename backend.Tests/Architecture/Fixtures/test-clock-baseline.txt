@@ -265,7 +265,9 @@ wall-clock runner.Tests/RemoteGateDaemonTests.cs 8
 wall-clock runner.Tests/RemoteOperatorStopTests.cs 5
 wall-clock runner.Tests/RemoteProjectChatRunnerTests.cs 2
 wall-clock runner.Tests/RemoteReviewExecutorTests.cs 10
-wall-clock runner.Tests/RemoteReviewWorkspaceTests.cs 7
+wall-clock runner.Tests/RemoteReviewWorkspaceTests.BaselineCache.cs 2
+wall-clock runner.Tests/RemoteReviewWorkspaceTests.Execution.cs 2
+wall-clock runner.Tests/RemoteReviewWorkspaceTests.cs 3
 wall-clock runner.Tests/RemoteRunnerDaemonWorkerLossTests.cs 2
 wall-clock runner.Tests/RemoteTaskRunnerClaimGuardTests.cs 6
 wall-clock runner.Tests/RemoteTaskRunnerProviderAuthTests.cs 2
@@ -491,7 +493,9 @@ fixed-date runner.Tests/CliProtocolNoveltyTests.cs
 fixed-date runner.Tests/DetachedReviewWorkerOptionsTests.cs
 fixed-date runner.Tests/ExecutionOutcomeAdapterTests.cs
 fixed-date runner.Tests/ProcessSignalGuardTests.cs
-fixed-date runner.Tests/RemoteReviewWorkspaceTests.cs
+fixed-date runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs
+fixed-date runner.Tests/RemoteReviewWorkspaceTests.BaselineCache.cs
+fixed-date runner.Tests/RemoteReviewWorkspaceTests.Preparation.cs
 fixed-date runner.Tests/RemoteTaskRunnerProviderAuthTests.cs
 fixed-date runner.Tests/RemoteTaskRunnerRestartTests.cs
 fixed-date runner.Tests/ReviewDrainGuardTests.cs

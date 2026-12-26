@@ -113,7 +113,19 @@ public class TaskRunnerService : BackgroundService
     private readonly AgentStudio.Gates.FailureInterventionService? _failureInterventions;
     private readonly AgentStudio.ProjectPreview.IProjectUrlPortInspector? _projectUrlPortInspector;
     private readonly ILocalCodingAdmissionPolicy? _localCodingAdmission;
-    private readonly ConcurrentDictionary<string, ProjectRunner> _runners = new();
+    // Task storage is immutable across a registry rename or checkout edit.
+    private readonly ConcurrentDictionary<string, ProjectRunner> _runners = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly object _runnerRegistrationGate = new();
+
+    private static string RunnerKey(string path) => WatchPathComparison.Normalize(path);
+
+    private bool TryGetRunner(string projectName, out ProjectRunner runner)
+    {
+        runner = _runners.Values.FirstOrDefault(candidate =>
+            string.Equals(candidate.ConfiguredName, projectName, StringComparison.Ordinal))!;
+        return runner is not null;
+    }
 
     /// <summary>
     /// Process-wide pickup role (ADR-0044). Resolved once at construction
@@ -422,115 +434,9 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Start);
         await _scanner.WaitForFirstPublicationAsync(stoppingToken).ConfigureAwait(false);
 
-        // Initialize runners for each watch path
-        var entries = _scanner.GetWatchPaths();
-        foreach (var rawEntry in entries)
-        {
-            // The registry (set via the onboarding dialog or project settings)
-            // is the source of truth once a record exists (ADR-0042); static
-            // WatchPaths fields are bootstrap-era fallbacks. RepositoryPath is
-            // independent of task storage and also supplies the working directory
-            // when no narrower RootPath is configured.
-            var registryProject = _projectRegistry?.FindByStorageLocation(rawEntry.Path);
-            var entry = ResolveRunnerEntry(rawEntry, registryProject);
-
-            if (string.IsNullOrEmpty(entry.RootPath))
-            {
-                _logger.LogWarning("WatchPath '{Name}' has no RootPath configured, skipping runner", entry.Name);
-                continue;
-            }
-
-            if (!Directory.Exists(entry.RootPath))
-            {
-                _logger.LogWarning("RootPath '{RootPath}' for '{Name}' does not exist, skipping runner", entry.RootPath, entry.Name);
-                continue;
-            }
-
-            var runner = new ProjectRunner(
-                entry.Name, entry, _logger, _scanner, _states, _sessions, _router, _summaryService,
-                _prompts, _transitions, _chatLog, _mutations, _orchestratorLog, _orchestratorRunner,
-                _orchestratorSessions, _projectSettings, _quotaService, _quotaCaps, _git,
-                _pickupFailures, _infraBreaker, _taskAccess, _bus,
-                role: Role,
-                pickupLock: _pickupLock,
-                pickupLockOwner: BuildPickupLockOwner(entry.Name),
-                localRunClaims: _runLeases is not null && _runnerIdentity is not null
-                    ? new LocalRunClaimAdapter(_runLeases, _runnerIdentity, _logger, _runStops) : null,
-                integrationLeases: _integrationLeases,
-                timeline: _timeline,
-                pipelineLog: _pipelineLog,
-                humanReviewEscalation: _humanReviewEscalation,
-                postAbortReview: _postAbortReview,
-                sessionInspector: _sessionInspector,
-                orchestratorDefaults: _orchestratorDefaults,
-                quotaFallback: _quotaFallback,
-                quotaWaitPolicy: _quotaWaitPolicy,
-                loadThrottle: _loadThrottle,
-                modelQualification: _modelQualification,
-                modelMigrationCatalog: _modelMigrationCatalog,
-                integrationPushQueue: _integrationPushQueue,
-                promptEnrichment: _promptEnrichment,
-                dossierMaintenance: _dossierMaintenance,
-                visualQa: _visualQa,
-                providerLimits: _providerLimits,
-                quotaAdmission: _quotaAdmission,
-                dependencyIntegration: _dependencyIntegration,
-                dependencyGitProjection: _dependencyGitProjection,
-                overlapGuard: _overlapGuard,
-                resultFinalization: _resultFinalization,
-                versions: _versions,
-                goalPauses: _goalPauses,
-                failureInterventions: _failureInterventions,
-                projectUrls: registryProject?.Urls,
-                projectUrlPortInspector: _projectUrlPortInspector,
-                dispatchRejections: _dispatchRejections,
-                localCodingAdmission: _localCodingAdmission,
-                networked: SecurityProfiles.IsNetworked(_config),
-                reviewInputDecisions: _reviewInputDecisions,
-                workspaceQuota: _workspaceQuota,
-                selectionLedger: _selectionLedger);
-            runner.ConfigureWatchdog(LoadWatchdogConfig(_config), PhaseBudgetTable.FromConfig(_config));
-            runner.ConfigureCircuitBreaker(RunnerCircuitBreakerOptions.FromConfig(_config));
-            _stuckLoopBudget = LoadStuckLoopBudget(_config);
-            runner.ConfigureStuckLoopBudget(_stuckLoopBudget);
-            runner.OnStatusChanged += status =>
-            {
-                // A throwing subscriber here (typically the SignalR fan-out in
-                // Program.cs raising synchronously when the hub system is in
-                // a transitional state) used to bubble back up through
-                // ProjectRunner.NotifyStatus into the pickup tick, escape
-                // ExecuteAsync, and stop the host (BackgroundServiceExceptionBehavior
-                // defaults to StopHost). Catch and log instead.
-                try { OnRunnerStatusChanged?.Invoke(entry.Name, status); }
-                catch (Exception ex) { _logger.LogWarning(ex, "OnRunnerStatusChanged subscriber threw for {Project}", entry.Name); }
-            };
-            // Persist every mode change so the auto-pickup toggle survives
-            // backend restarts. Includes implicit transitions like "auto-single
-            // → manual" after a job completes. The source is threaded so a
-            // system-driven flip (update-quiesce, circuit-breaker) updates the
-            // live RunnerMode mirror without clobbering the operator's durable
-            // DesiredRunnerMode intent (ASS-1753).
-            runner.OnModePersist += (mode, source) => _projectSettings.SetRunnerMode(entry.Name, mode, source);
-            _runners[entry.Name] = runner;
-
-            // Restore last saved mode (if any) after wiring the persist hook so
-            // the restore itself is idempotent and doesn't double-write. Prefer
-            // the operator's durable DesiredRunnerMode over the live RunnerMode
-            // mirror so a restart that happened while a transient system-manual
-            // was in effect (e.g. mid-update) still comes back up in the mode the
-            // operator actually asked for (ASS-1753). Legacy records that predate
-            // DesiredRunnerMode fall back to RunnerMode.
-            var savedSettings = _projectSettings.Get(entry.Name);
-            var savedMode = string.IsNullOrWhiteSpace(savedSettings.DesiredRunnerMode)
-                ? savedSettings.RunnerMode
-                : savedSettings.DesiredRunnerMode;
-            if (!string.IsNullOrWhiteSpace(savedMode) && savedMode != "manual")
-            {
-                runner.RestoreMode(savedMode!);
-                _logger.LogInformation("Restored runner mode '{Mode}' for project '{Name}'", savedMode, entry.Name);
-            }
-            _logger.LogInformation("Initialized runner for project '{Name}' (Root: {RootPath})", entry.Name, entry.RootPath);
-        }
+        _stuckLoopBudget = LoadStuckLoopBudget(_config);
+        foreach (var rawEntry in _scanner.GetWatchPaths())
+            EnsureRunner(rawEntry, bootSession: false);
 
         // Check CLI availability (default backend = Claude). The networked
         // profile never runs host CLIs, so a missing one there is expected.
@@ -668,9 +574,10 @@ public class TaskRunnerService : BackgroundService
     private RunnerStatus GetStatus(bool publishedOnly)
     {
         var projects = new Dictionary<string, ProjectRunnerStatus>();
-        foreach (var (name, runner) in _runners)
+        foreach (var runner in _runners.Values)
         {
-            projects[name] = publishedOnly ? runner.GetPublishedStatus() : runner.GetStatus();
+            var status = publishedOnly ? runner.GetPublishedStatus() : runner.GetStatus();
+            projects[status.ProjectName] = status;
         }
         return new RunnerStatus { Projects = projects };
     }
@@ -678,7 +585,7 @@ public class TaskRunnerService : BackgroundService
     /// <summary>Test seam: see <see cref="ProjectRunner.PublishPickupForTest"/>.</summary>
     internal bool PublishPickupForTest(string projectName, RunnerPickupWait? gate, IReadOnlyList<RunnerPickupSkip> skips)
     {
-        if (!_runners.TryGetValue(projectName, out var runner)) return false;
+        if (!TryGetRunner(projectName, out var runner)) return false;
         runner.PublishPickupForTest(gate, skips);
         return true;
     }
@@ -711,7 +618,7 @@ public class TaskRunnerService : BackgroundService
     public ModeChangeResult? RequestModeChange(string projectName, string mode, string? reason = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Start);
-        if (!_runners.TryGetValue(projectName, out var runner)) return null;
+        if (!TryGetRunner(projectName, out var runner)) return null;
         var validModes = new[] { "manual", "auto-single", "auto-continuous", "paused" };
         if (!validModes.Contains(mode))
             return new ModeChangeResult(ModeChangeOutcome.Invalid, runner.GetStatus().Mode, null, null);
@@ -738,7 +645,7 @@ public class TaskRunnerService : BackgroundService
     /// </summary>
     public IReadOnlyList<PendingDecisionEntry>? GetPendingDecisions(string projectName)
     {
-        if (!_runners.TryGetValue(projectName, out var runner)) return null;
+        if (!TryGetRunner(projectName, out var runner)) return null;
         return runner.GetPendingDecisions();
     }
 
@@ -750,8 +657,8 @@ public class TaskRunnerService : BackgroundService
         if (MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource))
             throw new TaskOperationException(AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal, 409);
 
-        var runner = _runners.Values.FirstOrDefault(r => r.Entry.Name == info.ProjectName);
-        if (runner == null) throw new TaskOperationException($"No runner configured for project '{info.ProjectName}' - check RootPath in WatchPaths config", 400);
+        var runner = _runners.GetValueOrDefault(RunnerKey(info.WatchPath));
+        if (runner == null) throw new TaskOperationException($"No runner configured for project '{info.ProjectName}' - save a local working directory in Project Settings", 400);
 
         if (ProjectExecutionPolicy.IsLocalExecution(_projectSettings.Get(info.ProjectName))
             && (SecurityProfiles.IsNetworked(_config)
@@ -822,7 +729,7 @@ public class TaskRunnerService : BackgroundService
         if (guard.Action == ContinueModeGuardAction.Reject)
             throw new TaskOperationException(guard.Message!, 409, ContinueModeGuardDecision.RefusalCode);
 
-        var runner = _runners.Values.FirstOrDefault(r => r.Entry.Name == info.ProjectName);
+        var runner = _runners.GetValueOrDefault(RunnerKey(info.WatchPath));
         if (runner == null) throw new TaskOperationException($"No runner configured for project '{info.ProjectName}'", 400);
 
         if (SecurityProfiles.IsNetworked(_config)
@@ -1539,7 +1446,7 @@ public class TaskRunnerService : BackgroundService
     public StuckLoopState? GetStuckLoopStateForJob(string jobId, string projectName)
     {
         if (string.IsNullOrEmpty(projectName)) return null;
-        return _runners.TryGetValue(projectName, out var runner)
+        return TryGetRunner(projectName, out var runner)
             ? runner.GetStuckLoopState(jobId)
             : null;
     }
@@ -1555,7 +1462,7 @@ public class TaskRunnerService : BackgroundService
     public RunActivityFacts GetRunActivityForJob(string jobId, string projectName)
     {
         if (string.IsNullOrEmpty(projectName)) return default;
-        return _runners.TryGetValue(projectName, out var runner)
+        return TryGetRunner(projectName, out var runner)
             ? runner.GetRunActivity(jobId)
             : default;
     }
@@ -1873,7 +1780,7 @@ public class TaskRunnerService : BackgroundService
     public QuotaFallbackStatus? GetQuotaFallbackForJob(string jobId, string projectName)
     {
         if (string.IsNullOrEmpty(projectName)) return null;
-        return _runners.TryGetValue(projectName, out var runner)
+        return TryGetRunner(projectName, out var runner)
             ? runner.GetQuotaFallback(jobId)
             : null;
     }
@@ -2014,8 +1921,12 @@ public class TaskRunnerService : BackgroundService
     public bool ClearActiveJobForProject(string projectName, string jobId, string reason)
     {
         if (string.IsNullOrEmpty(projectName) || string.IsNullOrEmpty(jobId)) return false;
-        if (!_runners.TryGetValue(projectName, out var runner)) return false;
-        return runner.ClearActiveJobIfMatches(jobId, reason);
+        if (TryGetRunner(projectName, out var runner) && runner.ClearActiveJobIfMatches(jobId, reason))
+            return true;
+        // A lane move may have captured the previous name just before the save.
+        // Its active card still belongs to the same runner during the drain.
+        return _runners.Values.Any(candidate => candidate != runner
+            && candidate.ProjectName == projectName && candidate.ClearActiveJobIfMatches(jobId, reason));
     }
 
     /// <summary>
@@ -2057,12 +1968,25 @@ public class TaskRunnerService : BackgroundService
     /// Activates a runner for a project created after host startup. This is
     /// intentionally idempotent so POST retries cannot duplicate pickup loops.
     /// </summary>
-    public bool EnsureRunner(WatchPathEntry rawEntry)
-    {
-        if (_runners.ContainsKey(rawEntry.Name)) return true;
+    public bool EnsureRunner(WatchPathEntry rawEntry) => EnsureRunner(rawEntry, bootSession: true);
 
+    private bool EnsureRunner(WatchPathEntry rawEntry, bool bootSession)
+    {
+        lock (_runnerRegistrationGate)
+            return EnsureRunnerLocked(rawEntry, bootSession);
+    }
+
+    private bool EnsureRunnerLocked(WatchPathEntry rawEntry, bool bootSession)
+    {
         var registryProject = _projectRegistry?.FindByStorageLocation(rawEntry.Path);
         var entry = ResolveRunnerEntry(rawEntry, registryProject);
+        var key = RunnerKey(entry.Path);
+        if (_runners.TryGetValue(key, out var existing))
+        {
+            existing.UpdateConfiguration(entry);
+            return true;
+        }
+
         if (string.IsNullOrWhiteSpace(entry.RootPath) || !Directory.Exists(entry.RootPath))
         {
             _logger.LogInformation(
@@ -2097,6 +2021,8 @@ public class TaskRunnerService : BackgroundService
             versions: _versions,
             goalPauses: _goalPauses,
             loadThrottle: _loadThrottle,
+            modelQualification: _modelQualification,
+            integrationPushQueue: _integrationPushQueue,
             modelMigrationCatalog: _modelMigrationCatalog,
             promptEnrichment: _promptEnrichment,
             dossierMaintenance: _dossierMaintenance,
@@ -2111,28 +2037,46 @@ public class TaskRunnerService : BackgroundService
             networked: SecurityProfiles.IsNetworked(_config),
             reviewInputDecisions: _reviewInputDecisions,
             workspaceQuota: _workspaceQuota,
-            selectionLedger: _selectionLedger);
+            selectionLedger: _selectionLedger,
+            projectRegistry: _projectRegistry);
         runner.ConfigureWatchdog(LoadWatchdogConfig(_config), PhaseBudgetTable.FromConfig(_config));
         runner.ConfigureCircuitBreaker(RunnerCircuitBreakerOptions.FromConfig(_config));
         runner.ConfigureStuckLoopBudget(LoadStuckLoopBudget(_config));
         runner.OnStatusChanged += status =>
         {
-            try { OnRunnerStatusChanged?.Invoke(entry.Name, status); }
+            try { OnRunnerStatusChanged?.Invoke(status.ProjectName, status); }
             catch (Exception ex) { _logger.LogWarning(ex, "OnRunnerStatusChanged subscriber threw for {Project}", entry.Name); }
         };
-        runner.OnModePersist += (mode, source) => _projectSettings.SetRunnerMode(entry.Name, mode, source);
+        runner.OnModePersist += (mode, source) => _projectSettings.SetRunnerMode(runner.ConfiguredName, mode, source);
 
-        if (!_runners.TryAdd(entry.Name, runner)) return true;
+        _runners[key] = runner;
         var saved = _projectSettings.Get(entry.Name);
         var savedMode = string.IsNullOrWhiteSpace(saved.DesiredRunnerMode) ? saved.RunnerMode : saved.DesiredRunnerMode;
         if (!string.IsNullOrWhiteSpace(savedMode) && savedMode != "manual") runner.RestoreMode(savedMode!);
         _logger.LogInformation("runner-activated project={Project} root={RootPath}", entry.Name, entry.RootPath);
-        _ = Task.Run(async () =>
+        if (bootSession) _ = Task.Run(async () =>
         {
             try { await runner.BootOrchestratorSessionAsync(CancellationToken.None); }
             catch (Exception ex) { _logger.LogWarning(ex, "Orchestrator boot failed for {Project}", entry.Name); }
         });
         return true;
+    }
+
+    /// <summary>Refresh the local runner after the registry and settings save succeeds.</summary>
+    internal IReadOnlyList<string> RefreshProjectConfiguration(ProjectRecord project, string? savedMode = null)
+    {
+        lock (_runnerRegistrationGate)
+        {
+            var entry = _scanner.GetWatchPaths().FirstOrDefault(candidate =>
+                WatchPathComparison.PathsEqual(candidate.Path, project.StorageLocation));
+            _scanner.InvalidateCache();
+            if (entry is null) return [];
+            if (!EnsureRunnerLocked(entry, bootSession: true)
+                || !_runners.TryGetValue(RunnerKey(entry.Path), out var runner)) return [];
+            if (savedMode is not null)
+                runner.RequestModeChange(savedMode, "api: PUT project execution runner");
+            return runner.PendingConfigurationJobIds();
+        }
     }
 
     /// <summary>
@@ -2157,6 +2101,7 @@ public class TaskRunnerService : BackgroundService
 
         return rawEntry with
         {
+            Name = registryProject?.DisplayName ?? rawEntry.Name,
             RootPath = effectiveWorkingDirectory ?? string.Empty,
             RepositoryPath = repositoryPath ?? string.Empty,
         };
@@ -2165,7 +2110,7 @@ public class TaskRunnerService : BackgroundService
     public bool StartRunner(string projectName)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Start);
-        if (!_runners.TryGetValue(projectName, out var runner)) return false;
+        if (!TryGetRunner(projectName, out var runner)) return false;
         // Starting is always immediate: auto-* never defers.
         runner.SetMode("auto-single", "api: POST /api/runner/{project}/start");
         return true;

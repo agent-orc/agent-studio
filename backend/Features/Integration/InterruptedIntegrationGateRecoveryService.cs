@@ -305,6 +305,8 @@ public sealed class InterruptedIntegrationGateRecoveryService
             throw new IOException("Integration gate recovery lost its publication fence.");
         if (!Directory.Exists(repoRoot))
             throw new IOException("Integration gate recovery repository is unavailable; custody is retained.");
+        if (_git.RepairCheckoutIntegrity(repoRoot, ct) is { } damage)
+            throw new IOException(damage + "; integration gate custody is retained.");
         var fetched = _git.FetchIntegrationBranch(repoRoot, integrationBranch, ct);
         if (fetched.Outcome == IntegrationBranchSyncOutcome.Error)
             throw new IOException(fetched.Error ?? "Integration gate recovery could not refresh origin; custody is retained.");

@@ -31,6 +31,8 @@ canonical layout:
       historical-integration-verification-v2.json
     test-runs/
       PROJ-023.json
+    workspace-skills/
+      <workspaceId>/<namespace>/<name>/<version>/
     move-follow-ups/
       <sequence>-<id>.json
       failed/
@@ -137,6 +139,12 @@ that reduces the project count, the current file is copied byte-for-byte to
 `projects.json.quarantine-<UTC timestamp>` and the
 `project-registry-shrink-quarantined` classification records both counts and
 paths.
+
+Workspace skill packages (AGT-5259) live under
+`<TaskRepository>/.metadata/workspace-skills/<workspaceId>/<namespace>/<name>/<version>/`
+with `package/`, `manifest.json` and an optional `retired.json`. A version is
+immutable and written only through the workspace skill routes; see
+[workspace skill packages](workspace-skill-packages.md).
 
 Per-project task counters move out of the sidecar `.task-counter.json` and onto the project record (`NextTaskKeySeq`). Display-keys like `ATP-130` are formatted as `<ShortCode>-<seq>` (e.g. `ATP` for the historic "Agent Task Processor" / `ASS` for the historic "Agent Software Studio" short code + sequence `130`; existing short codes are not auto-renamed by the agent-orchestrator rebrand because they are persisted on every existing card).
 

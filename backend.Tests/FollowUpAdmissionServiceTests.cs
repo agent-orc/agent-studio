@@ -1367,7 +1367,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var field = typeof(TaskRunnerService).GetField(
             "_runners", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var runners = (System.Collections.Concurrent.ConcurrentDictionary<string, ProjectRunner>)field.GetValue(service)!;
-        return runners[ProjectName];
+        return runners.Values.Single(runner => runner.ProjectName == ProjectName);
     }
 
     /// <summary>

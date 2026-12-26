@@ -53,6 +53,7 @@ public sealed partial class MergeIntoDevelopRunner
             IntegrationGateJournal.Open(jobFolderPath, new IntegrationGateJournalEntry
             {
                 Owner = journalOwner,
+                DeliverySha = delivery.ExpectedResultSha,
                 Project = project,
                 JobId = jobId,
                 RepoRoot = developerRoot,

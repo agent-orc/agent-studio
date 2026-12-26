@@ -699,6 +699,21 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         PollSeconds = 1,
     };
 
+    /// <summary>
+    /// AGT-5331: a direct lease start needs a card in Progress. Boot adoption
+    /// requeues a seeded Progress card that has no run, and a failed delivery
+    /// returns the card to Ready. The claim would move it back; this does.
+    /// </summary>
+    private void StartInProgress(WebApplicationFactory<Program> factory, string key, string? watchPath = null)
+    {
+        var path = watchPath ?? _watchPath;
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(key, path)!;
+        if (card.State == TaskStates.Progress) return;
+        var move = factory.Services.GetRequiredService<TaskStateMachine>().MoveJob(
+            card.Id, TaskStates.Progress, path, expectedSourceState: TaskStates.Ready);
+        Assert.Equal(MoveJobStatus.Success, move.Status);
+    }
+
     private void SeedTask(
         string state, string key, string title, string promptBody,
         string kind = TaskKinds.Task, string? cliType = null, string? model = null,

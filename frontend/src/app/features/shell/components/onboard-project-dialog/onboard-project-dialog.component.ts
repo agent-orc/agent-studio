@@ -92,7 +92,7 @@ export class OnboardProjectDialogComponent {
   protected readonly teamStepUp = signal(false);
   /** AGT-3809: a local URL project gets its server checkout in the create flow. */
   readonly createCheckout = signal(true);
-  readonly offerCheckout = computed(() => !this.standaloneRegistry() && this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
+  readonly offerCheckout = computed(() => !this.standaloneRegistry() && this.auth.status()?.profile !== 'networked' && this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
     && !!this.repositoryUrl().trim() && !this.repositoryPath().trim());
 
   private readonly form = viewChild(ProjectBasicsFormComponent);

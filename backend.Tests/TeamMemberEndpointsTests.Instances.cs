@@ -12,7 +12,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Project_teamMembers_of_one_agent_role_have_independent_records()

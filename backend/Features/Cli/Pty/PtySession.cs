@@ -217,7 +217,7 @@ public sealed class PtySession : IAsyncDisposable
 
     internal async Task AcceptClaudeFolderTrustAsync(CancellationToken ct)
     {
-        if (await ClaudeFolderTrust.AcceptAsync(SnapshotStripped, ClearBuffer, SendKeysAsync, () => ExitCode, ct))
+        if (await ClaudeFolderTrust.AcceptAsync(SnapshotRaw, ClearBuffer, SendKeysAsync, () => ExitCode, ct))
             await WaitForIdleAsync(idleMs: 1500, timeoutMs: 6000, ct);
     }
 

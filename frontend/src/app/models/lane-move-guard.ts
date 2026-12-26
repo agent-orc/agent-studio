@@ -234,6 +234,15 @@ export function describeMoveRefusal(
   if (code === 'completion-content-gap' || message.startsWith('Completion refused:')) {
     return contentGapRefusal(message);
   }
+  if (message === 'lane-changed') {
+    const current = payloadField(error, 'state');
+    return {
+      sentence: current
+        ? `The card moved to ${laneName(current)} since the board last refreshed.`
+        : 'The card moved to another lane since the board last refreshed.',
+      nextAction: 'Check the card where it is now, then move it again if you still want to.',
+    };
+  }
   if (code === 'run-attempt-missing') {
     return {
       sentence: 'The run that produced this delivery is no longer on record, so it cannot be accepted.',

@@ -59,13 +59,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         const string artifactDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string reviewRunnerId = "review-runner-e2e";
         const string reviewInstance = "review-host:4243";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote review plane", "Build and verify.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote review plane", "Build and verify.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var coding = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await coding.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await coding.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "coding-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -416,6 +417,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var coding = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await coding.RegisterAsync(deliveryProject, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await coding.AcquireLeaseAsync(
             new RAcquire(canonicalTaskKey, RunnerId, deliveryProject, "coding-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);

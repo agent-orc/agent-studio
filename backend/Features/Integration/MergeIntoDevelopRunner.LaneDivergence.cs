@@ -32,6 +32,11 @@ public sealed partial class MergeIntoDevelopRunner
     {
         if (_laneStallAlarm is null) return;
         var now = _gateTime.GetUtcNow().UtcDateTime;
+        if (GitService.IsCheckoutDamage(synchronized.Error))
+        {
+            _laneStallAlarm.CheckoutIntegrityObserved(project, watchPath, synchronized.Error, now);
+            return;
+        }
         if (synchronized.Success)
         {
             _laneStallAlarm.IntegrationLaneRecovered(project, branch, now);
