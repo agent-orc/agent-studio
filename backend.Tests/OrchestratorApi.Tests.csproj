@@ -87,6 +87,7 @@
   <!-- Block 6: same library-type aliases as the app, so tests resolve the adopted
        types to the CodingAgentRunner package too. -->
   <ItemGroup>
+    <!-- CliTypes is Studio-owned since CAR 0.9.0 dropped "gemini" (Antigravity's persisted id). -->
     <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
     <Using Include="AgentStudio.Cli.StudioCliPermissionFlags" Alias="CliPermissionFlags" />

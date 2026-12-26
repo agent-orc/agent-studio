@@ -1,0 +1,10 @@
+@if (error(); as message) {
+  <app-status-indicator tone="danger" [label]="message" [detail]="message" testId="orch-artifact-frame-error" />
+} @else if (srcdoc(); as doc) {
+  <iframe #frame class="artifact-frame" sandbox="allow-scripts" data-testid="orch-artifact-frame"
+          [attr.data-version]="version().id"
+          [attr.aria-label]="name() + ' ' + version().label + ', Alt+click an element to comment on it'"
+          [srcdoc]="doc"></iframe>
+} @else {
+  <app-loading-surface kind="list" label="Loading version…" />
+}

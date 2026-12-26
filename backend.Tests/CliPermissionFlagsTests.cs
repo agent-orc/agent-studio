@@ -80,6 +80,19 @@ public sealed class CliPermissionFlagsTests
         => Assert.Empty(CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.Custom));
 
     [Fact]
+    public void Gemini_ResolvesTheAgyDescriptorFlags()
+    {
+        // CodingAgentRunner 0.9.0 removed the Gemini CLI. Studio's persisted
+        // "gemini" id launches Antigravity through the agy descriptor, so its
+        // flags come from that descriptor and never from a Claude fallback.
+        var flags = CliPermissionFlags.For(
+            GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini), CliPermissionModes.Yolo);
+
+        Assert.Equal(["--dangerously-skip-permissions"], flags);
+        Assert.Equal(CliTypes.Agy, GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini));
+    }
+
+    [Fact]
     public void NullMode_NormalizesToYolo_PreservingHistoricBehaviour()
     {
         // A caller that never threads a mode keeps the maximum-autonomy default

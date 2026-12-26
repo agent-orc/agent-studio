@@ -1625,6 +1625,22 @@ occur. It is not a claim about tunnel transfer time.
   shows the open conversation's switch, else the chat model of the member the
   next message goes to, else the allow-list default, and stores a switch with
   its conversation through `POST /api/orchestrator/sessions/chat-model`.
+- `frontend/src/app/features/orchestrator/components/orchestrator-artifact-workspace/`:
+  the chat's artifacts next to the conversation (AGT-5168). Without artifacts
+  the side sheet's chat column renders unchanged; once the project has one,
+  the projected conversation and composer move into `<cac-artifact-workspace>`
+  beside `<cac-artifact-panel>` (coding-agent-chat 0.10.0; tabs below 700 px)
+  without being re-created. The list comes from
+  `GET /api/projects/{project}/artifacts` and each artifact's versions, and
+  refreshes on every `artifact.version` turn event, from the hub or replayed
+  for a turn of this browser. `orchestrator-artifact-frame/` renders a version
+  through `buildIsolatedHtmlSrcdoc(html, { elementReferences: true })` in an
+  `allow-scripts` frame without same-origin or network; an Alt+click posts
+  `agent-studio:isolated-html-element-ref` (`data-ref`, a CSS path of at most
+  four steps, a label), and the panel's `insertComment` puts
+  `Comment on <label> [<data-ref>] in <name>/v<N>: ` into the composer. The
+  turn metadata adapter maps `firstEventAt` and `firstTextAt`, measured from
+  `startedAt`, to `firstOutputMs` and `firstTextMs`.
 - `frontend/src/app/components/menu/`: text-only menu component.
 - `frontend/src/app/components/cli-model-selector/`: shared CLI/model picker.
 - `frontend/src/app/components/task-reference-microcard/`: compact, accessible

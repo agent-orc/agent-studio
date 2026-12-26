@@ -16,10 +16,11 @@ internal sealed record ClaudeRateLimitFrame(
     bool IsUsingOverage);
 
 /// <summary>
-/// Forgiving adapter for Claude Code rate-limit frames. Claude has shipped
-/// camelCase fields, while other stream surfaces commonly use snake_case.
-/// Both are accepted. Missing, unknown, or differently typed fields degrade
-/// to null/zero instead of failing the CLI read loop.
+/// Forgiving reader for Claude Code rate-limit frames, used by the activity
+/// renderer for its raw marker tail. Claude has shipped camelCase fields, while
+/// other stream surfaces commonly use snake_case. Both are accepted. Missing,
+/// unknown, or differently typed fields degrade to null/zero. Typed
+/// <c>RateLimitObserved</c> events come from CAR's <c>ClaudeEventAdapter</c>.
 /// </summary>
 internal static class ClaudeRateLimitEventParser
 {
@@ -48,20 +49,6 @@ internal static class ClaudeRateLimitEventParser
                 IsUsingOverage: Boolean(info, "isUsingOverage", "is_using_overage"));
             return true;
         }
-    }
-
-    public static bool TryMap(string? jsonLine, string jobKey, out CliRunEvent.RateLimitObserved? mapped)
-    {
-        mapped = null;
-        if (!TryParse(jsonLine, out var frame) || frame == null) return false;
-
-        mapped = new CliRunEvent.RateLimitObserved(
-            NormalizeWindow(frame.Window),
-            frame.Status,
-            frame.ResetsAt,
-            frame.OverageStatus,
-            frame.IsUsingOverage);
-        return true;
     }
 
     private static JsonElement Object(JsonElement parent, params string[] names)
@@ -119,12 +106,4 @@ internal static class ClaudeRateLimitEventParser
         }
         return 0;
     }
-
-    private static string? NormalizeWindow(string? window)
-        => window?.ToLowerInvariant() switch
-        {
-            "five_hour" or "five-hour" => "5-hour",
-            "seven_day" or "seven-day" => "weekly",
-            _ => window?.Replace('_', '-')
-        };
 }
