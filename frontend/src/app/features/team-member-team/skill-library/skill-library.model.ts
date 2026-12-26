@@ -7,6 +7,7 @@ export interface SkillLibraryEntry {
   id: string | null;
   kind: string | null;
   version: string | null;
+  status?: 'candidate' | 'released' | 'paused' | null;
   ownerRoleId: string | null;
   roles: string[];
   paths: string[];
@@ -16,6 +17,18 @@ export interface SkillLibraryEntry {
   scope: 'product' | 'workspace';
   /** The product skill id a workspace package is delivered instead of, or null. */
   replaces: string | null;
+}
+
+/** Older servers omit status. A future status gets a neutral indicator until the client recognizes it. */
+export function skillReleaseLabel(status: SkillLibraryEntry['status']) {
+  switch (status) {
+    case 'candidate': return { label: 'Candidate', tone: 'info' } as const;
+    case 'released': return { label: 'Released', tone: 'success' } as const;
+    case 'paused': return { label: 'Paused', tone: 'warning' } as const;
+    case null:
+    case undefined: return null;
+    default: return { label: 'Unknown', tone: 'neutral' } as const;
+  }
 }
 
 /** A card whose runs recorded the skill in their version set. */

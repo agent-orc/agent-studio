@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
@@ -38,20 +39,24 @@ public sealed class WorkspaceSkillStore
     private readonly ProjectRegistry? _projects;
     private readonly TimeProvider _clock;
     private readonly Func<IReadOnlyList<InstalledSkillPackage>> _product;
+    private readonly StudioDecisionStore? _decisions;
+    private IReadOnlyList<InstalledSkillPackage>? _retained;
     private readonly object _gate = new();
 
-    public WorkspaceSkillStore(IConfiguration configuration, ProjectRegistry projects, TimeProvider clock)
-        : this(Root(configuration), clock, projects)
+    public WorkspaceSkillStore(IConfiguration configuration, ProjectRegistry projects, TimeProvider clock, StudioDecisionStore decisions)
+        : this(Root(configuration), clock, projects,
+            decisions: string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null : decisions)
     {
     }
 
     internal WorkspaceSkillStore(string root, TimeProvider clock, ProjectRegistry? projects = null,
-        Func<IReadOnlyList<InstalledSkillPackage>>? product = null)
+        Func<IReadOnlyList<InstalledSkillPackage>>? product = null, StudioDecisionStore? decisions = null)
     {
         _root = root;
         _projects = projects;
         _clock = clock;
         _product = product ?? RunSkillSelector.InstalledPackages;
+        _decisions = decisions;
     }
 
     private static string Root(IConfiguration configuration) =>
@@ -59,18 +64,51 @@ public sealed class WorkspaceSkillStore
             ? Path.Combine(RegistryPaths.MetadataDir(repository), FolderName)
             : LocalStateRoot.Combine("agent-taskboard", FolderName);
 
+    // A single installation baseline covers workspaces that have not yet made a run.
+    internal void InitializeReleases()
+    {
+        _retained = _decisions?.DiscoverSkills(_product(), () => Directory.Exists(_root)
+            ? Directory.EnumerateDirectories(_root).Select(Path.GetFileName).OfType<string>()
+                .SelectMany(workspace => Available(workspace).Select(package => (workspace, package)))
+            : []);
+    }
+
+    private IEnumerable<InstalledSkillPackage> Available(string workspaceId) =>
+        Versions(workspaceId).Where(version => version.Retirement is null).Select(version => version.Package);
+
+    private IReadOnlyList<InstalledSkillPackage> Packages(string workspaceId)
+    {
+        if (_decisions is null)
+            return [.. _product().Select(package => package with { ReleaseStatus = "released" }),
+                .. Available(workspaceId).Select(package => package with { ReleaseStatus = "candidate" })];
+        var retained = _retained ?? throw new InvalidOperationException("The skill release catalogue has not been initialized.");
+        return _decisions.ReleasePackages(workspaceId, [.. retained, .. Available(workspaceId)]);
+    }
+
+    internal InstalledSkillPackage? Version(string workspaceId, string skillId, string version)
+    {
+        if (!RoleSkillValidator.IsId(skillId) || !RoleSkillValidator.IsVersion(version)) return null;
+        return Packages(workspaceId).FirstOrDefault(package => package.Error is null && package.Sidecar?.Id == skillId
+            && package.Sidecar.Version == version);
+    }
+
+    internal IReadOnlyList<InstalledSkillPackage> Library(string workspaceId) =>
+        SkillReleases.Catalogue(Packages(workspaceId), library: true);
+
     /// <summary>The product packages followed by the workspace's active packages: the catalogue of its runs.</summary>
     internal IReadOnlyList<InstalledSkillPackage> Catalogue(string workspaceId) =>
-        SkillCatalogue.Merge(_product(), Active(workspaceId));
+        SkillReleases.Catalogue(Packages(workspaceId), library: false);
 
     /// <summary>
     /// The catalogue of a card run: that of the workspace that owns the card's project, or the
-    /// product catalogue when the project is not registered.
+    /// product catalogue under the installation defaults when the project is not registered.
     /// </summary>
     internal IReadOnlyList<InstalledSkillPackage> Catalogue(TaskInfo task)
     {
         var project = _projects?.FindByStorageLocation(task.WatchPath) ?? _projects?.FindByIdOrDisplayName(task.ProjectName);
-        return project is null ? _product() : Catalogue(project.WorkspaceId);
+        return project is null
+            ? SkillReleases.Catalogue(_retained ?? _product(), library: false)
+            : Catalogue(project.WorkspaceId);
     }
 
     /// <summary>The highest non-retired version of each workspace skill id.</summary>
@@ -102,7 +140,7 @@ public sealed class WorkspaceSkillStore
                     ? (null, new(409, WorkspaceSkillUpload.VersionExists, stored.Retirement is null
                         ? $"{sidecar.Id} {sidecar.Version} is stored with other content. Publish a new version."
                         : $"{sidecar.Id} {sidecar.Version} is retired. Publish a new version."))
-                    : (new(SkillLibrary.Entry(stored.Package), stored.Manifest.Digest, false), null);
+                    : (new(UploadEntry(workspaceId, stored.Package), stored.Manifest.Digest, false), null);
 
             var package = Load(folder, candidate.Files.ToDictionary(pair => pair.Key,
                 pair => Encoding.UTF8.GetString(pair.Value), StringComparer.Ordinal));
@@ -114,9 +152,13 @@ public sealed class WorkspaceSkillStore
             var manifest = new WorkspaceSkillManifest(1, workspaceId, sidecar.Id, sidecar.Version, candidate.Digest,
                 candidate.Files.Keys.Order(StringComparer.Ordinal).ToArray(), _clock.GetUtcNow(), actor);
             Write(folder, candidate.Files, manifest);
-            return (new(SkillLibrary.Entry(package), candidate.Digest, true), null);
+            return (new(SkillLibrary.Entry(package with { ReleaseStatus = "candidate" }), candidate.Digest, true), null);
         }
     }
+
+    private SkillLibraryEntry UploadEntry(string workspaceId, InstalledSkillPackage package) =>
+        SkillLibrary.Entry(Version(workspaceId, package.Sidecar!.Id, package.Sidecar.Version)
+            ?? package with { ReleaseStatus = "candidate" });
 
     /// <summary>
     /// Retires a version from selection and keeps its bytes. False for an unknown version;

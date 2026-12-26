@@ -14,7 +14,7 @@ namespace AgentStudio.TeamMembers;
 /// </summary>
 public sealed record SkillLibraryEntry(string Package, string? Id, string? Kind, string? Version, string? OwnerRoleId,
     IReadOnlyList<string> Roles, IReadOnlyList<string> Paths, IReadOnlyList<string> Modes, string? Error,
-    string Scope = SkillCatalogue.ProductScope, string? Replaces = null);
+    string Scope = SkillCatalogue.ProductScope, string? Replaces = null, string? Status = null);
 
 /// <summary>A card whose runs recorded the skill in their version set (AGT-5052).</summary>
 public sealed record SkillUsageCard(string ProjectId, string ProjectName, string CardKey, string? Title, string? State,
@@ -61,7 +61,7 @@ internal static class SkillLibrary
         var sidecar = package.Sidecar!;
         return new(package.Package, sidecar.Id, sidecar.Kind, sidecar.Version, sidecar.OwnerRoleId, sidecar.Roles,
             sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).Distinct(StringComparer.Ordinal).ToArray(),
-            sidecar.Triggers.Modes, null, package.Scope, package.Replacing);
+            sidecar.Triggers.Modes, null, package.Scope, package.Replacing, package.ReleaseStatus);
     }
 
     /// <summary>Findings grouped by the skill version the review received, newest version activity first.</summary>

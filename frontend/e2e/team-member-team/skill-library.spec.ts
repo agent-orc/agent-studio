@@ -53,6 +53,8 @@ test('the Skill library lists the installed skills and opens one with its usage'
   const angular = library.getByTestId('skill-row-studio/angular');
   const dotnet = library.getByTestId('skill-row-studio/dotnet');
   await expect(angular).toContainText('v1.0.0');
+  await expect(dotnet).toContainText('Released');
+  const installed = await library.locator('[data-testid^="skill-row-"]').count();
   await expect(angular).toContainText('Area best practice');
   await expect(angular).toContainText('developer');
   await expect(dotnet).toContainText('quality-lead');
@@ -71,12 +73,17 @@ test('the Skill library lists the installed skills and opens one with its usage'
   await expect(detail.getByText('backend/**', { exact: true })).toBeVisible();
   await expect(detail.getByTestId('skill-unused')).toHaveText(/Not used yet/);
   await expect(detail.getByTestId('skill-unpinned')).toHaveText(/No project pins this skill/);
+  await expect(detail.getByText('Released', { exact: true })).toBeVisible();
   await capture(page, library, 'unused');
 
   // The used state: the real list with package errors added, and the real detail with two cards added.
   await page.route(url => url.pathname.endsWith(`/workspaces/${workspace.id}/skills`), async route => {
     const real = await route.fetch();
     const body = await real.json() as SkillLibraryEntry[];
+    for (const entry of body) {
+      if (entry.id === 'studio/angular') entry.status = 'candidate';
+      if (entry.id === 'studio/design') entry.status = 'paused';
+    }
     body.push({ package: 'studio-broken', id: null, kind: null, version: null, ownerRoleId: null, roles: [], paths: [], modes: [],
       error: 'schemaVersion must be 1.' });
     body.push({ package: 'studio-duplicate', id: null, kind: null, version: null, ownerRoleId: null, roles: [], paths: [], modes: [],
@@ -86,6 +93,7 @@ test('the Skill library lists the installed skills and opens one with its usage'
   await page.route(url => url.pathname.endsWith('/skills/studio/angular'), async route => {
     const real = await route.fetch();
     const body = await real.json() as SkillLibraryDetail;
+    body.skill.status = 'candidate';
     body.usage = [
       { projectId: 'demo-app', projectName: 'Demo App', cardKey: 'DEMO-42', title: 'Skill library list and detail panel',
         state: 'Review', lastUsedUtc: '2026-12-18T15:20:00Z', runs: 2, versions: ['1.0.0'] },
@@ -104,8 +112,11 @@ test('the Skill library lists the installed skills and opens one with its usage'
   const broken = library.getByTestId('skill-row-studio-broken');
   await expect(broken).toContainText('Package error');
   await expect(broken).toContainText('schemaVersion must be 1.');
-  await expect(library.getByRole('heading', { name: /9 skill packages · 2 with errors/ })).toBeVisible();
+  await expect(library.getByRole('heading', { name: `${installed + 2} skill packages · 2 with errors` })).toBeVisible();
+  await expect(angular).toContainText('Candidate');
+  await expect(library.getByTestId('skill-row-studio/design')).toContainText('Paused');
   await angular.getByRole('button').click();
+  await expect(detail).toContainText('Candidate');
   await expect(detail.getByRole('heading', { name: 'studio/angular', exact: true })).toBeVisible();
   const usage = detail.getByTestId('skill-usage');
   await expect(usage.getByRole('listitem')).toHaveCount(2);

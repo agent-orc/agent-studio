@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Security;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
@@ -119,6 +120,11 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var row = Assert.Single(await SkillRows(owner, alpha.WorkspaceId), entry => entry.Id == "acme/design");
         Assert.Equal(("workspace", "studio/design"), (row.Scope, row.Replaces));
+        Assert.Equal("candidate", row.Status);
+        Assert.Contains(SkillRun(factory, alpha, "candidate-run").Receipt.Candidates,
+            candidate => candidate.SkillId == "studio/design" && candidate.Reason == RunSkillSelection.Included);
+        await ReadOk(owner.PutAsJsonAsync($"/api/workspaces/{alpha.WorkspaceId}/skills/acme/design/versions/1.0.0/status",
+            new { status = "released", reason = "Use the workspace design rules." }));
         using var second = await UploadSkill(owner, alpha.WorkspaceId,
             WorkspaceSkillFiles("acme/design-two", body: DesignReplacement, replaces: "studio/design"));
         await AssertRefused(second, HttpStatusCode.Conflict, "skill-replacement-taken");
@@ -149,6 +155,81 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         using var retired = await owner.DeleteAsync($"/api/workspaces/{alpha.WorkspaceId}/skills/acme/design/1.0.0");
         Assert.Equal(HttpStatusCode.NoContent, retired.StatusCode);
         Assert.Contains(SkillRun(factory, alpha, "after-retire").Receipt.Candidates, candidate => candidate.SkillId == "studio/design");
+    }
+
+    [Fact]
+    public async Task Skill_status_controls_new_attempts_and_records_each_change_once()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var workspace = project.WorkspaceId;
+        var path = $"/api/workspaces/{workspace}/skills/acme/design/versions/";
+        async Task Decide(string version, string status) =>
+            await ReadOk(owner.PutAsJsonAsync(path + version + "/status", new { status, reason = "Design review " + status }));
+
+        using var first = await UploadSkill(owner, workspace,
+            WorkspaceSkillFiles("acme/design", body: DesignReplacement, replaces: "studio/design"));
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        using var invalid = await owner.PutAsJsonAsync(path + "1.0.0/status", new { status = "active", reason = "Invalid." });
+        await AssertRefused(invalid, HttpStatusCode.BadRequest, "invalid-skill-status");
+        using var blank = await owner.PutAsJsonAsync(path + "1.0.0/status", new { status = "released", reason = " " });
+        await AssertRefused(blank, HttpStatusCode.BadRequest, "invalid-skill-status");
+        using var unknown = await owner.PutAsJsonAsync(path + "2.0.0/status", new { status = "released", reason = "Unknown." });
+        await AssertRefused(unknown, HttpStatusCode.NotFound, "unknown-skill-version");
+        await Decide("1.0.0", "candidate");
+        await Decide("1.0.0", "released");
+        var before = SkillRun(factory, project, "first").Receipt.Candidates.Single(row => row.SkillId == "acme/design");
+        var files = WorkspaceSkillFiles("acme/design", body: "Revised instructions.", replaces: "studio/design");
+        files["skill.json"] = files["skill.json"].Replace("1.0.0", "1.1.0", StringComparison.Ordinal);
+        using var second = await UploadSkill(owner, workspace, files);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        Assert.Equal("candidate", (await SkillRows(owner, workspace)).Single(row => row.Id == "acme/design").Status);
+        Assert.Contains(before, SkillRun(factory, project, "candidate").Receipt.Candidates);
+        await Decide("1.1.0", "released");
+        await Decide("1.1.0", "released");
+        var released = SkillRun(factory, project, "second");
+        Assert.Contains("Revised instructions.", released.PromptText);
+        Assert.Contains(released.Receipt.Candidates, row => row.SkillId == "acme/design"
+            && row.Version == "1.1.0" && row.ContentDigest != before.ContentDigest);
+        await Decide("1.1.0", "paused");
+        Assert.Contains(before, SkillRun(factory, project, "rollback").Receipt.Candidates);
+        await Decide("1.0.0", "paused");
+        var omitted = SkillRun(factory, project, "paused");
+        Assert.Contains(omitted.Receipt.Candidates, row => row.SkillId == "acme/design" && row.Reason == "paused");
+        Assert.DoesNotContain(DesignReplacement, omitted.PromptText);
+        Assert.Null(AgentStudio.OrchestrationDecisions.RunSkillPolicy.AdmissionFailure(omitted, omitted.Receipt.Candidates));
+        var history = await ReadOk(owner.GetAsync("/api/versions/history/skill/acme/design"));
+        Assert.Equal(4, history.GetProperty("entries").EnumerateArray().Count(row =>
+            row.TryGetProperty("change", out var change) && change.ValueKind == JsonValueKind.Object
+                && change.GetProperty("reason").GetString()!.StartsWith("Design review ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Only_the_owning_role_can_decide_as_a_team_member()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var workspace = project.WorkspaceId;
+        var collection = $"/api/workspaces/{workspace}/team-members/instances";
+        var quality = await CreateNoteTeamMember(owner, collection, new("quality-lead", new(TeamMemberPlaces.Workspace, workspace)));
+        _clock.SetUtcNow(quality.ShadowUntil.AddHours(1));
+        using var current = await OwnerClientAsync(factory);
+        await ReadOk(current.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(current.PostAsJsonAsync($"/api/workspaces/{workspace}/team-members/renew-grants", new { }));
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var session = security.MintTeamMemberOccurrenceSession(workspace, quality.InstanceId!, "skill-release");
+        using var member = BearerClient(factory, session.Secret, "skill-release");
+        member.DefaultRequestHeaders.Add("X-Operator-Instruction-Source", "owner-chat");
+        var path = $"/api/workspaces/{workspace}/skills/studio/";
+        var change = new { status = "paused", reason = "Check instructions." };
+        using var refused = await member.PutAsJsonAsync(path + "design/versions/1.0.0/status", change);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        var accepted = await ReadOk(member.PutAsJsonAsync(path + "angular/versions/1.0.0/status", change));
+        Assert.Equal("paused", accepted.GetProperty("status").GetString());
+        var omitted = SkillRun(factory, project, "paused-angular");
+        Assert.Contains(omitted.Receipt.Candidates, row => row.SkillId == "studio/angular" && row.Reason == "paused");
     }
 
     private static RunSkillSelection SkillRun(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,

@@ -128,7 +128,7 @@ the dispatcher has no forecast. Each candidate contains `skillId`,
 `version`, `contentDigest`, `tokenCount` and `reason`. The digest is
 SHA-256 over the delivered UTF-8 text. Reasons are `included`,
 `excluded-trigger`, `excluded-mode`, `not-in-role`, `required-by`,
-`excluded-dependency`, `omitted-budget`, `omitted-size` and `source-missing`.
+`excluded-dependency`, `omitted-budget`, `omitted-size`, `source-missing`, `candidate` and `paused`.
 Fields whose source is unavailable may be null.
 Receipts appear in the card's results and do not count as authored deliverables.
 
@@ -248,6 +248,53 @@ and a receipt that cannot be stored finishes it with
 the design rule source for `studio/design`. Team member chat turns are not
 sessions in this map.
 
+## Workspace release status
+
+Studio stores a release decision for each workspace, qualified skill id and semantic
+version (AGT-5264). At the first startup with this feature, the installed product
+versions and every valid, non-retired workspace version already on disk start
+as `released`. Studio records this baseline once in `.metadata/decision-records.sqlite` under
+the task repository. The `skill_packages` table stores the installation baseline
+and immutable product archives. The `skill_releases` table keys workspace
+decisions by workspace, id and version. A version introduced by a later build
+or upload starts as a `candidate`, even in a workspace that has never opened
+the library. Restarting keeps existing decisions.
+Each product version retains its original bundle and sidecar across builds.
+Publish changed instructions under a new version. Workspace packages use their
+digest-checked immutable files. A retired version stays outside selection.
+
+For each new card selection or team member session, consider versions in descending
+semantic version order. Skip candidates. Use the newest `released` version,
+including its retained text, triggers and relations. If the newest non-candidate
+is `paused`, fall back to the newest older release. With no release, omit the
+skill, record `paused` (or `candidate` if every version is a candidate) on the
+receipt and admit the run. An unreleased replacement leaves the product skill
+eligible. A package that requires a paused or candidate-only skill is also
+omitted with the blocking status to keep its requirement closure intact.
+A [project pin](#pins) takes precedence over release status. A retry reuses its frozen selection. If several versions
+are paused and none is released, the receipt names the newest paused version.
+
+`PUT /api/workspaces/{workspaceId}/skills/{namespace}/{name}/versions/{version}/status`
+requires `workspace.administer` or an authenticated occurrence of an active
+team member in that workspace whose role matches that version's `ownerRoleId`.
+Studio derives the deciding role and actor from the caller. Send
+`{ "status": "released", "reason": "The owner reviewed the instructions." }`.
+The allowed statuses are `candidate`, `released` and `paused`. A successful
+request returns 200 with the requested version's [library row](#skill-library),
+including its new `status`. Use the row's `id` and `version` in the path.
+An invalid status or blank reason answers 400 `invalid-skill-status`.
+A caller without the required authority receives 403. An unknown workspace answers 404
+`unknown-workspace` and an unknown or retired version answers 404
+`unknown-skill-version`. Repeating the current status succeeds without a new decision.
+
+Each transition saves its deciding role and trimmed reason with a change
+record in the same transaction. `GET /api/versions/history/skill/{namespace}/{name}`
+returns that decision in `entries[].change`. The record identifies the workspace,
+semantic version, old and new status, deciding role, actor and reason. The
+content digest stays the same on both sides of the policy change.
+An upload returns its own version and status in
+`skill`. Replaying an identical upload preserves the current status.
+
 ## Pins
 
 A project pin (AGT-5258) fixes the text one skill delivers to new runs of a
@@ -294,7 +341,8 @@ evidence with the refusal code and freeze no selection.
 A pin applies to selections made after it is set. A card's frozen selection
 in `intake/developer-skill-selection-<mode>.json`, including its retries and
 fix rounds, keeps the text it froze, whether the pin was set or removed later.
-After `DELETE`, the next new selection delivers the current package text. The
+After `DELETE`, the next new selection follows the
+[workspace release status](#workspace-release-status). The
 design rule revision of the build is attached to a pinned `studio/design`
 text only when that text equals the package text of the build.
 
@@ -309,11 +357,15 @@ Team catalog. Its read routes declare `workspace.read` and answer
 workspace's catalogue, the installed product packages and the active
 [workspace packages](#workspace-skill-packages):
 `package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
-`modes`, `error`, `scope` and `replaces`. `scope` is `product` or `workspace`
+`modes`, `error`, `scope` and `replaces`, plus `status` for the newest version of each
+skill. The list and the detail's `skill` show its [release status](#workspace-release-status),
+including when new runs use an older release. Error rows have null status. Older responses can omit the field.
+The library uses the detail status for the same package and version when
+available and shows an unfamiliar status as Unknown. `scope` is `product` or `workspace`
 (AGT-5259); `replaces` is the product id a valid workspace package replaces, or
 null. A workspace row's `package` is `<id>@<version>`. `paths` lists the distinct globs of all `triggers.anyOf`
-selectors; a path matching any of them triggers the skill. Rows come from the
-same catalogue that run selection uses for the workspace's projects. An invalid sidecar, missing
+selectors; a path matching any of them triggers the skill. Rows include candidates awaiting release and paused versions.
+An invalid sidecar, missing
 delivery content or duplicate id answers a row with only `package` and the
 error message in `error`; its other fields are null or empty. Folders without
 a sidecar have no row. Valid rows come first, ordered

@@ -1,8 +1,12 @@
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TeamMembers;
 using AgentStudio.TestSupport;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -108,6 +112,131 @@ public sealed class WorkspaceSkillStoreTests : IDisposable
         Assert.Throws<JsonException>(() => SkillSidecarValidator.Parse(json));
         Assert.Equal("studio/core",
             SkillSidecarValidator.Parse(Sidecar("acme/rules", "1.0.0").TrimEnd('}') + ",\"replaces\":\"studio/core\"}").Replaces);
+    }
+
+    [Theory]
+    [InlineData("candidate", "released", "released", "1.10.0")]
+    [InlineData("paused", "paused", "released", "1.2.0")]
+    [InlineData("paused", "released", "released", "1.10.0")]
+    [InlineData("released", "released", "released", "2.0.0")]
+    [InlineData("candidate", "paused", "paused", "1.10.0")]
+    [InlineData("candidate", "candidate", "candidate", "2.0.0")]
+    public void The_library_shows_the_latest_version_and_selection_tracks_the_newest_release_or_omission(
+        string latest, string middle, string oldest, string expected)
+    {
+        InstalledSkillPackage Package(string version, string status) =>
+            SkillCatalogueRelationTests.Package("studio/core", version) with { ReleaseStatus = status };
+        InstalledSkillPackage[] versions =
+            [Package("1.2.0", oldest), Package("2.0.0", latest), Package("1.10.0", middle)];
+
+        Assert.Equal(latest, Assert.Single(SkillReleases.Catalogue(versions, library: true)).ReleaseStatus);
+        Assert.Equal(expected, Assert.Single(SkillReleases.Catalogue(versions, library: false)).Sidecar!.Version);
+    }
+
+    [Theory]
+    [InlineData("candidate")]
+    [InlineData("paused")]
+    public void An_unavailable_requirement_stays_out_of_the_prompt_and_allows_admission(string status)
+    {
+        var core = SkillCatalogueRelationTests.Package("studio/core") with { ReleaseStatus = status };
+        var job = SkillCatalogueRelationTests.Package("studio/runbook", requires: [new("studio/core", "^1.0.0")])
+            with { ReleaseStatus = "released" };
+        var selection = RunSkillSelector.Select(Role(("area-best-practice", "studio/runbook")),
+            "run", "coding", null, [core, job]);
+
+        Assert.DoesNotContain(selection.Receipt.Candidates, row => RunSkillSelection.IsDelivered(row.Reason));
+        Assert.All(selection.Packages, package => Assert.Null(package.Text));
+        Assert.Contains(selection.Receipt.Candidates, row => row.SkillId == "studio/core" && row.Reason == status);
+        Assert.Null(AgentStudio.OrchestrationDecisions.RunSkillPolicy.AdmissionFailure(selection, selection.Receipt.Candidates));
+    }
+
+    [Fact]
+    public void Deployment_retains_the_original_product_bundle_and_workspace_choices_across_restarts()
+    {
+        var (registry, decisions) = ReleaseDatabase();
+        var original = SkillCatalogueRelationTests.Package("studio/core", "1.0.0", text: "Original retained bundle.");
+        var upgrade = SkillCatalogueRelationTests.Package("studio/core", "1.1.0", text: "New bundle.");
+        WorkspaceSkillStore Start(InstalledSkillPackage current)
+        {
+            var store = new WorkspaceSkillStore(Path.Combine(_root, "uploads"), _clock, registry, () => [current], decisions);
+            store.InitializeReleases();
+            return store;
+        }
+
+        Assert.Equal("released", Assert.Single(Start(original).Library("one")).ReleaseStatus);
+        var next = Start(upgrade);
+        var pending = Assert.Single(next.Library("one"));
+        Assert.Equal("candidate", pending.ReleaseStatus);
+        Assert.Equal(original.Bundle, Assert.Single(next.Catalogue("one")).Bundle);
+        decisions.SetSkillRelease("one", pending, "released", "developer", "team-member:one", "Approved", _clock.GetUtcNow().UtcDateTime);
+        Assert.Equal(upgrade.Bundle, Assert.Single(next.Catalogue("one")).Bundle);
+        Assert.Equal(original.Bundle, Assert.Single(next.Catalogue("two")).Bundle);
+        decisions.SetSkillRelease("one", pending, "paused", "developer", "team-member:one", "Roll back", _clock.GetUtcNow().UtcDateTime);
+        var restarted = Start(upgrade);
+        Assert.Equal("paused", Assert.Single(restarted.Library("one")).ReleaseStatus);
+        Assert.Equal(original.Bundle, Assert.Single(restarted.Catalogue("one")).Bundle);
+        Assert.Equal("candidate", Assert.Single(restarted.Library("two")).ReleaseStatus);
+    }
+
+    [Fact]
+    public void Failed_history_insert_rolls_back_status_and_retry_records_the_transition_once()
+    {
+        var (_, decisions) = ReleaseDatabase();
+        var package = SkillCatalogueRelationTests.Package("studio/core") with { ReleaseStatus = "candidate" };
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+            $"Data Source={Path.Combine(_root, ".metadata", "decision-records.sqlite")}");
+        Assert.Equal("candidate", Assert.Single(decisions.ReleasePackages("one", [package])).ReleaseStatus);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER reject_release BEFORE INSERT ON decisions
+            BEGIN SELECT RAISE(ABORT, 'Simulated history write failure'); END;
+            """;
+        command.ExecuteNonQuery();
+
+        void Publish() => decisions.SetSkillRelease("one", package, "released", "developer", "team-member:one",
+            "Review complete.", _clock.GetUtcNow().UtcDateTime);
+
+        var refusal = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(Publish);
+        Assert.Contains("Simulated history write failure", refusal.Message);
+        Assert.Equal("candidate", Assert.Single(decisions.ReleasePackages("one", [package])).ReleaseStatus);
+        Assert.Empty(decisions.ChangeHistory(StudioVersionKinds.Skill, "studio/core"));
+
+        command.CommandText = "DROP TRIGGER reject_release";
+        command.ExecuteNonQuery();
+        Publish();
+        Publish();
+        Assert.Equal("released", Assert.Single(decisions.ReleasePackages("one", [package])).ReleaseStatus);
+        var change = Assert.Single(decisions.ChangeHistory(StudioVersionKinds.Skill, "studio/core"));
+        Assert.Equal("Review complete.", change.Reason);
+        Assert.Equal(StudioChangeActorKinds.TeamMember, change.ActorKind);
+    }
+
+    [Fact]
+    public void Deployment_seeds_existing_uploads_once_and_leaves_later_uploads_pending()
+    {
+        var folder = Path.Combine(_root, "uploads");
+        var product = SkillCatalogueRelationTests.Package("studio/core");
+        var existing = new WorkspaceSkillStore(folder, _clock, product: () => [product]);
+        Assert.Null(existing.Add("one", Upload("acme/rules", "1.0.0", "Existing."), "owner").Refusal);
+        var (registry, decisions) = ReleaseDatabase();
+        var store = new WorkspaceSkillStore(folder, _clock, registry, () => [product], decisions);
+        store.InitializeReleases();
+        Assert.Equal("released", store.Version("one", "acme/rules", "1.0.0")!.ReleaseStatus);
+        Assert.Null(store.Add("one", Upload("acme/rules", "1.1.0", "Published later."), "owner").Refusal);
+        store.InitializeReleases();
+        Assert.Equal("candidate", store.Version("one", "acme/rules", "1.1.0")!.ReleaseStatus);
+        Assert.Equal("1.0.0", store.Catalogue("one").Single(row => row.Sidecar?.Id == "acme/rules").Sidecar!.Version);
+    }
+
+    private (ProjectRegistry Registry, StudioDecisionStore Decisions) ReleaseDatabase()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        return (registry, new StudioDecisionStore(config, registry));
     }
 
     private WorkspaceSkillStore Store(IReadOnlyList<InstalledSkillPackage> product) =>

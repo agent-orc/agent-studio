@@ -36,6 +36,9 @@
                   (click)="select(entry, true)" (keydown)="onListKey($event, index)">
                   {{ entry.id ?? entry.package }}
                   @if (entry.version) { <span class="skill-version">v{{ entry.version }}</span> }
+                  @if (releases().get(entry.package); as status) {
+                    <app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" />
+                  }
                 </button>
                 @if (entry.error) {
                   <span class="skill-error">
@@ -64,6 +67,9 @@
             } @else {
               <dl class="facts">
                 <div><dt>Version</dt><dd>{{ entry.version }}</dd></div>
+                @if (releases().get(entry.package); as status) {
+                  <div><dt>Release status</dt><dd><app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" /></dd></div>
+                }
                 <div><dt>Kind</dt><dd>{{ kindLabel(entry.kind) }}</dd></div>
                 <div><dt>Owner role</dt><dd>{{ entry.ownerRoleId }}</dd></div>
                 <div><dt>Loaded by</dt><dd>{{ entry.roles.join(', ') }}</dd></div>
@@ -122,7 +128,7 @@
                       }
                     </ul>
                   } @else {
-                    <p class="muted" data-testid="skill-unpinned">No project pins this skill. Runs deliver the package text of this installation.</p>
+                    <p class="muted" data-testid="skill-unpinned">No project pins this skill. Runs follow the workspace release status.</p>
                   }
                 </div>
                 <div class="detail-section" data-testid="skill-findings">

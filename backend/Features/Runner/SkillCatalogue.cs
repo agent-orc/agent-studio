@@ -14,6 +14,8 @@ internal sealed record InstalledSkillPackage(string Package, SkillSidecarV1? Sid
     /// </summary>
     public string Scope { get; init; } = SkillCatalogue.ProductScope;
 
+    internal string? ReleaseStatus { get; init; }
+
     /// <summary>The product skill id a valid workspace package is delivered instead of, or null.</summary>
     internal string? Replacing => Scope == SkillCatalogue.WorkspaceScope && Error is null ? Sidecar?.Replaces : null;
 }
