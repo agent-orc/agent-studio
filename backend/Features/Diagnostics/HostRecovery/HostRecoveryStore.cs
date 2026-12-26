@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Diagnostics.HostRecovery;
@@ -71,7 +72,11 @@ public sealed class HostRecoveryStore
         lock (_gate)
         {
             if (_document.Outages.Any(existing => string.Equals(existing.Id, outage.Id, StringComparison.Ordinal)))
+            {
+                // A replay can follow a visible rename whose directory flush failed, even after restart.
+                AtomicJsonFileWriter.FlushDirectory(FilePath);
                 return false;
+            }
             var outages = _document.Outages.Append(outage)
                 .OrderByDescending(item => item.StartedAt)
                 .Take(MaxOutages)
@@ -98,12 +103,16 @@ public sealed class HostRecoveryStore
 
     private void Save(HostRecoveryDocument next)
     {
-        var temp = FilePath + ".tmp";
         try
         {
-            Directory.CreateDirectory(_folder);
-            File.WriteAllText(temp, JsonSerializer.Serialize(next, Json));
-            File.Move(temp, FilePath, overwrite: true);
+            DurableFile.WriteAllText(FilePath, JsonSerializer.Serialize(next, Json));
+        }
+        catch (DirectoryDurabilityException)
+        {
+            // The complete new document is already visible. Keep it as the base for the next
+            // mutation, but fail this request until a retry confirms durability.
+            _document = next;
+            throw;
         }
         catch (UnauthorizedAccessException error)
         {

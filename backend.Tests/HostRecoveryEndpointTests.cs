@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Diagnostics;
 using AgentStudio.Diagnostics.HostRecovery;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -101,6 +102,27 @@ public sealed class HostRecoveryEndpointTests : IDisposable
 
         Assert.ThrowsAny<IOException>(() => store.RecordOutage(Outage("x1")));
         Assert.Empty(store.Outages());
+    }
+
+    [Fact]
+    public void Outage_retry_confirms_a_visible_but_unconfirmed_publication()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var store = new HostRecoveryStore(_workspace);
+        var outage = Outage("uncertain");
+
+        using (AtomicFilePublication.OverrideDirectoryOperationsForTests(_ => 42, _ => -1, _ => { }))
+        {
+            Assert.Throws<DirectoryDurabilityException>(() => store.RecordOutage(outage));
+            Assert.Throws<DirectoryDurabilityException>(() => store.RecordOutage(outage));
+            Assert.Throws<DirectoryDurabilityException>(() => new HostRecoveryStore(_workspace).RecordOutage(outage));
+        }
+
+        Assert.False(store.RecordOutage(outage));
+        Assert.False(new HostRecoveryStore(_workspace).RecordOutage(outage));
+        Assert.Single(store.Outages());
+        Assert.True(store.RecordOutage(Outage("next")));
+        Assert.Equal(2, new HostRecoveryStore(_workspace).Outages().Count);
     }
 
     [Fact]
