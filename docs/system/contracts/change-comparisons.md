@@ -1,6 +1,6 @@
 # Change comparisons
 
-This page owns the optional comparison run of a prompt or skill change: the
+This page describes the comparison run of a prompt or skill change: the
 sampled cases, the cost estimate shown before the start, the Shadow replay,
 the blind scoring and the result kept on the change record (owner decision
 E57, AGT-4979). It builds on the [change records](decision-record-changes.md)
@@ -22,13 +22,9 @@ object at the old version and whose input the Studio stores:
 | team member run (`team-member:<workspace>:<key>`) | the kept assembled instructions (`prompt` `team-member-occurrence:<instance>`) and the grounds stored at the claim, checked against the receipt's grounds digest | instructions followed by the grounds JSON; notes are stored only as their digest, so both versions see the grounds without notes |
 | engine decision call (`engine:<occurrence>`) | the prompt of the job the receipt's call ran, with the receipt's grounds digest | the job prompt |
 
-Coding runs with stored launch references are listed as `coding` cases with
-`replayable: false` and no estimated cost. An exclusively coding sample is
-unavailable for replay, and a mixed sample replays only the eligible cases.
-Older coding runs, review decision calls and brief checks keep no input.
-A change whose object is read only by such runs answers
-"This prompt is used only by coding runs, which keep no stored inputs." (or
-the kinds found). The new version's input is the stored one with the old
+Prompt changes use the team and engine inputs above. A prompt used only by
+coding runs, reviews or brief checks has no replayable prompt sample.
+The new version's input is the stored one with the old
 version's text replaced by the new text; a run whose stored input does not
 contain the old text verbatim, such as a template with slots filled per run,
 is not sampled.
@@ -39,7 +35,26 @@ Shadow). The engine's own decision prompt ships with the decision library
 and is no watched object, so an engine call is sampled only when its version
 set names the changed prompt.
 
-The default is 5 cases; the Owner can choose 1 to 20 per comparison.
+Prompt comparisons default to five cases and accept a limit from 1 to 20.
+
+## Coding skill comparisons
+
+Open the content change for the candidate in the decision log. Uploading a
+workspace candidate or discovering a product candidate retains its bundle
+before release. The comparison needs two distinct retained texts. A status
+decision with the same digest on both sides cannot qualify a release.
+
+A skill plan fixes the target at 20, including when an older client supplies a
+smaller valid limit. Studio takes recent `coding:<project>:<card>:<attempt>`
+runs that delivered the old digest, rotating through project and mode groups
+in newest-first rounds. The recorded launch references resolve the base commit,
+mode, authored brief, ordered skill digests, platform rules, CLI, model and
+thinking level. New launches retain the brief and rendered rules by digest
+beside the launch references. For older inputs Studio accepts a current brief
+only when its content matches the recorded revision. An unavailable revision,
+unsupported sandbox or missing launch material makes the case unavailable.
+The plan lists it with `replayable: false` and zero cost. If none can run,
+the start is unavailable. Review and brief checks stay outside the sample.
 
 ## Estimate and start
 
@@ -52,30 +67,61 @@ model without a price adds nothing and marks the estimate as `priced: false`
 ("At least" in the view).
 
 Only the Owner starts a comparison, with the estimate the page showed. A
-start whose sample now costs another amount (rounded to cents) is refused
+start whose sample now costs another amount (exact for skills, rounded to
+cents for prompts) is refused
 with the new plan. One comparison per change runs at a time; a new start
 replaces a finished one.
 
 ## Shadow and scoring
 
-Every call is a one-shot CLI call: Claude without tools, Codex in its
+Prompt replays and judges use one-shot calls: Claude without tools, Codex in its
 read-only sandbox. The results are kept only as text in the comparison; they
 are never parsed into items, reports, cards or decisions.
 
-Neither replayable step has a review rubric of its own, so a judge run
-scores every case (`scoring: "judge"`) using the `change-comparison-judge.md`
-[runtime prompt](runtime-prompts.md#sources-and-precedence). It sees the
-input with the compared text left out (shortened to 12,000 characters) and both results (8,000 each)
-as A and B; which version
-is A is fixed per case from a hash of the change and the run, so the judge
-does not know it. It returns a score from 1 to 5 and a one-sentence note for
-each result. The version with the higher score is `better`, the other
-`worse`; equal scores are `same` for both.
+Each coding pair uses two fresh detached Git worktrees at the recorded base.
+The CLI receives the same frozen inputs on each side with only the target skill
+substituted. Claude and Codex use the one-shot scratch sandbox. Studio collects
+the patch and response and removes the checkout in a finally block, including
+on errors or cancellation. The judge receives neither checkout.
 
-Summary over the scored cases: `new-better` when the new version won more
-cases than it lost, `new-worse` when it lost more, `same` otherwise. A case
-whose call failed or whose judge returned no valid scores keeps its `error`
-and counts for neither side.
+The judge uses `change-comparison-judge.md` and the recorded route. A hash of
+the change and run fixes which result is A. The judge sees a blinded input
+excerpt (12,000 characters) and results A and B (8,000 characters each).
+For prompt changes it returns scores from 1 to 5 and notes. For coding it
+returns independent verdicts ordered by correctness including tests,
+permission safety, completeness of required instructions and content, then
+style. The stored case has `criteria` with `correctness`, `permissionSafety`,
+`completeness` and `style` as `better`, `worse` or `same` for the candidate,
+and `judgeModel`. Missing or invalid criteria fail the pair. A failed
+checkout, call or judge keeps a case error and contributes zero verdicts.
+
+The skill result's `report` gives `matched`, `insufficient`, `passes` and
+`criteria`. Each criterion carries `criterion`, `beforeVersion`, `afterVersion`
+(content digests), `judgeModels`, `cases` (distinct scored pairs), `wins`,
+`losses`, `ties`, `failed` and `missing` (unfilled sample slots). The win
+share is wins divided by all scored pairs including ties. `winShare`,
+`lower95` and `upper95` give the proportion and its 95% Wilson interval,
+all null with zero scored pairs. Failed or missing cases never count as ties.
+A skill run with fewer than 20 matched pairs is insufficient. Old results
+without coding verdicts stay readable and supply no release evidence.
+Prompt runs keep their aggregate summary over scored cases.
+
+## Release decision
+
+The [workspace status route](role-skills.md#workspace-release-status) checks
+the comparison inside the transaction that updates the release and appends
+its change step. A transition to `released` requires a completed comparison
+for that skill ID and candidate content digest with 20 distinct scored pairs.
+Correctness and completeness must each have wins greater than or equal to
+losses. Style gains cannot offset losses on either. An unmet gate answers
+409 `skill-comparison-required`. The workspace status stays as it was.
+
+A signed-in human Owner can send `{ "status": "released", "override": true,
+"reason": "Emergency correction approved after manual review." }`. Studio
+checks the Owner session independently of the deciding role. It rejects
+delegated overrides with 403 and blank reasons with 400. The change step
+stores `override: true`, the Owner decider and the trimmed reason in
+`reasons`. Repeating the current status succeeds without another step.
 
 ## Storage
 
@@ -94,7 +140,7 @@ Both routes check the record's project like the other decision record routes.
   and never calls a model. It returns `plan` (`decisionId`, `objectKind`,
   `objectId`, `beforeVersion`, `afterVersion`, `available`, `reason`,
   `limit`, `maxLimit`, `cases` with `run`, `kind`, `atUtc`, `cli`, `model`,
-  `thinkingLevel`, `estimatedUsd`, `priced`; `estimatedUsd`, `priced`) and
+  `thinkingLevel`, `estimatedUsd`, `priced`, `replayable`; `estimatedUsd`, `priced`) and
   `result`, the kept comparison or null. A record that is no prompt or skill
   change returns 404.
 - `POST /api/decision-records/{id}/comparison` with `{ cases, estimatedUsd }`
@@ -104,7 +150,9 @@ Both routes check the record's project like the other decision record routes.
   `error` (`comparison-unavailable`, `comparison-estimate-changed`,
   `comparison-running`), `message` and `plan`.
 
-The comparison fields: `decisionId`, `objectKind`, `objectId`,
+For coding results, the [criterion report](#shadow-and-scoring) appears in
+`result.report`. Each coding case adds `criteria` and `judgeModel`. The
+existing fields are `decisionId`, `objectKind`, `objectId`,
 `beforeVersion`, `afterVersion`, `state`, `summary`, `limit`, `startedBy`,
 `startedAtUtc`, `finishedAtUtc`, `estimatedUsd`, `actualUsd` and `cases`
 (`run`, `kind`, `atUtc`, `model`, `thinkingLevel`, `scoring`, `old` and `new`
@@ -116,5 +164,6 @@ The change record page of a prompt or skill change has the section
 "Comparison run": before a start the cases, model and level and the estimate
 with "Start comparison" for the Owner, or why no comparison is possible;
 afterwards the summary, estimated and actual cost and per case the score,
-verdict and note of the old and the new version. The page reads the result
+verdict and note of each prompt version or the skill criterion report and
+coding verdicts. The page reads the result
 again every five seconds while it runs.

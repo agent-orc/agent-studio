@@ -133,7 +133,7 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
     }
 
     [Fact]
-    public async Task Coding_launch_references_are_returned_and_listed_without_replay()
+    public async Task Coding_launch_references_with_missing_inputs_are_listed_and_refused()
     {
         using var factory = BuildFactory(configureServices: WithoutOrganisationWorker);
         var project = RegisterAlpha(factory);
@@ -154,6 +154,7 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
         Assert.True(JsonSerializer.SerializeToUtf8Bytes(response.CodingInput, ComparisonJson).Length < 16 * 1024);
         var view = (await ReadOk<ComparisonView>(owner.GetAsync($"/api/decision-records/{change}/comparison"), ComparisonJson))!;
         Assert.False(view.Plan.Available);
+        Assert.Equal(20, view.Plan.Limit);
         var candidate = Assert.Single(view.Plan.Cases);
         Assert.Equal(StudioComparisonCaseKinds.Coding, candidate.Kind);
         Assert.False(candidate.Replayable);
@@ -292,11 +293,36 @@ public abstract partial class TeamMemberEndpointsTests
     /// </summary>
     private protected sealed class ComparisonModel : IChangeComparisonModel
     {
+        internal bool Complete { get; set; }
+        internal bool FailNext { get; set; }
         internal ConcurrentQueue<ChangeComparisonCall> Calls { get; } = new();
 
         public Task<ChangeComparisonReply> RunAsync(ChangeComparisonCall call, CancellationToken ct)
         {
             Calls.Enqueue(call);
+            if (call.Worktree is { } checkout)
+            {
+                if (FailNext)
+                {
+                    FailNext = false;
+                    throw new IOException("Fixture call failed.");
+                }
+                var file = Path.Combine(checkout, "fixture.txt");
+                Assert.Equal("Recorded base", File.ReadAllText(file));
+                Assert.Contains("Frozen platform rules", call.Prompt, StringComparison.Ordinal);
+                Assert.Contains("Use the required spacing scale.", call.Prompt, StringComparison.Ordinal);
+                File.WriteAllText(file, call.Prompt.Contains("Short style.", StringComparison.Ordinal) ? "Short" : "Full");
+                return Task.FromResult(new ChangeComparisonReply(true, "Done", 100, 50, 0, 0, call.Model, null));
+            }
+            if (call.Prompt.Contains("Step: coding run", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("Short style.", call.Prompt, StringComparison.Ordinal);
+                var a = call.Prompt.Split("<<<RESULT A", StringSplitOptions.None)[1].Split("RESULT A>>>", StringSplitOptions.None)[0];
+                var style = a.Contains("+Short", StringComparison.Ordinal) ? "a" : "b";
+                var completeness = Complete ? "same" : style == "a" ? "b" : "a";
+                var verdicts = JsonSerializer.Serialize(new { correctness = "same", permissionSafety = "same", completeness, style });
+                return Task.FromResult(new ChangeComparisonReply(true, verdicts, 100, 50, 0, 0, call.Model, null));
+            }
             var text = call.Purpose switch
             {
                 "judge" => Judge(call.Prompt),

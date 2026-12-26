@@ -71,6 +71,9 @@ public sealed class WorkspaceSkillStore
             ? Directory.EnumerateDirectories(_root).Select(Path.GetFileName).OfType<string>()
                 .SelectMany(workspace => Available(workspace).Select(package => (workspace, package)))
             : []);
+        if (_retained is null) return;
+        foreach (var package in _retained.Where(package => package.ReleaseStatus == "candidate"))
+            Retain(package);
     }
 
     private IEnumerable<InstalledSkillPackage> Available(string workspaceId) =>
@@ -152,13 +155,24 @@ public sealed class WorkspaceSkillStore
             var manifest = new WorkspaceSkillManifest(1, workspaceId, sidecar.Id, sidecar.Version, candidate.Digest,
                 candidate.Files.Keys.Order(StringComparer.Ordinal).ToArray(), _clock.GetUtcNow(), actor);
             Write(folder, candidate.Files, manifest);
+            Retain(package);
             return (new(SkillLibrary.Entry(package with { ReleaseStatus = "candidate" }), candidate.Digest, true), null);
         }
     }
 
-    private SkillLibraryEntry UploadEntry(string workspaceId, InstalledSkillPackage package) =>
-        SkillLibrary.Entry(Version(workspaceId, package.Sidecar!.Id, package.Sidecar.Version)
+    private SkillLibraryEntry UploadEntry(string workspaceId, InstalledSkillPackage package)
+    {
+        Retain(package);
+        return SkillLibrary.Entry(Version(workspaceId, package.Sidecar!.Id, package.Sidecar.Version)
             ?? package with { ReleaseStatus = "candidate" });
+    }
+
+    private void Retain(InstalledSkillPackage package)
+    {
+        if (package is { Sidecar: { } sidecar, Bundle: { } text, Error: null })
+            _decisions?.KeepVersion(StudioVersionKinds.Skill, sidecar.Id, SkillExport.ContentDigest(text),
+                _clock.GetUtcNow().UtcDateTime, text);
+    }
 
     /// <summary>
     /// Retires a version from selection and keeps its bytes. False for an unknown version;

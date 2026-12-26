@@ -68,6 +68,9 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     string? Reasons, IReadOnlyList<StudioDecisionDecider> Deciders, string? Sensitivity = null,
     string? OverrideReference = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Override { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioDecisionReceiptEvidence? OrchestratorEvidence { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioBriefHoldEvidence? BriefHold { get; init; }

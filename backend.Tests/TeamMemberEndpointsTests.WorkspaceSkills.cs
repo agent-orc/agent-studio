@@ -4,7 +4,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Security;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
+using AgentStudio.Git;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
@@ -124,7 +127,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Contains(SkillRun(factory, alpha, "candidate-run").Receipt.Candidates,
             candidate => candidate.SkillId == "studio/design" && candidate.Reason == RunSkillSelection.Included);
         await ReadOk(owner.PutAsJsonAsync($"/api/workspaces/{alpha.WorkspaceId}/skills/acme/design/versions/1.0.0/status",
-            new { status = "released", reason = "Use the workspace design rules." }));
+            new { status = "released", @override = true, reason = "Use the workspace design rules." }));
         using var second = await UploadSkill(owner, alpha.WorkspaceId,
             WorkspaceSkillFiles("acme/design-two", body: DesignReplacement, replaces: "studio/design"));
         await AssertRefused(second, HttpStatusCode.Conflict, "skill-replacement-taken");
@@ -158,6 +161,107 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     }
 
     [Fact]
+    public async Task Coding_comparison_gates_the_uploaded_bundle_and_discards_each_checkout()
+    {
+        var model = new ComparisonModel();
+        using var factory = BuildFactory(configureServices: services =>
+        {
+            services.RemoveAll<IChangeComparisonModel>();
+            services.AddSingleton<IChangeComparisonModel>(model);
+        });
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var repo = Path.Combine(_workspace, "fixture-repo");
+        Directory.CreateDirectory(repo);
+        string FixtureGit(params string[] args)
+        {
+            var result = GitCommandRunner.Default.RunGitArgs(repo, args);
+            Assert.True(result.Code == 0, result.Err);
+            return result.Out.Trim();
+        }
+        FixtureGit("init", "--quiet");
+        File.WriteAllText(Path.Combine(repo, "fixture.txt"), "Recorded base");
+        FixtureGit("add", "fixture.txt");
+        FixtureGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Base");
+        var commit = FixtureGit("rev-parse", "HEAD");
+        File.WriteAllText(Path.Combine(repo, "fixture.txt"), "Live changes");
+        factory.Services.GetRequiredService<ProjectRegistry>().Update(project.Id,
+            new UpdateProjectRequest { RepositoryPath = repo }, factory.Services.GetRequiredService<WorkspaceRegistry>(),
+            new StudioUser { Id = "owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner, PasswordHash = "unused" });
+        var path = $"/api/workspaces/{project.WorkspaceId}/skills/acme/design/versions/";
+        using var original = await UploadSkill(owner, project.WorkspaceId,
+            WorkspaceSkillFiles("acme/design", body: DesignReplacement, replaces: "studio/design"));
+        await ReadOk(owner.PutAsJsonAsync(path + "1.0.0/status",
+            new { status = "released", @override = true, reason = "Initial version." }));
+        var selection = SkillRun(factory, project, "sample");
+        var capture = factory.Services.GetRequiredService<StudioVersionCapture>();
+        var decisions = factory.Services.GetRequiredService<StudioDecisionStore>();
+        const string brief = "Use the required spacing scale.";
+        void Record(int index) => capture.StartCodingRun(project.Id, "T-" + index, "attempt", null,
+            "codex", "gpt-6-sol", "high", selection, _clock.GetUtcNow().UtcDateTime,
+            RunDispositionPolicy.BriefVersion(brief), "coding", commit, "Frozen platform rules", brief);
+        Record(0);
+        var files = WorkspaceSkillFiles("acme/design", body: "Short style.", replaces: "studio/design");
+        files["skill.json"] = files["skill.json"].Replace("1.0.0", "1.1.0", StringComparison.Ordinal);
+        using var candidate = await UploadSkill(owner, project.WorkspaceId, files);
+        Assert.Equal(HttpStatusCode.Created, candidate.StatusCode);
+        var id = decisions.ChangeHistory(StudioVersionKinds.Skill, "acme/design")
+            .Single(row => row.Change!.BeforeVersion != row.Change.AfterVersion).DecisionId;
+        var url = $"/api/decision-records/{id}/comparison";
+        async Task<SkillComparisonReport> Compare(int expected)
+        {
+            var view = (await ReadOk<ComparisonView>(owner.GetAsync(url), ComparisonJson))!;
+            Assert.True(view.Plan.Available, view.Plan.Reason);
+            Assert.Equal(20, view.Plan.Limit);
+            Assert.Equal(expected, view.Plan.Cases.Count);
+            using var refused = await owner.PostAsJsonAsync(url, new StudioComparisonStartRequest(20, view.Plan.EstimatedUsd + 1));
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            using var started = await owner.PostAsJsonAsync(url, new StudioComparisonStartRequest(20, view.Plan.EstimatedUsd));
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            if (factory.Services.GetRequiredService<ChangeComparisonService>().Running(id) is { } running) await running;
+            var result = decisions.Comparison(id)!;
+            Assert.Equal(StudioComparisonStates.Completed, result.State);
+            var worktrees = model.Calls.Where(call => call.Worktree is not null).Select(call => call.Worktree).ToArray();
+            Assert.Equal(worktrees.Length, worktrees.Distinct().Count());
+            Assert.DoesNotContain(worktrees, Directory.Exists);
+            Assert.Equal("Live changes", File.ReadAllText(Path.Combine(repo, "fixture.txt")));
+            return result.Report!;
+        }
+        var route = path + "1.1.0/status";
+        var request = new { status = "released", reason = "Compared." };
+        var partial = await Compare(1);
+        Assert.True(partial.Insufficient);
+        Assert.All(partial.Criteria, line => Assert.Equal(19, line.Missing));
+        using var shortRun = await owner.PutAsJsonAsync(route, request);
+        Assert.Equal(HttpStatusCode.Conflict, shortRun.StatusCode);
+        for (var index = 1; index < 20; index++) Record(index);
+        var report = await Compare(20);
+        Assert.Equal(20, report.Matched);
+        var style = report.Criteria.Single(line => line.Criterion == "style");
+        Assert.Equal(1d, style.WinShare);
+        Assert.InRange(style.Lower95!.Value, 0.838, 0.840);
+        Assert.Equal(1d, style.Upper95!.Value, 10);
+        Assert.Equal(20, report.Criteria.Single(line => line.Criterion == "completeness").Losses);
+        Assert.Equal(20, report.Criteria.Single(line => line.Criterion == "style").Wins);
+        using var lost = await owner.PutAsJsonAsync(route, request);
+        Assert.Equal(HttpStatusCode.Conflict, lost.StatusCode);
+        model.Complete = true;
+        model.FailNext = true;
+        var incomplete = await Compare(20);
+        Assert.True(incomplete.Insufficient);
+        Assert.All(incomplete.Criteria, line =>
+        {
+            Assert.Equal(1, line.Failed);
+            Assert.Equal(19, line.Cases);
+            Assert.Equal(19, line.Wins + line.Losses + line.Ties);
+        });
+        using var failed = await owner.PutAsJsonAsync(route, request);
+        Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        Assert.True((await Compare(20)).Passes);
+        await ReadOk(owner.PutAsJsonAsync(route, request));
+    }
+
+    [Fact]
     public async Task Skill_status_controls_new_attempts_and_records_each_change_once()
     {
         using var factory = BuildFactory();
@@ -166,7 +270,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         var workspace = project.WorkspaceId;
         var path = $"/api/workspaces/{workspace}/skills/acme/design/versions/";
         async Task Decide(string version, string status) =>
-            await ReadOk(owner.PutAsJsonAsync(path + version + "/status", new { status, reason = "Design review " + status }));
+            await ReadOk(owner.PutAsJsonAsync(path + version + "/status", new { status, @override = status == "released", reason = "Design review " + status }));
 
         using var first = await UploadSkill(owner, workspace,
             WorkspaceSkillFiles("acme/design", body: DesignReplacement, replaces: "studio/design"));
@@ -178,7 +282,15 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         using var unknown = await owner.PutAsJsonAsync(path + "2.0.0/status", new { status = "released", reason = "Unknown." });
         await AssertRefused(unknown, HttpStatusCode.NotFound, "unknown-skill-version");
         await Decide("1.0.0", "candidate");
+        using var gated = await owner.PutAsJsonAsync(path + "1.0.0/status", new { status = "released", reason = "Review." });
+        await AssertRefused(gated, HttpStatusCode.Conflict, "skill-comparison-required");
         await Decide("1.0.0", "released");
+        var decisions = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var release = Assert.Single(decisions.ChangeHistory(StudioVersionKinds.Skill, "acme/design"));
+        var step = Assert.Single(decisions.Read(release.DecisionId)!.Timeline);
+        Assert.True(step.Override);
+        Assert.Equal("Design review released", step.Reasons);
+        Assert.Equal("owner", Assert.Single(step.Deciders).Kind);
         var before = SkillRun(factory, project, "first").Receipt.Candidates.Single(row => row.SkillId == "acme/design");
         var files = WorkspaceSkillFiles("acme/design", body: "Revised instructions.", replaces: "studio/design");
         files["skill.json"] = files["skill.json"].Replace("1.0.0", "1.1.0", StringComparison.Ordinal);
@@ -226,6 +338,9 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         var change = new { status = "paused", reason = "Check instructions." };
         using var refused = await member.PutAsJsonAsync(path + "design/versions/1.0.0/status", change);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        using var denied = await member.PutAsJsonAsync(path + "angular/versions/1.0.0/status",
+            new { status = "released", @override = true, reason = "Bypass." });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         var accepted = await ReadOk(member.PutAsJsonAsync(path + "angular/versions/1.0.0/status", change));
         Assert.Equal("paused", accepted.GetProperty("status").GetString());
         var omitted = SkillRun(factory, project, "paused-angular");

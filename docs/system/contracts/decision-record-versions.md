@@ -96,7 +96,10 @@ preferences.
   `skillDigests` (the delivered skill version entries), `platformRulesVersion`
   (the rendered rules hash or platform commit), `cli`, `model` and
   `thinkingLevel`. These references commit with the first version capture
-  and occupy less than 16 KB per attempt. A remote claim initially has a null
+  and occupy less than 16 KB per attempt. New captures retain the hash-verified
+  brief and rendered platform rules separately as version content for
+  [coding replay](change-comparisons.md#coding-skill-comparisons).
+  A remote claim initially has a null
   base; the fenced legacy runner launch renewal supplies `codingBaseCommit`
   from the prepared checkout. The first supplied base is retained.
 
