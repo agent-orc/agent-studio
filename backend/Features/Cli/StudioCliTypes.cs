@@ -1,41 +1,68 @@
+using CarCliTypes = CodingAgentRunner.Model.CliTypes;
+
 namespace AgentStudio.Cli;
 
 /// <summary>
-/// Studio's persisted CLI type vocabulary. The project files alias it as
-/// <c>CliTypes</c>. CodingAgentRunner 0.9.0 removed <c>gemini</c> from its own
-/// <c>CliTypes</c> and normalizes it to <c>claude</c>, but Studio keeps
-/// <c>gemini</c> as Antigravity's persisted identity in settings, cards and
-/// routes. The values and rules here are the ones of CodingAgentRunner 0.8.0;
-/// <see cref="GenericCliExecutionService.CarCliTypeFor"/> maps them to CAR descriptors;
-/// pass that descriptor id, not the Studio id, to CAR's per-CLI helpers.
+/// Studio's CLI type ids, reached through the project-wide <c>CliTypes</c> alias.
+/// CodingAgentRunner 0.9.0 removed <c>gemini</c>, but Studio still stores it as the
+/// id of its agy route in settings, cards and routes. This keeps the 0.8.0
+/// selection and normalization rules so stored values resolve as before.
 /// </summary>
 public static class StudioCliTypes
 {
-    public const string Claude = CodingAgentRunner.Model.CliTypes.Claude;
-    public const string Codex = CodingAgentRunner.Model.CliTypes.Codex;
-
-    /// <summary>Antigravity under its persisted Studio identity; launched through CAR's <c>agy</c> descriptor.</summary>
+    public const string Claude = CarCliTypes.Claude;
+    public const string Codex = CarCliTypes.Codex;
     public const string Gemini = "gemini";
+    public const string Antigravity = CarCliTypes.Antigravity;
+    public const string Agy = CarCliTypes.Agy;
+    public const string Human = CarCliTypes.Human;
 
-    public const string Antigravity = CodingAgentRunner.Model.CliTypes.Antigravity;
-    public const string Agy = CodingAgentRunner.Model.CliTypes.Agy;
-    public const string Human = CodingAgentRunner.Model.CliTypes.Human;
-
-    /// <summary>The selectable Studio CLI types.</summary>
+    /// <summary>All selectable CLI ids.</summary>
     public static readonly string[] All = [Claude, Codex, Gemini];
 
-    /// <summary>True for a selectable Studio CLI type, ignoring case.</summary>
-    public static bool IsValid(string? cliType)
-        => cliType is not null && All.Contains(cliType, StringComparer.OrdinalIgnoreCase);
+    /// <summary>True when <paramref name="type"/> is one of the selectable ids.</summary>
+    public static bool IsValid(string? type) =>
+        !string.IsNullOrWhiteSpace(type) && All.Contains(type, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Lower-cased Studio CLI type; the Antigravity driver names stay as they are,
-    /// and anything else falls back to <see cref="Claude"/>.
-    /// </summary>
-    public static string Normalize(string? cliType)
-    {
-        if (string.IsNullOrWhiteSpace(cliType)) return Claude;
-        var lower = cliType.ToLowerInvariant();
-        return IsValid(lower) || lower is Antigravity or Agy ? lower : Claude;
-    }
+    /// <summary>The CodingAgentRunner descriptor id for a Studio CLI id: <c>gemini</c> runs agy print mode.</summary>
+    public static string? CarDescriptor(string? type)
+        => string.Equals(type, Gemini, StringComparison.OrdinalIgnoreCase) ? Agy : type;
+
+    /// <summary>Canonicalize a CLI id; unknown or empty values fall back to <see cref="Claude"/>.</summary>
+    public static string Normalize(string? type) =>
+        string.Equals(type, Antigravity, StringComparison.OrdinalIgnoreCase)
+            ? Antigravity
+            : string.Equals(type, Agy, StringComparison.OrdinalIgnoreCase)
+                ? Agy
+                : IsValid(type) ? type!.ToLowerInvariant() : Claude;
+}
+
+/// <summary>
+/// Context modes through the project-wide <c>CliContextModes</c> alias. Studio's
+/// <c>gemini</c> id runs the agy descriptor, which keeps a shared context only;
+/// CodingAgentRunner 0.9.0 no longer knows <c>gemini</c> and would answer for Claude.
+/// </summary>
+public static class StudioCliContextModes
+{
+    public const string Clean = CodingAgentRunner.Model.CliContextModes.Clean;
+    public const string Shared = CodingAgentRunner.Model.CliContextModes.Shared;
+    public static readonly string[] All = CodingAgentRunner.Model.CliContextModes.All;
+    public static readonly string[] UserVisible = CodingAgentRunner.Model.CliContextModes.UserVisible;
+
+    public static bool IsValid(string? mode) => CodingAgentRunner.Model.CliContextModes.IsValid(mode);
+    public static string Normalize(string? mode) => CodingAgentRunner.Model.CliContextModes.Normalize(mode);
+    public static string DisplayName(string? mode) => CodingAgentRunner.Model.CliContextModes.DisplayName(mode);
+
+    public static bool SupportsClean(string? cliType)
+        => CodingAgentRunner.Model.CliContextModes.SupportsClean(StudioCliTypes.CarDescriptor(cliType));
+}
+
+/// <summary>
+/// Permission flags through the project-wide <c>CliPermissionFlags</c> alias: the
+/// flags the CLI is launched with. Studio's <c>gemini</c> id launches the agy descriptor.
+/// </summary>
+public static class StudioCliPermissionFlags
+{
+    public static IReadOnlyList<string> For(string? cliType, string? mode)
+        => CodingAgentRunner.Model.CliPermissionFlags.For(StudioCliTypes.CarDescriptor(cliType), mode);
 }

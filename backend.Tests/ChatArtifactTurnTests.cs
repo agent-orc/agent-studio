@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Bus;
+using AgentStudio.ChatSessions;
 using AgentStudio.Integration;
 using AgentStudio.Orchestrator;
 using AgentStudio.Projects;
@@ -12,6 +13,7 @@ using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -129,6 +131,26 @@ public sealed class ChatArtifactTurnTests : IDisposable
         _output.WriteLine("Studio data repository tree after two versions:\n" + string.Join('\n', tree));
         _output.WriteLine(metaJson);
         _output.WriteLine(StudioDataGit.Run(_data.Root, ["log", "--format=%s"]));
+    }
+
+    [Fact]
+    public async Task A_workstation_turn_runs_one_shot_with_its_scratch_folder_while_the_session_runtime_is_on()
+    {
+        var config = new ConfigurationBuilder().AddConfiguration(_config).AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Orchestrator:ChatSessionRuntime"] = ChatSessionPolicy.SessionRuntime }).Build();
+        var factory = new RefusingSessionFactory();
+        using var sessions = new ChatSessionRuntime(config, NullLogger.Instance, null, factory, new FakeTimeProvider(),
+            ChatSessionRuntime.IdleLimit, TimeSpan.FromSeconds(30));
+        var runner = new ArtifactWritingRunner();
+        runner.Writes["pomodoro"] = ChatArtifactRulesTests.Html("<p>v1</p>");
+
+        var (reply, events) = await SendAsync(Service(runner, sessions: sessions), "Build a pomodoro timer.",
+            new ChatSessionSender("local-default", null));
+
+        Assert.Equal(0, factory.Opened);
+        Assert.Equal("wrote pomodoro/v1", Assert.Single(reply.Artifacts!).Label);
+        Assert.Contains(events, item => item.Type == OrchestratorChatTurnEventTypes.ArtifactVersion);
+        Assert.Contains("=== ARTIFACTS ===", Assert.Single(runner.Prompts));
     }
 
     [Fact]
@@ -263,23 +285,25 @@ public sealed class ChatArtifactTurnTests : IDisposable
     private static ChatArtifactUpload Upload(string name, string html) =>
         new(name, Convert.ToBase64String(Encoding.UTF8.GetBytes(html)));
 
-    private OrchestratorChatService Service(OrchestratorRunner runner, RemoteChatWorkBroker? broker = null)
+    private OrchestratorChatService Service(OrchestratorRunner runner, RemoteChatWorkBroker? broker = null,
+        ChatSessionRuntime? sessions = null)
     {
         var sessionStore = new GlobalOrchestratorSessionStore(_config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
         var bootstrap = new GlobalOrchestratorBootstrap(NullLogger<GlobalOrchestratorBootstrap>.Instance,
             sessionStore, runner, _scanner, _config);
         return new OrchestratorChatService(TokenTestServices.Pricing(), new OrchestratorChat(NullLogger<OrchestratorChat>.Instance),
             runner, sessionStore, bootstrap, _scanner, _config, NullLogger<OrchestratorChatService>.Instance,
-            projectSettings: _settings, projects: _projects, remoteWork: broker, artifacts: _store);
+            projectSettings: _settings, projects: _projects, remoteWork: broker, artifacts: _store,
+            chatSessions: sessions);
     }
 
     private async Task<(OrchestratorChatTurn Reply, IReadOnlyList<OrchestratorChatTurnEvent> Events)> SendAsync(
-        OrchestratorChatService service, string text)
+        OrchestratorChatService service, string text, ChatSessionSender? sender = null)
     {
         var stream = new OrchestratorChatTurnStream(ProjectName, Guid.NewGuid().ToString("N")[..12], ProjectName);
         var reply = await service.SendAsync(ProjectName, WatchPath,
             new SendOrchestratorChatRequest(text, Attachments: null, Model: ModelIds.Gpt56Sol, ThinkingLevel: "medium"),
-            clientId: null, context: null, stream, CancellationToken.None);
+            clientId: sender?.ClientId, context: null, stream, CancellationToken.None, sender);
         return (reply, stream.Page(0).Events);
     }
 
@@ -287,6 +311,17 @@ public sealed class ChatArtifactTurnTests : IDisposable
     private string[] Tree() =>
         StudioDataGit.List(_data.Root, _data.Observe().CommitSha!).Where(entry => entry.IsRegularFile)
             .Select(entry => entry.Path).Order(StringComparer.Ordinal).ToArray();
+
+    private sealed class RefusingSessionFactory : IChatCliSessionFactory
+    {
+        public int Opened { get; private set; }
+
+        public Task<ChatCliSession> OpenAsync(ChatCliSessionRequest request, CancellationToken ct)
+        {
+            Opened++;
+            throw new InvalidOperationException("An artifact turn must not open a session.");
+        }
+    }
 
     /// <summary>Stands in for the Codex one-shot: writes the scripted artifacts into the turn's scratch folder.</summary>
     private sealed class ArtifactWritingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)
