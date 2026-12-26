@@ -956,7 +956,9 @@ behaviour and never asks.
 rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind
 except `unavailable`), `HostMayExecute` (the reported envelope, else the host's
 latest receipt), `TerminalStatus` (red without the envelope or with a failed
-canary is `inconclusive`) and `LiftRefusal` for the Owner's lift of the current
+canary is `inconclusive`), `FirstMemoryFailure` (a failed command with high
+events and at least ten seconds of full memory stalls makes the receipt
+inconclusive before red-test triage) and `LiftRefusal` for the Owner's lift of the current
 stop. `PostMergeVerification.ForPlacement` measures the newest pending tip
 while a fresh-run request exists.
 
