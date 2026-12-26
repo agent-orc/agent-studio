@@ -30,6 +30,16 @@ export interface SkillUsageCard {
   versions: string[];
 }
 
+/** A project pin of the skill (AGT-5258): runs of that project deliver the retained text of `digest`. */
+interface SkillLibraryPin {
+  projectId: string;
+  projectName: string;
+  version: string;
+  digest: string;
+  setBy: string;
+  setAtUtc: string;
+}
+
 /** A review finding that names the skill, on the card it was raised for (AGT-5267). */
 interface SkillFindingView {
   projectId: string;
@@ -54,6 +64,7 @@ export interface SkillVersionFindings {
 export interface SkillLibraryDetail {
   skill: SkillLibraryEntry;
   usage: SkillUsageCard[];
+  pins: SkillLibraryPin[];
   findings: SkillVersionFindings[];
 }
 

@@ -27,8 +27,12 @@ public sealed record SkillFindingView(string ProjectId, string ProjectName, stri
 /// <summary>The findings raised against one skill version, newest first.</summary>
 public sealed record SkillVersionFindings(string? Version, IReadOnlyList<string> Digests, IReadOnlyList<SkillFindingView> Findings);
 
+/// <summary>
+/// The skill, its cards, the pins of readable projects in the workspace (AGT-5258) and the
+/// review findings per version (AGT-5267).
+/// </summary>
 public sealed record SkillLibraryDetail(SkillLibraryEntry Skill, IReadOnlyList<SkillUsageCard> Usage,
-    IReadOnlyList<SkillVersionFindings> Findings);
+    IReadOnlyList<SkillLibraryPin> Pins, IReadOnlyList<SkillVersionFindings> Findings);
 
 /// <summary>A project the revision card can be created in, with its findings on the version.</summary>
 public sealed record SkillRevisionProject(string Id, string Name, int Findings);

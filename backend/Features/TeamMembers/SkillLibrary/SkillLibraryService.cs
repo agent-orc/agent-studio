@@ -9,10 +9,11 @@ namespace AgentStudio.TeamMembers;
 /// <summary>
 /// AGT-5076: the Skill library. It lists the skill packages runs in one workspace can receive,
 /// the product packages and the workspace's own (AGT-5259, <see cref="WorkspaceSkillStore.Catalogue(string)"/>),
-/// through the sidecar validator, and per skill the cards of the workspace whose runs recorded it in their version set.
+/// through the sidecar validator, and per skill the cards of the workspace whose runs recorded it in their version set
+/// and the project pins of that workspace (AGT-5258).
 /// </summary>
 internal sealed class SkillLibraryService(StudioDecisionStore decisions, ProjectRegistry projects, ITaskScanner scanner,
-    AgentStudio.Runtime.BuildIdentity build, WorkspaceSkillStore workspaceSkills)
+    AgentStudio.Runtime.BuildIdentity build, WorkspaceSkillStore workspaceSkills, ProjectSkillPinService pins)
 {
     /// <summary>
     /// AGT-5268: the export archive of one installed skill version and the skills it requires,
@@ -41,7 +42,7 @@ internal sealed class SkillLibraryService(StudioDecisionStore decisions, Project
     {
         if (List(workspaceId).FirstOrDefault(entry => entry.Id == skillId) is not { } skill) return null;
         var inWorkspace = projects.List().Where(project => project.WorkspaceId == workspaceId && shows(project.Id)).ToArray();
-        if (inWorkspace.Length == 0) return new(skill, [], []);
+        if (inWorkspace.Length == 0) return new(skill, [], [], []);
 
         var cards = inWorkspace.ToDictionary(project => project.Id, _ => new Dictionary<string, TaskInfo>(StringComparer.OrdinalIgnoreCase));
         foreach (var card in scanner.ScanAllJobs())
@@ -65,7 +66,8 @@ internal sealed class SkillLibraryService(StudioDecisionStore decisions, Project
             usage.Add(new(project.Id, project.DisplayName, group.Key.Key, card?.Title, card?.State, runs[0].Run.AtUtc, runs.Length,
                 runs.Select(pair => pair.Run.Version).OfType<string>().Distinct(StringComparer.Ordinal).ToArray()));
         }
-        return new(skill, usage.OrderByDescending(card => card.LastUsedUtc).ToArray(), Findings(skillId, inWorkspace));
+        return new(skill, usage.OrderByDescending(card => card.LastUsedUtc).ToArray(), pins.ForSkill(skillId, inWorkspace),
+            Findings(skillId, inWorkspace));
     }
 
     /// <summary>

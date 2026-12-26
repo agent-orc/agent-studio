@@ -29,7 +29,7 @@ public enum RunRejectReason
     /// <summary>The orchestrator cannot run coding work locally.</summary>
     RemoteExecutionRequired,
     /// <summary>The Developer skill selection failed admission: overflow, a
-    /// missing required skill or a conflict. <see cref="RunRejection.Code"/> names which.</summary>
+    /// missing pinned or required skill or a conflict. <see cref="RunRejection.Code"/> names which.</summary>
     SkillContextOverflow
 }
 

@@ -130,7 +130,8 @@ public static class RunSkillPolicy
 
     /// <summary>
     /// Checks <paramref name="candidates"/> applied over the selection's
-    /// receipt: a required budget omission fails with
+    /// receipt: a required pinned skill whose kept text is missing fails with
+    /// <c>skill-pin-missing</c>, a required budget omission with
     /// <c>skill-context-overflow</c>, a delivered skill whose requirement is
     /// not delivered with <c>skill-dependency-missing</c>, and two delivered
     /// skills that conflict with <c>skill-conflict</c>.
@@ -139,6 +140,14 @@ public static class RunSkillPolicy
     {
         var entries = candidates.ToArray();
         var optionalIds = OptionalSkillIds(selection);
+        // A project pin names exact text; a required skill never falls back to the package text.
+        var pinMissing = entries.Where(candidate => !optionalIds.Contains(candidate.SkillId)
+            && candidate.Reason == RunSkillSelection.SourceMissing
+            && selection.PinnedSkillIds.Contains(candidate.SkillId, StringComparer.Ordinal)).ToArray();
+        if (pinMissing.Length > 0)
+            return new(RunSkillSelection.PinMissing,
+                "The version store no longer keeps the text of a required pinned Developer skill.", pinMissing);
+
         var overflow = entries.Where(candidate => candidate.Reason == RunSkillSelection.OmittedBudget
             && !optionalIds.Contains(candidate.SkillId)).ToArray();
         if (overflow.Length > 0)
