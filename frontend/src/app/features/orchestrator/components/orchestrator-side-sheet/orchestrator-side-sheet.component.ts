@@ -383,6 +383,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** CH-6: the context's server-side follow-up queue, shown by the composer and the conversation view. */
   readonly followUps = inject(OrchestratorChatFollowUpStore);
   readonly queuedFollowUps = computed(() => this.followUps.itemsFor(this.contextKey()));
+  readonly followUpCapabilities = computed(() => this.followUps.capabilities(this.contextKey(), this.sending()));
   readonly errorMsg = signal<string | null>(null);
   readonly executionContext = signal<ChatExecutionContext | null>(null);
   readonly executionReadiness = signal<ChatExecutionReadiness | null>(null);
@@ -1006,12 +1007,9 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     });
   }
 
-  /**
-   * CH-6: a message typed while a turn runs goes to the context's server-side
-   * queue with the same body a send carries. Commands and directives need no
-   * turn, so they run at once as before.
-   */
-  async onFollowUpQueued(item: ChatQueuedFollowUp, answer?: QuestionReply['answer']): Promise<void> {
+  /** CH-6 and TM-12: a message typed during a turn is queued, or with `steer` handed into the running turn's
+   *  CLI session, with the same body a send carries. Commands and directives still run at once. */
+  async onFollowUp(item: ChatQueuedFollowUp, steer = false, answer?: QuestionReply['answer']): Promise<void> {
     const contextKey = this.contextKey();
     const text = chatMessageText(item.text, item.attachments?.length ?? 0);
     if (!contextKey || !text) return;
@@ -1023,7 +1021,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     const sent = await this.composeSend(contextKey, text, answer, item.attachments).catch((err: unknown) =>
       void this.errorMsg.set(orchestratorContextErrorMessage(err, 'Failed to attach the images')));
     if (!sent) return;
-    this.followUps.queue(contextKey, item, sent.body);
+    this.followUps[steer ? 'steer' : 'queue'](contextKey, item, sent.body);
     sent.accepted();
   }
 
@@ -1066,7 +1064,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** CH-9: an option click goes out as the next user message carrying its structured answer. */
   onOptionChosen(choice: QuestionChoice): void {
     const reply = questionReply(this.turns(), choice);
-    if (reply) void (this.sending() ? this.onFollowUpQueued(reply.message, reply.answer) : this.onSubmit(reply.message, reply.answer));
+    if (reply) void (this.sending() ? this.onFollowUp(reply.message, false, reply.answer) : this.onSubmit(reply.message, reply.answer));
   }
 
   /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */

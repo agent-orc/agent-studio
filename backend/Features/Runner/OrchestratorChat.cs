@@ -311,7 +311,10 @@ public class OrchestratorChat
     }
 }
 
-/// <summary>One accepted steering message within a session turn.</summary>
+/// <summary>
+/// One accepted steering message within a session turn (AGT-5106). Replies stored before
+/// TM-12 may carry them; TM-12 stores a delivered follow-up as its own user turn instead.
+/// </summary>
 public sealed record OrchestratorChatSteeringMessage(string Id, DateTime At, string Text);
 
 /// <summary>
@@ -530,7 +533,7 @@ public class OrchestratorChatService
     private readonly ITokenPricing _pricing;
     private readonly OrchestratorChat _chat;
     private readonly OrchestratorRunner _runner;
-    private readonly CodexAppServerChatRuntime? _chatSessions;
+    private readonly ChatSessionRuntime? _chatSessions;
     private readonly GlobalOrchestratorBootstrap _bootstrap;
     private readonly TaskScannerService _scanner;
     private readonly ILogger<OrchestratorChatService> _logger;
@@ -602,7 +605,7 @@ public class OrchestratorChatService
         ChatActionService? actions = null,
         ChatRecipientResolver? recipients = null,
         ChatMemberGrounds? memberGrounds = null,
-        CodexAppServerChatRuntime? chatSessions = null,
+        ChatSessionRuntime? chatSessions = null,
         ChatMemberProposals? memberProposals = null,
         ChatArtifactStore? artifacts = null,
         OrchestratorSessionRegistry? sessions = null)
@@ -784,6 +787,20 @@ public class OrchestratorChatService
         _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
     }
 
+    /// <summary>
+    /// Store a follow-up the running turn's CLI read (TM-12) as a user turn, so
+    /// the transcript and the next turn's continuity show what the answer covers.
+    /// </summary>
+    internal Task AppendDeliveredFollowUpAsync(string projectName, string watchPath, OrchestratorContextKey? context,
+        SendOrchestratorChatRequest req, CancellationToken ct)
+        => AppendTurnAsync(projectName, watchPath, context, new OrchestratorChatTurn
+        {
+            Role = OrchestratorChatRoles.User,
+            Text = req.Text,
+            Attachments = req.Attachments,
+            Answer = ChatQuestionParser.NormalizeAnswer(req.Answer).Answer,
+        }, ct);
+
     internal async Task<ChatRecipientResponse> PreviewRecipientAsync(
         string projectName, string watchPath, OrchestratorContextKey context, string text, CancellationToken ct)
     {
@@ -961,6 +978,7 @@ public class OrchestratorChatService
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
                                 invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing,
+                                RemoteSessionTurn(stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd()),
                                 artifacts: artifactProject is not null).ConfigureAwait(false);
                             remoteResult = remote;
                             timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
@@ -1355,6 +1373,23 @@ public class OrchestratorChatService
         _ => cli,
     };
 
+    /// <summary>
+    /// The session form of a streamed remote turn (E1): the Runner keeps one CLI
+    /// session per conversation, that is per context and team member. Synchronous
+    /// sends and an installation with the session runtime off stay one-shot.
+    /// </summary>
+    private RemoteChatSessionTurn? RemoteSessionTurn(OrchestratorChatTurnStream? stream, string contextKey,
+        OrchestratorChatPromptComposition composition, string userText)
+    {
+        if (stream is null || !ChatSessionPolicy.Enabled(_config["Orchestrator:ChatSessionRuntime"])) return null;
+        var member = composition.Member;
+        return new RemoteChatSessionTurn(
+            member is null ? contextKey : $"{contextKey}#{member.InstanceId}",
+            ChatSessionPrompts.ContextHash(composition.Grounds, member?.Instructions),
+            ChatSessionPrompts.Refresh(composition.Grounds, member?.Instructions, userText),
+            userText);
+    }
+
     internal const string RemoteAgyUnsupportedMessage =
         "The project's Runner cannot run agy chat turns yet. Choose a Claude or Codex model for this chat.";
 
@@ -1365,7 +1400,7 @@ public class OrchestratorChatService
         string workingDirectory, string projectName, string watchPath,
         CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null,
         Action<string, string, string?>? recordSelectedModel = null,
-        ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null,
+        ChatRuntimeTurn? chatTurn = null, ChatSessionRuntime? sessions = null, ChatSessionSender? sender = null,
         string? artifactScratch = null)
     {
         var plan = selection?.Select(ModelSelectionCall.FromAdmission(
@@ -1392,11 +1427,12 @@ public class OrchestratorChatService
         var turn = chatTurn ?? new ChatRuntimeTurn(cli, model, effort, workingDirectory,
             projectName, watchPath, "", prompt, "", "", "", "");
         var oneShot = new OneShotChatTurnRuntime(runner);
-        var runtime = sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
         // AGT-5165: only a one-shot Claude or Codex turn may write artifacts, because Studio can
-        // narrow its posture to the scratch folder. The session runtime and other CLIs stay
-        // read-only and are not told about the folder.
-        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli) && ReferenceEquals(runtime, oneShot);
+        // narrow its posture to the scratch folder; a session keeps the read-only posture it was
+        // opened with. A turn offered a scratch folder therefore runs one-shot, like on a Runner.
+        // Other CLIs stay read-only and are not told about the folder.
+        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli);
+        var runtime = writable ? oneShot : sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
         if (writable)
             turn = turn with { Prompt = turn.Prompt + "\n\n" + ChatArtifactRules.Instructions(artifactScratch!, turn.WorkingDirectory) };
         using var artifactScope = writable ? ChatArtifactScope.Enter(artifactScratch!) : null;
@@ -1421,7 +1457,6 @@ public class OrchestratorChatService
     private static OrchestratorChatTurn WithOutputTimes(OrchestratorChatTurn turn, OrchestratorChatTurnStream timing)
         => turn with
         {
-            SteeringMessages = timing.SteeringMessages,
             FirstEventAt = timing.FirstEventAt,
             FirstTextAt = timing.FirstTextAt,
             Metadata = turn.Metadata is { } metadata ? metadata with

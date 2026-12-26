@@ -67,4 +67,10 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
+
+  <!-- The chat session runtime shared with the backend (E1, AGT-5167). It needs
+       CodingAgentRunner, which cli-hosting must not reference. -->
+  <ItemGroup>
+    <Compile Include="../cli-hosting/ChatSessions/*.cs" Link="ChatSessions/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

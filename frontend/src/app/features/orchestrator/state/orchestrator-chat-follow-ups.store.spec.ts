@@ -181,24 +181,69 @@ describe('OrchestratorChatFollowUpStore', () => {
     expect(activity.pendingContextKeys().has(CONTEXT)).toBe(false);
   });
 
-  it('removes only the steered entry and replays the running turn once', () => {
+  it('steers on Enter when the running turn reports a steering CLI session (TM-12)', () => {
+    runTurn('turn-1');
+    expect(store.canSteer(CONTEXT)).toBe(false);
+    hub.push({ ...event('turn-1', 1, 'turn.session'), status: 'steer' });
+    expect(store.canSteer(CONTEXT)).toBe(true);
+
+    store.steer(CONTEXT, { id: 'fu-local-1', text: 'Also cover the tests' }, body('Also cover the tests'));
+    expect(store.itemsFor(CONTEXT)).toEqual([expect.objectContaining({ id: 'fu-local-1', delivery: 'waiting' })]);
+    const post = http.expectOne(`${FOLLOW_UPS}/steer`);
+    expect(post.request.method).toBe('POST');
+    expect(post.request.body).toEqual(body('Also cover the tests'));
+    post.flush({ contextKey: CONTEXT, item: { ...serverItem('srv-1', 'Also cover the tests'), delivery: 'in-turn' },
+      startedTurnId: null });
+    expect(store.itemsFor(CONTEXT)).toEqual([expect.objectContaining({ id: 'srv-1', delivery: 'in-turn' })]);
+
+    // The CLI read it: the backend moved it into the transcript.
+    hub.push({ ...event('turn-1', 2, 'follow-up.updated'), stepId: 'srv-1', status: 'delivered' });
+    http.expectOne(FOLLOW_UPS).flush({ contextKey: CONTEXT, items: [], runningTurnId: 'turn-1', steer: true });
+    expect(store.itemsFor(CONTEXT)).toEqual([]);
+    expect(store.canSteer(CONTEXT)).toBe(true);
+  });
+
+  it('shows an undelivered message with its reason and posts it again on Send again', () => {
+    store.load(CONTEXT);
+    http.expectOne(FOLLOW_UPS).flush({
+      contextKey: CONTEXT, runningTurnId: null, steer: false,
+      items: [{ ...serverItem('srv-1', 'Lost'), delivery: 'not-delivered', deliveryReason: 'session-closed' }],
+    });
+    expect(store.itemsFor(CONTEXT)).toEqual([expect.objectContaining({
+      id: 'srv-1', delivery: 'not-delivered', reason: 'session-closed',
+    })]);
+
+    store.retry(CONTEXT, 'srv-1');
+    const remove = http.expectOne(`${FOLLOW_UPS}/srv-1`);
+    expect(remove.request.method).toBe('DELETE');
+    remove.flush(null, { status: 204, statusText: 'No Content' });
+    const again = http.expectOne(FOLLOW_UPS);
+    expect(again.request.body.text).toBe('Lost');
+    again.flush({ contextKey: CONTEXT, item: serverItem('srv-2', 'Lost'), startedTurnId: 'turn-3' });
+    expect(store.itemsFor(CONTEXT)).toEqual([]);
+    flushEventsOf('turn-3');
+  });
+
+  it('removes only the entry Send now handed to a steering session and shows its delivery state', () => {
     runTurn('turn-1');
     store.load(CONTEXT);
     http.expectOne(FOLLOW_UPS).flush({
       contextKey: CONTEXT, items: [serverItem('srv-1', 'Later'), serverItem('srv-2', 'Steer now')],
-      runningTurnId: 'turn-1',
+      runningTurnId: 'turn-1', steer: true,
     });
     store.sendNow(CONTEXT, 'srv-2');
     http.expectOne(`${FOLLOW_UPS}/srv-2/send-now`).flush({
       contextKey: CONTEXT, turnId: 'turn-1', status: 'running', stoppedTurnId: null, sessionSend: true,
     });
-    const steering = { ...event('turn-1', 1, 'steering.message'), stepId: 'srv-2', text: 'Steer now' };
-    http.expectOne(`${BASE}/turns/turn-1/events?after=0`).flush({
-      contextKey: CONTEXT, turnId: 'turn-1', status: 'running', lastSeq: 1, droppedEvents: 0, events: [steering],
-    });
-    hub.push(steering);
     expect(store.itemsFor(CONTEXT).map(item => item.id)).toEqual(['srv-1']);
-    expect(turns.running(CONTEXT)?.steeringMessages).toEqual([{ id: 'srv-2', at: steering.at, text: 'Steer now' }]);
+    http.expectOne(FOLLOW_UPS).flush({
+      contextKey: CONTEXT, runningTurnId: 'turn-1', steer: true,
+      items: [serverItem('srv-1', 'Later'), { ...serverItem('srv-2', 'Steer now'), delivery: 'in-turn' }],
+    });
+    expect(store.itemsFor(CONTEXT)).toEqual([
+      expect.objectContaining({ id: 'srv-1' }),
+      expect.objectContaining({ id: 'srv-2', delivery: 'in-turn' }),
+    ]);
     expect(activity.pendingContextKeys().has(CONTEXT)).toBe(true);
   });
 
