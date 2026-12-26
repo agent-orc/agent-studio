@@ -29,6 +29,8 @@ internal static class PostMergeEnvironmentFault
     public static PostMergeRunRecord Normalize(PostMergeRunRecord run)
     {
         if (run.Status is not ("red" or "inconclusive")) return run;
+        if (MonolithTransitionAdapter.PostMergeMemoryFailure(run) is { } reason)
+            return run with { Status = "inconclusive", Reason = reason };
         var unavailable = EnvelopeUnavailable(run);
         var canary = CanaryFailed(run);
         if (!unavailable && !canary) return run;

@@ -1306,13 +1306,50 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(1, 10_000_000, "inconclusive")]
+    [InlineData(0, 10_000_000, "red")]
+    [InlineData(10, 9_999_999, "red")]
+    public async Task FailedCommandUsesOnlyItsOwnPressure(long high, long stall, string expected)
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        using var log = new StringWriter();
+        var measured = new TestMemoryEvidence(1000, 900, 920, high, stall);
+        var calls = new List<string>();
+        var worker = DurableWorker(http, calls, output: log, memory: command => command == "suite"
+            ? measured : new(2000, 1800, 1900, 300, 65_000_000),
+            executor: (command, _) =>
+            {
+                calls.Add(command);
+                return Task.FromResult(command == "build" ? (0, false, "") : (1, false, "test failed"));
+            });
+        await worker.ExecuteJournalAsync(fixture.Journal, default);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal(expected, receipt.Status);
+        Assert.Equal(measured, receipt.CommandMemory![1].Memory);
+        if (expected == "inconclusive")
+        {
+            Assert.Equal(["build", "suite"], calls);
+            Assert.Equal(measured, receipt.Envelope!.Memory);
+            Assert.Contains("memory.high=900", receipt.Reason);
+            Assert.Contains("peak=920", receipt.Reason);
+            Assert.Contains("10.000 s", receipt.Reason);
+            Assert.Null(receipt.Failure);
+            Assert.Null(receipt.TestVerdicts);
+            Assert.Single(log.ToString().Split('\n'), line => line.Contains("command 2 memory throttled"));
+        }
+    }
+
     private PostMergeRunCommand DurableWorker(HttpClient http, List<string> executed,
         Func<CancellationToken, Task>? afterCheckpoint = null, Func<CancellationToken, Task>? afterTerminal = null,
         Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? executor = null,
-        TimeProvider? clock = null, TextWriter? output = null, Action<string, CancellationToken>? beforeDigestEntry = null)
+        TimeProvider? clock = null, TextWriter? output = null, Action<string, CancellationToken>? beforeDigestEntry = null,
+        Func<string, TestMemoryEvidence?>? memory = null)
         => new(new("demo", Path.Combine(_root, "durable"), "http://test/", "develop", "origin", "unused",
             "window", 1, TimeSpan.Zero, 1, [], false), output ?? TextWriter.Null, clock ?? new FixedClock(), http, () => new(0, 0))
         {
+            CommandMemoryProbe = memory,
             CommandExecutor = executor ?? ((command, _) => { executed.Add(command); return Task.FromResult((0, false, "")); }),
             AfterCheckpoint = afterCheckpoint, AfterTerminalPrepared = afterTerminal, BeforeDigestEntry = beforeDigestEntry,
             ReceiptDelay = (_, _) => Task.CompletedTask,

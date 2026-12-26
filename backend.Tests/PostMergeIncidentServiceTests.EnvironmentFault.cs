@@ -148,6 +148,32 @@ public sealed partial class PostMergeIncidentServiceTests
     }
 
     [Fact]
+    public void Throttled_failure_is_environment_evidence_even_with_typed_test_failures_and_replay()
+    {
+        var (project, _, _, _, _, store, service) = Setup();
+        var red = TypedRed(category: "base");
+        var memory = new TestMemoryEvidence(1000, 900, 935, 42, 12_500_000);
+        var evidence = new PostMergeCommandMemory(new string('a', 64), 1, false, memory);
+        Assert.Same(red, PostMergeEnvironmentFault.Normalize(red));
+        Assert.Equal("red", PostMergeEnvironmentFault.Normalize(red with
+            { CommandMemory = [evidence with { Memory = memory with { HighEvents = null } }] }).Status);
+        var safe = PostMergeEnvironmentFault.Normalize(red with { CommandMemory = [evidence] });
+        Assert.Equal("inconclusive", safe.Status);
+        Assert.Contains("memory.high=900", safe.Reason);
+        Assert.Contains("peak=935", safe.Reason);
+        Assert.Contains("12.500 s", safe.Reason);
+        Assert.Equal(safe, PostMergeEnvironmentFault.Normalize(safe));
+        Record(store, service, project, safe);
+        service.Apply(project, safe);
+        var state = store.Read(project.Id);
+        Assert.Equal("inconclusive", state.DevelopState);
+        Assert.Null(state.LineStop);
+        Assert.Empty(state.Incidents ?? []);
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.Empty(service.ActiveHolds(project));
+    }
+
+    [Fact]
     public void A_red_canary_marks_the_receipt_inconclusive_even_without_the_runner_flag()
     {
         var canary = "OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope";

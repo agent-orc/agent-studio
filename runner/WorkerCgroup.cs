@@ -145,17 +145,13 @@ internal sealed class WorkerCgroup
         int? processorCount = null, AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit? memory = null)
         => new(declared, log, home, temp, definition, reservedCgroup, processorCount, ReviewCommandOwner.Value, memory);
 
-    /// <summary>
-    /// AGT-4234: the memory ceiling a host-owned test command (the coding host's
-    /// post-merge run) gets: the same <c>memory.max</c>, <c>memory.high</c> and
-    /// swap ceiling one worker of this host gets, or null when the host's
-    /// memory is unknown.
-    /// </summary>
-    internal static AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit? TestCommandMemory(WorkerResourceEnvelope envelope)
-        => envelope.MemoryMaxBytes is { } max
-            ? new(PageAlignedMemory(max), PageAlignedMemory(envelope.MemoryHighBytes ?? max),
-                WorkerResourceEnvelope.MemorySwapMaxBytes)
-            : null;
+    internal static AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit TestCommandMemory(
+        WorkContainers.HostMemory host, long? peak)
+        => CommandMemoryLimit(WorkerResourceEnvelope.FullRunMemoryMax(host.TotalBytes, host.AvailableBytes, peak));
+
+    internal static AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit CommandMemoryLimit(long max)
+        => new(PageAlignedMemory(max), PageAlignedMemory((long)(max * WorkerResourceEnvelope.MemoryHighFraction)),
+            WorkerResourceEnvelope.MemorySwapMaxBytes);
 
     internal const string DefaultMountRoot = "/sys/fs/cgroup";
     internal const string DaemonLeafName = "daemon";

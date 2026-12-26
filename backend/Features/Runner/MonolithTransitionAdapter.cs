@@ -131,6 +131,8 @@ public static class MonolithTransitionAdapter
         => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
     public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
         => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeMemoryFailure(PostMergeRunRecord run)
+        => PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(run.CommandMemory)?.Reason;
     public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
         => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 

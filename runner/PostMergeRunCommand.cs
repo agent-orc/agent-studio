@@ -681,6 +681,7 @@ public sealed class PostMergeRunCommand
             TestVerdicts = ledger.HasTests ? ledger.Verdicts() : null,
             FocusedRuns = ledger.FocusedRuns(),
             Envelope = envelope,
+            CommandMemory = CommandMeasurements(),
             ReferenceEnvelope = _referenceEnvelope,
             FingerprintMatchesReference = _referenceEnvelope is null ? null : _lastEnvelope is { } actual
                 && TestEnvelope.MatchesReference(actual, _referenceEnvelope),
@@ -695,6 +696,7 @@ public sealed class PostMergeRunCommand
 
     internal Func<CancellationToken, Task>? AfterCheckpoint { get; init; }
     internal Func<CancellationToken, Task>? AfterTerminalPrepared { get; init; }
+    internal Func<string, TestMemoryEvidence?>? CommandMemoryProbe { get; init; }
     internal Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? CommandExecutor { get; init; }
     internal TimeSpan OutputDrainLimit { get; init; } = PostMergeDeadline.OutputDrainAfterExit;
     private readonly object _journalGate = new();
@@ -1151,15 +1153,29 @@ public sealed class PostMergeRunCommand
         await DeliverTerminalAsync(ct);
     }
 
+    private static string CommandDigest(string command)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(command)));
+
+    private PostMergeCommandMemory[] CommandMeasurements()
+        => _journal!.Commands.OfType<PostMergeHostCommand>().Where(command => command.Memory is not null)
+            .Select(command => new PostMergeCommandMemory(CommandDigest(command.Command), command.ExitCode, command.TimedOut, command.Memory!))
+            .ToArray();
+
     private void PrepareInterruption(string reason)
     {
         var checkpoint = _journal!.Checkpoint ?? _journal.Started;
         var retained = checkpoint.Verdicts.ToList();
         foreach (var command in _journal.Commands.OfType<PostMergeHostCommand>())
-            if (!retained.Any(verdict => verdict.Command == command.Command))
+            if (checkpoint.Commands.Contains(command.Command) && !retained.Any(verdict => verdict.Command == command.Command))
                 retained.Add(Verdict(command.Command, (command.ExitCode, command.TimedOut, command.Output, command.DurationMs)));
+        var measurements = CommandMeasurements();
+        var fault = PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(measurements);
+        var fingerprint = _lastEnvelope ?? checkpoint.Envelope;
         _journal.Terminal = checkpoint with
-        { Status = "inconclusive", FinishedAtUtc = _clock.GetUtcNow(), Reason = reason,
+        { Status = "inconclusive", FinishedAtUtc = _clock.GetUtcNow(),
+            Reason = fault?.Reason ?? reason,
+            CommandMemory = measurements,
+            Envelope = fingerprint is null ? null : fingerprint with { Memory = fault?.Memory ?? fingerprint.Memory },
             Verdicts = retained.Take(64).ToArray() };
         SaveJournal();
     }
@@ -1521,6 +1537,41 @@ public sealed class PostMergeRunCommand
         catch (IOException) { return null; }
     }
 
+    private TestCommandMemoryLimit? CommandLimit(string command)
+    {
+        // Physical gate grants and detached worker envelopes have their own owners.
+        if (_options.GateExecution || PhysicalCgroup is not null || _hostOptions is { WorkerEnvelopeEnabled: false }
+            || !OperatingSystem.IsLinux()) return null;
+
+        var definition = _journal?.Definition;
+        var fullSuite = definition?.Commands.Test.Contains(command) == true
+            || definition?.TestSuites.Any(test => test.Category == ProjectTestSuiteCategories.Routine
+                && test.Command == command) == true
+            || command.Contains("dotnet test ", StringComparison.Ordinal)
+                && !command.Contains("--filter", StringComparison.Ordinal)
+                && !command.Contains("--list-tests", StringComparison.Ordinal)
+                && !command.Contains("--settings", StringComparison.Ordinal);
+        if (!fullSuite)
+        {
+            if (_hostOptions is null) return null;
+            var worker = WorkerResourceEnvelope.FromOptions(_hostOptions);
+            return worker.MemoryMaxBytes is { } max
+                ? WorkerCgroup.CommandMemoryLimit(max) : null;
+        }
+
+        var host = WorkContainers.HostMemory.Read();
+        if (host.TotalBytes <= 0) return null;
+        var digest = CommandDigest(command);
+        var peak = _journal?.State.Runs.Reverse()
+            .Where(run => run.ExecutionHost == _journal.Started.ExecutionHost)
+            .SelectMany(run => run.CommandMemory ?? [])
+            .FirstOrDefault(item => item.CommandDigest == digest && item.Memory.PeakBytes > 0)?.Memory.PeakBytes;
+        var limit = WorkerCgroup.TestCommandMemory(host, peak);
+        if (limit.HighBytes == 0)
+            throw new PostMergeCheckpointException("No available memory above the host reserve for a full test command.");
+        return limit;
+    }
+
     internal async Task<(int ExitCode, bool TimedOut, string Output)> RunCommand(string command,
         IReadOnlyDictionary<string, string> environment, CancellationToken ct, TestEnvelopeDefinition? shape = null, Action<long>? duration = null)
     {
@@ -1531,20 +1582,31 @@ public sealed class PostMergeRunCommand
         _output.WriteLine($"post-merge {command}");
         using var limit = new CancellationTokenSource(PostMergeDeadline.CommandLimit, _clock);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
-        // AGT-4234: on the coding host the run gets one worker's memory ceiling;
-        // a gate run's reserved cgroup already carries the grant's ceiling.
         using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line),
-            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory,
-            memory: !_options.GateExecution && PhysicalCgroup is null && _hostOptions is { WorkerEnvelopeEnabled: true } host
-                ? WorkerCgroup.TestCommandMemory(WorkerResourceEnvelope.FromOptions(host)) : null);
+            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory, memory: CommandLimit(command));
+        var reported = 0;
+        void Observe(TestMemoryEvidence memory)
+        {
+            if (PostMergeEnvironmentFaultPolicy.Throttled(memory) && Interlocked.Exchange(ref reported, 1) == 0)
+            {
+                try
+                {
+                    _output.WriteLine($"post-merge command {ordinal + 1} memory throttled: high={memory.HighBytes} "
+                        + $"peak={memory.PeakBytes} highEvents={memory.HighEvents} fullStallUs={memory.FullStallMicroseconds}");
+                }
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException) { }
+            }
+        }
+        envelope.MemorySampled = Observe;
         if (CommandExecutor is null)
         {
             try { await envelope.ProbeSdkAsync(_options.Checkout, timeout.Token); }
             catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
             { throw new TimeoutException("Post-merge SDK probe exceeded its time limit."); }
         }
-        _lastEnvelope = envelope.Fingerprint(environment, "command=1");
-        _sdkVersion ??= _lastEnvelope.SdkVersion;
+        var configuration = envelope.Fingerprint(environment, "command=1") with { Memory = null };
+        _lastEnvelope = configuration;
+        _sdkVersion ??= configuration.SdkVersion;
         var sourceSha = _journal?.Started.TipSha;
         if (_journal is not null && CommandExecutor is null)
         {
@@ -1558,7 +1620,7 @@ public sealed class PostMergeRunCommand
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new { command, sourceSha, environment, shape, Envelope = fingerprint }, Json);
             return Convert.ToHexString(SHA256.HashData(bytes));
         }
-        var input = CommandInput(_lastEnvelope with { StartLoadPerCore = null, PeakLoadPerCore = null });
+        var input = CommandInput(configuration with { StartLoadPerCore = null, PeakLoadPerCore = null });
         if (_journal is not null)
         {
             lock (_journalGate)
@@ -1566,10 +1628,12 @@ public sealed class PostMergeRunCommand
                 if (ordinal < _journal.Commands.Count && _journal.Commands[ordinal] is { } cached)
                 {
                     // Older journals included the observed host load in the hash.
-                    if (cached.Input != input && cached.Input != CommandInput(_lastEnvelope))
+                    if (cached.Input != input && cached.Input != CommandInput(configuration))
                         throw new PostMergeCheckpointException("Post-merge checkpoint inputs changed.");
                     _canaryObserved |= cached.CanaryObserved;
                     _canaryFailed |= cached.CanaryFailed;
+                    _lastEnvelope = configuration with { Memory = cached.Memory };
+                    CheckPressure(cached);
                     duration?.Invoke(cached.DurationMs);
                     return (cached.ExitCode, cached.TimedOut, cached.Output);
                 }
@@ -1578,15 +1642,32 @@ public sealed class PostMergeRunCommand
                 SaveJournal();
             }
         }
+        static void CheckPressure(PostMergeHostCommand result)
+        {
+            if (PostMergeEnvironmentFaultPolicy.MemoryFailure(result.ExitCode, result.TimedOut, result.Memory) is { } reason)
+                throw new PostMergeCheckpointException(reason);
+        }
+
         void Checkpoint(int exit, bool timedOut, string text)
         {
             var elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalMilliseconds;
             duration?.Invoke(elapsed);
-            if (_journal is null) return;
+            var fingerprint = envelope.Fingerprint(environment, "command=1");
+            if (CommandMemoryProbe is not null)
+                fingerprint = fingerprint with { Memory = CommandMemoryProbe(command) };
+            _lastEnvelope = fingerprint;
+            if (fingerprint.Memory is { } sample) Observe(sample);
+            var completed = new PostMergeHostCommand(command, input, sourceSha, exit, timedOut, text, elapsed,
+                _canaryObserved, _canaryFailed) { Memory = fingerprint.Memory };
+            if (_journal is null)
+            {
+                CheckPressure(completed);
+                return;
+            }
             lock (_journalGate)
             {
                 while (_journal.Commands.Count <= ordinal) _journal.Commands.Add(null);
-                _journal.Commands[ordinal] = new(command, input, sourceSha, exit, timedOut, text, elapsed, _canaryObserved, _canaryFailed);
+                _journal.Commands[ordinal] = completed;
                 _runningCommands--;
                 // Flush the result before hashing potentially large generated outputs.
                 SaveJournal();
@@ -1597,13 +1678,17 @@ public sealed class PostMergeRunCommand
                     SaveJournal();
                 }
             }
+            CheckPressure(completed);
         }
         if (CommandExecutor is not null)
         {
             (int ExitCode, bool TimedOut, string Output) simulated;
             try { simulated = await CommandExecutor(command, timeout.Token).WaitAsync(timeout.Token); }
             catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
-            { throw new TimeoutException("Post-merge test command exceeded its time limit."); }
+            {
+                Checkpoint(124, true, "Post-merge test command exceeded its time limit.");
+                throw new TimeoutException("Post-merge test command exceeded its time limit.");
+            }
             Checkpoint(simulated.ExitCode, simulated.TimedOut, simulated.Output);
             return simulated;
         }
@@ -1628,7 +1713,6 @@ public sealed class PostMergeRunCommand
             if (result.OutputDrainExpired)
                 _output.WriteLine($"post-merge test command {ordinal + 1}: main process exited with {result.ExitCode}, "
                     + $"a descendant held its output open for {OutputDrainLimit.TotalSeconds:0} s; output collection ended");
-            _lastEnvelope = envelope.Fingerprint(environment, "command=1");
             var output = result.StdOut + "\n" + result.StdErr;
             var canaryFailure = TestEnvelope.CanaryFailed(PostMergeAttributor.FailedTests(output));
             if (result.ExitCode == 0 && command.Contains(TestEnvelope.CanaryName, StringComparison.Ordinal) || canaryFailure)
@@ -1641,6 +1725,7 @@ public sealed class PostMergeRunCommand
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            Checkpoint(124, true, "Post-merge test command exceeded its time limit.");
             throw new TimeoutException("Post-merge test command exceeded its time limit.");
         }
     }
@@ -1728,4 +1813,7 @@ internal sealed record PostMergeHostJournal(PostMergeRunRecord Started, PostMerg
 }
 
 internal sealed record PostMergeHostCommand(string Command, string Input, string? SourceSha, int ExitCode, bool TimedOut,
-    string Output, long DurationMs, bool CanaryObserved, bool CanaryFailed);
+    string Output, long DurationMs, bool CanaryObserved, bool CanaryFailed)
+{
+    public TestMemoryEvidence? Memory { get; init; }
+}

@@ -142,7 +142,9 @@ public sealed class TestCommandEnvelope : IDisposable
     private readonly bool _ownsCgroup;
     private readonly Action<string>? _log;
     private readonly bool _memoryEnforced;
+    private readonly TestMemoryEvidence? _baseline;
     private int _disposed;
+    public Action<TestMemoryEvidence>? MemorySampled { get; set; }
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
     private double? _peakLoad;
@@ -170,8 +172,6 @@ public sealed class TestCommandEnvelope : IDisposable
         var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, limit);
         _log = log;
         _peakLoad = _startLoad;
-        _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
-            _peakLoad = Math.Max(_peakLoad ?? value, value); }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         _root = TestEnvelope.NewRunRoot();
         home ??= Path.Combine(_root, "home");
         temp ??= Path.Combine(_root, "t");
@@ -191,6 +191,13 @@ public sealed class TestCommandEnvelope : IDisposable
         _ownsCgroup = reservedCgroup is null;
         if (_ownsCgroup && _cgroup is not null && memory is not null)
             _memoryEnforced = TryLimitMemory(_cgroup, memory, log);
+        _baseline = _cgroup is null ? null : ReadMemory(_cgroup);
+        _sampler = new Timer(_ =>
+        {
+            var load = LoadPerCore();
+            if (load is { } value) _peakLoad = Math.Max(_peakLoad ?? value, value);
+            if (MemorySampled is { } report && MeasureMemory() is { } sample) report(sample);
+        }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
@@ -259,25 +266,40 @@ public sealed class TestCommandEnvelope : IDisposable
         }
     }
 
-    /// <summary>Peak memory and kernel OOM kills of this command's cgroup; null without an enforced limit.</summary>
-    public (long? PeakBytes, long? OomKills)? MemoryUsage()
+    private static long? ReadCounter(string leaf, string file, string? key = null, string? field = null)
     {
-        if (!_memoryEnforced || _cgroup is null) return null;
-        long? Read(string file, string? key = null)
+        try
         {
-            try
-            {
-                var path = Path.Combine(_cgroup, file);
-                if (!File.Exists(path)) return null;
-                var text = key is null ? File.ReadAllText(path).Trim()
-                    : File.ReadLines(path).Select(line => line.Split(' ', 2))
-                        .FirstOrDefault(parts => parts.Length == 2 && parts[0] == key)?[1].Trim();
-                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            var path = Path.Combine(leaf, file);
+            var text = key is null ? File.ReadAllText(path).Trim()
+                : File.ReadLines(path).FirstOrDefault(line => line.StartsWith(key + " ", StringComparison.Ordinal))?[key.Length..].Trim();
+            if (field is not null)
+                text = text?.Split(' ').FirstOrDefault(word => word.StartsWith(field, StringComparison.Ordinal))?[field.Length..];
+            return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
         }
-        return (Read("memory.peak"), Read("memory.events", "oom_kill"));
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
+
+    private static TestMemoryEvidence ReadMemory(string leaf)
+        => new(ReadCounter(leaf, "memory.max"), ReadCounter(leaf, "memory.high"),
+            ReadCounter(leaf, "memory.peak"), ReadCounter(leaf, "memory.events", "high"),
+            ReadCounter(leaf, "memory.pressure", "full", "total="));
+
+    public TestMemoryEvidence? MeasureMemory()
+    {
+        if (_cgroup is null || _baseline is null) return null;
+        var end = ReadMemory(_cgroup);
+        static long? Delta(long? start, long? finish) => finish >= start ? finish - start : null;
+        return end with
+        {
+            HighEvents = Delta(_baseline.HighEvents, end.HighEvents),
+            FullStallMicroseconds = Delta(_baseline.FullStallMicroseconds, end.FullStallMicroseconds),
+        };
+    }
+
+    public (long? PeakBytes, long? OomKills)? MemoryUsage()
+        => _memoryEnforced && _cgroup is not null
+            ? (ReadCounter(_cgroup, "memory.peak"), ReadCounter(_cgroup, "memory.events", "oom_kill")) : null;
 
     [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
     private static extern int MakeDirectory(string path, uint mode);
@@ -301,7 +323,8 @@ public sealed class TestCommandEnvelope : IDisposable
         string shardPlan, string? sdkVersion = null, double? startLoad = null, double? peakLoad = null)
         => new(TestEnvelope.NamesDigest(TestEnvelope.BuildEnvironment(declared, "home", "temp").Keys.Append("TEST_ENVELOPE_CGROUP")), TestEnvelope.DeclaredDigest(declared), CgroupKind,
             _cgroup is null ? null : File.ReadAllText(Path.Combine(_cgroup, "cpu.max")).Trim(),
-            int.Parse(Environment["DOTNET_PROCESSOR_COUNT"]!, CultureInfo.InvariantCulture), sdkVersion ?? _sdkVersion, shardPlan.Length <= 512 ? shardPlan : shardPlan[..512], startLoad ?? _startLoad, peakLoad ?? _peakLoad);
+            int.Parse(Environment["DOTNET_PROCESSOR_COUNT"]!, CultureInfo.InvariantCulture), sdkVersion ?? _sdkVersion, shardPlan.Length <= 512 ? shardPlan : shardPlan[..512], startLoad ?? _startLoad, peakLoad ?? _peakLoad)
+        { Memory = MeasureMemory() };
 
     public async Task ProbeSdkAsync(string workingDirectory, CancellationToken ct)
     {
