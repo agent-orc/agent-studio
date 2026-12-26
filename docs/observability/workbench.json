@@ -1,0 +1,348 @@
+{
+  "schemaVersion": 1,
+  "id": "observability",
+  "title": "Hosted app observability in Agent Studio",
+  "summary": "Studio can use its existing three-signal intake and embedded SQLite store to connect hosted errors to releases and Backlog proposals. The first slice proves a scoped MemoWikis request from intake to Operations. The remaining cards cover hosting, isolation, recovery, investigation, alerts and verified fixes.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-26T00:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5384"
+  ],
+  "implementationTasks": [
+    {
+      "id": "OB1",
+      "title": "Prove three signals in one hosted scope",
+      "summary": "One isolated MemoWikis fixture correlates a failed request across logs, traces and metrics. The existing OTLP store already offers the three query paths, but a project/environment key alone cannot distinguish sibling apps. Use the existing intake and Operations contracts for one local fixture. Automatic hosting follows.",
+      "promptMarkdown": "## Goal\n\nOne isolated MemoWikis fixture correlates a failed request across logs, traces and metrics.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. The existing OTLP store already offers the three query paths, but a project/environment key alone cannot distinguish sibling apps.\n\n## Do\n\n1. Bind a synthetic team, customer, app and production environment one-to-one in an internal server fixture. In TelemetryRecords.cs and TelemetryEndpoints.cs resolve each credential and project grant to that binding. Reject ambiguous mappings, body overrides and unscoped reads. Use the existing environment database and fixed fixture release.\n2. Project only registered event, route, status, service, release, metric and symbol values before TelemetryIntakeQueue stages or replays data. Drop raw text, headers, IP, agent, user and request values. Preserve credential masking. Send an OTLP/HTTP JSON and protobuf sample through TelemetryIntakeService for a .NET request with a Nuxt span, error log and request counter. Use the existing bounded queue and default retention.\n3. Exercise TelemetryStore.Queries.cs and the project-operations route with a fixture deployment. Verify the three results after restart in backend.Tests/TelemetryIntakeEndpointTests.cs and a focused Operations Playwright scenario.\n4. Record the fixed one-app SQLite pilot and the three query results in the card results. Follow the repository verification guide.\n\n## Not in this card\n\nSee the card to be created “Bind hosted releases to all three signals” for the next step. See the card to be created “Keep app filters across three signal views” for the next step.\n\n## Acceptance\n\n- [ ] Find the error, open its two spans and read the matching request count in one scope after restart.\n- [ ] A forged resource, sibling grant and cross-app trace return no evidence. Journal and store contain none of the synthetic private values.\n- [ ] Stopping intake leaves the sample request successful and application output unchanged.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB1: Prove three signals in one hosted scope",
+        "criteria": [
+          "Find the error, open its two spans and read the matching request count in one scope after restart.",
+          "A forged resource, sibling grant and cross-app trace return no evidence. Journal and store contain none of the synthetic private values.",
+          "Stopping intake leaves the sample request successful and application output unchanged."
+        ]
+      }
+    },
+    {
+      "id": "OB2",
+      "title": "Bind hosted releases to all three signals",
+      "summary": "The deployment path provisions credentials and attaches verified release context to the three streams. Opt-in container wiring leaves a gap between a deployment and the app records it produced. Limit this slice to Studio container profiles and a local test deployment. File import follows.",
+      "promptMarkdown": "## Goal\n\nThe deployment path provisions credentials and attaches verified release context to the three streams.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Opt-in container wiring leaves a gap between a deployment and the app records it produced.\n\n## Do\n\n1. Extend DeployTelemetry.cs and DeployTelemetryCredentials.cs to issue rotating scope and signal grants per deployment, derive the endpoint and bind a server-side manifest with deployment id, release, commit, card keys, service, scope and traffic intervals. Keep secrets in provider bindings. Give supported static sites the origin relay path and declare their server coverage gap. Require a unique authenticated namespace mapping for cluster profiles.\n2. Enable asynchronous .NET and Nuxt exporters in supported Studio fixture profiles, propagate traceparent, and inject resource metadata and endpoint automatically. Store authoritative release on logs, spans and metric series. Index scoped release and time. Emit typed activation and rollback receipts.\n3. Run a three-signal smoke check outside readiness. Reconcile missed provisioning, drain old tokens for ten minutes and revoke them. Surface degraded coverage via ProjectOperationsService.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nSee the card to be created “Relay browser errors through the hosted origin” for the next step.\n\n## Acceptance\n\n- [ ] Two overlapping versions and rollback join the correct records to their deployment despite spoofed tags.\n- [ ] An isolated supported deploy needs zero manual telemetry configuration. Revocation, a missing SDK and API loss preserve app health and expose coverage gaps.",
+      "dependsOn": [
+        "OB1"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB2: Bind hosted releases to all three signals",
+        "criteria": [
+          "Two overlapping versions and rollback join the correct records to their deployment despite spoofed tags.",
+          "An isolated supported deploy needs zero manual telemetry configuration. Revocation, a missing SDK and API loss preserve app health and expose coverage gaps."
+        ]
+      }
+    },
+    {
+      "id": "OB3",
+      "title": "Import rotated MemoWikis log files",
+      "summary": "The host reader brings interim JSONL errors into the same scoped log search. The first app needs its historical evidence after live export begins. Only existing structured sources enter this path. Browser collection follows separately.",
+      "promptMarkdown": "## Goal\n\nThe host reader brings interim JSONL errors into the same scoped log search.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. The first app needs its historical evidence after live export begins.\n\n## Do\n\n1. Implement a read-only host adapter for a bound regular-file root. Test the documented product runtime schema through RuntimeEventValidator and a reviewed timestamp/level/event mapping including @t, @l and approved @mt. Map UTC, service and known release. Use a sanitized host fixture when available. Otherwise exercise the JSONL fixture in docs/observability/index.html and a synthetic @t row. Report unsupported fields by name and leave live format verification visible.\n2. Reject traversal and symlinks. Limit each line to 64 KiB, skip malformed complete lines with reason counts and wait for partial lines. Mask before any spool. Bound sanitized spill to 64 MiB per app and 24 hours.\n3. Send with host and app credentials. Commit file id, generation and byte cursor with staged row ids in TelemetryStore. Drain renamed files, handle truncate and mark history as backfill. Split live sources by cutover timestamp.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nLive host edits and raw source deletion stay with host operations.\n\n## Acceptance\n\n- [ ] Import, restart, rotate, truncate and retry one file without duplicating committed rows or losing a partial tail.\n- [ ] Expired lines, malformed inputs and inaccessible roots produce counters with no raw samples. Backfill is searchable and cannot propose work.",
+      "dependsOn": [
+        "OB1"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB3: Import rotated MemoWikis log files",
+        "criteria": [
+          "Import, restart, rotate, truncate and retry one file without duplicating committed rows or losing a partial tail.",
+          "Expired lines, malformed inputs and inaccessible roots produce counters with no raw samples. Backfill is searchable and cannot propose work."
+        ]
+      }
+    },
+    {
+      "id": "OB4",
+      "title": "Protect app and host disk space",
+      "summary": "A physical app budget protects the host from noisy logs, spans and series. Per-environment payload limits leave indexes, journals and shared disk pressure to account for. Apply this to the hosted store only. Recovery drills follow.",
+      "promptMarkdown": "## Goal\n\nA physical app budget protects the host from noisy logs, spans and series.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Per-environment payload limits leave indexes, journals and shared disk pressure to account for.\n\n## Do\n\n1. Extend TelemetryOptions, TelemetryStore and TelemetryWriter with app totals across environments and separate volume headroom. Default to 8 GiB split 4 logs, 2 spans, 1 metrics and 1 scratch. Keep seven days of detail, 14 days of minute buckets and 90 days of hourly buckets. Use D1 for the hosted budget. Double each share for the 16 GiB option and retain 14 days of logs and spans. Add a scoped limit of 1,000 active series and expose host headroom.\n2. Measure database, WAL, queue, indexes and scratch. Sweep by 1,000-row transactions every ten minutes. Evict at 85% toward 75%, shed at 95%, refuse new staging with 503 at capacity or below max(5 GiB,10% host free). Record dropped counts and resume below 85% with 1 GiB spare above reserve for two checks.\n3. Keep transactions replayable. Test expired spans, logs, series and pending writes under contention and expose the effective window.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nChanges to host sample retention are outside this card.\n\n## Acceptance\n\n- [ ] Simulated disk exhaustion stops staging before the reserve, the other app remains within its allocation and application requests succeed.\n- [ ] Expiry and restart keep counters consistent, reclaim reusable space and show loss and recovery.",
+      "dependsOn": [
+        "OB1"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB4: Protect app and host disk space",
+        "criteria": [
+          "Simulated disk exhaustion stops staging before the reserve, the other app remains within its allocation and application requests succeed.",
+          "Expiry and restart keep counters consistent, reclaim reusable space and show loss and recovery."
+        ]
+      }
+    },
+    {
+      "id": "OB5",
+      "title": "Enforce app isolation across stored history",
+      "summary": "A protected registry and file boundary isolate customer, app and environment even with colliding identifiers. Identical project names and trace ids must be safe before a second team joins. Migrate only verified ownership. The access policy then supports deletion and scoped views.",
+      "promptMarkdown": "## Goal\n\nA protected registry and file boundary isolate customer, app and environment even with colliding identifiers.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Identical project names and trace ids must be safe before a second team joins.\n\n## Do\n\n1. Extend TelemetryEnvironmentKey and TelemetryStore with immutable customer/app/environment identity from a server registry bound to project grants. Use opaque per-scope files and scope every stage, cache, job, cursor, reader and namespace route. Restrict members to granted projects and deny ambiguous and revoked mappings.\n2. Fence legacy writes. Snapshot, copy one-to-one stores, validate row counts and replay offsets, rotate tokens, invalidate caches and support rollback. Quarantine mixed ownership. Block legacy routes from reading migrated data without the new grant.\n3. Test two customers, sibling apps and environments with matching trace and release ids. Include collector, Operations, direct detail, paging and export paths.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nCustomer sign-in, project-data fields and broader grants stay out of this migration.\n\n## Acceptance\n\n- [ ] Forged ids, removed membership, replay and guessed cursors reveal zero neighbour rows or counts.\n- [ ] A failed migration restores the scoped source safely. Unmapped data stays inaccessible.",
+      "dependsOn": [
+        "OB1",
+        "OB4"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB5: Enforce app isolation across stored history",
+        "criteria": [
+          "Forged ids, removed membership, replay and guessed cursors reveal zero neighbour rows or counts.",
+          "A failed migration restores the scoped source safely. Unmapped data stays inaccessible."
+        ]
+      }
+    },
+    {
+      "id": "OB6",
+      "title": "Recover and erase scoped telemetry",
+      "summary": "Scoped erasure survives restore and file replay. Deleting a row alone leaves stage files, search terms and backup copies that can repopulate it. Cover storage and audit first. Derived projections must subscribe to the deletion fence.",
+      "promptMarkdown": "## Goal\n\nScoped erasure survives restore and file replay.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Deleting a row alone leaves stage files, search terms and backup copies that can repopulate it.\n\n## Do\n\n1. Add a scoped owner-only erasure command to TelemetryEndpoints.cs. Fence ingest, persist an erasure ledger, purge by subject token or confirmed time range, and prune pending stages, indexes, caches, rollups and file offsets. Require a source deletion receipt. Audit actor, reason, scope and counts.\n2. Back up each SQLite store online nightly with batch markers and cursors to a separate encrypted failure domain. Keep seven daily generations. Exclude secrets. Reapply the deletion ledger and retention before opening a restored store. Quarantine corrupt files and document the monthly drill.\n3. Provide a purge hook for future projections. Restore a test snapshot into a fenced directory, verify integrity, scope and replay idempotency.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nRaw application backups remain under the host owner.\n\n## Acceptance\n\n- [ ] Plant synthetic personal values and verify deletion across restart, restore and reimport while a neighbour remains readable.\n- [ ] An unauthorized reader cannot purge or restore. Corrupt backup and unavailable ledger both fail closed.",
+      "dependsOn": [
+        "OB5",
+        "OB3"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB6: Recover and erase scoped telemetry",
+        "criteria": [
+          "Plant synthetic personal values and verify deletion across restart, restore and reimport while a neighbour remains readable.",
+          "An unauthorized reader cannot purge or restore. Corrupt backup and unavailable ledger both fail closed."
+        ]
+      }
+    },
+    {
+      "id": "OB7",
+      "title": "Relay browser errors through the hosted origin",
+      "summary": "Browser failures join the deployed release without exposing service credentials. Server-only signals miss client failures and public clients can forge reports. Capture only bounded error metadata. The next view links these reports to server evidence.",
+      "promptMarkdown": "## Goal\n\nBrowser failures join the deployed release without exposing service credentials.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Server-only signals miss client failures and public clients can forge reports.\n\n## Do\n\n1. Add a Studio hosting adapter for the same-origin error and unhandled rejection relay. Inject it for supported Nuxt profiles under the site CSP. Bind short-lived single-use nonce, origin and active release at the relay. Keep the bearer on the server.\n2. Check origin and Fetch Metadata, enforce 8 KiB, 10 reports per session per minute and 60 per app. Sample repeats, exclude recursion, discard offline and forward only route template, registered exception and frame code through masked log intake.\n3. Mark browser origin untrusted in TelemetryRecords.cs. Prevent standalone client evidence from authorizing a proposal.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nSession recording, source uploads and production site edits are excluded.\n\n## Acceptance\n\n- [ ] A browser fixture error resolves to the correct deployed release and contains no URL, body, session id or secret.\n- [ ] Cross-origin replay, oversized and offline cases leave the page responsive and cannot generate trusted work.",
+      "dependsOn": [
+        "OB2",
+        "OB5"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB7: Relay browser errors through the hosted origin",
+        "criteria": [
+          "A browser fixture error resolves to the correct deployed release and contains no URL, body, session id or secret.",
+          "Cross-origin replay, oversized and offline cases leave the page responsive and cannot generate trusted work."
+        ]
+      }
+    },
+    {
+      "id": "OB8",
+      "title": "Keep app filters across three signal views",
+      "summary": "A single app page retains release and time while a responder moves between metrics, logs and spans. Switching scope during diagnosis can misattribute a failure to another rollout. Extend project Operations and preserve existing navigation. Group history follows.",
+      "promptMarkdown": "## Goal\n\nA single app page retains release and time while a responder moves between metrics, logs and spans.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Switching scope during diagnosis can misattribute a failure to another rollout.\n\n## Do\n\n1. Extend ProjectOperationsService and project-operations.html with authorized app, environment, release and UTC range selection. Return freshness, disk and drops. Bound the text window to 24 h, page by time and id and add a transactional FTS5 index of sanitized template tokens with purge support and bounded fallback.\n2. Join a selected log to its trace, display duration and missing parents, and chart scoped minute or hour series with deployment markers. Cap detail at 1,000 spans and charts at 360 bins and 20 series. Distinguish stale, empty, missing and forbidden states.\n3. Use E6 query contracts and W1 to W4 in docs/observability/index.html. Verify accessible keyboard paths and both themes with focused Playwright evidence.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide and attach dated light and dark screenshots for the changed flow.\n\n## Not in this card\n\nSee the card to be created “Group errors by fingerprint and release” for the next step.\n\n## Acceptance\n\n- [ ] A deploy marker filters all three signals and the selected error opens its trace without losing scope.\n- [ ] Expired samples and partial traces are labelled. Keyboard navigation, mobile layout and grant revocation have coverage.",
+      "dependsOn": [
+        "OB2",
+        "OB5"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB8: Keep app filters across three signal views",
+        "criteria": [
+          "A deploy marker filters all three signals and the selected error opens its trace without losing scope.",
+          "Expired samples and partial traces are labelled. Keyboard navigation, mobile layout and grant revocation have coverage."
+        ]
+      }
+    },
+    {
+      "id": "OB9",
+      "title": "Group errors by fingerprint and release",
+      "summary": "Scoped groups identify when an error first appeared and which release may have introduced it. A burst of identical failures needs one investigation with bounded evidence. Keep this slice read-only for the board. Rules follow.",
+      "promptMarkdown": "## Goal\n\nScoped groups identify when an error first appeared and which release may have introduced it.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. A burst of identical failures needs one investigation with bounded evidence.\n\n## Do\n\n1. Add a group projection beside TelemetryWriter using scope, service, exception type, route, event code and three normalized frame symbols. Exclude versions, line numbers and user text. Version the fingerprint and deduplicate paired spans and logs by request.\n2. Store first and last times, distinct correlations, episode, release counts and three expiring samples. Join deployment manifests, flag uncertain baselines and allow an audited attribution correction. Handle late history without live actions. Remove samples and recompute on erasure.\n3. Add W5 to project-operations.html with release diff, trace, missing evidence and time-filter links. Respect the app grant and retention.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide and attach dated light and dark screenshots for the changed flow.\n\n## Not in this card\n\nSee the card to be created “Evaluate scoped alert windows” for the next step. See the card to be created “Link one group to one Backlog proposal” for the next step.\n\n## Acceptance\n\n- [ ] Different releases of one failure group together. Identical errors in other apps remain independent.\n- [ ] A complete prior release permits suspected attribution. Missing history produces unknown. Verify the links and expiry in Playwright.",
+      "dependsOn": [
+        "OB8",
+        "OB6"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB9: Group errors by fingerprint and release",
+        "criteria": [
+          "Different releases of one failure group together. Identical errors in other apps remain independent.",
+          "A complete prior release permits suspected attribution. Missing history produces unknown. Verify the links and expiry in Playwright."
+        ]
+      }
+    },
+    {
+      "id": "OB10",
+      "title": "Evaluate scoped alert windows",
+      "summary": "Versioned rules turn repeated failures and missing signals into durable alert transitions. Retries and quiet windows can otherwise create duplicate incidents or false recovery. Limit evaluation to three typed rules. Deliveries and board proposals follow.",
+      "promptMarkdown": "## Goal\n\nVersioned rules turn repeated failures and missing signals into durable alert transitions.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Retries and quiet windows can otherwise create duplicate incidents or false recovery.\n\n## Do\n\n1. Implement scoped rule records, minute watermarks, evaluation state and transactional outbox in backend/Features/Telemetry. Reuse TelemetryAlertPolicy.cs thresholds where compatible. Persist a scoped owner-only rule API with preview and audit. Accept typed filters, dimensions, hold, cooldown, enabled flag and channel ids from authorized owners.\n2. Fire on three server errors across two requests in 30 minutes or one Fatal, two consecutive five-minute 5xx shares of at least 5% with 100 requests each, or three missing one-minute canaries. Recover the rate after two windows below 3% and loss after two healthy minutes. Keep a two-minute lateness allowance.\n3. Key transitions by scope, rule, dimension, episode and transition. Use a fake clock for mute, acknowledgement, gaps and recovery. Publish only bounded observation ids through AgentMessageBusStore.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nSee the card to be created “Deliver scoped alert receipts” for the next step. See the card to be created “Link one group to one Backlog proposal” for the next step.\n\n## Acceptance\n\n- [ ] Replaying the same minute or crashing after commit produces one durable transition. A gap cannot clear an alert.\n- [ ] Browser-only and historical file events fail the server work threshold. Muting preserves evaluation and expires on time.",
+      "dependsOn": [
+        "OB9"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB10: Evaluate scoped alert windows",
+        "criteria": [
+          "Replaying the same minute or crashing after commit produces one durable transition. A gap cannot clear an alert.",
+          "Browser-only and historical file events fail the server work threshold. Muting preserves evaluation and expires on time."
+        ]
+      }
+    },
+    {
+      "id": "OB11",
+      "title": "Deliver scoped alert receipts",
+      "summary": "Responders receive a deduplicated Studio notification with a protected evidence link. A threshold alone does not tell a team whether delivery succeeded. Start with the internal channel. The next recipe is the only board writer.",
+      "promptMarkdown": "## Goal\n\nResponders receive a deduplicated Studio notification with a protected evidence link.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. A threshold alone does not tell a team whether delivery succeeded.\n\n## Do\n\n1. Store channel type, destination and secret references, enabled flag, template and scope alongside rules. Use the Studio inbox by default. Implement D3 in docs/observability/index.html and record the choice. If selected, send count, severity, release and a protected link to approved project email.\n2. Consume the outbox using a per-transition channel key. Check membership and destination again at send. Retry at 1, 5 and 15 minutes, retain failed receipts and support scoped retry with the same id. Suppress repeats for 30 minutes and deliver one recovery.\n3. Expose rule, channel, mute expiry and delivery status in project-operations.html. Remove expired evidence and register the deletion hook.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide and attach dated light and dark screenshots for the changed flow.\n\n## Not in this card\n\nSee the card to be created “Deliver approved alert webhooks” for the next step.\n\n## Acceptance\n\n- [ ] Retry, mute, concurrent drains and restart yield one inbox item per transition and destination. Stale recipients receive nothing.\n- [ ] An Operations Playwright check shows failure and recovery with a scoped link and no raw payload.",
+      "dependsOn": [
+        "OB10"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB11: Deliver scoped alert receipts",
+        "criteria": [
+          "Retry, mute, concurrent drains and restart yield one inbox item per transition and destination. Stale recipients receive nothing.",
+          "An Operations Playwright check shows failure and recovery with a scoped link and no raw payload."
+        ]
+      }
+    },
+    {
+      "id": "OB12",
+      "title": "Deduplicate Backlog proposals at the Task API",
+      "summary": "The Task API records one durable card receipt per scoped healing key. A successful create with a lost response must be safe to repeat across workers. This slice supplies an API contract only. The orchestrator calls it in the next integration.",
+      "promptMarkdown": "## Goal\n\nThe Task API records one durable card receipt per scoped healing key.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. A successful create with a lost response must be safe to repeat across workers.\n\n## Do\n\n1. Extend the authorized CreateTask path in TaskCrudEndpoints.cs with an internal idempotent proposal operation bound to a verified project and scope. Enforce Backlog, inert proposal kind and a unique key across episodes. Keep this data in platform-owned storage. Verify a proposal has no scheduling authority even with auto-mode enabled.\n2. Persist key, request identity and stable returned card key with creation or use a recoverable reservation and deterministic lookup. Return the original receipt on retry including after archival. Reject a mismatched scope or payload identity.\n3. Test two callers, restart between create and response, and an ambiguous reservation with a real isolated Task API fixture. Leave existing callers compatible.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nTelemetry evaluation, lane moves, dispatch and project file changes are excluded.\n\n## Acceptance\n\n- [ ] Twenty simultaneous submissions for one scoped group plus a lost response produce exactly one Backlog card and receipt.\n- [ ] Unrelated projects can reuse a fingerprint. Unauthorized requests and attempts to set Ready create nothing.",
+      "dependsOn": [
+        "OB5"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB12: Deduplicate Backlog proposals at the Task API",
+        "criteria": [
+          "Twenty simultaneous submissions for one scoped group plus a lost response produce exactly one Backlog card and receipt.",
+          "Unrelated projects can reuse a fingerprint. Unauthorized requests and attempts to set Ready create nothing."
+        ]
+      }
+    },
+    {
+      "id": "OB13",
+      "title": "Link one group to one Backlog proposal",
+      "summary": "An orchestrator recipe links a trusted error group to one evidence card. A group needs an investigation record without granting a signal execution authority. Restrict the write to a Backlog proposal. Release verification follows separately.",
+      "promptMarkdown": "## Goal\n\nAn orchestrator recipe links a trusted error group to one evidence card.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. A group needs an investigation record without granting a signal execution authority.\n\n## Do\n\n1. Consume a committed group threshold observation through the orchestrator policy boundary. Resolve grants and trusted deployment from groupId. Apply D2 in docs/observability/index.html, defaulting to one approved automatic proposal per scoped group. Manual mode persists one confirmation draft.\n2. Address the Task API with scope, groupId and healing kind as a stable creation key. Generate a three-sentence summary and Goal, Why, Do, Not in this card and Acceptance brief from approved facts. Include release, first and last times, count, protected log and trace references, and a reproduction check. Restrict broader boards to a scoped link.\n3. Persist returned cardKey and receipt in the outbox. Reconcile timeouts and show the link in the Operations group timeline. Enforce orchestrator decision boundaries and a dead-letter state.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide and attach dated light and dark screenshots for the changed flow.\n\n## Not in this card\n\nAutomatic queueing, lane changes, repository actions and agent starts are excluded.\n\n## Acceptance\n\n- [ ] A crash, duplicate bus message and repeated qualifying window yield one card and one scoped receipt. Manual mode requires confirmation.\n- [ ] A Playwright drill-down preserves scope. Verify zero run requests, lane moves or evidence leaks after revocation.",
+      "dependsOn": [
+        "OB10",
+        "OB12"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB13: Link one group to one Backlog proposal",
+        "criteria": [
+          "A crash, duplicate bus message and repeated qualifying window yield one card and one scoped receipt. Manual mode requires confirmation.",
+          "A Playwright drill-down preserves scope. Verify zero run requests, lane moves or evidence leaks after revocation."
+        ]
+      }
+    },
+    {
+      "id": "OB14",
+      "title": "Close and reopen groups on release evidence",
+      "summary": "The deployment receipt ties a proposed repair to observed recovery and recurrence. A card merge alone says nothing about the running release. Change only group state. Notification transport stays separate.",
+      "promptMarkdown": "## Goal\n\nThe deployment receipt ties a proposed repair to observed recovery and recurrence.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. A card merge alone says nothing about the running release.\n\n## Do\n\n1. Join the deployment manifest to a maintainer-confirmed fixGroupId and linked card key in ProjectOperationsService. On successful cutover after drain, record the candidate fix deployment and start a bounded verification window.\n2. Apply D4 from docs/observability/index.html. Default to 30 minutes of healthy collection and at least 100 comparable requests with zero matches. If the operator selects the smoke test, require a trusted successful probe for the affected route after cutover. Fail verification on a new match or rollback. Ignore unrelated deploys and late pre-cutover history.\n3. Version group updates atomically. Record verified release, closure time and receipt. On recurrence reopen the same group, increment episode, retain the card key and surface triage with a protected link. Test concurrent observations and rolling versions.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide and attach dated light and dark screenshots for the changed flow.\n\n## Not in this card\n\nChanging card state, deploying fixes and starting runs stay outside this projection.\n\n## Acceptance\n\n- [ ] A scripted deploy, error, proposal, linked fix, failed deploy, successful deploy and recurrence yields the expected timeline and one card.\n- [ ] Rollback, partial collection and unrelated releases leave no false closure. Capture open, closed and reopened states with Playwright.",
+      "dependsOn": [
+        "OB13",
+        "OB2"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB14: Close and reopen groups on release evidence",
+        "criteria": [
+          "A scripted deploy, error, proposal, linked fix, failed deploy, successful deploy and recurrence yields the expected timeline and one card.",
+          "Rollback, partial collection and unrelated releases leave no false closure. Capture open, closed and reopened states with Playwright."
+        ]
+      }
+    },
+    {
+      "id": "OB15",
+      "title": "Measure the SQLite operating envelope",
+      "summary": "A repeatable mixed workload establishes the first host capacity report. The Dossier sizing arithmetic estimates disk demand and cannot certify response times. Use isolated generated data only. A second storage tier depends on measured failure.",
+      "promptMarkdown": "## Goal\n\nA repeatable mixed workload establishes the first host capacity report.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. The Dossier sizing arithmetic estimates disk demand and cannot certify response times.\n\n## Do\n\n1. Create a bounded replay fixture around TelemetryIntakeService and TelemetryStore on a 4 vCPU, 8 GiB local SSD profile. Prefill to 70%, mix logs, spans and points 60/30/10 at 800/500/200 bytes, 1,000 series and two concurrent readers. Capture idle API and memory baselines.\n2. Run 100 records/s for 30 minutes in batches of 50 with one 60-second 500/s burst, expiry, recent search, trace lookup and 24-hour chart. Measure p95 stage-to-commit, read time, API regression, SQLite pages, WAL, queue drain, loss, cardinality and peak working set.\n3. Publish the first failing step and replay command in the card results. If necessary test the span byte counter in isolation and record the next mitigation. Document the permitted host profile and load in the intake runbook.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nEngine replacement, new hosts and product deployment are outside the measurement.\n\n## Acceptance\n\n- [ ] Report pass or first breach against 2 s commit, 1 s query, 10% API regression, 384 MiB incremental peak, two-minute queue drain and zero acknowledged loss.\n- [ ] Reconcile input, refusals, replay and committed rows. Separate capacity expiry from throughput.",
+      "dependsOn": [
+        "OB4",
+        "OB8"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB15: Measure the SQLite operating envelope",
+        "criteria": [
+          "Report pass or first breach against 2 s commit, 1 s query, 10% API regression, 384 MiB incremental peak, two-minute queue drain and zero acknowledged loss.",
+          "Reconcile input, refusals, replay and committed rows. Separate capacity expiry from throughput."
+        ]
+      }
+    },
+    {
+      "id": "OB16",
+      "title": "Validate the complete hosted pilot",
+      "summary": "A local MemoWikis rehearsal verifies all three signals, release evidence and failure isolation together. A rollout decision needs a repeatable demonstration with the browser, Nuxt, .NET and interim files. Keep the rehearsal isolated. The following adapter rollout uses the measured gates.",
+      "promptMarkdown": "## Goal\n\nA local MemoWikis rehearsal verifies all three signals, release evidence and failure isolation together.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. A rollout decision needs a repeatable demonstration with the browser, Nuxt, .NET and interim files.\n\n## Do\n\n1. Use a local representative fixture with a browser, Nuxt service, .NET endpoint and rotated synthetic MemoWikis JSONL. Deploy two versions through the Studio test harness and issue one shared trace and metric series. Use the project-operations route to inspect the group, deploy, card and fix receipt.\n2. Stop the API and simulate a full store while serving requests. Restart, replay and verify counts, freshness, privacy, neighbor denial, single proposal and no run. Exercise browser and file fallback and restore a scrubbed snapshot.\n3. Record each gate and the safe capacity measured by the card to be created “Measure the SQLite operating envelope” in the hosted intake runbook. Provide a pinned Playwright scenario and dated evidence. Mark failed gates as rollout blockers.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide and attach dated light and dark screenshots for the changed flow.\n\n## Not in this card\n\nChanges to MemoWikis, customer access and live hosts are excluded.\n\n## Acceptance\n\n- [ ] The fixture demonstrates log to trace navigation, a release chart, a deduplicated proposal and verified closure with recurrence.\n- [ ] API and disk failure preserve application success. All rollout gates have reproducible results.",
+      "dependsOn": [
+        "OB6",
+        "OB7",
+        "OB11",
+        "OB14",
+        "OB15"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB16: Validate the complete hosted pilot",
+        "criteria": [
+          "The fixture demonstrates log to trace navigation, a release chart, a deduplicated proposal and verified closure with recurrence.",
+          "API and disk failure preserve application success. All rollout gates have reproducible results."
+        ]
+      }
+    },
+    {
+      "id": "OB17",
+      "title": "Reconcile the hosted architecture contract",
+      "summary": "A hosted subsection records O1 to O5 and the status of the earlier proposal. The archived contract assumes file-first transport and a different pilot. Only architectural wording and references change. Implementation history remains with the owning Dossier.",
+      "promptMarkdown": "## Goal\n\nA hosted subsection records O1 to O5 and the status of the earlier proposal.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. The earlier proposal specifies file-first transport and a different pilot.\n\n## Do\n\n1. Edit docs/concepts/platform-architecture/telemetry-layer.md at Status, Transport, Truth boundaries, Non-goals and Open decision. Insert the exact status paragraph, hosted qualifier and seven quoted rows from Architecture amendments in docs/observability/index.html.\n2. Keep organization-wide questions, archived decisions and the living log. Add the date and source AGT-5384. Distinguish the existing three-signal endpoint from the proposed hosted profile and preserve all five exclusions with the N1 to N5 clarifications.\n3. Check links to the AGT-W58 owner at docs/operations/observation/workbench.json and the archived docs/operations/telemetry-layer/workbench.json. Preserve the existing headings exactly and add the hosted profile as a dedicated subsection. Update the navigation index for the hosted concept when publishing.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nChanges to O1 to O5, historical voting records or product code are excluded.\n\n## Acceptance\n\n- [ ] All seven rows match the approved hosted wording and each of the five non-goals has a scoped interpretation.\n- [ ] Local links resolve and archived content is unchanged.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB17: Reconcile the hosted architecture contract",
+        "criteria": [
+          "All seven rows match the approved hosted wording and each of the five non-goals has a scoped interpretation.",
+          "Local links resolve and archived content is unchanged."
+        ]
+      }
+    },
+    {
+      "id": "OB18",
+      "title": "Deliver approved alert webhooks",
+      "summary": "An optional signed channel delivers bounded alert transitions to a registered HTTPS receiver. External on-call tooling needs retry identity and protection from untrusted destinations. Only opted-in destinations receive derived facts. Rollout can proceed with the inbox alone.",
+      "promptMarkdown": "## Goal\n\nAn optional signed channel delivers bounded alert transitions to a registered HTTPS receiver.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. External on-call tooling needs retry identity and protection from untrusted destinations.\n\n## Do\n\n1. Extend the scoped channel registry and delivery worker with owner-managed HTTPS destinations, a rotated signing secret reference and fixed payload schema. Require host allowlisting and reject local, private, rebound and redirected targets at connection time.\n2. Deliver the transition id, timestamp, severity, count and protected URL with a signed body. Reuse the receipt key, cooldown, retry schedule and purge hook. Disable the channel by default.\n3. Test against a local fake transport with deterministic DNS answers, revocation and an ambiguous response.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nRaw telemetry export and incoming work commands are excluded.\n\n## Acceptance\n\n- [ ] A valid test receiver verifies the signature and sees one stable delivery id on retries.\n- [ ] Disallowed addresses, redirects, expired grants and disabled channels send zero requests.",
+      "dependsOn": [
+        "OB11"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB18: Deliver approved alert webhooks",
+        "criteria": [
+          "A valid test receiver verifies the signature and sees one stable delivery id on retries.",
+          "Disallowed addresses, redirects, expired grants and disabled channels send zero requests."
+        ]
+      }
+    },
+    {
+      "id": "OB19",
+      "title": "Roll out the hosted profile by measured capacity",
+      "summary": "The hosted adapter reconciles the next eligible project teams within the tested capacity. Adding apps before isolation and disk recovery are verified risks sharing data or exhausting a host. Apply the internal registry to supported profiles only. Customer access stays deferred.",
+      "promptMarkdown": "## Goal\n\nThe hosted adapter reconciles the next eligible project teams within the tested capacity.\n\n## Why\n\nAGT-5384 records the hosted observability decisions of 26 December 2026. Adding apps before isolation and disk recovery are verified risks sharing data or exhausting a host.\n\n## Do\n\n1. Use D5 in docs/observability/index.html. Default to one compatible low-traffic .NET or Nuxt team at a time after the first app. Extend DeployTelemetryPolicy and the hosting reconciler to enumerate eligible registered bindings. Keep all app policy internal to Studio.\n2. Before activating intake, check verified grants, restore rehearsal, host reserve and the safe capacity from the card to be created “Measure the SQLite operating envelope”. Send a scoped three-signal canary and record the result. Pause expansion on lag, missing coverage or restore failure. Roll back onboarding by revoking new credentials and isolating the new store.\n3. Prove the sequence with a simulated two-host deployment and update docs/operations/setup/app-telemetry-intake.md with the supported adapter list and recovery steps.\n4. Check the relevant recommendation in docs/observability/index.html and record the implemented option in the result. Use the recommended default unless a recorded operator choice replaces it. Follow the repository verification guide.\n\n## Not in this card\n\nLive changes, new project-data fields, billing and customer portals are excluded.\n\n## Acceptance\n\n- [ ] An eligible test environment receives all three signals automatically. A saturated host and an ambiguous mapping reject activation without disrupting the app.\n- [ ] A failed canary stops expansion. Rollback preserves the pilot and denies revoked reads and writes.",
+      "dependsOn": [
+        "OB16"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "OB19: Roll out the hosted profile by measured capacity",
+        "criteria": [
+          "An eligible test environment receives all three signals automatically. A saturated host and an ambiguous mapping reject activation without disrupting the app.",
+          "A failed canary stops expansion. Rollback preserves the pilot and denies revoked reads and writes."
+        ]
+      }
+    }
+  ]
+}
