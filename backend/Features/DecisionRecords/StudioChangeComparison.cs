@@ -61,7 +61,8 @@ public sealed record StudioComparisonSide(int? Score, string? Verdict, string? N
 /// both without knowing which version made which result. <c>Scoring</c> names how it was scored.
 /// </summary>
 public sealed record StudioComparisonCase(string Run, string Kind, DateTime AtUtc, string Model, string? ThinkingLevel,
-    string Scoring, StudioComparisonSide Old, StudioComparisonSide New, decimal CostUsd, string? Error = null);
+    string Scoring, StudioComparisonSide Old, StudioComparisonSide New, decimal CostUsd, string? Error = null,
+    IReadOnlyDictionary<string, string>? Criteria = null, string? JudgeModel = null);
 
 /// <summary>
 /// AGT-4979: a comparison run of the old and the new version of a prompt or skill, kept on its change
@@ -74,4 +75,8 @@ public sealed record StudioChangeComparison(string DecisionId, string ObjectKind
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Running => State == StudioComparisonStates.Running;
+
+    public SkillComparisonReport? Report => ObjectKind == StudioVersionKinds.Skill
+        && (Limit == SkillComparisonReport.Required || Cases.Any(item => item.Kind == StudioComparisonCaseKinds.Coding))
+        ? SkillComparisonReport.From(this) : null;
 }

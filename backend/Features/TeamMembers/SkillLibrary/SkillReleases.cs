@@ -2,7 +2,7 @@ using AgentStudio.Runner;
 
 namespace AgentStudio.TeamMembers;
 
-public sealed record SetSkillStatusRequest(string? Status, string? Reason);
+public sealed record SetSkillStatusRequest(string? Status, string? Reason, bool Override = false);
 
 /// <summary>Choose one retained package per id before checking catalogue relations.</summary>
 internal static class SkillReleases

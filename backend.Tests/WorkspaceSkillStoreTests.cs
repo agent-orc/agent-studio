@@ -168,7 +168,7 @@ public sealed class WorkspaceSkillStoreTests : IDisposable
         var pending = Assert.Single(next.Library("one"));
         Assert.Equal("candidate", pending.ReleaseStatus);
         Assert.Equal(original.Bundle, Assert.Single(next.Catalogue("one")).Bundle);
-        decisions.SetSkillRelease("one", pending, "released", "developer", "team-member:one", "Approved", _clock.GetUtcNow().UtcDateTime);
+        decisions.SetSkillRelease("one", pending, "released", "workspace-admin", "human:one", "Approved", _clock.GetUtcNow().UtcDateTime, ownerOverride: true);
         Assert.Equal(upgrade.Bundle, Assert.Single(next.Catalogue("one")).Bundle);
         Assert.Equal(original.Bundle, Assert.Single(next.Catalogue("two")).Bundle);
         decisions.SetSkillRelease("one", pending, "paused", "developer", "team-member:one", "Roll back", _clock.GetUtcNow().UtcDateTime);
@@ -194,8 +194,8 @@ public sealed class WorkspaceSkillStoreTests : IDisposable
             """;
         command.ExecuteNonQuery();
 
-        void Publish() => decisions.SetSkillRelease("one", package, "released", "developer", "team-member:one",
-            "Review complete.", _clock.GetUtcNow().UtcDateTime);
+        void Publish() => decisions.SetSkillRelease("one", package, "released", "workspace-admin", "human:one",
+            "Review complete.", _clock.GetUtcNow().UtcDateTime, ownerOverride: true);
 
         var refusal = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(Publish);
         Assert.Contains("Simulated history write failure", refusal.Message);
@@ -209,7 +209,7 @@ public sealed class WorkspaceSkillStoreTests : IDisposable
         Assert.Equal("released", Assert.Single(decisions.ReleasePackages("one", [package])).ReleaseStatus);
         var change = Assert.Single(decisions.ChangeHistory(StudioVersionKinds.Skill, "studio/core"));
         Assert.Equal("Review complete.", change.Reason);
-        Assert.Equal(StudioChangeActorKinds.TeamMember, change.ActorKind);
+        Assert.Equal(StudioChangeActorKinds.Owner, change.ActorKind);
     }
 
     [Fact]

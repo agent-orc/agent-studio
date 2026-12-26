@@ -58,6 +58,10 @@ the current agent role descriptors, runtime prompts and skills on every tick.
 
 ## Record fields
 
+For a [skill release](change-comparisons.md#release-decision) the change step
+can include `override: true` with the Owner decider and the justification in
+`reasons`. An absent override field means false.
+
 A `change` record has one timeline step of kind `change`, status `decided`,
 choice `apply`, the reason in `reasons` and the actor as its decider. The step
 holds `change`:

@@ -73,8 +73,8 @@ public sealed partial class StudioDecisionStore
         }).ToArray();
     }
 
-    internal void SetSkillRelease(string workspace, InstalledSkillPackage package, string status, string role,
-        string actor, string reason, DateTime at)
+    internal bool SetSkillRelease(string workspace, InstalledSkillPackage package, string status, string role,
+        string actor, string reason, DateTime at, bool ownerOverride = false)
     {
         var sidecar = package.Sidecar!;
         var (id, version) = (sidecar.Id, sidecar.Version);
@@ -83,13 +83,17 @@ public sealed partial class StudioDecisionStore
             ? StudioChangeActor.From(actor, reason)
             : new StudioChangeActor(StudioChangeActorKinds.TeamMember, actor, reason);
         using var writing = Writing();
-        using var connection = Open();
+        using var connection = OpenWithComparisons();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var read = Command(connection, transaction, """
             SELECT status FROM skill_releases WHERE workspace = $workspace AND skill = $id AND version = $version
             """, ("$workspace", workspace), ("$id", id), ("$version", version));
         var before = read.ExecuteScalar() as string ?? package.ReleaseStatus!;
-        if (status == before) return;
+        if (ownerOverride && (status != "released" || author.Kind != StudioChangeActorKinds.Owner || string.IsNullOrWhiteSpace(reason)))
+            return false;
+        if (status == before) return true;
+        if (status == "released" && !ownerOverride && !HasPassingComparison()) return false;
+
         using var update = Command(connection, transaction, """
             INSERT INTO skill_releases (workspace, skill, version, status, role, reason)
             VALUES ($workspace, $id, $version, $status, $role, $reason)
@@ -103,10 +107,25 @@ public sealed partial class StudioDecisionStore
         var change = new StudioChange(StudioVersionKinds.Skill, id, digest, digest, author.Kind, author.Identity,
             new([$"workspaces.{workspace}.versions.{version}.status: {before} to {status}", $"decidingRole: {role}"]));
         var step = StudioDecisionWriter.Step(StudioChanges.Kind, at, status, reason, author.Identity, author.Kind)
-            with { Change = change };
+            with { Change = change, Override = ownerOverride };
         Write(connection, transaction, new(StudioDecisionWriter.Source(StudioChanges.Kind, "skill-release",
             Guid.NewGuid().ToString("N")), null, $"Change {id} {version} in {workspace} from {before} to {status} as {role}",
             [new(status, status)], new StudioDecisionPlaces(), step));
         transaction.Commit();
+        return true;
+
+        bool HasPassingComparison()
+        {
+            using var query = Command(connection, transaction, """
+                SELECT body FROM change_comparisons WHERE state = $state
+                    AND json_extract(body, '$.objectKind') = 'skill'
+                    AND json_extract(body, '$.objectId') = $id AND json_extract(body, '$.afterVersion') = $digest
+                """, ("$state", StudioComparisonStates.Completed), ("$id", id), ("$digest", digest));
+            using var rows = query.ExecuteReader();
+            while (rows.Read())
+                if (JsonSerializer.Deserialize<StudioChangeComparison>(rows.GetString(0), Json)?.Report?.Passes == true)
+                    return true;
+            return false;
+        }
     }
 }

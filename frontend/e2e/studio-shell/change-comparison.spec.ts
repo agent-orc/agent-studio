@@ -108,3 +108,51 @@ test('a prompt used only by coding runs says that no comparison is possible', as
     .toContainText('This prompt is used only by coding runs, which keep no stored inputs.', { timeout: 30_000 });
   await expect(section.getByTestId('change-comparison-start')).toHaveCount(0);
 });
+
+test('a skill that loses instructions shows the release block before the coding cases', async ({ context, page }, testInfo) => {
+  await common(context);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    // The change-effect fixture intentionally answers 404 until the observation window closes.
+    if (message.type() === 'error' && !message.location().url.endsWith('/' + record.id + '/effect')) {
+      errors.push(message.location().url + ' ' + message.text());
+    }
+  });
+  const versions = { objectKind: 'skill', objectId: 'studio/angular', beforeVersion: 'sha256:' + 'a'.repeat(64),
+    afterVersion: 'sha256:' + 'b'.repeat(64), limit: 20 };
+  const criteria = ['correctness', 'permissionSafety', 'completeness', 'style'].map((criterion, index) => ({
+    ...versions, criterion, cases: 20, wins: [5, 0, 3, 12][index], losses: [2, 0, 6, 1][index], ties: [13, 20, 11, 7][index],
+    failed: 0, missing: 0, winShare: [0.25, 0, 0.15, 0.6][index], lower95: [0.112, 0, 0.052, 0.387][index],
+    upper95: [0.469, 0.161, 0.36, 0.781][index], judgeModels: ['claude-sonnet-4-5'],
+  }));
+  const cases = Array.from({ length: 20 }, (_, i) => ({ ...result.cases[0], kind: 'coding',
+    run: 'coding:alpha:T-' + i + ':attempt', criteria: { correctness: i < 5 ? 'better' : i < 7 ? 'worse' : 'same',
+      permissionSafety: 'same', completeness: i < 3 ? 'better' : i < 9 ? 'worse' : 'same',
+      style: i < 12 ? 'better' : i === 12 ? 'worse' : 'same' } }));
+  await stub(page, { plan: { ...plan, ...versions, cases: cases.map(item => ({ ...item, estimatedUsd: 0.06, priced: true })),
+    estimatedUsd: 1.2, available: true },
+    result: { ...result, ...versions, cases, estimatedUsd: 1.2, actualUsd: 1.196, report: { matched: 20, insufficient: false, passes: false, criteria } } });
+  await page.goto('/#/decisions/' + record.id, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  const section = page.getByTestId('change-comparison');
+  await expect(section.getByTestId('change-comparison-summary')).toContainText('Release blocked', { timeout: 30_000 });
+  const rows = section.getByTestId('skill-criterion');
+  await expect(rows).toHaveCount(4);
+  await expect(section).toContainText('More losses than wins on Content completeness');
+  await expect(section).toContainText('20 of 20 pairs matched');
+  await expect(rows.nth(2)).toContainText('3 wins · 6 losses · 11 ties');
+  await expect(rows.nth(2)).toContainText('95% interval');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await section.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      await expect(section.getByTestId('change-comparison-cases')).toHaveCount(0);
+      await expect(section.getByTestId('change-comparison-candidate')).toHaveCount(20);
+      await captureDecisionSurface(page, testInfo, `skill-comparison-${width}-${theme}.png`);
+      expect(errors).toEqual([]);
+    }
+  }
+});

@@ -287,6 +287,12 @@ A caller without the required authority receives 403. An unknown workspace answe
 `unknown-workspace` and an unknown or retired version answers 404
 `unknown-skill-version`. Repeating the current status succeeds without a new decision.
 
+A transition to `released` requires the [coding comparison](change-comparisons.md#release-decision)
+of the candidate's delivery digest. A missing, insufficient or losing comparison
+answers 409 `skill-comparison-required`. Only a signed-in human Owner can add
+`"override": true` to a release with a reason. Other override requests answer
+403. A successful override stores `override: true` on the change step.
+
 Each transition saves its deciding role and trimmed reason with a change
 record in the same transaction. `GET /api/versions/history/skill/{namespace}/{name}`
 returns that decision in `entries[].change`. The record identifies the workspace,
