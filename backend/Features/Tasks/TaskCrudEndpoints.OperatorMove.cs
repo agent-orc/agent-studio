@@ -1,3 +1,4 @@
+using AgentStudio.Review;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
 namespace AgentStudio.Tasks;
@@ -95,7 +96,14 @@ public static partial class TaskCrudEndpoints
                     ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
                 : null;
             if (live is not null && intent is null)
+            {
+                // Report the stale delivery before asking for intent that acceptance cannot supply.
+                if (request.TargetState == TaskStates.Completed
+                    && transitions.DecideAcceptanceLineage(card, request.OperatorOverride)
+                        is { Check: ReviewSubjectAttemptCheck.Stale } lineage)
+                    return MoveResult(new MoveJobOutcome(MoveJobStatus.IntegrationFailed, lineage.Message, card.FolderPath));
                 return Results.BadRequest(new { error = "Moving a card with a live remote run requires runIntent: revoke or steer." });
+            }
             if (live is not null && intent == RunMoveIntent.Steer
                 && card.PendingIntent?.RunIntent != "steer")
                 return Results.BadRequest(new { error = "Steer requires a queued follow-up." });
