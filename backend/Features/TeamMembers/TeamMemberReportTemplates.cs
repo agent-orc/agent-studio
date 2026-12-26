@@ -33,6 +33,9 @@ public static class TeamMemberReportTemplates
             ["deck-v1"] = new("deck-v1", ["claims", "numbers", "coverage"], ["magazine-issue"]),
             ["chronicler-v1"] = new("chronicler-v1", ["milestones", "confirmations"], ["milestone", "decision-record"]),
             ["improvement-v1"] = new("improvement-v1", ["delivery-integrity", "review-quality", "capacity-economics", "credentials-operations"], ["watcher-case", "dossier", "card"]),
+            // AGT-5247: the Quota steward reports its rounds, the choices it made and the rounds that fell back to the rules.
+            [QuotaStewardRole.ReportTemplate] = new(QuotaStewardRole.ReportTemplate, ["windows", "member-choices", "fallbacks"],
+                [QuotaStewardRole.SourceKind]),
             [FleetOperatorPolicy.ReportTemplate] = new(FleetOperatorPolicy.ReportTemplate,
                 ["unresolved-cases", "evidence-gaps", "owner-requests"], ["operator-case"]),
         };

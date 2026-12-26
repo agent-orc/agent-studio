@@ -40,10 +40,13 @@ public sealed partial class OperatorApprovalFlowTests
         var statePath = Path.Combine(store.SecurityFolder, "access-state.json");
         var before = File.ReadAllText(statePath);
         var auditStart = store.ControlPlaneAudit.HeadSequence + 1;
-        // Block the state temp file before replacement, or the audit after replacement.
-        var blockedPath = failAudit ? auditPath : statePath + ".tmp";
-        if (failAudit) File.Move(auditPath, backupPath);
-        Directory.CreateDirectory(blockedPath);
+        // Fail the state write before replacement, or block the audit after replacement.
+        if (failAudit)
+        {
+            File.Move(auditPath, backupPath);
+            Directory.CreateDirectory(auditPath);
+        }
+        else store.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
         Task<OperatorBatch> Confirm() => service.DecideAsync(batch.Id, new([0]), human, context, CancellationToken.None);
         try
         {
@@ -72,8 +75,12 @@ public sealed partial class OperatorApprovalFlowTests
         }
         finally
         {
-            Directory.Delete(blockedPath);
-            if (failAudit) File.Move(backupPath, auditPath);
+            store.StateWriteFailureForTests = null;
+            if (failAudit)
+            {
+                Directory.Delete(auditPath);
+                File.Move(backupPath, auditPath);
+            }
         }
         IEnumerable<ControlPlaneAuditEntry> ConfirmAudits() => store.ControlPlaneAudit.Read(auditStart, 1000)
             .Where(entry => entry.Operation == "operator-batch.confirm");
@@ -336,16 +343,15 @@ public sealed partial class OperatorApprovalFlowTests
         var batch = await ReadOk(Send(HttpMethod.Post, OperatorBatchEndpoints.SessionPath, new SubmitOperatorBatchRequest(
             "cards.archive-override", [new("alpha-card", TaskStates.Archive, "Stale card without delivery", "alpha")], "owner-chat")));
         var path = OperatorBatchEndpoints.SessionPath + "/" + batch.GetProperty("id").GetString();
-        // A directory at the state file's temp path makes every state write fail on every platform.
-        var blocked = Path.Combine(store.SecurityFolder, "access-state.json.tmp");
-        Directory.CreateDirectory(blocked);
+        // Every state write fails while the read runs.
+        store.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
         try
         {
             _clock.Advance(TimeSpan.FromSeconds(5));
             var read = await ReadOk(Send(HttpMethod.Get, path));
             Assert.Equal("pending", read.GetProperty("state").GetString());
         }
-        finally { Directory.Delete(blocked); }
+        finally { store.StateWriteFailureForTests = null; }
         using var empty = await Send(HttpMethod.Post, OperatorBatchEndpoints.SessionPath,
             new StringContent("null", System.Text.Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);

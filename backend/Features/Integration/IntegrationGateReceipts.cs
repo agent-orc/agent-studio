@@ -399,7 +399,7 @@ public static class IntegrationGateReceipts
         TimelineLog? timeline = null,
         IntegrationGateReuseDecision? reuse = null,
         long? mergeLockWaitMs = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, string? deliverySha = null)
     {
         DeliveryFailureEvidence.RecordGate(jobFolderPath, result);
         var dir = Path.Combine(jobFolderPath, "post-steps");
@@ -435,9 +435,10 @@ public static class IntegrationGateReceipts
         var reuseLine = reuse is null
             ? "reviewReuse=not-evaluated"
             : $"reviewReuse={reuse.Token} attempt={reuse.ReviewAttemptId ?? "none"} reason={reuse.Reason}";
+        deliverySha ??= IntegrationGateJournal.Read(jobFolderPath)?.DeliverySha;
         var body =
             $"verdict={result.Verdict} exit={result.ExitCode?.ToString() ?? "n/a"} durationMs={result.DurationMs} failureKind={result.FailureKind}\n" +
-            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"}\n" +
+            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"} deliverySha={deliverySha ?? "n/a"}\n" +
             $"reason={result.Reason}\n" +
             $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}" +
             (result.Executor is { } executor ? $" executor={executor}" : "") +

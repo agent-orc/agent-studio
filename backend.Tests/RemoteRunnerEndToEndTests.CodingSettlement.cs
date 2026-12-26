@@ -54,13 +54,14 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Failed_artifact_write_can_retry_the_same_idempotency_key()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote artifact retry", "Prompt.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote artifact retry", "Prompt.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -97,7 +98,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Log_delivery_retry_after_authority_persist_failure_does_not_append_twice()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote log crash window", "Prompt.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote log crash window", "Prompt.", publicKey: TaskKey);
         var writer = new ControllableAtomicJsonFileWriter();
 
         using var factory = BuildFactory(writer);
@@ -105,6 +106,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -150,12 +152,13 @@ public sealed partial class RemoteRunnerEndToEndTests
     public async Task Result_push_receipt_replays_after_blocked_settlement_and_lost_acknowledgement(
         bool primaryOutboxUnavailable)
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote result push rejected", "Prompt.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote result push rejected", "Prompt.", publicKey: TaskKey);
         using var factory = BuildFactory();
         using var http = factory.CreateDefaultClient(new DropResultPushAcknowledgement());
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var acquired = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         var lease = Assert.IsType<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto>(acquired.Lease);
@@ -222,13 +225,14 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Fenced_worktree_delivery_failure_routes_to_escalated_error_with_recovery_coordinates()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote cleanup failure", "Prompt.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote cleanup failure", "Prompt.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -266,13 +270,14 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Runner_completion_records_divergent_salvage_refs_and_shas_as_operator_evidence()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote salvage collision", "Continue safely.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote salvage collision", "Continue safely.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -338,13 +343,14 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Divergent_completion_reviews_a_ref_that_carries_the_result_sha()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote salvage collision", "Continue safely.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote salvage collision", "Continue safely.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -406,7 +412,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Divergent_completion_reviews_the_collision_branch_when_the_immutable_ref_is_gone()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote salvage collision", "Continue safely.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote salvage collision", "Continue safely.", publicKey: TaskKey);
 
         const string canonical = "runner/agent-runner-e2e/AGT-RUNNER-E2E";
         var origin = Path.Combine(_workspace, "collision-origin.git");
@@ -450,6 +456,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -510,7 +517,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task AGT_3245_fenced_base_refusal_requeues_with_both_commits_and_a_result_checkout_base()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Fenced salvage continuation", "Finish the earlier work.");
+        SeedTask(TaskStates.Progress, TaskKey, "Fenced salvage continuation", "Finish the earlier work.", publicKey: TaskKey);
         var origin = await SeedOriginAsync();
         var publisher = Path.Combine(_workspace, "fence-publisher");
         await GitAsync(_workspace, "clone", origin, publisher);
@@ -535,6 +542,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
+        StartInProgress(factory, TaskKey);
         var acquired = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "host", 4242, "codex"), CancellationToken.None);
         Assert.True(acquired.Granted);

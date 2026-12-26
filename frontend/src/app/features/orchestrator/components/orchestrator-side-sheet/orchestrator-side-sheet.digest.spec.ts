@@ -7,6 +7,8 @@ import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestratorContextDigest } from '../../models/orchestrator.model';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
+import { of } from 'rxjs';
+import { ChatArtifactsService } from '../../../../services/chat-artifacts.service';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { ChatComponent } from 'coding-agent-chat/composer';
 
@@ -29,15 +31,21 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        // AGT-5168: the artifact panel's list read is not part of these flows.
+        { provide: ChatArtifactsService, useValue: { list: () => of({ project: '', folder: '', items: [] }) } },
       ],
     }).compileComponents();
     return TestBed.createComponent(OrchestratorSideSheetComponent);
   }
 
-  // CH-10: the composer model service reads the chat model allow-list once.
+  // CH-10: the composer model service reads the chat model allow-list once,
+  // and AGT-5166: the model switch of each conversation it opens.
   function flushChatModelAllowList(http: HttpTestingController) {
     for (const request of http.match('/api/runner/orchestrator-chat/model-allow-list')) {
       request.flush({ entries: [], default: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' } });
+    }
+    for (const request of http.match(request => request.url === '/api/orchestrator/sessions/chat-model')) {
+      request.flush({ contextKey: request.request.params.get('contextKey'), override: null });
     }
   }
 

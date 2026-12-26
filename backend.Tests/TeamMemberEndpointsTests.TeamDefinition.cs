@@ -11,7 +11,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Team_resolution_finds_the_published_owner_of_design_rule_paths()

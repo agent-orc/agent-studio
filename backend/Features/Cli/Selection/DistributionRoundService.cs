@@ -9,11 +9,19 @@ namespace AgentStudio.Cli;
 public sealed record DistributionRoundUndo(DistributionRound? Round, string? Error);
 
 /// <summary>
+/// The answer to a team member's <c>distribution.plan</c> (AGT-5247). <see cref="Error"/> is null when the
+/// round applied the plan; <see cref="RejectedIds"/> names move ids outside the round's allowed set.
+/// </summary>
+public sealed record DistributionMemberPlanResult(DistributionRound? Round, string? Error, IReadOnlyList<string> RejectedIds);
+
+/// <summary>
 /// AGT-5246, QD-D1 option C, QD-D6 option B and QD-D8 option B. Runs a distribution round every 15
 /// minutes and when an outlook state change raises <c>quota.reset-headroom</c> or <c>quota.near-limit</c>.
 /// A round evaluates <see cref="QuotaDistributionPolicy"/>, records one decision record and, in a mode
 /// that applies, applies the chosen moves through the AGT-5243 to AGT-5245 appliers with the round and
 /// record ids. Each step is durable before the next, so a restart finishes an interrupted round.
+/// In <c>team</c> mode (AGT-5247) a round with allowed moves waits up to 10 minutes for the Quota
+/// steward's <c>distribution.plan</c> and then applies the rule-only plan with <c>member-timeout</c>.
 /// </summary>
 public sealed class DistributionRoundService(CardMoveStore store, ModelSelectionPolicyStore policy,
     IDistributionRoundInputs inputs, IDistributionMoveApplier applier, StudioDecisionStore decisions,
@@ -50,8 +58,8 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
             var signals = MonolithTransitionAdapter.DistributionSignals(states, previous, now);
             var raised = signals.FirstOrDefault(signal => previous.All(prior => prior.Key != signal.Key));
             _signals = signals;
-            Reconcile();
-            if (!MonolithTransitionAdapter.DistributionRoundDue(Cached().Latest?.At, now, raised is not null)) return null;
+            var awaiting = ReconcileRounds();
+            if (!MonolithTransitionAdapter.DistributionRoundDue(Cached().Latest?.At, now, raised is not null, awaiting)) return null;
             return Run(raised?.Type ?? ScheduleTrigger);
         }
     }
@@ -70,33 +78,120 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
             if (!plan.Record)
                 return plan.SkipReason == QuotaDistributionModes.Off ? null : Skip(now, trigger, mode, input, decision, plan);
 
+            var chosen = plan.Chosen.Select(action => new DistributionRoundMove(action, ProjectOf(action, input),
+                AllowedId: plan.AwaitMember ? MonolithTransitionAdapter.DistributionMoveId(decision.AllowedMoves, action) : null)).ToArray();
             var round = new DistributionRound(NewId(now), now, trigger, mode, Recording,
                 QuotaDistributionRoundPolicy.RuleRevision, plan.Chooser, plan.Apply, input.Facts.Windows,
-                decision.Windows.Select(State).ToArray(), decision.AllowedMoves, decision.RefusedCandidates,
-                plan.Chosen.Select(action => new DistributionRoundMove(action, ProjectOf(action, input))).ToArray());
+                decision.Windows.Select(State).ToArray(), decision.AllowedMoves, decision.RefusedCandidates, chosen);
+            if (plan.AwaitMember)
+                round = round with
+                {
+                    RulePlan = chosen, MoveNotes = Notes(decision.AllowedMoves, input),
+                    MemberDeadline = now + QuotaDistributionRoundPolicy.MemberWait,
+                };
             Save(round);
             store.PruneRounds(now - Retention);
             return Advance(round);
         }
     }
 
-    /// <summary>Finishes rounds left in <c>recording</c> or <c>applying</c>, for example by a restart.</summary>
-    public void Reconcile()
+    /// <summary>
+    /// Finishes rounds left in <c>recording</c> or <c>applying</c>, for example by a restart, and applies the
+    /// rule-only plan of a team round whose member did not answer in time.
+    /// </summary>
+    public void Reconcile() => ReconcileRounds();
+
+    /// <summary>Returns true while a team round still waits for its member.</summary>
+    private bool ReconcileRounds()
     {
         lock (_gate)
-            foreach (var round in store.ReadRounds(20).Where(round => round.Status is Recording or Applying).Reverse())
+        {
+            var awaiting = false;
+            foreach (var round in store.ReadRounds(20).Where(round => round.Status is Recording or AwaitingMember or Applying).Reverse())
             {
                 try
                 {
-                    Advance(round);
+                    awaiting |= Advance(round).Status == AwaitingMember;
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                     or Microsoft.Data.Sqlite.SqliteException)
                 {
                     // One round that cannot finish yet must not stop the next rounds; the next tick retries it.
                     logger.LogError(error, "Distribution round {RoundId} could not be finished", round.Id);
+                    awaiting |= round.Status == AwaitingMember;
                 }
             }
+            return awaiting;
+        }
+    }
+
+    /// <summary>The team round waiting for its member, if any (AGT-5247).</summary>
+    public DistributionRound? AwaitingRound() =>
+        store.ReadRounds(20).FirstOrDefault(round => round.Status == AwaitingMember
+            && !MonolithTransitionAdapter.DistributionMemberTimedOut(round.MemberDeadline, Now));
+
+    public DistributionRound? Round(string id) => store.ReadRound(id);
+
+    /// <summary>
+    /// Applies a team member's <c>distribution.plan</c> to the team round waiting for it (AGT-5247). The
+    /// plan is checked against the round's allowed set; a refused plan leaves the round waiting and adds a
+    /// <c>distribution-plan-rejected</c> step to its record. An accepted plan replaces the chosen moves in
+    /// the member's order with its reasons and keeps the rule-only plan next to them. Repeating an
+    /// accepted plan returns the round unchanged. A <paramref name="shadow"/> member's valid plan is only
+    /// recorded as a shadow step; the round keeps waiting and applies the rule-only plan at its deadline.
+    /// </summary>
+    public DistributionMemberPlanResult ApplyMemberPlan(string roundId, string memberId, string? proposedRoundId,
+        IReadOnlyList<DistributionPlanMove?>? moves, bool shadow = false)
+    {
+        lock (_gate)
+        {
+            var round = store.ReadRound(roundId);
+            if (round is null) return new(null, "round-not-found", []);
+            var trimmed = moves?.Select(move => move is null ? null : move with { Reason = move.Reason?.Trim() ?? "" }).ToArray();
+            if (round.Member is { } accepted && accepted.MemberId == memberId && trimmed is not null
+                && accepted.Moves.SequenceEqual(trimmed)) return new(round, null, []);
+            if (round.Status != AwaitingMember) return new(round, "round-not-awaiting-member", []);
+            var now = Now;
+            if (MonolithTransitionAdapter.DistributionMemberTimedOut(round.MemberDeadline, now))
+                return new(Advance(round), QuotaDistributionRoundPolicy.MemberTimeout, []);
+            if (QuotaDistributionSetting.Of(policy.Get()) != QuotaDistributionModes.Team)
+                return new(Advance(round), "round-not-awaiting-member", []);
+
+            var check = MonolithTransitionAdapter.DistributionMemberPlan(round.Id, round.AllowedMoves, proposedRoundId, moves);
+            if (check.Refusal is { } refusal)
+            {
+                var reason = $"The plan of {memberId} was rejected: {refusal}"
+                    + (check.RejectedIds.Count == 0 ? "." : $" ({string.Join(", ", check.RejectedIds)} not in the allowed set).")
+                    + " The round keeps waiting until its deadline.";
+                // Keyed by the plan's content, so a replayed publication records one rejection.
+                var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(trimmed))))[..16];
+                decisions.Append(round.DecisionRecordId!, $"member-plan-rejected:{memberId}:{digest}",
+                    StudioDecisionWriter.Step("distribution-plan-rejected", now, "rejected", reason, memberId, "team-member",
+                        StudioDecisionStatuses.Open));
+                return new(round, refusal, check.RejectedIds);
+            }
+            if (shadow)
+            {
+                var would = string.Join(" ", check.Chosen.Select(move => $"{move.MoveId}: {move.Reason}"));
+                decisions.Append(round.DecisionRecordId!, $"member-shadow-plan:{memberId}", StudioDecisionWriter.Step(
+                    "distribution-member-shadow-plan", now, "member-plan",
+                    $"{memberId} would choose {check.Chosen.Count} of {round.AllowedMoves.Count} allowed moves. {would}".TrimEnd(),
+                    memberId, "team-member", shadow: true));
+                return new(round, "member-shadow", []);
+            }
+
+            var projects = (round.MoveNotes ?? []).ToDictionary(note => note.MoveId, note => note.Project, StringComparer.Ordinal);
+            var chosen = check.Chosen.Select(move => new DistributionRoundMove(move.Action,
+                projects.GetValueOrDefault(move.MoveId), AllowedId: move.MoveId, Reason: move.Reason)).ToArray();
+            var choice = new DistributionMemberChoice(memberId, now,
+                check.Chosen.Select(move => new DistributionPlanMove(move.MoveId, move.Reason)).ToArray());
+            round = Update(round.Id, current => current with
+            {
+                ChosenMoves = chosen, Chooser = memberId, Member = choice, Status = Applying,
+            });
+            return new(Advance(round), null, []);
+        }
     }
 
     public IReadOnlyList<DistributionRound> Rounds(int limit) => store.ReadRounds(limit);
@@ -181,10 +276,32 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
                 ?? throw new InvalidOperationException("The decision record store is not configured.");
             round = Update(round.Id, current => current with
             {
-                DecisionRecordId = recordId, Status = current.Applies ? Applying : Recorded,
+                DecisionRecordId = recordId,
+                Status = !current.Applies ? Recorded : current.MemberDeadline is null ? Applying : AwaitingMember,
+            });
+        }
+        if (round.Status == AwaitingMember)
+        {
+            if (QuotaDistributionSetting.Of(policy.Get()) is var mode && mode != QuotaDistributionModes.Team)
+            {
+                // The Owner left team mode while the round waited: it ends as recorded and applies nothing.
+                decisions.Append(round.DecisionRecordId!, QuotaDistributionRoundPolicy.ModeChanged, StudioDecisionWriter.Step(
+                    "distribution-round-ended", Now, QuotaDistributionRoundPolicy.ModeChanged,
+                    $"The mode changed to {mode} while the round waited for its member; nothing was applied.", Engine, "engine"));
+                return Update(round.Id, current => current with
+                {
+                    Status = Recorded, Applies = false, FallbackReason = QuotaDistributionRoundPolicy.ModeChanged,
+                });
+            }
+            if (!MonolithTransitionAdapter.DistributionMemberTimedOut(round.MemberDeadline, Now)) return round;
+            // The rule-only plan is already the chosen moves; the round only records why it applies.
+            round = Update(round.Id, current => current with
+            {
+                Status = Applying, FallbackReason = QuotaDistributionRoundPolicy.MemberTimeout,
             });
         }
         if (round.Status != Applying) return round;
+        RecordChooser(round);
 
         for (var index = 0; index < round.ChosenMoves.Count; index++)
         {
@@ -208,6 +325,29 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
         decisions.Append(round.DecisionRecordId!, "round-applied", StudioDecisionWriter.Step("distribution-round-applied",
             Now, "applied", Summary(applied), Engine, "engine") with { DistributionRound = applied });
         return Update(round.Id, current => current with { Status = Applied, Applied = true });
+    }
+
+    /// <summary>
+    /// Writes the team member's choice, or the timeout fallback, next to the rule-only plan before the round
+    /// applies. The operation key makes the step idempotent, so a restart repeats it safely.
+    /// </summary>
+    private void RecordChooser(DistributionRound round)
+    {
+        if (round.RulePlan is null) return;
+        if (round.Member is { } member)
+        {
+            var reasons = string.Join(" ", round.ChosenMoves.Select(move => $"{move.AllowedId}: {move.Reason}"));
+            var step = StudioDecisionWriter.Step("distribution-member-plan", member.At, "member-plan",
+                $"{member.MemberId} chose {round.ChosenMoves.Count} of {round.AllowedMoves.Count} allowed moves; "
+                + $"the rule-only plan had {round.RulePlan.Count}. {reasons}".TrimEnd(),
+                member.MemberId, "team-member") with { DistributionRound = round };
+            decisions.Append(round.DecisionRecordId!, "member-plan", step, teamMembers: [member.MemberId]);
+        }
+        else if (round.FallbackReason is { } fallback)
+            decisions.Append(round.DecisionRecordId!, fallback, StudioDecisionWriter.Step("distribution-member-timeout",
+                round.MemberDeadline ?? Now, fallback,
+                $"No team member proposed a plan within {QuotaDistributionRoundPolicy.MemberWait.TotalMinutes:0} minutes; "
+                + "the rule-only plan applies.", Engine, "engine") with { DistributionRound = round });
     }
 
     private DistributionRound Skip(DateTime now, string trigger, string mode, DistributionRoundInput input,
@@ -267,12 +407,19 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
         {
             Load();
             if (_latest is null || string.CompareOrdinal(round.Id, _latest.Id) >= 0) _latest = round;
-            if (round.Status != Skipped && (_latestRecorded is null || string.CompareOrdinal(round.Id, _latestRecorded.Id) >= 0))
+            if (Counts(round) && (_latestRecorded is null || string.CompareOrdinal(round.Id, _latestRecorded.Id) >= 0))
                 _latestRecorded = round;
         }
     }
 
-    /// <summary>The newest round and the newest round that was not skipped.</summary>
+    /// <summary>
+    /// A round whose terms the dispatch plan reads. A team round waiting for its member leaves the previous
+    /// round's terms in place until it applies (AGT-5247).
+    /// </summary>
+    private static bool Counts(DistributionRound round) => round.Status != Skipped
+        && !(round.MemberDeadline is not null && round.Status is Recording or AwaitingMember);
+
+    /// <summary>The newest round and the newest round that was neither skipped nor waiting for its member.</summary>
     private (DistributionRound? Latest, DistributionRound? Recorded) Cached()
     {
         lock (_cacheGate)
@@ -288,7 +435,7 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
         // Consecutive skips share one file, so the newest recorded round is among the newest few.
         var rounds = store.ReadRounds(50);
         _latest = rounds.FirstOrDefault();
-        _latestRecorded = rounds.FirstOrDefault(round => round.Status != Skipped);
+        _latestRecorded = rounds.FirstOrDefault(Counts);
         _latestLoaded = true;
     }
 
@@ -304,6 +451,21 @@ public sealed class DistributionRoundService(CardMoveStore store, ModelSelection
         "step-move" => action.Subject,
         _ => input.FeedProject,
     };
+
+    /// <summary>The team member's input per allowed move: id, project, card title and the card's fit (AGT-5247).</summary>
+    private static IReadOnlyList<DistributionMoveNote> Notes(IReadOnlyList<DistributionAction> allowed, DistributionRoundInput input)
+    {
+        var fits = input.Facts.Cards.GroupBy(card => card.CardKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Fit, StringComparer.OrdinalIgnoreCase);
+        return allowed.Select((action, index) =>
+        {
+            var card = action.Kind is "card-move" or "order" or "hold";
+            var fit = card ? fits.GetValueOrDefault(action.Subject) : null;
+            return new DistributionMoveNote(MonolithTransitionAdapter.DistributionMoveId(index), ProjectOf(action, input),
+                card ? input.CardTitles?.GetValueOrDefault(action.Subject) : null, fit?.Fit,
+                fit is null ? null : fit.RuleIds);
+        }).ToArray();
+    }
 
     private static IReadOnlyList<string> CardKeys(DistributionRound round) => round.ChosenMoves
         .Where(move => move.Action.Kind is "card-move" or "order" or "hold")

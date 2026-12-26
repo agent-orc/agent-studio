@@ -402,6 +402,18 @@ describe('orchestrator-side-sheet.util', () => {
       expect(events.at(-1)).toEqual(expect.objectContaining({ kind: 'system.status', label: 'Stopped' }));
     });
 
+    it('preserves steering identity and placement as the stored reply arrives before the terminal event', () => {
+      const steering = { id: 'follow-up-1', at: '2026-12-14T08:00:04Z', text: 'Focus on the migration.' };
+      const running = live({ steeringMessages: [steering] });
+      const stored = { ...reply, steeringMessages: [steering] };
+      const expected = ['u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'steering:follow-up-1'];
+      expect(build([user], [running]).map(event => event.id)).toEqual([...expected, 'live:turn-1:reply']);
+      expect(build([user, stored], [running]).map(event => event.id)).toEqual([...expected, 'reply-1']);
+      expect(build([user, stored], [live({ status: 'completed', replyTurnId: reply.id, steeringMessages: [steering] })])
+        .map(event => event.id)).toEqual([...expected, 'reply-1']);
+      expect(build([user, stored], []).map(event => event.id)).toEqual(['u1', 'steering:follow-up-1', 'reply-1']);
+    });
+
     it('drops local turns after the turn, but keeps a question whose turn failed without a reply', () => {
       const local = [{ ...user, id: 'local:1', pending: true }];
 

@@ -311,6 +311,71 @@ public sealed class PostMergeTrainTests : IDisposable
             plan.Entries.Select(entry => entry.Status).ToArray());
     }
 
+    /// <summary>
+    /// AGT-5337 (finding 5 of AGT-5323): a full gate queue during the train
+    /// returned a Timeout that read as a red compile, so every card was
+    /// searched one at a time under the merge lock and marked compile-red.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task AFullGateQueueDuringTheTrainMarksNoCardRedAndRunsNoSearch()
+    {
+        var fixture = CreateFixture();
+        var jobs = new[] { "AGT-9101", "AGT-9102", "AGT-9103" };
+        foreach (var job in jobs) fixture.Deliver(job, $"src/{job}.txt");
+        fixture.CompleteWindowRun();
+        fixture.Gate.Respond = request => QueueOverrun(request.ExpectedSha);
+
+        var plan = await fixture.Runner.PlanPostMergeTrainAsync("Fixture", fixture.Repo, "develop",
+            jobs.Select(job => new PostMergeTrainRequest(job, fixture.JobFolder(job), null)).ToArray(),
+            CancellationToken.None);
+
+        Assert.NotNull(plan);
+        // One compile, its three bounded admission attempts, and no search.
+        Assert.True(Assert.Single(plan!.Compiles).EnvironmentFailure);
+        Assert.Equal(3, fixture.Gate.Requests.Count);
+        Assert.All(fixture.Gate.Requests, request => Assert.Equal(
+            BatchIntegrationReservationService.IntegrationGateQueueCap, request.QueueWaitTimeout));
+        Assert.All(plan.Entries, entry =>
+        {
+            Assert.Equal(PostMergeTrainStatuses.EnvironmentFailure, entry.Status);
+            Assert.Contains(PostMergeTrainSearch.NoFreeSlot, entry.Reason);
+        });
+        Assert.All(jobs, job => Assert.NotEqual(PostMergeTrainStatuses.CompileRed,
+            PostMergeTrainEntryStore.Read(fixture.JobFolder(job))?.Status));
+    }
+
+    [Theory]
+    [InlineData(BuildTestGateFailureKind.Code, false)]
+    [InlineData(BuildTestGateFailureKind.None, false)]
+    [InlineData(BuildTestGateFailureKind.Timeout, true)]
+    [InlineData(BuildTestGateFailureKind.Environment, true)]
+    [InlineData(BuildTestGateFailureKind.Cancellation, true)]
+    [InlineData(BuildTestGateFailureKind.MissingSource, true)]
+    public void OnlyACompileThatFailedOnTheCodeIsRed(BuildTestGateFailureKind kind, bool environment)
+    {
+        var gate = new BuildTestGateResult(BuildTestGateVerdict.Fail, 1, 10, "", "gate failed", true, false)
+            { FailureKind = kind };
+
+        var outcome = PostMergeTrainSearch.CompileOutcome(green: false, gate);
+
+        Assert.False(outcome.Green);
+        Assert.Equal(environment, outcome.EnvironmentFailure);
+        Assert.Equal("gate failed", outcome.Reason);
+        Assert.StartsWith(PostMergeTrainSearch.NoFreeSlot,
+            PostMergeTrainSearch.CompileOutcome(green: false, QueueOverrun(new string('a', 40))).Reason);
+    }
+
+    private static BuildTestGateResult QueueOverrun(string? sha)
+        => new(BuildTestGateVerdict.Fail, null, 0, "",
+            "machine build/test gate queue wait violated machine-gate-queue budget "
+            + "(limit=120000ms, consumed=120004ms, phase=queue)", false, false)
+        {
+            FailureKind = BuildTestGateFailureKind.Timeout,
+            ViolatedBudget = new("machine-gate-queue", 120000, 120004, "queue"),
+            ExpectedSha = sha,
+        };
+
     [Theory]
     [InlineData(TestingStrategies.Fast, TestExecutionLevels.CompileOnly)]
     [InlineData(TestingStrategies.Balanced, TestExecutionLevels.WorkPackage)]
@@ -371,7 +436,8 @@ public sealed class PostMergeTrainTests : IDisposable
         var mode = new PostMergeModeService(projects, runs);
         var gate = new RecordingGate();
         var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
-            projectSettings: settings, preDevelopBuildGate: new PreDevelopBuildGate(gate), postMergeMode: mode,
+            projectSettings: settings,
+            preDevelopBuildGate: new PreDevelopBuildGate(gate) { CapacityRetryDelay = TimeSpan.Zero }, postMergeMode: mode,
             configuration: config);
         return new Fixture(repo, Path.Combine(_root, "jobs"), log, runner, gate, runs, project.Id);
     }
@@ -428,11 +494,14 @@ public sealed class PostMergeTrainTests : IDisposable
     {
         public List<BuildTestGateRequest> Requests { get; } = [];
         public bool OmitBackendGuardResult { get; set; }
+        /// <summary>When set, the result of every request instead of a green compile.</summary>
+        public Func<BuildTestGateRequest, BuildTestGateResult>? Respond { get; set; }
 
         public Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request, IReadOnlyList<string>? changedFiles,
             BuildProfile? profile, PostStepMode mode, TimeSpan timeout, CancellationToken ct)
         {
             lock (Requests) Requests.Add(request);
+            if (Respond is { } respond) return Task.FromResult(respond(request));
             return Task.FromResult(new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 10, string.Empty,
                 "compile passed", true, false)
             {

@@ -216,6 +216,13 @@ public static partial class LeaseEndpoints
                 if (cardAdmission is null || !Directory.Exists(task.FolderPath))
                     return Results.NotFound(new RunLeaseResponse("TaskNotFound", false, null,
                         $"Task '{req.TaskKey}' is being deleted."));
+                // AGT-5331: a direct start runs only a card the claim or an
+                // operator already moved to Progress. It never moves the card.
+                if (task.State != TaskStates.Progress)
+                    return Results.Conflict(new RunLeaseResponse("NotInProgress", false, null,
+                        $"Task '{req.TaskKey}' is in {task.State}; a direct start needs a card in {TaskStates.Progress}."));
+                // One card holds one run under one name, whichever name the caller used.
+                var leaseKey = TaskIdentity.AuthorityKey(task);
                 if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal)
                 {
                     var settingsProject = settings.Get(task.ProjectName);
@@ -252,6 +259,7 @@ public static partial class LeaseEndpoints
                                ?? context.Request.Headers["X-Client-Id"].ToString();
                 var canonical = StampIdentity(req, identity) with
                 {
+                    TaskKey = leaseKey,
                     RepositoryId = repository?.RepositoryId
                                    ?? (string.IsNullOrWhiteSpace(project?.Id) ? task.ProjectName : project.Id),
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
@@ -260,7 +268,7 @@ public static partial class LeaseEndpoints
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch, () => leases.TryAcquire(canonical));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
-                        req.TaskKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
+                        leaseKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
                 return Results.Ok(acquired);
             }
             finally
@@ -1039,13 +1047,26 @@ public static partial class LeaseEndpoints
                     var inspection = leases.Inspect(interruptedKey);
                     var lastAuthorityActivity = inspection.Lease?.LastHeartbeatAt
                                                 ?? interrupted.EnteredLaneAt;
+                    // AGT-5332: a class placement makes every runner of the
+                    // class "assigned", so this poll's active set says nothing
+                    // about a lease another runner holds. Its owner's last
+                    // contact with the server decides when it counts as gone.
+                    var leaseOwner = RemoteRunRequeuePolicy.LeaseOwner(
+                        inspection.Lease,
+                        req.RunnerId,
+                        string.IsNullOrWhiteSpace(inspection.Lease?.ClientId)
+                            ? null
+                            : clients.Find(inspection.Lease.ClientId)?.LastSeenAt,
+                        now);
                     var requeueDecision = RemoteRunRequeuePolicy.Decide(
                         new RemoteRunRequeueFacts(
                             Math.Max(0, (now - lastAuthorityActivity.ToUniversalTime()).TotalSeconds),
                             requeueGraceSeconds,
                             RunnerRespondedWithActiveSet: activeTaskKeys is not null,
                             RunnerReportsTaskActive: activeTaskKeys?.Contains(interruptedKey) == true,
-                            CompletionPending: leases.IsCompletionPending(interruptedKey)));
+                            CompletionPending: leases.IsCompletionPending(interruptedKey),
+                            LeaseHeldByOtherRunner: leaseOwner.HeldByOtherRunner,
+                            SecondsSinceLeaseOwnerSeen: leaseOwner.SecondsSinceOwnerSeen));
                     if (requeueDecision.Action != RemoteRunRequeueAction.Requeue)
                     {
                         if (DeferredLeaseLogs.ShouldLog(interruptedKey, inspection.Lease?.LeaseId)) logger.LogInformation(
@@ -1053,6 +1074,9 @@ public static partial class LeaseEndpoints
                             interruptedKey, req.RunnerName, requeueDecision.ReasonCode, requeueDecision.Detail);
                         continue;
                     }
+                    // The same lease check as the stale-progress sweep, again
+                    // right before the move: the owner may have re-acquired.
+                    if (leases.HoldsRun([interruptedKey])) continue;
                     var recoveryWrite = leases.CurrentWriteReference(
                         interruptedKey,
                         $"lane-recovery:{interruptedKey}:{req.RunnerId.Trim()}");
@@ -1720,8 +1744,7 @@ public static partial class LeaseEndpoints
                             RegistrationFingerprint: registrationFingerprint)));
                     }
 
-                    var taskKey = candidate.Key ?? candidate.TaskKey;
-                    if (string.IsNullOrWhiteSpace(taskKey)) taskKey = candidate.Id;
+                    var taskKey = TaskIdentity.AuthorityKey(candidate);
                     // From here the claim writes into the candidate's folder and
                     // moves it to Progress. Hold this card's admission mark until the
                     // claim ends so a draft deletion of this card refuses at once.

@@ -9,7 +9,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Design_rights_clear_the_editor_warning_and_place_from_a_saved_template()

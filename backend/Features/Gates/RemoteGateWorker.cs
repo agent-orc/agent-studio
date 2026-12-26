@@ -88,6 +88,10 @@ public static class RemoteGateWorker
             Console.WriteLine(line);
             progress?.Invoke(line);
         }
+        // AGT-5317: every phase change of the worker reaches the server log with
+        // the worker's elapsed time, so the time of a run can be read there.
+        void Phase(string phase) => Report(PhaseLine(invocation.RunId, phase, sourceTimer.ElapsedMilliseconds));
+        Phase("source");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         lifetime.CancelAfter(TimeSpan.FromSeconds(invocation.OverallTimeoutSeconds));
         using var cancelWatcher = new CancellationTokenSource();
@@ -253,6 +257,9 @@ public static class RemoteGateWorker
             GateArtifactOutput.Current = artifactDirectory;
             // AGT-4696: the dispatching backend shows which stage a long gate is in.
             GateStageProgress.Current = stage => Report($"REMOTE_GATE_STAGE {invocation.RunId} {stage}");
+            var previousPhaseReporter = GateRunPhaseProgress.Current;
+            GateRunPhaseProgress.Current = (phase, _) => Phase(phase);
+            Phase(GateRunPhases.Queue);
             try
             {
                 result = await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
@@ -262,6 +269,7 @@ public static class RemoteGateWorker
             {
                 GateArtifactOutput.Current = previousArtifactDirectory;
                 GateStageProgress.Current = previousStageReporter;
+                GateRunPhaseProgress.Current = previousPhaseReporter;
             }
         }
         catch (OperationCanceledException)
@@ -283,6 +291,7 @@ public static class RemoteGateWorker
             integrationLease?.Dispose();
             if (Volatile.Read(ref slotHeld) != 0 && lifetime.IsCancellationRequested)
                 Report($"REMOTE_GATE_SLOT {invocation.RunId} release");
+            Phase("cleanup");
             cancelWatcher.Cancel();
             sessionLost = await watch;
             try
@@ -335,6 +344,7 @@ public static class RemoteGateWorker
         var responsePath = Path.Combine(directory, "response.json");
         await File.WriteAllTextAsync(responsePath + ".tmp", JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
         File.Move(responsePath + ".tmp", responsePath, overwrite: true);
+        Phase("result-written");
         if (sessionLost)
         {
             try { Directory.Delete(directory, recursive: true); }
@@ -345,6 +355,10 @@ public static class RemoteGateWorker
         }
         return 0;
     }
+
+    /// <summary>AGT-5317: one worker phase change; the transport writes it to the server log.</summary>
+    internal static string PhaseLine(string runId, string phase, long elapsedMs)
+        => FormattableString.Invariant($"REMOTE_GATE_PHASE {runId} {phase} {elapsedMs}");
 
     private static async Task<int> RunSourceProbeAsync(string argument, Action<string> report, CancellationToken ct)
     {

@@ -4,8 +4,9 @@ import { catchError, debounceTime, map, of, switchMap } from 'rxjs';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
 import { TaskService } from '../../../../services/task.service';
+import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
 import { draftMentions, recipientChip, recipientMentionCandidates } from '../../chat-recipient';
-import type { ChatRecipientResponse } from '../../models/orchestrator.model';
+import type { ChatModelRoute, ChatRecipientResponse } from '../../models/orchestrator.model';
 
 /** Wait this long after the last keystroke before asking who would answer. */
 export const RECIPIENT_PREVIEW_DEBOUNCE_MS = 250;
@@ -25,6 +26,10 @@ interface RecipientChoice {
  * `@` mention, overrides the preview for the next send; the host puts
  * {@link forSend} into the send body and calls {@link sent} once it is
  * accepted.
+ *
+ * AGT-5166: it also tells the composer model which conversation is open and
+ * the chat model of the member the next message goes to, so the footer shows
+ * the conversation's switch, else that member's model.
  */
 @Directive({
   selector: 'cac-chat[appChatRecipient]',
@@ -44,6 +49,7 @@ export class OrchestratorChatRecipientDirective {
   private readonly chat = inject(ChatComponent);
   private readonly tasks = inject(TaskService);
   private readonly publicDemo = inject(PublicDemoModeService);
+  private readonly composerModel = inject(OrchestratorComposerModelService);
   private readonly draft = signal('');
   private readonly choice = signal<RecipientChoice | null>(null);
   private sending: RecipientChoice | null = null;
@@ -55,6 +61,14 @@ export class OrchestratorChatRecipientDirective {
     const choice = this.choice();
     if (!choice) return this.chip().recipient;
     return choice.participantId ? this.candidates().find(candidate => candidate.id === choice.participantId) ?? null : null;
+  });
+  /** AGT-5166: the chat model of the member the next message goes to; null for the Studio chat. */
+  readonly chatModel = computed<ChatModelRoute | null>(() => {
+    const id = this.recipient()?.id;
+    const preview = this.preview();
+    if (!id || !preview) return null;
+    const members = [preview.recipient, preview.successor, ...preview.candidates];
+    return members.find(member => member?.instanceId === id)?.chatModel ?? null;
   });
   readonly reason = computed(() => this.choice() ? 'chosen for the next message' : this.chip().reason);
   readonly warning = computed(() => !this.choice() && this.chip().warning);
@@ -68,6 +82,16 @@ export class OrchestratorChatRecipientDirective {
     });
     this.chat.submitMessage.subscribe(() => this.draft.set(''));
     this.chat.followUpQueued.subscribe(() => this.draft.set(''));
+
+    effect(() => {
+      const key = this.contextKey();
+      untracked(() => this.composerModel.openConversation(key));
+    });
+    effect(() => {
+      const route = this.chatModel();
+      const name = this.recipient()?.name ?? null;
+      untracked(() => this.composerModel.setMember(route, name));
+    });
 
     effect(() => {
       this.contextKey();

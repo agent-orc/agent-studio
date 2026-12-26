@@ -26,7 +26,7 @@ Use the returned stable `projectId` as `{project}`.
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
 | `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. |
-| `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer, and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
+| `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
 | `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. A coding instance without current custody receives `409`. |
@@ -148,14 +148,34 @@ reservation it holds and reports `run of <project> active`, with one log entry
 per refusal. It can reserve capacity on its next poll after the active run ends.
 After six hours, the pending observation includes the age and refusal. Coding
 share and memory admission continue to apply.
+The coding share, the slot ceiling and the claim's `occupiedSlots` count the
+same slots that the reservation holds: the coding slots of the reserving
+runner (AGT-5344). Slots of other runners, reviews and gates on the same
+machine do not count toward them; the load limit of 0.50 per core and memory
+admission still measure the whole machine. A window waits for one or more of
+these conditions, each named with its value and limit:
+
+- `coding slots 4/5 in use, above the post-merge share of 50%`
+- `coding slots 5/5 in use, no free coding slot`
+- `load/core 0.72, above the limit of 0.50`
+- the memory admission detail
+
+The runner logs `post-merge waiting: <condition>` and records the condition as
+the window's admission reason.
 While the reservation holds coding slots, the coding runner reports the claim
-hold `post-merge-reservation` with the reason
-`Due post-merge window has reserved coding capacity.` (AGT-5237). A run
-releases its reservation when it starts executing and when it ends. An
+hold `post-merge-reservation` (AGT-5237) with the reason
+`Due post-merge window has reserved coding capacity, waiting for: <condition>.`
+A run releases its reservation when it starts executing and when it ends. An
 interrupted, failed or timed-out run always releases it. Each poll of a
-waiting window that can reserve confirms the reservation. If no poll confirms
-it for three and a half hours (the window run limit plus 30 minutes), the runner releases it
-and logs `post-merge project=<id>: coding reservation released`.
+waiting window that can reserve confirms the reservation and updates its
+condition. A reservation keeps coding slots closed for at most 50 minutes
+without its window starting (`PostMergeSchedulingPolicy.CodingReservationBound`: the
+p90 of 437 measured coding runs was 49 minutes). The runner then releases it,
+also while a poll does not return, and logs
+`post-merge project=<id>: coding reservation yielded after 50 minutes without a start (bound 50 minutes), waiting for: <condition>; coding work resumes until <time>, the window keeps its place`.
+For the next 50 minutes the host takes coding work again and does not start a
+nightly run. The window stays pending, is polled first and starts in that
+time when its conditions allow. After that time it reserves again.
 
 The existing project coverage attention fact includes elapsed age and the latest
 available admission or receipt reason once unmeasured develop history exceeds

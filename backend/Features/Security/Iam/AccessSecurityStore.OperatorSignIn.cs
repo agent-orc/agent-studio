@@ -430,7 +430,7 @@ public sealed partial class AccessSecurityStore
 
     // --- Lookup, expiry and limits -------------------------------------------
 
-    private static bool IsOpenSignIn(OperatorSignIn signIn)
+    internal static bool IsOpenSignIn(OperatorSignIn signIn)
         => signIn.State is OperatorSignInStates.Pending or OperatorSignInStates.Confirmed;
 
     /// <summary>

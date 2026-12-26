@@ -30,7 +30,7 @@ sessions receive the declared skills as described in Team member sessions.
 ## Package sidecar
 
 `skill.json` is a JSON object with the following fields. All fields are required
-except `generatedFrom`, `requires` and `conflictsWith`. Readers reject unknown
+except `generatedFrom`, `requires`, `conflictsWith` and `replaces`. Readers reject unknown
 fields and duplicate JSON properties. The
 [skill sidecar schema](../../app/schemas/skill-sidecar.schema.json) describes the
 same shape; a test validates every installed sidecar with both the schema and
@@ -49,6 +49,7 @@ same shape; a test validates every installed sidecar with both the schema and
 | `deliveryFiles` | Array of distinct package-relative file paths for additional instructional content. Use `[]` when there are no additional files. |
 | `requires` | Optional array of objects with `id`, a qualified skill id, and `version`, a range in the grammar of the role declarations. Each id appears at most once and never names the skill itself. Absent means `[]`. |
 | `conflictsWith` | Optional array of distinct qualified skill ids that must not be delivered in the same run. It never names the skill itself or a required id. Absent means `[]`. |
+| `replaces` | Optional qualified id of the product skill a [workspace package](#workspace-skill-packages) is delivered instead of. It names another id and no id in `conflictsWith`. Readers reject an explicit `null`. |
 
 `schemaVersion` stays `1` with the relation fields (AGT-5254). Readers reject an
 explicit `null` for either field, a `requires` entry without `id` or `version`
@@ -85,8 +86,14 @@ ids it declares and with every package that declares it. An unknown id in
 `conflictsWith` is allowed and has no effect. `design/editorial` and
 `design/playful` 1.1.0 declare each other.
 
+A product package that declares `replaces` has the error
+`skill-replaces-workspace-only: ...` and cannot be selected; only a workspace
+package can replace a product skill.
+
 Operator and task-api are installed for listing and versioning and are declared
-by no role.
+by no role. The operator skill is the core `studio/operator` 2.0.0 and six
+`studio/operator-*` 1.0.0 packages of kind `task-procedure` that each require
+`studio/operator` `^2.0.0` (AGT-5255).
 
 `studio/work-app` (AGT-5177) is an optional `task-procedure` skill declared by
 the Product manager and the Chief of staff. It applies in `coding` and `concept`
@@ -293,16 +300,20 @@ text only when that text equals the package text of the build.
 
 ## Skill library
 
-The Skill library (AGT-5076) shows the skill packages this installation
-delivers and the cards that used them. It opens from the Team page next to the
-Team catalog. Both routes are read-only, declare `workspace.read` and answer
+The Skill library (AGT-5076) shows the skill packages runs in a workspace can
+receive and the cards that used them. It opens from the Team page next to the
+Team catalog. Its read routes declare `workspace.read` and answer
 404 with `unknown-workspace` for a workspace that does not exist.
 
-`GET /api/workspaces/{workspaceId}/skills` returns one row per installed
-package: `package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
-`modes` and `error`. `paths` lists the distinct globs of all `triggers.anyOf`
+`GET /api/workspaces/{workspaceId}/skills` returns one row per package of the
+workspace's catalogue, the installed product packages and the active
+[workspace packages](#workspace-skill-packages):
+`package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
+`modes`, `error`, `scope` and `replaces`. `scope` is `product` or `workspace`
+(AGT-5259); `replaces` is the product id a valid workspace package replaces, or
+null. A workspace row's `package` is `<id>@<version>`. `paths` lists the distinct globs of all `triggers.anyOf`
 selectors; a path matching any of them triggers the skill. Rows come from the
-same installed catalogue that run selection uses. An invalid sidecar, missing
+same catalogue that run selection uses for the workspace's projects. An invalid sidecar, missing
 delivery content or duplicate id answers a row with only `package` and the
 error message in `error`; its other fields are null or empty. Folders without
 a sidecar have no row. Valid rows come first, ordered
@@ -327,6 +338,59 @@ digest as a tooltip), the actor and the time. Without pins it reads "No project
 pins this skill".
 The detail also returns `findings`, described in
 [Skill review findings](#skill-review-findings).
+
+## Workspace skill packages
+
+A workspace administrator can add skill packages that only the runs of that
+workspace's projects receive (AGT-5259). The store, the `POST` and `DELETE`
+routes, the catalogue merge and replacement selection are described in
+[Workspace skill packages](workspace-skill-packages.md).
+
+## Skill export
+
+`GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}/export?version=<version>`
+(AGT-5268) requires `workspace.read` and changes nothing. It answers
+`application/zip` with the file name `<namespace>-<name>-<version>.zip`. The
+archive holds the package of `<namespace>/<name>` and every package it requires,
+directly or through another requirement (the `requires` closure). An omitted
+or empty `version` exports the installed version; a value that is not a
+concrete semantic version answers 400 `invalid-skill-version`. An unknown workspace answers
+404 `unknown-workspace`. An id without a valid, unique installed package, a
+version other than the installed one, or a requirement with no valid package
+in range answers 404 `unknown-skill`.
+
+Each package folder appears under its package name, for example
+`studio-dotnet/SKILL.md`, with every embedded file of the folder: `skill.json`,
+`SKILL.md`, delivery files and any other file. `scripts/` and `tests/` subtrees
+are never embedded and never exported; a nested folder with its own
+`skill.json` belongs to that package. `manifest.json` sits at the root. The
+archive holds nothing else: no usage, delivery events, receipts, pins, card
+content, findings or credentials. Entries are sorted by ordinal path
+and carry the fixed time 1980-01-01 00:00, so two
+exports of the same package versions by the same build return identical bytes.
+
+`manifest.json` is a JSON object (camelCase):
+
+| Field | Meaning |
+|---|---|
+| `formatVersion` | Integer `1` |
+| `skill`, `version` | The exported skill id and version |
+| `skills` | One entry per package of the closure, ordered by id |
+
+Each `skills` entry has `id`, `version`, `package` (the folder name in the
+archive), `contentDigest`, `requires` (the sidecar `requires` entries with
+`id` and `version`), `source`, `changeRecordIds` and `files`.
+`contentDigest` is `sha256:<hex>` over the delivered UTF-8 text (`SKILL.md`
+and delivery files), the version identity of the skill in version sets and
+change records. `source` has `kind` and `commit`: installed packages ship with
+the product, so `kind` is `product` and `commit` is the build commit of the
+installation. Workspace packages will use `kind` `workspace` with
+`workspaceId`. `changeRecordIds` lists, in ordinal order, the ids of the
+[change records](decision-record-changes.md) of object kind `skill` whose after
+version is `contentDigest`; it is empty when none was recorded. `files` lists
+each exported file of the package in ordinal path order with `path` (relative
+to the package folder), `sha256` (lowercase hexadecimal of the file bytes) and
+`size` in bytes. Import and trust follow in AGT-5269.
 
 ## Skill review findings
 

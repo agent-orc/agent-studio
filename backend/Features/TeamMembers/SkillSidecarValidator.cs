@@ -15,7 +15,8 @@ public sealed record SkillSidecarV1(
     IReadOnlyList<string> DeliveryFiles,
     [DisallowNull] [property: DisallowNull] string? GeneratedFrom = null,
     [DisallowNull] [property: DisallowNull] IReadOnlyList<SkillRequirementV1>? Requires = null,
-    [DisallowNull] [property: DisallowNull] IReadOnlyList<string>? ConflictsWith = null)
+    [DisallowNull] [property: DisallowNull] IReadOnlyList<string>? ConflictsWith = null,
+    [DisallowNull] [property: DisallowNull] string? Replaces = null)
 {
     /// <summary>The declared requirements. An absent field declares none.</summary>
     [JsonIgnore] public IReadOnlyList<SkillRequirementV1> RequiredSkills => Requires ?? [];
@@ -91,6 +92,10 @@ public static class SkillSidecarValidator
             errors.Add("conflictsWith must contain distinct lowercase namespace/name ids.");
         else if (conflicts.Any(id => id == sidecar.Id || required.Contains(id)))
             errors.Add("conflictsWith must not name the skill itself or a required skill.");
+
+        if (sidecar.Replaces is { } replaced && (!RoleSkillValidator.IsId(replaced) || replaced == sidecar.Id
+            || conflicts.Contains(replaced, StringComparer.Ordinal)))
+            errors.Add("replaces must name another qualified skill id that the package does not conflict with.");
     }
 
     private static void ValidateTriggers(SkillTriggersV1? triggers, List<string> errors)
@@ -115,6 +120,9 @@ public static class SkillSidecarValidator
 
     private static bool AreDistinct(IReadOnlyList<string> values) =>
         values.Distinct(StringComparer.Ordinal).Count() == values.Count;
+
+    /// <summary>A contained package-relative file path: no root, drive, backslash, empty, <c>.</c> or <c>..</c> segment.</summary>
+    internal static bool IsPackagePath(string? path) => IsRelativePath(path, glob: false);
 
     private static bool IsRelativePath(string? path, bool glob)
     {

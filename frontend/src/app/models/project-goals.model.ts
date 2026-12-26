@@ -42,6 +42,12 @@ export interface GoalMilestoneForecast {
   forecastDate: string | null; late: boolean;
 }
 
+/** Kinds of goal problem (AGT-5283); an unknown kind still renders with its raw name. */
+type GoalProblemKind = 'escalated' | 'parked' | 'red-gate' | 'quota-stop' | 'guardrail-breached' | 'milestone-overdue';
+
+/** One problem of a goal: `ref` is a card key, a Guardrail key or a milestone id; `onIt` is null when nobody is named. */
+export interface GoalProblem { kind: GoalProblemKind | string; ref: string; title: string; since: string; onIt: string | null }
+
 /** `GET /api/projects/{p}/goals/{key}/status`; `state` is null for a goal that is not an active or paused Outcome. */
 export interface GoalStatus {
   key: string;
@@ -50,6 +56,22 @@ export interface GoalStatus {
   forecast: GoalMilestoneForecast | null;
   continuesWhen: string | null;
   evaluatedAtUtc: string;
+  /** Sorted by `since`; absent from servers before AGT-5283. */
+  problems?: GoalProblem[];
+}
+
+/**
+ * One entry of `GET /api/projects/{p}/goals/{key}/decisions` (AGT-5276), newest first.
+ * `choice` of an open record is the recommended option; `decidedByKind` is the kind of
+ * the last decider of the effective step (`owner`, `operator`, `team-member`, ...).
+ */
+export interface GoalDecision {
+  id: string;
+  question: string;
+  status: 'open' | 'decided' | 'overridden' | string;
+  choice: string | null;
+  decidedByKind: string | null;
+  atUtc: string;
 }
 
 /** Result of a goal write such as the move route. */
@@ -75,6 +97,8 @@ export interface GoalView {
   team?: 'workspace' | 'project' | null;
   teamLeadRole?: string | null;
   teamLeadInstance?: string | null;
+  /** Team-lead mode (AGT-5291); a missing mode means shadow. */
+  mode?: GoalMode | null;
   pausedUntil?: string | null;
   computedState?: GoalComputedState | null;
   milestones?: GoalMilestone[];
@@ -92,6 +116,40 @@ export interface GoalView {
   documents: GoalDocument[];
   path: string;
   revision: string;
+}
+
+/** Team-lead mode of an Outcome (AGT-5291, GS-20): shadow proposes, active acts. */
+type GoalMode = 'shadow' | 'active';
+
+/** Journal entry kinds (AGT-5284). */
+type GoalJournalKind = 'state' | 'milestone' | 'governance' | 'decision' | 'team-lead-report' | 'operator';
+
+/** One entry of `GET /api/projects/{p}/goals/{key}/journal`, newest first. */
+export interface GoalJournalEntry {
+  id: string;
+  at: string;
+  author: string;
+  authorKind: string;
+  kind: GoalJournalKind | string;
+  text: string;
+  refs: string[];
+}
+
+/** A journal page; `nextBefore` reads the next older page and is null on the last one. */
+export interface GoalJournalPage { entries: GoalJournalEntry[]; nextBefore: string | null }
+
+/**
+ * The goal cost account of AGT-5014 T5,
+ * `GET /api/workspaces/{w}/projects/{p}/quota/goals/{goalKey}`: priced spend
+ * of the goal's cards, entries without a price counted apart, and the
+ * read health of the token ledger.
+ */
+export interface GoalCostAccount {
+  goalKey: string;
+  cards?: { cardKey: string; pricedUsd: number }[];
+  totalPricedUsd: number;
+  unpricedEntryCount: number;
+  freshness?: { status: 'complete' | 'partial' | 'unavailable' | string; asOf?: string | null; warning?: string | null } | null;
 }
 
 export interface GoalList {

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "studio/operator",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "kind": "task-procedure",
   "ownerRoleId": "operations-warden",
   "roles": [

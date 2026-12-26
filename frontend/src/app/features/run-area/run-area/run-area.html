@@ -23,6 +23,8 @@
           <section class="run-area__infrastructure" data-testid="run-operations-infrastructure" aria-label="Infrastructure">
             <ng-container *ngTemplateOutlet="infrastructureContent()" />
           </section>
+        } @else if (page.view === 'distribution') {
+          <app-run-distribution />
         } @else {
           <app-run-operations [view]="page.view === 'backups' ? 'recovery' : page.view" [usage]="usage()" />
         }

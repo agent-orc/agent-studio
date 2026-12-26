@@ -4,6 +4,7 @@ import type { RunPageTab } from '../../../core/navigation/studio-tab';
 import type { RunUsageSnapshot } from '../models/run-sources';
 import { RunDeliveryComponent } from '../components/run-delivery/run-delivery';
 import { RunDevelopmentComponent } from '../components/run-development/run-development';
+import { RunDistributionComponent } from '../components/run-distribution/run-distribution';
 import { RunHostsComponent } from '../components/run-hosts/run-hosts';
 import { RunOperationsComponent } from '../components/run-operations/run-operations';
 import { RunUsageComponent } from '../components/run-usage/run-usage';
@@ -15,7 +16,7 @@ import { RunUsageComponent } from '../components/run-usage/run-usage';
  */
 @Component({
   selector: 'app-run-area',
-  imports: [NgTemplateOutlet, RunDeliveryComponent, RunDevelopmentComponent, RunHostsComponent, RunOperationsComponent, RunUsageComponent],
+  imports: [NgTemplateOutlet, RunDeliveryComponent, RunDevelopmentComponent, RunDistributionComponent, RunHostsComponent, RunOperationsComponent, RunUsageComponent],
   templateUrl: './run-area.html',
   styleUrl: './run-area.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

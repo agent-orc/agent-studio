@@ -481,6 +481,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string IntegrationVerificationRecorded = "integration_verification_recorded";
     /// <summary>
+    /// AGT-5338: the accepted-integration backstop stopped retrying a merged
+    /// card because the lane's one gate run on the current branch tip ended
+    /// without a verdict. Written once per tip; <see cref="TimelineEvent.Details"/>
+    /// carries the tip SHA and the gate verdict. The next tip gets one new run.
+    /// </summary>
+    public const string IntegrationRecoveryAwaitingBranchChange = "integration_recovery_awaiting_branch_change";
+    /// <summary>
     /// AGT-2853: the integration build/test gate re-ran exactly the tests that
     /// failed in its full run, they passed, and the gate stayed green.
     /// <see cref="TimelineEvent.Details"/> carries the quarantined test names,

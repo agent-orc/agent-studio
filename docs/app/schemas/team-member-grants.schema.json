@@ -17,8 +17,9 @@
         "required": ["operation", "tier", "target"],
         "properties": {
           "operation": { "type": "string", "minLength": 1 },
-          "tier": { "enum": ["T0", "T1"] },
-          "target": { "type": "string", "minLength": 1 }
+          "tier": { "enum": ["T0", "T1", "T2"], "description": "T2 marks an operation the Owner decides; the member only refers it." },
+          "target": { "type": "string", "minLength": 1 },
+          "condition": { "type": "string", "minLength": 1, "description": "The limit the owning service checks before the grant applies." }
         }
       }
     }

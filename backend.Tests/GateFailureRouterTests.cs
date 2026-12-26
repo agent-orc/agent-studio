@@ -83,7 +83,6 @@ public sealed partial class GateFailureRouterTests : IDisposable
 
     [Theory]
     [InlineData("environment-worker-crash.AGT-2724.log", TaskStates.AutoReview)]
-    [InlineData("environment-run-budget.AGT-2839.log", TaskStates.AutoReview)]
     [InlineData("environment-worker-crash.AGT-2724.log", TaskStates.HumanReview)]
     public async Task EnvironmentClass_NeverReachesHumanReview_AndIsHandedToTheReplayLadder(
         string fixture, string lane)
@@ -110,6 +109,31 @@ public sealed partial class GateFailureRouterTests : IDisposable
         // Repeat sweeps neither park it nor raise anything.
         await stack.Reconciler.RunOnceAsync();
         Assert.Equal(TaskStates.AutoReview, Card(stack, id).State);
+        Assert.Empty(stack.Interventions.List(_watchPath));
+    }
+
+    [Fact]
+    public async Task RunBudgetWithoutARedTest_ParksTypedAtOnce_AndPinsItsSubject()
+    {
+        var stack = Build();
+        var id = SeedRedGate(stack, "run budget", "environment-run-budget.AGT-2839.log", TaskStates.AutoReview,
+            AcceptedIntegrationFailureCodes.GateEnvironmentFailure);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        var card = Card(stack, id);
+        Assert.Equal(TaskStates.Escalated, card.State);
+        Assert.Equal(GateFailureParkCategories.RunBudget, card.ParkedBlocker?.BlockerType);
+        Assert.Contains("gate-run budget of 30 min without a red test", card.ParkedBlocker!.Reason);
+        Assert.Contains("Retry integration", card.ParkedBlocker.Reason);
+        var receipt = GateFailureRouter.ReadReceipt(card.FolderPath)!;
+        Assert.Equal(GateFailureRouteAction.ParkExhausted, receipt.Route!.Action);
+        var status = stack.Integration.BuildLookup([card])[card.TaskKey];
+        Assert.Equal(status.TargetRefFingerprint, receipt.RunBudgetSubject?.TargetRefFingerprint);
+        Assert.Equal(GateRunBudgetDefaults.DefaultSeconds, receipt.RunBudgetSubject?.BudgetSeconds);
+        var step = stack.Integration.ReadLatestMergeStep(card)!;
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateEnvironmentFailure, step.FailureCode);
+        Assert.True(GateRunBudgetStops.Read(card.FolderPath, status, receipt.DeliverySha, step.CompletedAt).Stop);
         Assert.Empty(stack.Interventions.List(_watchPath));
     }
 
@@ -319,7 +343,7 @@ public sealed partial class GateFailureRouterTests : IDisposable
         {
             var sha = new string((char)('a' + attempt), 40);
             ReviewSubjectStore.Write(folder, ReviewSubjectStore.Read(folder)! with { ResultSha = sha });
-            File.WriteAllText(Path.Combine(folder, "post-steps", $"pre-develop-build-gate-{attempt + 2}.log"), log);
+            File.WriteAllText(Path.Combine(folder, "post-steps", $"pre-develop-build-gate-{attempt + 2}.log"), BindDelivery(log, sha));
             var route = await stack.Router.RouteAsync(card, status);
             if (attempt < 2)
                 Assert.Equal(GateFailureRouteAction.FixRound, route.Route.Action);
@@ -437,6 +461,48 @@ public sealed partial class GateFailureRouterTests : IDisposable
             stack.Integration.ReadLatestMergeStep(card)!.FailureCode);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task RecoveredOriginClosesOnlyItsSoleAutomaticCause(bool shared, bool integrated)
+    {
+        var stack = Build();
+        var id = SeedRedGate(stack, "red baseline", "integration-branch.derived-from-AGT-2752.log",
+            TaskStates.AutoReview);
+        await stack.Reconciler.RunOnceAsync();
+        if (shared)
+        {
+            SeedRedGate(stack, "second origin", "integration-branch.derived-from-AGT-2752.log", TaskStates.AutoReview);
+            await stack.Reconciler.RunOnceAsync();
+        }
+        var card = Card(stack, id);
+        var cause = Assert.Single(stack.Interventions.List(_watchPath));
+        var sha = ReviewSubjectStore.Read(card.FolderPath)!.ResultSha;
+        // The cause ledger and origin reference survived, but the routing receipt did not.
+        File.Delete(Path.Combine(card.FolderPath, "post-steps", GateFailureTriageReceipt.FileName));
+        if (integrated)
+            Git(_repo, "merge", "--ff-only", sha);
+        else
+            IntegrationGateReceipts.Record(card.FolderPath, IntegrationGateJournal.PreDevelopBuildGateStep,
+                new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 1, "", "Passed", false, false)
+                { ExpectedSha = sha, TestedSha = sha }, deliverySha: sha);
+
+        await stack.Reconciler.RunOnceAsync();
+
+        Assert.Equal(shared ? "open" : "closed", Assert.Single(stack.Interventions.List(_watchPath)).Status);
+        if (!shared)
+        {
+            var archived = stack.Scanner.FindJob(cause.FollowUpTaskId, _watchPath);
+            Assert.NotNull(archived);
+            Assert.Equal(TaskStates.Archive, archived.State);
+            Assert.Contains(stack.Timeline.ReadAll(archived.FolderPath),
+                entry => entry.Kind == TimelineEventKinds.LaneChanged
+                    && entry.Details!.Values.Any(value => value.Contains(integrated ? "origin integrated" : "current merge gate passed")));
+        }
+    }
+
     [Fact]
     public async Task GateEnvironmentFailureWithARedBaseline_IsTakenAwayFromTheReplayLadder()
     {
@@ -486,6 +552,39 @@ public sealed partial class GateFailureRouterTests : IDisposable
         return ids;
     }
 
+    [Fact]
+    public async Task SupersededRedGateCannotCreateCauseForFixedDelivery()
+    {
+        var stack = Build();
+        var id = SeedRedGate(stack, "old compile error", "integration-branch.derived-from-AGT-2752.log",
+            TaskStates.AutoReview);
+        var card = Card(stack, id);
+        var status = stack.Integration.BuildLookup([card])[card.TaskKey];
+        var oldSha = ReviewSubjectStore.Read(card.FolderPath)!.ResultSha;
+        File.WriteAllText(Path.Combine(card.FolderPath, "post-steps", "pre-develop-build-gate-1.log"),
+            $"verdict=Fail failureKind=Code\nexpectedSha={oldSha} testedSha={oldSha} deliverySha={oldSha}\n"
+            + "reason=compile failed; diagnosis=environment confidence=1.00; baseline=red; clean-repeat=red\n"
+            + "--- last-300-lines ---\nrunner/RemoteProjectChatRunner.cs(144,50): error CS1503: Argument 1 has the wrong type\n");
+        ReviewSubjectStore.Write(card.FolderPath, ReviewSubjectStore.Read(card.FolderPath)! with
+        {
+            ResultSha = "0e1dd001495a21f00f723da6f9331ee241c88462",
+        });
+        var route = await stack.Router.RouteAsync(card, status);
+        Assert.Equal(GateFailureClasses.Undecidable, route.Triage.Class);
+        Assert.True(route.Triage.CanReplayEvidence);
+        Assert.Empty(stack.Interventions.List(_watchPath));
+    }
+
+    internal static string BindDelivery(string log, string deliverySha)
+    {
+        var lines = log.Split('\n').ToList();
+        if (lines[1].StartsWith("expectedSha=", StringComparison.Ordinal))
+            lines[1] = lines[1].TrimEnd('\r') + " deliverySha=" + deliverySha;
+        else
+            lines.Insert(1, "deliverySha=" + deliverySha);
+        return string.Join('\n', lines);
+    }
+
     private string SeedRedGate(
         Stack stack, string label, string fixture, string lane,
         string failureCode = AcceptedIntegrationFailureCodes.BuildGateFailed,
@@ -525,7 +624,7 @@ public sealed partial class GateFailureRouterTests : IDisposable
 
         Directory.CreateDirectory(Path.Combine(folder, "post-steps"));
         File.WriteAllText(Path.Combine(folder, "post-steps", "pre-develop-build-gate-1.log"),
-            GateFailureTriagePolicyTests.Fixture(fixture));
+            BindDelivery(GateFailureTriagePolicyTests.Fixture(fixture), deliverySha));
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
         {
             TaskKey = key,
@@ -602,7 +701,7 @@ public sealed partial class GateFailureRouterTests : IDisposable
             new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
             NullLogger<TaskMutationService>.Instance, timeline);
         var states = new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance,
-            integrationStatus: integration, configuration: configuration);
+            timeline: timeline, integrationStatus: integration, configuration: configuration);
         var transitions = new TaskTransitionService(scanner, states, mutations, git, settings,
             NullLogger<TaskTransitionService>.Instance, integrationStatus: integration,
             configuration: configuration);
@@ -610,7 +709,7 @@ public sealed partial class GateFailureRouterTests : IDisposable
             new OrchestratorLog(NullLogger<OrchestratorLog>.Instance),
             NullLogger<FailureInterventionService>.Instance,
             new RuntimePromptService(configuration, NullLogger<RuntimePromptService>.Instance),
-            pipelineLog: pipeline);
+            pipelineLog: pipeline, states: states);
         var counter = new InMemoryFingerprintCounter();
         var router = new GateFailureRouter(integration, pipeline, settings, timeline, configuration,
             NullLogger<GateFailureRouter>.Instance, counter,

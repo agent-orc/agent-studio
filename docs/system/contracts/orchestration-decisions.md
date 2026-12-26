@@ -150,6 +150,15 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For the 2026-12-22 server checkout incident (AGT-5349), the acceptance
+backstop applies an earlier acceptance after the checkout is repaired. The
+`CheckoutIncidentRecoveryPolicy` validates the recorded lane history and
+review timestamp through `MonolithTransitionAdapter`. The host verifies the
+current delivery's published containment and the state machine rechecks the
+acceptance claim and source-card fences before applying the recovery. This is
+an application-recovery operation for an existing acceptance, so it uses the
+backstop's existing recovery authority.
+
 For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
 optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
 subject identity. False holds an integrating Auto Review card, and true
@@ -982,7 +991,12 @@ RT-5 (AGT-4006) adopts these hold rules in both integration hosts.
 names the blocking quarantine, test and folder. Scope facts include the test
 file, covering folders, confirmed suspect files, recursive fallback areas,
 expiry and repair, revert and owner exemptions. No latest-red predicate limits
-these holds. `IntegrationResultPolicy` maps both the wire and local held outcome
+these holds. `IntegrationQueuePriorityPolicy` recognizes the repair card from
+the active held quarantine facts independently of the develop disposition, as
+well as the existing open red-develop incident registration. The local queue
+uses the hold decision before selecting a delivery or planning a train, and
+rechecks pending deliveries on queue changes and the hold interval.
+`IntegrationResultPolicy` maps both the wire and local held outcome
 to requeue, with a thirty-second recheck and no repair round. Hosts apply that
 decision through `MonolithTransitionAdapter`; dispatcher consumption remains
 for DS-6. The shared contracts `TestQuarantinePolicy` owns file parsing and
@@ -1561,10 +1575,18 @@ belongs to the subsequent applier slices.
 the chosen moves. `off` (also an unknown stored mode) records nothing.
 A decision that refuses the round with `single-provider` skips it without a
 record. `shadow` records the default plan without applying it. `rules` applies
-the default plan with chooser `rules`. `team` also applies the default plan,
-with chooser `rules-default`, until the Quota steward chooses within the
-allowed moves (AGT-5247). `Due` runs a round 15 minutes after the previous one
-or at once when a signal was raised. `Signals` turns window states into
+the default plan with chooser `rules`. `team` returns the default plan with
+chooser `rules-default` and `AwaitMember` when there are allowed moves, so the
+round waits `MemberWait` (10 minutes) for the Quota steward (AGT-5247).
+`MoveId` names allowed move `m<n>` by its position. `CheckMemberPlan` accepts a
+member plan only for the round it names, with every id in the allowed set,
+each once, and a one-line reason of at most 300 characters. Otherwise it
+refuses with `round-mismatch`, `move-not-allowed` (with the rejected ids),
+`move-duplicate` or `reason-invalid`. `MemberTimedOut` ends the wait with
+`member-timeout`; leaving `team` mode during the wait ends the round with
+`mode-changed`. `Due` runs a round 15 minutes after the previous one or at
+once when a signal was raised, but not while a team round waits for its
+member. `Signals` turns window states into
 `quota.reset-headroom` (state `use-before-reset`) and `quota.near-limit`
 (states `near-limit` and `blocked`). An occurrence stays current while its
 state holds and for at least one hour after it was raised. A provider window

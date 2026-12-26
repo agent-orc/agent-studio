@@ -4,7 +4,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed partial class RemoteReviewWorkspaceTests
+public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReviewWorkspaceTests
 {
     /// <summary>
     /// AGT-5044: a required test that the delivery breaks fails its candidate

@@ -1,0 +1,47 @@
+@use '../../run-page' as run;
+@use '../../../../../styles/work-panel' as work;
+
+@include run.page;
+
+.dist-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  font-size: var(--studio-font-size-sm);
+}
+
+.dist-mode__label { color: var(--studio-fg-muted); font-weight: 600; }
+
+.dist-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+.dist-btn {
+  @include work.button;
+
+  border-radius: var(--studio-radius-sm);
+  white-space: nowrap;
+
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+}
+
+.dist-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+// Phone: rows keep one line each and the table scrolls inside its panel.
+@media (width < 720px) {
+  .run-table th,
+  .run-table td { white-space: nowrap; }
+}

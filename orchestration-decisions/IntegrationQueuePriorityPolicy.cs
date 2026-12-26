@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>
@@ -14,6 +16,8 @@ public sealed record RedDevelopRepairRegistration(string RepairCard, string Fing
 public sealed record IntegrationRedDevelopFacts(string DevelopState, bool LineStopped,
     IReadOnlyList<RedDevelopRepairRegistration> Repairs)
 {
+    public IReadOnlyList<TestQuarantineHoldFact> ActiveQuarantines { get; init; } = [];
+
     /// <summary>No post-merge record: nothing is red, so nothing is a red-develop repair.</summary>
     public static IntegrationRedDevelopFacts None { get; } = new("green", false, []);
 }
@@ -23,12 +27,12 @@ public enum IntegrationQueueClass
 {
     /// <summary>The card holds a queued conflict-recovery reservation on this target.</summary>
     ConflictRecovery = 0,
-    /// <summary>The card is the registered repair of an open incident of the current red develop.</summary>
+    /// <summary>The card repairs an active quarantine or an open incident of the current red develop.</summary>
     RedDevelopRepair = 1,
     Ordinary = 2,
 }
 
-/// <summary>A registered red-develop repair carries its reason even when placed in the reservation tier.</summary>
+/// <summary>A registered repair carries its reason even when placed in the reservation tier.</summary>
 public sealed record IntegrationQueuePlacement(IntegrationQueueClass Class, string? RedDevelopRepairReason)
 {
     public bool IsRedDevelopRepair => RedDevelopRepairReason is not null;
@@ -37,8 +41,8 @@ public sealed record IntegrationQueuePlacement(IntegrationQueueClass Class, stri
 /// <summary>
 /// AGT-4656: the order of waiting deliveries in the integration lane. A running integration is never
 /// preempted. Conflict-recovery reservations keep their place first; a registered red-develop repair
-/// for the current red state follows them, ahead of ordinary deliveries. Within one tier the host's
-/// delivery order holds. The classification comes from the post-merge incident record, never from text.
+/// for the current red state or an active quarantine follows them, ahead of ordinary deliveries. Within
+/// one tier the host's delivery order holds. Classification uses incident and quarantine records.
 /// </summary>
 public static class IntegrationQueuePriorityPolicy
 {
@@ -52,6 +56,11 @@ public static class IntegrationQueuePriorityPolicy
             ? redDevelop.Repairs.FirstOrDefault(item => !item.Resolved
                 && string.Equals(item.RepairCard, card, StringComparison.Ordinal))
             : null;
+        var quarantine = redDevelop.ActiveQuarantines.FirstOrDefault(item =>
+            string.Equals(item.RepairCardId, card, StringComparison.Ordinal));
+        if (incident is null && quarantine is not null)
+            return new(holdsConflictReservation ? IntegrationQueueClass.ConflictRecovery : IntegrationQueueClass.RedDevelopRepair,
+                $"quarantine-repair: the card repairs {quarantine.Test} (quarantine {quarantine.QuarantineId}).");
         if (incident is null)
             return new(holdsConflictReservation ? IntegrationQueueClass.ConflictRecovery : IntegrationQueueClass.Ordinary,
                 null);

@@ -320,6 +320,8 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 const CREATE_RETRIES = 2;
 const CREATION_SOURCE = 'operator-agent';
 const RELATIONS = ['dependsOn', 'relatedTo'];
+// The fields of a card in a create file; any other name is refused before the first card exists.
+const CARD_FIELDS = new Set(['id', 'title', 'project', 'mode', 'type', 'level', 'cli', 'model', 'prompt', 'summary', ...RELATIONS]);
 
 function validateCards(input) {
   const cards = Array.isArray(input) ? input : input?.cards;
@@ -328,6 +330,12 @@ function validateCards(input) {
   for (const [index, card] of cards.entries()) {
     if (!card || typeof card !== 'object' || !['title', 'project'].every(field => typeof card[field] === 'string' && card[field].trim()))
       throw usage('invalid-card', `Card ${index + 1} needs a title and project.`);
+    const unknown = Object.keys(card).filter(field => !CARD_FIELDS.has(field));
+    if (unknown.length) {
+      const error = usage('unknown-field', `Card ${card.id ?? index + 1} has unknown field${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}; known fields are ${[...CARD_FIELDS].join(', ')}.`);
+      error.body = { card: String(card.id ?? index + 1), fields: unknown };
+      throw error;
+    }
     card.localId = card.id ?? String(index + 1);
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
     // The server stores an unknown type as chore; refuse it before any card exists.

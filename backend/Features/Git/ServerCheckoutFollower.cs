@@ -74,6 +74,14 @@ public sealed class ServerCheckoutFollower(
         {
             using var fetchBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
             fetchBudget.CancelAfter(TimeSpan.FromSeconds(30));
+            var damage = git.RepairCheckoutIntegrity(root, fetchBudget.Token);
+            if (damage is not null)
+            {
+                _warnings.AddOrUpdate(key, new ServerCheckoutWarning(project, root, branch, damage, null, null)
+                    { ObservedAt = now }, (_, previous) => new ServerCheckoutWarning(project, root, branch, damage, null, null)
+                    { ObservedAt = previous.ObservedAt });
+                return;
+            }
             var fetch = git.FetchIntegrationBranch(root, branch, fetchBudget.Token);
             ct.ThrowIfCancellationRequested();
             var fetchError = fetch.Success && fetch.Outcome != IntegrationBranchSyncOutcome.NoRemote

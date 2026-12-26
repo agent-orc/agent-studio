@@ -32,11 +32,13 @@ studio-op --version
 Without a global install, run `node tools/studio-op/studio-op.mjs` in
 place of `studio-op`. `studio-op --version` prints the version.
 
-To give an agent session the runbooks, make the skill folder
-`.agents/skills/operator/` visible to it: sessions started in this repository
-find it through `AGENTS.md`; for other working directories, copy or link the
-folder into the CLI's personal skills folder (for Claude Code
-`~/.claude/skills/operator/`, for Codex `~/.codex/skills/operator/`).
+To give an agent session the runbooks, make the skill folders
+`.agents/skills/operator/` and `.agents/skills/operator-*/` visible to it: the
+core `operator` package names the package for each command and runbook.
+Sessions started in this repository find them through `AGENTS.md`; for other
+working directories, copy or link each folder into the CLI's personal skills
+folder (for Claude Code `~/.claude/skills/<folder>/`, for Codex
+`~/.codex/skills/<folder>/`).
 
 ### Windows workstation
 
@@ -47,12 +49,12 @@ checks and the resident signer pipe.
 1. Install Node 22 or newer.
 2. Check out only what the operator workstation needs. A full checkout of the
    repository failed on Windows because of paths removed in AGT-4732; a sparse
-   checkout of three folders works:
+   checkout of the CLI, the operator skill packages and the operations docs works:
 
    ```powershell
    git clone --filter=blob:none --no-checkout <repository url> agent-studio
    cd agent-studio
-   git sparse-checkout set tools/studio-op .agents/skills/operator docs/operations
+   git sparse-checkout set tools/studio-op .agents/skills/operator .agents/skills/operator-guardrails .agents/skills/operator-cards .agents/skills/operator-routine .agents/skills/operator-deploy .agents/skills/operator-batch-gate .agents/skills/operator-ready-queue docs/operations
    git checkout <branch>
    ```
 
@@ -344,7 +346,7 @@ In reports to the Owner, make each card a Markdown link using the Studio URL
 printed by the CLI. Link each Dossier to its `docs/<name>/index.html` on the
 repository host at the project's integration branch, and link any other
 repository file using that same host and branch. A bare card key is a
-reporting defect. [Operator skill](../../../.agents/skills/operator/SKILL.md#reporting-to-the-owner)
+reporting defect. [Operator skill](../../../.agents/skills/operator-guardrails/SKILL.md#reporting-to-the-owner)
 
 Card commands that take `--project` use the Studio project display name to
 disambiguate a key. Bulk `create` uses display names from `/api/watch-paths`
@@ -363,7 +365,11 @@ create route as `title`, the project's watch path, `mode`, `taskType`,
 
 The fields of a card in the file are `id`, `title`, `project`, `mode`, `type`
 (`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `summary`,
-`dependsOn` and `relatedTo`. `dependsOn` and `relatedTo` name local ids of the same file
+`dependsOn` and `relatedTo`. Any other field name is refused before the
+first card is created: `create` exits 2 with `unknown-field` and names the
+card and every unknown field (`body.card`, `body.fields`). The `summary` is
+stored by the create request itself, so the brief check finds it when the card
+enters Ready; a card without a `summary` is created as before. `dependsOn` and `relatedTo` name local ids of the same file
 or keys of existing cards, such as `AGT-4732`; `relatedTo` replaces the card's
 related list. `create` validates duplicate ids, unknown local ids, cycles,
 `type`, `cli` and the existence of every named existing card before any mutation (an unknown
@@ -635,6 +641,7 @@ The existing advanced operator commands remain available:
 | `goal milestone move KEY M1 --to-due DATE --reason TEXT` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/move` | Records a date move. |
 | `goal milestone reach KEY M1` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/reach` | Reaches a milestone with all criteria done. |
 | `goal milestone miss KEY M1 --reason TEXT` | `POST /api/projects/{p}/goals/{key}/milestones/{id}/miss` | Records a missed milestone. |
+| `goal journal add <key> --text <text> [--ref <ref>]... [--project <p>]` | `POST /api/projects/{p}/goals/{key}/journal` | Writes an `operator` entry in the [goal journal](../goals.md#journal). The text is 1 to 4000 characters, at most 20 refs (card keys, decision ids, milestone ids or `MS-` ids). Studio sets the time and the author and copies the entry to the operator log. Needs the operator role and `project.cards.write`. |
 | `goal continue <key> --check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--title <t>] [--review-date <d>] --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/continue-as-guardrail` | Owner only. Continues an achieved Outcome as a new Guardrail and prints both keys. |
 | `doc set <dossier> [--project <p>] (--goal <key>... \| --clear-goals)` | `GET /api/projects/{p}/workbenches`, `PUT /api/projects/{p}/workbenches/{id}/goals` | Replaces the goals a Dossier serves. `<dossier>` is the folder id or the key (`AGT-W12`); a key is looked up in the Dossier list and also names the project. Without `--goal` or `--clear-goals`, `doc set` changes the Dossier fields (row above); goal flags and field flags in one call exit 2 (`invalid-option`). |
 
@@ -1361,7 +1368,11 @@ and thresholds: [Goals](../goals.md).
 - The writes send `actor: Operator`; `--actor <name>` changes it.
 - With `--json`, `goal list` prints `{ project, count, goals, invalid }`,
   `goal show` and the writes print `goal`, `goal continue` prints `outcome`
-  and `guardrail`, and `doc set` prints `dossier`, `key` and `goals`.
+  and `guardrail`, `goal journal add` prints `entry` and `activityLogged`,
+  and `doc set` prints `dossier`, `key` and `goals`.
+- `goal journal add` sends no revision: a journal entry adds to the goal
+  journal and leaves the goal file unchanged. An empty or too long `--text`
+  or more than 20 `--ref` values exit 2 before any request.
 
 ### Routing
 

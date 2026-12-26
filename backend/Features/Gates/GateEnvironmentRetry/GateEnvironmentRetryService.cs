@@ -735,7 +735,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     /// gate on the replay is routed like any other.
     /// </summary>
     private async Task<bool> ReturnToLaneAsync(
-        TaskInfo job, GateEnvironmentRetryResult replay, string source, CancellationToken ct)
+        TaskInfo job, GateEnvironmentRetryResult replay, string source, CancellationToken ct, string? opening = null)
     {
         if (_transitions is null) return false;
         // The replay met the outage again: the card waits for the next recovery.
@@ -744,7 +744,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         var current = _scanner.FindJob(job.Id, job.WatchPath);
         if (current is null || current.State != TaskStates.Escalated) return false;
         var target = LaneBeforeEscalation(current) ?? TaskStates.AutoReview;
-        var opening = source == GateEnvironmentRetrySources.Operator
+        opening ??= source == GateEnvironmentRetrySources.Operator
             ? "The operator retried the integration after the gate transport failure."
             : "The gate transport answers again.";
         var reason = $"{opening} The integration was replayed with the passed review "
@@ -840,6 +840,13 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                     ? GateEnvironmentRetryReasons.HostRecovered : GateEnvironmentRetrySources.Sweep;
             var result = await ReplayAsync(job, evaluation, source, ct)
                 .ConfigureAwait(false);
+            // AGT-5316: the one attempt after a changed subject returns the
+            // parked card, so its merge verdict is taken in its lane as usual.
+            if (result.Status == GateEnvironmentRetryStatus.Replayed && evaluation.Facts.RunBudgetStop
+                && job.State == TaskStates.Escalated)
+                await ReturnToLaneAsync(job, result, source, ct,
+                    "The integration branch or the gate-run budget changed after the gate used up its budget.")
+                    .ConfigureAwait(false);
             return result.Status == GateEnvironmentRetryStatus.Replayed
                 ? GateEnvironmentRetryAction.Retry : GateEnvironmentRetryAction.Ignore;
         }
@@ -887,6 +894,16 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             options,
             now,
             inFlight) with { EvidenceReplaySpent = ledger.EvidenceReplaySpent };
+        // AGT-5316: a used-up run budget replays only once its subject changed.
+        var (runBudgetStop, budgetReceipt) = GateRunBudgetStops.Read(
+            job.FolderPath, status, deliverySha, mergeStep?.CompletedAt);
+        if (runBudgetStop)
+            withoutReview = withoutReview with
+            {
+                RunBudgetStop = true,
+                RunBudgetSubjectChanged = GateRunBudgetStops.Changed(budgetReceipt?.RunBudgetSubject,
+                    GateRunBudgetStops.Current(status, _configuration, projectSettings.BuildTestGateTimeoutSeconds)),
+            };
         // Stale-verdict recovery integrates before requesting its fresh review.
         // Its durable custody must match the authority's exact settled delivery;
         // it grants retry ownership, never a passed review or a green gate.
@@ -1853,6 +1870,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure, string? failureCode)
         => blocker is not null
            && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
+           && blocker.BlockerType != GateFailureParkCategories.RunBudget
            && !(failureCode == RuntimeAssetPublicationPolicy.CatalogTimedOut
                 && blocker.BlockerType == RuntimeAssetPublicationPolicy.CatalogTimedOut)
            && !(gateEvidenceFailure && blocker.BlockerType == GateFailureParkCategories.Undecidable
@@ -1873,6 +1891,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             + $"{evaluation.ReviewLookup.Receipt?.DecisionRunId}:{evaluation.ReviewLookup.Receipt?.Disposition}:"
             + $"{evaluation.Ledger.LastAttemptAt?.UtcTicks}:{evaluation.Facts.FailedAt?.UtcTicks}"
             + (evaluation.Facts.OomKilled ? ":" + GateEnvironmentKinds.OomKilled : string.Empty)
+            + (evaluation.Facts.RunBudgetStop
+                ? $":{GateEnvironmentKinds.RunBudget}:{evaluation.Facts.RunBudgetSubjectChanged}" : string.Empty)
             + (evaluation.Facts.GateEvidenceFailure
                 ? $":gate-evidence:{evaluation.MergeStep?.CompletedAt?.Ticks}:{evaluation.Ledger.EvidenceReplaySpent}"
                 : string.Empty);

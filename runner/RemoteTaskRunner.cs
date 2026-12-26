@@ -108,6 +108,9 @@ public sealed partial class RemoteTaskRunner
 
         var lease = acquire.Lease;
         _log($"lease {lease.LeaseId} granted, fencing token {lease.FencingToken}, expires {lease.ExpiresAt:o}");
+        // AGT-5331: the server files the run under the card's authority key,
+        // which can differ from the name given on the command line.
+        if (!string.IsNullOrWhiteSpace(lease.TaskKey)) taskKey = lease.TaskKey;
 
         RunSpecDto? runSpec = null;
         if (ProviderAuthEnvironment.FederationProvider(_options.CliType) is { } provider
@@ -378,6 +381,22 @@ public sealed partial class RemoteTaskRunner
                || string.Equals(outcome, "NotFound", StringComparison.OrdinalIgnoreCase)
                || string.Equals(outcome, "AlreadyReleased", StringComparison.OrdinalIgnoreCase)
                || outcome is "Superseded" or "StaleFence" or StaleTokenOutcome);
+
+    /// <summary>
+    /// A release the Task Server refuses because the lease is no longer active,
+    /// the fence moved on, or the run lease does not exist leaves this runner
+    /// holding nothing, the same as a settled outcome body (AGT-5333 D5). The
+    /// release of an earlier attempt may have committed while its answer timed
+    /// out. <c>completion-pending</c> stays unsettled: the fenced result handoff
+    /// still owns the run.
+    /// </summary>
+    internal static bool IsSettledReleaseRefusal(TaskServerException exception)
+        => exception.StatusCode switch
+        {
+            409 => exception.ErrorCode is "lease-not-active" or "stale-fence",
+            404 => exception.ErrorCode is "not-found",
+            _ => false,
+        };
 
     private void DeferFinalization(PersistedRunnerSlot slot, WorktreeTeardownResult? teardown, Exception ex)
     {
@@ -3700,6 +3719,11 @@ public sealed partial class RemoteTaskRunner
                 detail ?? handoff?.Detail), ct);
             _log($"lease released: {resp.Outcome}");
             return IsSettledRelease(resp.Outcome);
+        }
+        catch (TaskServerException ex) when (IsSettledReleaseRefusal(ex))
+        {
+            _log($"lease release settled: the Task Server no longer holds this lease for the runner ({ex.ErrorCode}): {ex.Message}");
+            return true;
         }
         catch (Exception ex)
         {

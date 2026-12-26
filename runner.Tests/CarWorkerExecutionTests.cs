@@ -356,12 +356,26 @@ public sealed class CarWorkerExecutionTests : IDisposable
         var fixture = Fixture.Load("p1-happy-done.codex.fixture");
         var run = await RunFixtureAsync(fixture, unattendedCoding: false);
 
-        Assert.Equal("exec", run.SpawnedArgv![0]);
+        // Only the clean-home plugin settings precede the descriptor arguments.
+        Assert.Equal(["-c", "features.plugins=false", "-c", "features.apps=false"], run.SpawnedArgv!.Take(4));
+        Assert.Equal("exec", run.SpawnedArgv![4]);
         Assert.DoesNotContain(run.SpawnedArgv!, arg => arg.StartsWith("developer_instructions=", StringComparison.Ordinal));
         Assert.DoesNotContain("background_terminal_max_timeout=300000", run.SpawnedArgv!);
         Assert.DoesNotContain("approval_policy=\"never\"", run.SpawnedArgv!);
         Assert.DoesNotContain("features.image_generation=false", run.SpawnedArgv!);
         Assert.DoesNotContain("web_search=\"disabled\"", run.SpawnedArgv!);
+    }
+
+    [Fact]
+    public async Task Shared_context_Codex_launch_keeps_the_native_plugin_settings()
+    {
+        if (NodeMissing()) return;
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.codex.fixture"),
+            contextMode: CodingAgentRunner.Model.CliContextModes.Shared, unattendedCoding: false);
+
+        Assert.Equal("exec", run.SpawnedArgv![0]);
+        Assert.DoesNotContain("features.plugins=false", run.SpawnedArgv!);
+        Assert.DoesNotContain("features.apps=false", run.SpawnedArgv!);
     }
 
     [Theory]
@@ -393,6 +407,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         var expectedOverrides = new List<string>();
         if (!image) expectedOverrides.AddRange(["-c", "features.image_generation=false"]);
         if (!web) expectedOverrides.AddRange(["-c", "web_search=\"disabled\""]);
+        expectedOverrides.AddRange(["-c", "features.plugins=false", "-c", "features.apps=false"]);
         Assert.Equal(expectedOverrides, argv.Skip(6).TakeWhile(arg => arg != "exec"));
         Assert.Equal("exec", argv[6 + expectedOverrides.Count]);
         Assert.DoesNotContain(argv, arg => arg.StartsWith("model_instructions_file=", StringComparison.Ordinal));

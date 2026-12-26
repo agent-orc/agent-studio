@@ -17,7 +17,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5258: a project pin delivers the retained skill text, independent of the package text of the build.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     private const string PinnedSkill = "studio/dotnet";
 

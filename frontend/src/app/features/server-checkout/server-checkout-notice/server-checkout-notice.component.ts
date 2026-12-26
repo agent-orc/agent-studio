@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
+import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ServerCheckoutStore } from '../server-checkout.store';
 
@@ -11,7 +12,7 @@ import { ServerCheckoutStore } from '../server-checkout.store';
 @Component({
   selector: 'app-server-checkout-notice',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [StatusIndicatorComponent, PendingButtonDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server-checkout-notice.component.html',
   styleUrl: './server-checkout-notice.component.scss',

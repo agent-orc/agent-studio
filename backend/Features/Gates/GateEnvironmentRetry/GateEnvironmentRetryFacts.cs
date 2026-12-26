@@ -243,10 +243,16 @@ public static class GateEnvironmentRetryFactsReader
         => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEnvironmentFailure
            && GateEnvironmentKinds.NamesOomKill(integration.Failure.Reason);
 
+    /// <summary>
+    /// A fault of the gate host itself, which the host repair custody owns. A
+    /// used-up gate-run budget is not one (AGT-5316): the same tree with the
+    /// same limit stops again on any host.
+    /// </summary>
     public static bool IsPersistentHostFailure(TaskIntegrationStatus? integration, string? gateFailureReason = null)
         => (gateFailureReason is not null || IsGateEnvironmentFailure(integration))
            && !IsTransportFailure(integration) && !ResumesWithoutRung(integration)
-           && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason);
+           && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason)
+           && !GateFailureTriagePolicy.NamesRunBudgetStop(gateFailureReason ?? integration?.Failure?.Reason);
 
     private static bool IsGateHostFailure(TaskIntegrationStatus? integration)
         => integration?.Failure?.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure

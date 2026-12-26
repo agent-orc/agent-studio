@@ -72,9 +72,12 @@ export class BoardMutationsService {
     }
     const snapshot = this.jobService.applyOptimisticMove(event.jobId, event.watchPath, event.targetState, event.targetIndex);
     this.jobService.beginOptimisticPersist();
+    // AGT-5331: name the lane the board showed. A claim that moved the card
+    // to Progress meanwhile makes the server refuse instead of revoking a run
+    // the operator never saw.
     this.jobService.moveJob(event.jobId, event.targetState, event.watchPath, event.targetIndex,
       withdrawFromBatch ? `Operator withdrew the card to move it to ${laneName(event.targetState)}.` : undefined,
-      false, 'revoke', withdrawFromBatch).subscribe({
+      false, 'revoke', withdrawFromBatch, undefined, moving?.state).subscribe({
       next: () => this.jobService.endOptimisticPersist(),
       error: (err) => {
         this.jobService.endOptimisticPersist();

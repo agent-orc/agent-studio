@@ -203,8 +203,7 @@ public static class RunnerEndpoints
             {
                 // The project can be registered (it has a WatchPaths entry and shows
                 // up everywhere else in the UI) while still having no ProjectRunner,
-                // because TaskRunnerService only creates one at startup for entries
-                // whose RootPath is non-empty and exists on disk. Without this check
+                // when it has no configured local working directory. Without this check
                 // that case reports "Unknown project", which reads as "this project
                 // doesn't exist" and sends the operator looking in the wrong place
                 // (observed against the "Agent Studio" WatchPaths entry, which had
@@ -216,7 +215,7 @@ public static class RunnerEndpoints
                     return Results.Conflict(new
                     {
                         error = $"Project '{projectName}' has no RootPath configured, so its runner was never started.",
-                        hint = "Set RootPath (and RepositoryPath) on this project's WatchPaths entry in appsettings.Local.json, then restart the backend."
+                        hint = "Save a local checkout and working directory in Project Settings."
                     });
                 }
                 return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
@@ -778,8 +777,12 @@ public static class RunnerEndpoints
             try
             {
                 var accepted = await turns.SendFollowUpNowAsync(key.ProjectId!, watchPath,
-                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5));
+                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5), ChatSender(ctx));
                 return accepted is null ? FollowUpGone() : Results.Accepted(value: accepted);
+            }
+            catch (OrchestratorChatSteeringRefusedException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
             }
             catch (OrchestratorContextEnvelopeException exception)
             {

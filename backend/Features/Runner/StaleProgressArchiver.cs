@@ -73,6 +73,12 @@ namespace AgentStudio.Runner;
 /// <c>activeJobId</c> per project before any move so a folder that is the
 /// active job (would be unusual at boot, but possible if invoked later) is
 /// never touched.</para>
+///
+/// <para>Lease guard (AGT-5332): a card whose run lease is still held, or whose
+/// current attempt still owns a pending completion, is skipped at selection and
+/// again right before the move. A remote host can stay quiet for longer than the
+/// window while it renews; only the host or the end of its lease hands the card
+/// back.</para>
 /// </summary>
 public sealed class StaleProgressArchiver : IAiOperatorEffect
 {
@@ -86,6 +92,7 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
     private readonly IJsonlAppender _appender;
     private readonly ITaskAccess _taskAccess;
     private readonly AiOperatorDecisionGateway _decisions;
+    private readonly RunLeaseService? _leases;
 
     public const int DefaultStuckResumeWindowMinutes = 60;
     private const int SentinelTailLineWindow = 50;
@@ -107,7 +114,8 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
         ITaskAccess taskAccess,
         ILogger<StaleProgressArchiver> logger,
         IJsonlAppender? appender = null,
-        AiOperatorDecisionGateway? decisions = null)
+        AiOperatorDecisionGateway? decisions = null,
+        RunLeaseService? leases = null)
     {
         _scanner = scanner;
         _states = states;
@@ -119,6 +127,7 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
         _logger = logger;
         _appender = appender ?? new JsonlAppender();
         _decisions = decisions ?? AiOperatorDecisionGateway.ForTestHost(configuration);
+        _leases = leases;
     }
 
     public string Decider => AiOperatorDeciders.StaleProgress;
@@ -165,11 +174,12 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
             // skipped). Snapshotting the age verdict up front judges each folder
             // on its pre-sweep state. (See JobScannerService.FindJob mtime side
             // effect.)
-            var candidates = new List<(string Slug, string JobFolder, DateTime LastActivity)>();
+            var candidates = new List<(string Slug, string JobFolder, DateTime LastActivity, TaskInfo? Job)>();
             foreach (var laneFolder in _taskAccess.ListLaneFolders(entry.Path, TaskStates.Progress))
             {
                 ct.ThrowIfCancellationRequested();
-                if (_scanner.FindJob(laneFolder.Slug, entry.Path)?.Fixture == true)
+                var job = _scanner.FindJob(laneFolder.Slug, entry.Path);
+                if (job?.Fixture == true)
                     continue;
                 // Valid steer-pending markers are bounded by Slice B. This
                 // legacy stale-progress sweep must not promote/requeue them
@@ -180,12 +190,21 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
                 if (EngineDecisionWaitMarker.Read(laneFolder.FolderPath) is not null)
                     continue;
                 var (measured, _) = MeasureFolder(laneFolder.FolderPath);
-                candidates.Add((laneFolder.Slug, laneFolder.FolderPath, measured));
+                candidates.Add((laneFolder.Slug, laneFolder.FolderPath, measured, job));
             }
 
-            foreach (var (slug, jobFolder, lastActivity) in candidates)
+            foreach (var (slug, jobFolder, lastActivity, job) in candidates)
             {
                 ct.ThrowIfCancellationRequested();
+
+                // AGT-5332: log silence does not end a run. A remote host can
+                // stay quiet for an hour while it renews its lease; only the
+                // host or the end of that lease may hand the card back.
+                if (HoldsRun(job, jobFolder, slug))
+                {
+                    decisions.Add(Skip(entry.Name, slug, RunLeaseHeldReason, at: now));
+                    continue;
+                }
 
                 var isActiveJob = !string.IsNullOrEmpty(activeJobId)
                     && string.Equals(slug, activeJobId, StringComparison.OrdinalIgnoreCase);
@@ -304,6 +323,7 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
             return;
         var (lastActivity, _) = MeasureFolder(job.FolderPath);
         if (application.Payload.SubjectKey != $"stale:{application.TaskId}:{lastActivity:O}") return;
+        if (HoldsRun(job, job.FolderPath, Path.GetFileName(job.FolderPath))) return;
         var facts = application.Payload.StaleProgress
             ?? throw new InvalidDataException("The stale-progress occurrence has no facts.");
         var applied = await ApplyDecisionAsync(entry, job.FolderPath, Path.GetFileName(job.FolderPath),
@@ -314,11 +334,26 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
             throw new InvalidOperationException(applied.Reason);
     }
 
+    private const string RunLeaseHeldReason = "run lease is still held by its host";
+
+    /// <summary>
+    /// AGT-5332: the lease check both sweeps share. It runs at selection and
+    /// again right before a move, because a host can renew or re-acquire in
+    /// between.
+    /// </summary>
+    private bool HoldsRun(TaskInfo? job, string jobFolder, string slug)
+        => _leases is not null
+           && _leases.HoldsRun(RunLivenessMonitor.LeaseKeys(job, jobFolder, slug,
+               File.Exists(Path.Combine(jobFolder, "task.json"))));
+
     private async Task<StaleProgressDecision> ApplyDecisionAsync(WatchPathEntry entry, string jobFolder,
         string slug, AiOperatorDecision decision, StaleProgressFacts facts, DateTime now, DateTime lastActivity,
         CancellationToken ct)
         => decision.Effect switch
         {
+            AiOperatorEffects.RecoverToReview or AiOperatorEffects.RequeueToReady
+                when HoldsRun(_scanner.FindJob(slug, entry.Path), jobFolder, slug)
+                => Skip(entry.Name, slug, RunLeaseHeldReason, at: now),
             AiOperatorEffects.RecoverToReview => await RecoverViaTransitionAsync(entry, jobFolder, slug,
                 facts.CompletionSentinel ?? throw new InvalidDataException("The recovery has no sentinel."), now, ct),
             AiOperatorEffects.RequeueToReady => await RequeueOrphanToReadyAsync(entry, jobFolder, slug, now,

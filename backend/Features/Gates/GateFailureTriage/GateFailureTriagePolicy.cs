@@ -93,6 +93,9 @@ public sealed record GateFailureTriage(
     public bool IsEnvironment => Class == GateFailureClasses.Environment;
     public bool AfterEvidenceReplay { get; init; }
 
+    /// <summary>For a <see cref="GateEnvironmentKinds.RunBudget"/> verdict: the limit and the suites it covered.</summary>
+    public GateRunBudgetEvidence? RunBudget { get; init; }
+
     public bool CanReplayEvidence => Class == GateFailureClasses.Undecidable
         && (AfterEvidenceReplay || Kind is GateUndecidableKinds.GreenLog or GateUndecidableKinds.MissingItems);
 }
@@ -129,9 +132,24 @@ public static partial class GateFailureTriagePolicy
         ("Remote gate transport failure", GateEnvironmentKinds.Transport),
         ("Worker exited unexpectedly", GateEnvironmentKinds.WorkerCrash),
         ("JavaScript heap out of memory", GateEnvironmentKinds.WorkerCrash),
-        ("violated gate-run budget", GateEnvironmentKinds.RunBudget),
+        (RunBudgetMarker, GateEnvironmentKinds.RunBudget),
         ("violated stage-stalled budget", GateEnvironmentKinds.StageStalled),
     ];
+
+    /// <summary>The text the gate writes when its own gate-run budget stopped it.</summary>
+    public const string RunBudgetMarker = "violated gate-run budget";
+
+    /// <summary>The triage sentence of a run-budget stop without a red test (<see cref="GateRunBudgetEvidence.Describe"/>).</summary>
+    internal const string RunBudgetStopSentence = "used up its gate-run budget";
+
+    /// <summary>
+    /// The failure reason records a stop by the gate-run budget (AGT-5316): the
+    /// gate's own text, or the triage line the router puts in front of it. The
+    /// gate types such a stop as an environment failure only when no test went red.
+    /// </summary>
+    public static bool NamesRunBudgetStop(string? reason)
+        => reason?.Contains(RunBudgetMarker, StringComparison.OrdinalIgnoreCase) == true
+           || reason?.Contains(RunBudgetStopSentence, StringComparison.Ordinal) == true;
 
     /// <summary>Network evidence that can be retried against the same exact gate subject.</summary>
     public static bool ContainsTransportMarker(string? evidence)
@@ -205,8 +223,8 @@ public static partial class GateFailureTriagePolicy
     /// <summary>The verdict when no gate evidence log exists.</summary>
     public static GateFailureTriage NoLog() => Undecidable(
         [],
-        "no merge-gate evidence log exists under post-steps",
-        []);
+        "no merge-gate evidence log exists for the current delivery under post-steps",
+        [], GateUndecidableKinds.MissingItems);
 
     public static GateFailureTriage Classify(string? gateLog)
     {
@@ -238,7 +256,22 @@ public static partial class GateFailureTriagePolicy
             || !failedTestsObserved && GateEnvironmentKinds.NamesOomKill(reason)))
             return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
 
+        // AGT-5316: the gate's own run budget stopped it before any test or
+        // build step went red. The termination is the gate's decision, so it
+        // outranks crash text in the killed output and a diagnosis whose
+        // baseline ran into the same budget. Without a named item it is no
+        // integration-branch cause and no inconclusive evidence either.
+        var budgetStop = log.Budget.StartsWith("gate-run", StringComparison.Ordinal) || NamesRunBudgetStop(log.Reason);
+        if (budgetStop && items.Count == 0 && !failedTestsObserved)
+            return RunBudgetStop(log);
+
         var diagnosis = Diagnosis(log.Reason);
+        var diagnosisStart = log.Reason.LastIndexOf("; diagnosis=", StringComparison.Ordinal);
+        var diagnosisSuffix = diagnosisStart < 0 ? "" : log.Reason[diagnosisStart..];
+        var baselineFields = diagnosisSuffix.Split("; ", StringSplitOptions.RemoveEmptyEntries);
+        var baselineProven = baselineFields.Contains("baseline-same-failure=true", StringComparer.Ordinal)
+            && baselineFields.Any(field => field.StartsWith("baseline-sha=", StringComparison.Ordinal)
+                && ReviewSubjectStore.IsValidResultSha(field["baseline-sha=".Length..]));
         // The gate itself can kill a process at its budget. Its resulting
         // SIGKILL exit does not establish an independent memory crash.
         var crashExit = log.ExitCode == 137 && log.Budget is not ("" or "none") ? null : log.ExitCode;
@@ -246,8 +279,6 @@ public static partial class GateFailureTriagePolicy
             : CrashKind(crashExit, reason, commandOutput, environmentFailure, failedTestsObserved);
         // A diagnostic repeat can discover a crash even if the original
         // command's output did not contain its signature.
-        var diagnosisStart = log.Reason.LastIndexOf("; diagnosis=", StringComparison.Ordinal);
-        var diagnosisSuffix = diagnosisStart < 0 ? "" : log.Reason[diagnosisStart..];
         var diagnosticCrash = DiagnosticCrash().Match(diagnosisSuffix);
         // A crash marker from an older receipt can itself have been derived
         // from test text. Keep a marker with independent termination evidence
@@ -279,6 +310,8 @@ public static partial class GateFailureTriagePolicy
             if (names.Length > 0 && names.All(GateFlakyRerunPolicy.IsFilterable))
                 items = names.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         }
+        if (!baselineProven && items.Count > 0 && baselineFields.Contains("delivery-file-error=true", StringComparer.Ordinal))
+            return Product(items, ["delivery-file-error=true"]);
         if (diagnosis.CleanRepeat == "red")
         {
             var markers = new[] { "clean-repeat=red", $"baseline={diagnosis.Baseline ?? "unavailable"}" };
@@ -287,11 +320,12 @@ public static partial class GateFailureTriagePolicy
             if (items.Count == 0)
                 items = [log.Reason.Split("; diagnosis=", 2, StringSplitOptions.None)[0].TrimEnd('.')];
             if (diagnosis.Baseline == "green") return Product(items, markers);
-            if (diagnosis.Baseline == "red")
+            if (diagnosis.Baseline == "red" && baselineProven)
                 return IntegrationBranch(items, markers);
+            if (diagnosis.Baseline == "red") return Product(items, markers);
             return Undecidable(items, "the product failure repeated on the same tree and a develop baseline for the command is unavailable", markers);
         }
-        if (diagnosis.Baseline == "red")
+        if (diagnosis.Baseline == "red" && baselineProven)
         {
             var markers = new[] { "baseline=red" };
             return items.Count == 0
@@ -395,6 +429,22 @@ public static partial class GateFailureTriagePolicy
         return items.ToArray();
     }
 
+    internal static bool HasChangedFileError(string output, IReadOnlyList<string>? changedFiles)
+    {
+        if (changedFiles is null) return false;
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = CleanOutputLine(raw).Replace('\\', '/').Trim();
+            var error = BuildError().Match(line);
+            if (!error.Success) continue;
+            var path = line[..(error.Groups["file"].Index + error.Groups["file"].Length)];
+            if (changedFiles.Any(changed => path.Equals(changed.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/" + changed.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
+    }
+
     private static string CleanOutputLine(string line) =>
         StreamPrefix().Replace(AnsiEscape().Replace(line, string.Empty), string.Empty);
 
@@ -440,6 +490,15 @@ public static partial class GateFailureTriagePolicy
             text.Trim().TrimEnd('.') + "." + (items.Count == 0 ? " " + DefinitionRule : string.Empty),
             null,
             ["definition-invalid"]);
+    }
+
+    private static GateFailureTriage RunBudgetStop(GateLog log)
+    {
+        var marker = log.Reason.Contains(RunBudgetMarker, StringComparison.OrdinalIgnoreCase)
+            || log.Output.Contains(RunBudgetMarker, StringComparison.OrdinalIgnoreCase)
+            ? RunBudgetMarker : "budget=gate-run";
+        var evidence = GateRunBudgetEvidence.Read(log.Text, log.Reason);
+        return Environment(GateEnvironmentKinds.RunBudget, evidence.Describe(), [marker]) with { RunBudget = evidence };
     }
 
     private static GateFailureTriage Environment(string kind, string reason, IReadOnlyList<string> markers)
@@ -495,7 +554,8 @@ public static partial class GateFailureTriagePolicy
         bool RetryPerformed,
         string? FlakyClassification,
         IReadOnlyList<string> FlakyQuarantined,
-        string Output)
+        string Output,
+        string Text)
     {
         private const string OutputMarker = "--- last-300-lines ---";
 
@@ -522,7 +582,8 @@ public static partial class GateFailureTriagePolicy
                 string.IsNullOrWhiteSpace(quarantined) || quarantined == "none"
                     ? []
                     : quarantined.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-                output);
+                output,
+                text);
         }
 
         private static string? Header(string line, string key, bool toEnd = false)

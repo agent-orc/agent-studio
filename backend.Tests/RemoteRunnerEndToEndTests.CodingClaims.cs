@@ -54,7 +54,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Server_advertises_artifact_limit_and_records_partial_board_fact()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Artifact policy", "Deliver bounded evidence.");
+        SeedTask(TaskStates.Progress, TaskKey, "Artifact policy", "Deliver bounded evidence.", publicKey: TaskKey);
         // Keep the seeded Progress card stable while this endpoint acceptance
         // inspects the operator timeline, rather than allowing the unrelated
         // boot liveness sweep to move it during server startup.

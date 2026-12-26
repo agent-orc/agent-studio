@@ -1,0 +1,20 @@
+@use '../../../../styles/work-panel' as work;
+
+// U6 team (AGT-5290): a flat panel of label and value pairs.
+:host { display: block; min-width: 0; }
+
+.team { @include work.panel; }
+.team__head { @include work.panel-head; }
+.team__head h2 { @include work.panel-title; }
+
+.team__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--studio-spacing-3) var(--studio-spacing-4);
+  margin: 0;
+}
+
+.team__facts div { display: flex; flex-direction: column; gap: var(--studio-spacing-1); min-width: 0; }
+.team__facts dd { margin: 0; color: var(--studio-fg-strong); font-weight: 500; overflow-wrap: anywhere; }
+.team__mono { font-family: var(--font-mono); }
+.team__fine { display: block; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 400; }

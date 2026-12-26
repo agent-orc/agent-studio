@@ -1,5 +1,7 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { GoalComputedState, GoalMilestone, GoalMilestoneDisplayState, GoalView } from '../../models/project-goals.model';
+import type {
+  GoalComputedState, GoalCostAccount, GoalJournalEntry, GoalMilestone, GoalMilestoneDisplayState, GoalView,
+} from '../../models/project-goals.model';
 import { goalStateLabel, teamMemberLabel } from '../../domain/goals/goal-labels';
 
 /** A state label and the tone of its indicator. */
@@ -78,4 +80,88 @@ function answeringMember(goal: GoalView): string {
 
 function idNumber(id: string): number {
   return Number(/\d+/.exec(id)?.[0] ?? Number.MAX_SAFE_INTEGER);
+}
+
+/** The U5 kind filter (DR-11): All or one journal kind. */
+export type JournalFilter = 'all' | 'team-lead-report' | 'decision' | 'milestone';
+
+export const JOURNAL_FILTERS: readonly { value: JournalFilter; label: string; testid: string }[] = [
+  { value: 'all', label: 'All', testid: 'goal-journal-filter-all' },
+  { value: 'team-lead-report', label: 'Reports', testid: 'goal-journal-filter-reports' },
+  { value: 'decision', label: 'Decisions', testid: 'goal-journal-filter-decisions' },
+  { value: 'milestone', label: 'Milestones', testid: 'goal-journal-filter-milestones' },
+];
+
+const JOURNAL_KINDS: Record<string, string> = {
+  state: 'State', milestone: 'Milestone', governance: 'Governance', decision: 'Decision',
+  'team-lead-report': 'Report', operator: 'Operator note',
+};
+
+export function journalKindLabel(kind: string): string {
+  return JOURNAL_KINDS[kind] ?? goalStateLabel(kind);
+}
+
+export function filterJournal(entries: readonly GoalJournalEntry[], filter: JournalFilter): GoalJournalEntry[] {
+  return filter === 'all' ? [...entries] : entries.filter(entry => entry.kind === filter);
+}
+
+/** Appends an older page, dropping entries already shown (a retried page must not duplicate rows). */
+export function appendJournal(shown: readonly GoalJournalEntry[], older: readonly GoalJournalEntry[]): GoalJournalEntry[] {
+  const ids = new Set(shown.map(entry => entry.id));
+  return [...shown, ...older.filter(entry => !ids.has(entry.id))];
+}
+
+/** A team member id reads as its label; a person or Studio keeps its name. */
+export function journalAuthorLabel(entry: GoalJournalEntry): string {
+  return entry.authorKind === 'team-member' ? teamMemberLabel(entry.author) : entry.author;
+}
+
+/** U6 (AGT-5290): who carries the goal and how its team lead runs. */
+export interface GoalTeamPresentation {
+  humanOwner: string;
+  team: string;
+  teamLeadRole: string | null;
+  /** Null when no team-lead instance runs; mode and cadence then read "not running". */
+  teamLeadInstance: string | null;
+  mode: 'Shadow' | 'Active' | null;
+  cadence: string | null;
+}
+
+/** The fixed team-lead cadence until AGT-5291 exposes the next run time. */
+const TEAM_LEAD_CADENCE = 'daily 08:00 and on goal events';
+
+export function goalTeamPresentation(goal: GoalView): GoalTeamPresentation {
+  const instance = goal.teamLeadInstance?.trim() || null;
+  const role = goal.teamLeadRole?.trim() || null;
+  return {
+    humanOwner: goal.humanOwner?.trim() || 'No human owner set',
+    team: goal.team === 'workspace' ? 'Workspace team' : goal.team === 'project' ? 'Project team' : 'No team set',
+    teamLeadRole: role ? teamMemberLabel(role) : null,
+    teamLeadInstance: instance,
+    mode: instance ? (goal.mode === 'active' ? 'Active' : 'Shadow') : null,
+    cadence: instance ? TEAM_LEAD_CADENCE : null,
+  };
+}
+
+/** U7 (AGT-5290): the figures of the goal cost account; budget and share wait for AGT-5014 T6. */
+export interface GoalCostPresentation {
+  spentUsd: number;
+  /** Entries without a price; the spent figure is then a lower bound. */
+  unpriced: number;
+  /** A warning when the token ledger was not read completely, else null. */
+  ledgerWarning: string | null;
+}
+
+/** Null when the answer carries no priced total, so the page never shows a made-up zero. */
+export function goalCostPresentation(account: GoalCostAccount | null): GoalCostPresentation | null {
+  const spent = typeof account?.totalPricedUsd === 'number' ? account.totalPricedUsd : Number.NaN;
+  if (!account || !Number.isFinite(spent)) return null;
+  const unpriced = Number(account.unpricedEntryCount);
+  const status = account.freshness?.status ?? 'complete';
+  return {
+    spentUsd: spent,
+    unpriced: Number.isFinite(unpriced) && unpriced > 0 ? Math.floor(unpriced) : 0,
+    ledgerWarning: status === 'complete' ? null
+      : account.freshness?.warning?.trim() || (status === 'unavailable' ? 'The token ledger could not be read.' : 'The token ledger was read only in part.'),
+  };
 }

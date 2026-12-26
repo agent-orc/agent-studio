@@ -210,6 +210,12 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
     public string? UncoveredPublication { get; init; }
+    /// <summary>
+    /// AGT-5318: the lane-entry instant the move wrote, under the lane lock.
+    /// Orders the provenance anchors of one card that are written after the answer.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? EnteredLaneAtUtc { get; init; }
 }
 
 /// <summary>Result of <c>POST /api/tasks/{id}/restore-from-failed-pickup</c>.</summary>

@@ -341,7 +341,7 @@ public static class HostAgentSupervisor
                     if (existing is not null)
                     {
                         log($"role={role} adapter exited code={existing.ExitCode}; reconciling durable attempts before restart");
-                        if (existing.ExitCode == 4)
+                        if (HostAdapterExitCodes.HoldsUntilHostRestart(existing.ExitCode))
                         {
                             releaseHeld.Add(role);
                             log($"role={role} release or Task Server compatibility held until host-agent restart");

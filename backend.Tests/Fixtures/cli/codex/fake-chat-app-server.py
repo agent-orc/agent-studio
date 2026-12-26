@@ -11,6 +11,7 @@ home = Path(os.environ["CODEX_HOME"])
 home.mkdir(exist_ok=True)
 loaded = set()
 active = {}
+reject_steer = set()
 
 
 def send(frame):
@@ -61,6 +62,18 @@ for line in sys.stdin:
         active[thread] = turn_id
         result = {"turn": {"id": turn_id, "status": "inProgress"}}
 
+    elif method == "turn/steer":
+        assert active[thread] == params["expectedTurnId"]
+        if thread in reject_steer:
+            reject_steer.remove(thread)
+            notify("turn/completed", threadId=thread, turn={"id": active.pop(thread), "status": "completed", "error": None})
+            send({"id": frame["id"], "error": {"code": -32600, "message": "no active turn"}})
+            continue
+        if params["input"][0]["text"] == "Refuse this input":
+            send({"id": frame["id"], "error": {"code": -32602, "message": "invalid input"}})
+            continue
+        result = {"turnId": active[thread]}
+
     send({"id": frame["id"], "result": result})
     if method == "turn/start":
         user_text = params["input"][0]["text"].split("\n")[-1]
@@ -75,7 +88,9 @@ for line in sys.stdin:
         notify("item/agentMessage/delta", threadId=thread, turnId=turn_id, itemId="answer", delta="action\nPrivate proposal")
         if user_text == "Crash":
             sys.exit(17)
-        if user_text in ("Hold", "Ignore stop"):
+        if user_text == "Reject steer":
+            reject_steer.add(thread)
+        if user_text in ("Hold", "Ignore stop", "Reject steer"):
             continue
         notify("item/completed", threadId=thread, turnId=turn_id,
                item={"id": "answer", "type": "agentMessage", "text": "Partial answer.\n```studio-action\n{}\n```"})
@@ -83,6 +98,11 @@ for line in sys.stdin:
                tokenUsage={"last": {"inputTokens": 10, "cachedInputTokens": 4, "outputTokens": 2}})
         notify("turn/completed", threadId=thread, turn={"id": turn_id, "status": "completed", "error": None})
         del active[thread]
+    elif method == "turn/steer":
+        turn_id = active.pop(thread)
+        notify("item/completed", threadId=thread, turnId=turn_id,
+               item={"id": "answer", "type": "agentMessage", "text": "Steered: " + params["input"][0]["text"]})
+        notify("turn/completed", threadId=thread, turn={"id": turn_id, "status": "completed", "error": None})
     elif method == "turn/interrupt":
         assert active[thread] == params["turnId"]
         if (home / "ignore-stop").exists():

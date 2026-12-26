@@ -9,11 +9,17 @@ public static class NetworkedRepositoryCheckout
     public static async Task<string> CloneAsync(string repositoryUrl, string storagePath,
         string projectId, CancellationToken ct)
     {
-        var checkout = ManagedPath(storagePath, projectId);
+        return await CloneToPathAsync(repositoryUrl, ManagedPath(storagePath, projectId), null, ct);
+    }
+
+    internal static async Task<string> CloneToPathAsync(string repositoryUrl, string checkout,
+        IReadOnlyDictionary<string, string?>? environment, CancellationToken ct)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(checkout)!);
         if (Directory.Exists(checkout) || File.Exists(checkout))
             throw new InvalidOperationException("A server checkout already exists for this project id.");
 
+        var staging = checkout + ".clone-" + Guid.NewGuid().ToString("N");
         var start = new ProcessStartInfo("git")
         {
             WorkingDirectory = Path.GetDirectoryName(checkout)!,
@@ -24,7 +30,11 @@ public static class NetworkedRepositoryCheckout
         };
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
         start.Environment["GCM_INTERACTIVE"] = "Never";
-        foreach (var argument in new[] { "clone", "--", repositoryUrl, checkout })
+        if (environment is not null)
+            foreach (var (key, value) in environment)
+                if (value is null) start.Environment.Remove(key);
+                else start.Environment[key] = value;
+        foreach (var argument in new[] { "clone", "--", repositoryUrl, staging })
             start.ArgumentList.Add(argument);
         try
         {
@@ -32,12 +42,13 @@ public static class NetworkedRepositoryCheckout
                 GitProcessBoundary.LongOperationTimeout, ct);
             if (result.FailureKind != GitProcessFailureKind.None || result.ExitCode != 0)
                 throw new InvalidOperationException("The Studio server could not clone the repository URL. Check its Git access and try again.");
-            return ProjectRegistry.ValidateRepositoryPath(checkout)!;
+            ProjectRegistry.ValidateRepositoryPath(staging);
+            Directory.Move(staging, checkout);
+            return checkout;
         }
-        catch
+        finally
         {
-            if (Directory.Exists(checkout)) Directory.Delete(checkout, recursive: true);
-            throw;
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
     }
 

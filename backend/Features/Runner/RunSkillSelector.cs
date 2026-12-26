@@ -32,7 +32,7 @@ internal sealed record RunSkillRole(string Id, string Revision, IReadOnlyList<Ro
 
 /// <param name="catalogue">The installed packages; tests replace them to change a package text.</param>
 internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectSkillPinService? pins = null,
-    Func<IReadOnlyList<InstalledSkillPackage>>? catalogue = null)
+    Func<IReadOnlyList<InstalledSkillPackage>>? catalogue = null, WorkspaceSkillStore? workspaceSkills = null)
 {
     private static string PinPath(string folder, string mode) =>
         Path.Combine(folder, "intake", $"developer-skill-selection-{TaskModes.Normalize(mode)}.json");
@@ -51,7 +51,7 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         var forecast = dispatch?.Read(task.ProjectName, taskKey);
         return Select(task.Key ?? taskKey, TaskModes.Normalize(task.Mode), forecast,
             task.CitedPaths.Concat(BriefPath().Matches(authoredPrompt).Select(match => match.Value.TrimEnd('.'))),
-            catalogue?.Invoke(), pins?.Texts(task.ProjectName));
+            catalogue?.Invoke() ?? workspaceSkills?.Catalogue(task), pins?.Texts(task.ProjectName));
     }
 
     /// <param name="pinned">AGT-5258: the project's pinned texts by skill id. A pinned skill
@@ -79,14 +79,19 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         var installed = (catalogue ?? InstalledPackages())
             .Where(package => package.Sidecar is not null && !SkillCatalogue.IsRejected(package))
             .OrderBy(package => package.Sidecar!.Id, StringComparer.Ordinal).ToArray();
+        // AGT-5259: a workspace package that replaces a product skill fills the role's
+        // declaration of that id. The product package stays available to requirements.
+        var replaced = installed.Select(package => package.Replacing is { } id && package.Sidecar!.Roles.Contains(role.Id) ? id : null)
+            .OfType<string>().ToHashSet(StringComparer.Ordinal);
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
         var pinnedIds = new List<string>();
         foreach (var package in installed)
         {
             var sidecar = package.Sidecar!;
-            if (!sidecar.Roles.Contains(role.Id)) continue;
-            var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == sidecar.Id);
+            if (!sidecar.Roles.Contains(role.Id) || replaced.Contains(sidecar.Id)) continue;
+            var declaration = role.Skills?.FirstOrDefault(skill => skill.Id == sidecar.Id)
+                ?? role.Skills?.FirstOrDefault(skill => skill.Id == package.Replacing);
             if (declaration is null) continue;
             var pin = pinned?.GetValueOrDefault(sidecar.Id);
             if (pin is not null) pinnedIds.Add(sidecar.Id);
@@ -142,6 +147,7 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectS
         {
             Requires = sidecar.RequiredSkills.Select(requirement => requirement.Id).ToArray(),
             ConflictsWith = SkillCatalogue.ConflictsOf(catalogue, sidecar.Id),
+            Replaces = installed.Replacing,
         };
         // The build's design rule revision describes only the build's own design skill text.
         if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath && (pin is null || pin.Text == installed.Bundle))

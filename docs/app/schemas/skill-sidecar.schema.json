@@ -126,6 +126,10 @@
       "items": {
         "$ref": "#/$defs/skillId"
       }
+    },
+    "replaces": {
+      "description": "Workspace packages only: the product skill id this package is delivered instead of in the runs of that workspace's projects. It names another id and no id in conflictsWith. The product catalogue rejects a product package that declares it (skill-replaces-workspace-only).",
+      "$ref": "#/$defs/skillId"
     }
   },
   "$defs": {

@@ -1,0 +1,20 @@
+@let view = team();
+<section class="team" aria-labelledby="goal-team-title" data-testid="goal-team">
+  <header class="team__head"><h2 id="goal-team-title">Team</h2></header>
+  <dl class="team__facts">
+    <div><dt class="studio-label">Human owner</dt><dd data-testid="goal-team-owner">{{ view.humanOwner }}</dd></div>
+    <div><dt class="studio-label">Team</dt><dd data-testid="goal-team-team">{{ view.team }}</dd></div>
+    <div><dt class="studio-label">Team lead</dt><dd data-testid="goal-team-lead">
+      @if (view.teamLeadInstance) { <span class="team__mono">{{ view.teamLeadInstance }}</span> } @else { Not running }
+      @if (view.teamLeadRole) { <span class="team__fine">Role {{ view.teamLeadRole }}</span> }
+    </dd></div>
+    @if (view.mode) {
+      <div><dt class="studio-label">Mode</dt><dd data-testid="goal-team-mode">{{ view.mode }}
+        <span class="team__fine">{{ view.mode === 'Shadow' ? 'Proposes; the Owner decides' : 'Acts within its limits' }}</span>
+      </dd></div>
+      <div><dt class="studio-label">Cadence</dt><dd data-testid="goal-team-cadence">{{ view.cadence }}</dd></div>
+    } @else {
+      <div><dt class="studio-label">Mode and cadence</dt><dd data-testid="goal-team-not-running">not running</dd></div>
+    }
+  </dl>
+</section>

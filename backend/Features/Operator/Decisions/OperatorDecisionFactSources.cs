@@ -394,12 +394,16 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
     Func<IEnumerable<(string Project, AgentStudio.TaskServer.Contracts.PostMergeProjectState State)>> states,
     Func<string, string, string?>? cardKey = null,
     Func<IEnumerable<(string Project, AgentStudio.TeamMembers.GuardianProjectState State)>>? guardianStates = null,
-    Func<string, string, string?>? cardState = null) : IOperatorDecisionFactSource
+    Func<string, string, string?>? cardState = null,
+    Func<bool>? boardReady = null) : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.PostMergeRedIncident];
 
-    public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
+    public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
     {
+        // Before the board is read after a restart every repair card looks
+        // missing; report nothing yet and keep the published facts.
+        if (boardReady is not null && !boardReady()) return null;
         var facts = new List<OperatorDecisionFact>();
         var pickupCards = new HashSet<string>(StringComparer.Ordinal);
         var branches = states().ToArray();

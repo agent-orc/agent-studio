@@ -38,6 +38,8 @@ import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.co
 import { OrchestratorContextHeaderComponent } from '../orchestrator-context-header/orchestrator-context-header.component';
 import { OrchestratorPanelHeaderComponent } from '../orchestrator-panel-header/orchestrator-panel-header.component';
 import { OrchestratorJumpLatestComponent } from '../orchestrator-jump-latest/orchestrator-jump-latest.component';
+import { OrchestratorChatModelSourceComponent } from '../orchestrator-chat-model-source/orchestrator-chat-model-source.component';
+import { OrchestratorArtifactWorkspaceComponent } from '../orchestrator-artifact-workspace/orchestrator-artifact-workspace.component';
 import { OrchestratorContextReceiptComponent } from '../orchestrator-context-receipt/orchestrator-context-receipt.component';
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
@@ -95,6 +97,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent,
     OrchestratorPanelHeaderComponent,
     OrchestratorJumpLatestComponent,
+    OrchestratorChatModelSourceComponent, OrchestratorArtifactWorkspaceComponent,
     PlanStripComponent,
     StatusIndicatorComponent,
   ],
@@ -461,7 +464,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private pollTimer: VisibleIntervalHandle | null = null;
   private detachSessions: (() => void) | null = null;
   private readonly requestSubscription = this.sessionsStore.navigateRequests.subscribe(key => this.onNavigateToContext(key));
-  private readonly composer = viewChild(ChatComponent);
+  protected readonly composer = viewChild(ChatComponent);
   private readonly composerDrafts = new Map<string, string>();
   private transcriptRevision = 0;
   private readonly turnEnded = this.turnStream.ended.subscribe(turn => this.onTurnEnded(turn));
@@ -1034,7 +1037,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     images: readonly ChatDraftAttachment[] = []) {
     const included = this.automaticContextIncluded();
     const project = this.effectiveProject();
-    const selection = this.composerModel.effectiveSelection();
+    const selection = this.composerModel.sendSelection();
     const snapshot = {
       contextKey, text, answer, capturedAt: new Date(),
       navigation: included ? {
@@ -1043,7 +1046,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
         pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
-      cliType: selection.cliType || null, model: selection.model || null, thinkingLevel: selection.thinkingLevel,
+      cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
       selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(),
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;

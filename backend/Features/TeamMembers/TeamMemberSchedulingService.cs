@@ -347,14 +347,14 @@ public sealed partial class TeamMemberSchedulingService
                 var history = receipts.Where(r => Owns(activation, r)).ToArray();
                 if (!retryWaitingOnly)
                     state = StoreUnread(state, activation, instanceTriggers, history, now);
-                var due = (retryWaitingOnly ? [] : Due(workspaceId, activation, now, instanceTriggers, history, zone))
-                    .Concat(WaitingWakes(activation, history, now, retryWaitingOnly))
+                var due = (retryWaitingOnly ? [] : Due(workspaceId, activation, now, instanceTriggers, history, zone, receipts))
+                    .Concat(WaitingWakes(activation, history, now, retryWaitingOnly, instanceTriggers))
                     .DistinctBy(item => item.Key)
                     .OrderBy(item => item.Cause != AlarmWake).ThenBy(item => item.At).ToArray();
                 foreach (var (windowEnd, cause, refs, key) in due)
                 {
                     var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.DescriptorRevision);
-                    var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && r.Key == legacyKey);
+                    var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && !GoalOccurrence.IsGoal(cause) && r.Key == legacyKey);
                     if (existing >= 0 && receipts[existing].State != TeamMemberOccurrenceStates.Waiting) continue;
                     var floors = instanceTriggers
                         .Where(t => refs.Contains(t.Ref) && t.Floor >= 70)

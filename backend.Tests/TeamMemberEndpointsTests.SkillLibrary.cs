@@ -15,10 +15,8 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5076: the Skill library lists the installed skill packages and the cards whose runs used them.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
-
     [Fact]
     public async Task Skill_library_lists_every_installed_skill_package_with_its_sidecar_fields()
     {
@@ -30,10 +28,14 @@ public sealed partial class TeamMemberEndpointsTests
             (await ReadOk(owner.GetAsync($"/api/workspaces/{workspace}/skills"))).GetRawText(), SkillJson)!;
 
         Assert.Equal(["design/editorial", "design/playful", "studio/angular", "studio/design", "studio/dotnet",
-            "studio/operator", "studio/task-api", "studio/work-app"], skills.Select(skill => skill.Id));
+            "studio/operator", "studio/operator-batch-gate", "studio/operator-cards", "studio/operator-deploy",
+            "studio/operator-guardrails", "studio/operator-ready-queue", "studio/operator-routine",
+            "studio/task-api", "studio/work-app"], skills.Select(skill => skill.Id));
         Assert.All(skills, skill => Assert.Null(skill.Error));
-        Assert.All(skills.Where(skill => skill.Id is "studio/operator" or "studio/task-api"), skill =>
-            Assert.Equal("1.0.0", skill.Version));
+        Assert.Equal("2.0.0", skills.Single(skill => skill.Id == "studio/operator").Version);
+        Assert.Equal("1.0.0", skills.Single(skill => skill.Id == "studio/task-api").Version);
+        Assert.All(skills.Where(skill => skill.Id?.StartsWith("studio/operator-", StringComparison.Ordinal) == true), skill =>
+            Assert.Equal(("1.0.0", "task-procedure", "operations-warden"), (skill.Version, skill.Kind, skill.OwnerRoleId)));
         var dotnet = skills.Single(skill => skill.Id == "studio/dotnet");
         Assert.Equal(("studio-dotnet", "area-best-practice", "1.0.0", "quality-lead"),
             (dotnet.Package, dotnet.Kind, dotnet.Version, dotnet.OwnerRoleId));
@@ -282,4 +284,9 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal("Delivery file is missing: references/guide.md",
             entries.Single(entry => entry.Package == "missing-file").Error);
     }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
 }

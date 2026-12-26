@@ -29,6 +29,19 @@ public static class GateEnvironmentRetryReasons
     public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
 
     /// <summary>
+    /// AGT-5316: the gate used up its gate-run budget without a red test. The
+    /// same tree with the same limit cannot end differently, so the timed
+    /// ladder does not replay it.
+    /// </summary>
+    public const string RunBudgetUnchanged = "gate-run-budget-unchanged-subject";
+
+    /// <summary>
+    /// AGT-5316: after a run-budget stop the integration branch tip or the
+    /// configured gate budget changed, which earns exactly one new attempt.
+    /// </summary>
+    public const string RunBudgetSubjectChanged = "gate-run-budget-subject-changed";
+
+    /// <summary>
     /// AGT-3792: a transport failure is replayable, but not by the timed
     /// ladder. The gate runner already retried the same exact subject; the
     /// outage probe returns the card once the gate host answers again.
@@ -118,6 +131,14 @@ public sealed record GateEnvironmentRetryDecision(
 /// did not answer). An operator or recovery replay may repeat it; the timed
 /// ladder leaves it to the outage probe.
 /// </param>
+/// <param name="RunBudgetStop">
+/// AGT-5316: the gate-environment failure is the gate-run budget, used up
+/// without a red test.
+/// </param>
+/// <param name="RunBudgetSubjectChanged">
+/// AGT-5316: since the run-budget stop was routed, the integration branch tip
+/// or the configured gate budget changed, so a new attempt tests another subject.
+/// </param>
 public sealed record GateEnvironmentRetryFacts(
     bool Enabled,
     bool InRetryLane,
@@ -146,7 +167,9 @@ public sealed record GateEnvironmentRetryFacts(
     bool GateEvidenceFailure = false,
     bool EvidenceReplaySpent = false,
     bool GateEvidenceParked = false,
-    bool OomKilled = false);
+    bool OomKilled = false,
+    bool RunBudgetStop = false,
+    bool RunBudgetSubjectChanged = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -192,6 +215,15 @@ public static class GateEnvironmentRetryPolicy
         // subject. Another timed rung would only meet the same unreachable host.
         if (facts.TransportFailure)
             return Ignore(GateEnvironmentRetryReasons.TransportAwaitsGateHost, spent, maximum);
+
+        // AGT-5316: the same subject would use up the same budget again. One
+        // attempt is allowed once the subject changed, and only on a fresh
+        // ladder; an operator retry restarts the ladder for its own attempt.
+        if (facts.RunBudgetStop)
+            return facts.RunBudgetSubjectChanged && spent == 0
+                ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.RunBudgetSubjectChanged,
+                    0, 1, TimeSpan.Zero, facts.Now)
+                : Ignore(GateEnvironmentRetryReasons.RunBudgetUnchanged, Math.Min(spent, 1), 1);
 
         // The remote gate runner already replayed the exact candidate once.
         if (facts.OomKilled)

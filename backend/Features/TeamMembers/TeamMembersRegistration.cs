@@ -28,6 +28,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
+        registrations.AddSingleton<ITeamMemberChatModels, TeamMemberChatModels>();
         registrations.AddTeamDecisions();
         registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
@@ -40,6 +41,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<HiringTrials>();
         registrations.AddSingleton<TeamHiring>();
         registrations.AddSingleton<ChangeImpactService>();
+        registrations.AddSingleton<WorkspaceSkillStore>();
         registrations.AddSingleton<SkillLibraryService>();
         registrations.AddSingleton<ProjectSkillPinStore>();
         registrations.AddSingleton<ProjectSkillPinService>();
@@ -74,6 +76,9 @@ internal static partial class TeamMembersRegistration
             sp.GetRequiredService<ProjectSettingsService>(), sp.GetRequiredService<IModelSelectionService>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TaskMutationService>(),
             sp.GetRequiredService<TaskStateMachine>(), sp.GetRequiredService<TimeProvider>()));
+        // AGT-5247: the Quota steward's side of a team distribution round.
+        registrations.AddSingleton(sp => new QuotaStewardRounds(sp.GetRequiredService<Func<AgentStudio.Cli.DistributionRoundService>>(),
+            sp.GetRequiredService<TeamDecisionCoordinator>(), sp.GetRequiredService<AccessSecurityStore>()));
         registrations.AddSingleton<TeamMemberOccurrenceService>();
         registrations.AddSingleton<DesignWalkHistory>();
         if (!publicDemoExecutionProfile)

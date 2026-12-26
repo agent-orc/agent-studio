@@ -270,6 +270,17 @@ Provider auth and model probes reuse their provider's dedicated home. Each
 invocation releases its lease when it finishes, allowing later sweeps to reclaim
 expired task homes that share its lock stripe.
 
+Codex launches in a clean context pass `-c features.plugins=false` and
+`-c features.apps=false`. Otherwise each home downloads its own remote plugin
+catalog, plugin cache and apps tool cache, about 250 MB per home, which filled
+runner disks (AGT-5327). The storage sweep also removes the regenerable `cache`
+and `plugins` folders of idle Codex homes. It runs once in the background after
+daemon start and again on each five-minute tick, each pass limited to two minutes.
+It skips homes of reserved slots, homes whose lock stripe a worker or probe
+holds, and homes bound to a live process. It never touches `sessions`,
+`auth.json`, `config.toml` or the state databases, so a continued session
+resumes in the same home.
+
 The same sweep checks the M1 pilot preparation cache in the user data directory.
 It reclaims unbound per-run copies after the existing 24-hour orphan window and
 includes their bytes in the preparation-copy footprint. Published entries and
@@ -754,8 +765,15 @@ state directory, Task Server client, and lease protocol. Separate child
 processes preserve provider CLI home and probe isolation. The host inventory
 is an atomically persisted projection of role slot files, not a lease store.
 Each adapter also holds a role-local process lock so a host-agent restart
-cannot create a second reattacher while its earlier child is alive. A release
-or protocol mismatch holds that adapter until a host-agent restart. See the
+cannot create a second reattacher while its earlier child is alive. A
+replacement adapter waits for that lock instead of exiting, so an adapter that
+outlived a killed host agent does not cause a restart loop (AGT-5333). A
+release or protocol mismatch (HTTP 426) exits the adapter with code 5 and
+holds it until a host-agent restart. An unreachable Task Server or a 5xx
+answer during protocol negotiation is retried in the adapter; any later exit 4
+(Task Server error) is restarted after 5 seconds like other exits. A lease
+release the Task Server refuses with `lease-not-active`, `stale-fence` or
+`not-found` counts as settled; `completion-pending` stays unsettled. See the
 [host-agent migration runbook](../../operations/setup/linux-runner-host.md#host-agent-role-migration)
 for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
@@ -3194,10 +3212,35 @@ unreported claim expires with its lease and is queued again.
   route outside the list with `400 chat-model-not-allowed` before any turn is
   stored, and `GET /api/runner/orchestrator-chat/model-allow-list`
   (`workspace.read`) gives the composer picker the same list, so a CLI that is
-  not listed shows the disabled reason "Not on the chat model allow-list". The
-  selected CLI, model and effort travel on every Board or Task context request
-  as `cliType`, `model` and `thinkingLevel`; a model without a CLI resolves to
-  the CLI whose list names it.
+  not listed shows the disabled reason "Not on the chat model allow-list". A
+  request may carry `cliType`, `model` and `thinkingLevel`; a model without a
+  CLI resolves to the CLI whose list names it.
+- Chat model of a conversation (AGT-5166, owner decision E2 of 19 December
+  2026). `ChatModelPolicy.ResolveConversation` picks the route of each turn in
+  this order: the conversation's switch, then the chat model of the addressed
+  team member, then the list default. The switch is the model in the send
+  body, or, when the body names none, the one stored with the conversation in
+  its session record (`.metadata/orchestrator-sessions/<key>/session.json`,
+  field `chatModelOverride`). A switch outside the list is refused with
+  `400 chat-model-not-allowed`. The member's chat model comes from the
+  optional `memberSettings.<instanceId>.chat` of the project team file, else
+  the workspace team file ([team definition](../contracts/team-definition.md#member-chat-model)),
+  read by `TeamMemberChatModels`; a member without one, the Studio chat and a
+  member value the list no longer allows (logged as a warning) take the list
+  default. `GET /api/orchestrator/sessions/chat-model?contextKey=<key>`
+  (`project.read`) returns `{ contextKey, override }` with `override` null when
+  the conversation follows the member. `POST /api/orchestrator/sessions/chat-model`
+  (`project.chat.write`) with `{ contextKey, cliType, model, thinkingLevel }`
+  stores a switch the list allows and returns the same shape; a body without
+  CLI, model and effort clears it. Another conversation, a new one included,
+  keeps its own switch or none. The recipient preview
+  (`POST .../orchestrator-chat/recipient`) adds `chatModel` to the recipient,
+  the successor and each candidate: the route a chat with that member runs on
+  without a switch. The files that resolve the model:
+  `backend/Features/Runner/ChatModels/ChatModelPolicy.cs`,
+  `backend/Features/Runner/OrchestratorChat.cs` (`ResolveChatModel`),
+  `backend/Features/TeamMembers/TeamMemberChatModels.cs` and
+  `backend/Features/Orchestrator/OrchestratorSessionRegistry.cs`.
 - Without configuration the built-in list applies: `claude` with
   `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-opus-5-5`,
   `claude-sonnet-5-5`, `claude-haiku-5-5` and

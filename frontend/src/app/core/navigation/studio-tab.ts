@@ -195,7 +195,7 @@ interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: str
 export const RUN_AREA_VIEWS = {
   development: ['overview', 'completed', 'hosts', 'usage', 'security'],
   delivery: ['environments', 'flow', 'history', 'runbooks'],
-  operations: ['overview', 'infrastructure', 'monitoring', 'security', 'incidents', 'recovery', 'backups'],
+  operations: ['overview', 'infrastructure', 'monitoring', 'security', 'incidents', 'recovery', 'distribution', 'backups'],
 } as const;
 export type RunArea = keyof typeof RUN_AREA_VIEWS;
 export type RunAreaView<A extends RunArea = RunArea> = typeof RUN_AREA_VIEWS[A][number];

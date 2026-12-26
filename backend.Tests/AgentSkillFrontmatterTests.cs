@@ -130,4 +130,33 @@ public class AgentSkillFrontmatterTests
         Assert.All(sidecar.DeliveryFiles, file => Assert.True(File.Exists(Path.Combine(folder, file)), file));
         Assert.InRange(IntakeRunner.EstimateTokens(skill.Length), 1, 2000);
     }
+
+    /// <summary>AGT-5255: the operator core fits the SL-D6 skill class and each operator package the procedure class.</summary>
+    [Theory]
+    [InlineData("operator", 1800)]
+    [InlineData("operator-guardrails", 5000)]
+    [InlineData("operator-cards", 5000)]
+    [InlineData("operator-routine", 5000)]
+    [InlineData("operator-deploy", 5000)]
+    [InlineData("operator-batch-gate", 5000)]
+    [InlineData("operator-ready-queue", 5000)]
+    public void OperatorPackage_HasAValidSidecarRequiringTheCoreAndFitsItsSizeClass(string slug, int maxTokens)
+    {
+        var folder = Path.Combine(SkillsRoot(), slug);
+        var sidecar = SkillSidecarValidator.Parse(File.ReadAllText(Path.Combine(folder, "skill.json")));
+        var core = SkillSidecarValidator.Parse(File.ReadAllText(Path.Combine(SkillsRoot(), "operator", "skill.json")));
+        var skill = File.ReadAllText(Path.Combine(folder, "SKILL.md"));
+
+        Assert.Equal("studio/" + slug, sidecar.Id);
+        Assert.Equal((core.Kind, core.OwnerRoleId), (sidecar.Kind, sidecar.OwnerRoleId));
+        Assert.Equal(core.Roles, sidecar.Roles);
+        Assert.Equal(core.Triggers.Modes, sidecar.Triggers.Modes);
+        if (slug != "operator")
+        {
+            var requirement = Assert.Single(sidecar.RequiredSkills);
+            Assert.Equal("studio/operator", requirement.Id);
+            Assert.True(SkillVersionRange.Satisfies(requirement.Version, core.Version), requirement.Version);
+        }
+        Assert.InRange(IntakeRunner.EstimateTokens(skill.Length), 1, maxTokens);
+    }
 }

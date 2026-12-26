@@ -72,7 +72,7 @@
     "@tiptap/core": "^3.31.3",
     "@tiptap/extension-image": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
-    "coding-agent-chat": "0.9.0",
+    "coding-agent-chat": "0.10.0",
     "diff2html": "^3.4.56",
     "dompurify": "^3.4.17",
     "highlight.js": "^11.11.1",

@@ -285,8 +285,13 @@ The workspace policy (`model-selection-policy.json`) holds
 `quotaDistribution.mode`: `off` (default), `shadow`, `rules` or `team`
 (QD-D8 option B). A policy written before this field reads as `off`. The
 Owner sets it with `PUT /api/model-selection/policy/quota-distribution`
-(`workspace.settings.write`, body `{ "mode": "rules" }`). Only the backend
-reads it; there is no UI for it.
+(`workspace.settings.write`, body `{ "mode": "rules" }`).
+`GET /api/model-selection/policy/quota-distribution` (`workspace.read`,
+AGT-5248) returns `{ "mode": string, "canChange": boolean }`; `canChange`
+is true when the session holds `workspace.settings.write` workspace-wide
+(always on the local profile). The Operations Distribution view
+(`#/operations/distribution`) shows the switch only when `canChange` is
+true and the mode read-only otherwise.
 
 `DistributionRoundHostedService` ticks every minute outside the public demo
 profile. A tick reads the quota outlook, refreshes the `quota.reset-headroom`
@@ -310,9 +315,10 @@ and allowances. A round moves at most 10 routes. It evaluates
   file and count `repeats`.
 - `shadow` writes the decision record with `applied: false` and applies
   nothing.
-- `rules` applies the default plan (QD-D1 option C). `team` applies the
-  default plan as well, with chooser `rules-default`, until the Quota steward
-  (AGT-5247) chooses within the allowed moves.
+- `rules` applies the default plan (QD-D1 option C).
+- `team` lets the Quota steward choose within the allowed moves
+  ([Quota steward](#quota-steward-in-team-mode-agt-5247)). A team round
+  without allowed moves applies its empty default plan at once.
 
 Each recorded round is one decision record (QD-D6 option B) with source
 `quota-distribution-round` and the round id. The record is an installation
@@ -334,8 +340,9 @@ actions have no applier. Each chosen move records `project`, `moveId` and
 `result` (`applied` or the applier's refusal code). When every move has an
 answer, the round appends `distribution-round-applied` (`decided`,
 `applied: true`). A round is saved before its record and after each answer.
-A restart therefore resumes a `recording` or `applying` round. The appliers
-return the existing move for a replay of the same round and record.
+A restart therefore resumes a `recording`, `awaiting-member` or `applying`
+round. The appliers return the existing move for a replay of the same round
+and record.
 
 Rounds live in `.runtime/quota-distribution/rounds/<id>.json`, one file per
 round with a sortable id (`<UTC time>-<hex>`). Files older than 8 days are
@@ -365,4 +372,145 @@ Dispatch reads the order and hold actions of the latest recorded round. The
 dispatcher's `DispatchFacts` and the `GET /api/tasks/ready-queue` view fill
 `QuotaOrderHints` and `QuotaHolds` from it when the round applied its moves,
 was not undone and the mode is `rules` or `team`. A shadow round fills
-nothing and ends the terms of an earlier round.
+nothing and ends the terms of an earlier round. A team round that still waits
+for its member leaves the terms of the earlier round in place.
+
+### Quota steward in team mode (AGT-5247)
+
+QD-D1 option C and QD-D7 option A. In `team` mode a round with allowed moves
+is saved with `status: awaiting-member`, `memberDeadline` (round time plus 10
+minutes), `rulePlan` (the rule-only plan, equal to the chosen moves at that
+point) and `moveNotes`. Every allowed move has the id `m<n>`, its position in
+`allowedMoves` counted from 1. Each note holds `moveId`, `project`, the card
+`title` and the card's `fit` with `fitRuleIds`. Each chosen move of the rule
+plan carries its `allowedId`. The first record step is `distribution-round`
+(choice `default-plan`, `open`). No new round starts while one waits.
+
+The waiting round raises a `manual.run` trigger with reference
+`distribution.round:<round id>` for the workspace's Quota steward
+(`backend/Policies/team-members/quota-steward.team-member.json`). Admission,
+budget and grants still decide whether the occurrence runs. The steward's
+grounds carry `distributionRound`: `roundId`, `mode`, `ruleRevision`,
+`deadlineUtc`, `windows` (provider, window, state, used and projected percent,
+reset, ceiling and move limit), `allowedMoves` (id, kind, subject, project,
+title, step, window, target provider, distribution rule, expiry, fit and fit
+rule ids), `rulePlan` (move ids) and `omittedMoves`. The round's share is at
+most 8,000 bytes and the steward's other sources at most 6,000 bytes, so the
+prompt stays within the 12,000-token member lease. Moves past the share are
+left out and counted.
+
+The steward answers with the typed proposal `distributionPlan` (kind
+`distribution.plan`): `{ "roundId": "...", "moves": [{ "moveId": "m2",
+"reason": "..." }] }`, ordered, each with a one-line reason of at most 300
+characters. An empty `moves` applies no move. A plan without
+`distributionRound` in the grounds, or for another round, fails the
+occurrence (`distribution-plan-not-granted`, `distribution-plan-invalid`).
+`TeamDecisionCoordinator.ProposeDistributionPlan` accepts it only from an
+Active or Shadow Quota steward holding `routing.distribution.apply`, with a
+live principal and no kill switch. The round then checks it under its lock:
+
+- `move-not-allowed` for any id outside the round's allowed set (the ids are
+  listed), `move-duplicate`, `reason-invalid` or `round-mismatch` reject the
+  whole plan. The record receives one open `distribution-plan-rejected` step
+  per distinct plan and the round keeps waiting.
+- A valid plan from a Shadow steward, or from an occurrence inside the
+  activation's shadow period, adds a shadow
+  `distribution-member-shadow-plan` step; the round keeps waiting.
+- An accepted plan replaces `chosenMoves` with the member's moves in its
+  order, each with `allowedId` and `reason`. It sets `chooser` to the member
+  id and `member` (`memberId`, `at`, `moves`), keeps `rulePlan`, and appends
+  `distribution-member-plan` with both plans before the moves apply. A replay
+  of the accepted plan changes nothing.
+- A plan after the deadline or for a round that no longer waits returns
+  `member-timeout` or `round-not-awaiting-member`.
+
+When the deadline passes without an accepted plan, the next tick applies the
+rule-only plan with `chooser: rules-default` and `fallbackReason:
+member-timeout`. It first appends `distribution-member-timeout` (choice
+`member-timeout`). When the Owner switches the mode away from `team` while a
+round waits, the round ends as `recorded` with `applies: false` and
+`fallbackReason: mode-changed`. Its record receives `distribution-round-ended`,
+and a later plan for it returns `round-not-awaiting-member`. Moves outside the allowed set, tier increases and cap
+changes beyond the reset-tail allowance are never applied by the member. It
+refers them to the Owner as decision requests (`routing.distribution.escalate`,
+T2). The steward's standing grant leaves out `routing.distribution.apply`, so
+the member never reaches the operator move routes. It applies only through
+the coordinator.
+
+## Fit outcomes and fit table proposals (AGT-5249)
+
+QD-D5 option B: `backend/Policies/provider-fit.v1.json` (AGT-5241) starts from
+current practice and changes only through recorded Owner decisions backed by
+measured outcomes. No service edits the file. An accepted proposal creates a
+coding card that edits it.
+
+`FitOutcomeSource` collects the coding cards finished in a period. A card
+counts in the month of its completion from the project cycle-time rows;
+backfilled rows without stage evidence are left out. For each card it reads:
+
+- the fit rules that match it, classified with the current table as
+  `GET /api/projects/{project}/distribution/fit` does. A card that matches no
+  rule counts under rule id `unmatched`; a card that matches several counts
+  under each.
+- its provider: the CLI of the card's first run. A card without a run record
+  is left out.
+- first-round acceptance: at most one review round and no bounce back to a
+  work lane. It also reads the number of review rounds (entries into
+  `5-auto-review`).
+- whether it moved: a `distribution_move` timeline event with operation
+  `apply`. The `decisionRecordId` of that event names the round decision
+  record, and the `distributionRound.id` of that record names the round.
+- the points it drew: the sum of the draws of its runs, measured like the
+  AGT-5240 `medianPointsPerCard` in the provider's longest window. Quota
+  readings are kept for 14 days, so older cards have no draw.
+
+`ProviderFitOutcomePolicy` aggregates the cards per rule, provider and month
+and over the whole period.
+
+- `GET /api/quota-distribution/fit-outcomes?from=&to=` (`workspace.operate`)
+  takes ISO dates or times in UTC, `from` inclusive and `to` exclusive, at
+  most 400 days apart. Without `to` the period ends now. Without `from` it
+  starts on the first day of the month two months before `to`. An invalid
+  or reversed range returns 400 `invalid-fit-outcome-range`. The response
+  holds `from`, `to`, `tableRevision`, `months` (one row per rule, provider
+  and `month` as `yyyy-MM`), `totals` (the same rows over the period with
+  `month: null`) and `proposals`. Each row holds `ruleId`, `provider`,
+  `all`, `moved` and `unmoved` stats, plus `rounds`, the number of distinct
+  rounds that moved its cards. Each stats object holds `cards`,
+  `firstRoundAccepted`, `firstRoundAcceptance` (0 to 1),
+  `meanReviewRounds`, `medianPointsPerCard` and `pointsSampleCards`. A rate
+  or median is null without cards.
+- `proposals` lists the table changes the period's totals support. A rule
+  needs at least 20 finished cards on both `claude` and `codex`, and their
+  first-round acceptance must differ by at least 15 percentage points. The
+  better provider must not already be the rule's `fit`. Each proposal holds
+  `ruleId`, `currentFit`, `proposedFit`, `from`, `to`, `tableRevision`, the
+  `claude` and `codex` stats and `differencePoints` (positive in favour of
+  Claude). The report itself opens no record.
+
+`FitOutcomeHostedService` checks every hour outside the public demo profile.
+Once per finished calendar month it opens one Owner decision record per
+proposal of that month. Each record is an installation record with source
+`provider-fit-proposal`, the rule id, month and table revision. A repeated
+pass or a restart therefore finds the same record. Its first step,
+`provider-fit-proposal`, is `open` with the engine decider
+`system:fit-outcomes` and carries `fitProposal`, with the numbers as reasons.
+The options are `accept` and `decline`.
+
+- `POST /api/quota-distribution/fit-proposals/{id}/accept`
+  (`workspace.administer`, active human Owner session) takes body
+  `{ "project": "<project>" }`, the project whose repository holds the
+  table. It creates a Ready coding card with id `provider-fit-<record id in lower case>`
+  and creation source `provider-fit-proposal:<record id>`. The card's brief
+  sets the rule's fit and raises the table revision. The record then
+  receives `provider-fit-proposal-accepted` (choice `accept`, Owner decider)
+  and the card as a place. The response holds `record` and `cardKey`. A
+  retry after a failed record write finds the card instead of creating
+  another, and a repeated acceptance returns the same card.
+- `POST /api/quota-distribution/fit-proposals/{id}/decline` (same access)
+  takes body `{ "reason": "..." }` of at most 1,600 characters and appends
+  `provider-fit-proposal-declined` (choice `decline`).
+- Both return 403 `fit-proposal-owner` without the Owner and 404
+  `proposal-not-found` for a record without `fitProposal`. Acceptance
+  returns 404 `project-not-found` for an unknown project. Both return 409
+  `proposal-decided` once the other answer is recorded.

@@ -579,9 +579,108 @@ public sealed class StaleProgressArchiverTests : IDisposable
         Assert.Equal(TaskStates.Ready, scanner.FindJob(slug, _watchPath)?.State);
     }
 
-    private (StaleProgressArchiver Archiver, TaskScannerService Scanner) Build(int stuckResumeWindowMinutes = 60)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sweep_QuietRemoteCardWithRenewedLease_StaysInProgress_AlsoAfterRestart(bool straySentinel)
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        // AGT-5332 D4: an hour without a log line does not end a remote run
+        // whose host still renews its lease. Neither the requeue nor the
+        // sentinel recovery may move the card, also not on the boot sweep.
+        const string slug = "quiet-remote";
+        WriteJob(TaskStates.Progress, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        if (straySentinel) WriteCliLogWithSentinel(folder, "[[TASK_DONE]]");
+        else WriteCliLog(folder, "long build without output");
+        SetMtimeOldEnough(Path.Combine(folder, "logs", "cli-output.log"));
+        SetMtimeOldEnough(Path.Combine(folder, "task.json"));
+        var now = LeaseClockStart;
+        var lease = AcquireRemoteLease(LeaseService(() => now), slug);
+        now = now.AddSeconds(90);
+        Assert.Equal("Renewed", LeaseService(() => now).Renew(new RunLeaseHeartbeatRequest(
+            slug, lease.LeaseId, lease.FencingToken, lease.RunnerId, RequestedTtlSeconds: 120,
+            AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch)).Outcome);
+
+        var (archiver, _) = Build(leases: LeaseService(() => now));
+        var decisions = await archiver.SweepAsync();
+
+        var skipped = Assert.Single(decisions);
+        Assert.Equal(StaleProgressDecisionKinds.Skipped, skipped.Kind);
+        Assert.True(Directory.Exists(folder), "a card with a live lease stays in 3-progress");
+
+        // Task Server restart: a fresh authority reads the durable lease.
+        var (rebooted, _) = Build(leases: LeaseService(() => now));
+        Assert.Equal(StaleProgressDecisionKinds.Skipped, Assert.Single(await rebooted.SweepAsync()).Kind);
+        Assert.True(Directory.Exists(folder));
+        Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
+        Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.AutoReview, slug)));
+    }
+
+    [Fact]
+    public async Task Sweep_QuietRemoteCard_IsRecoveredOnceItsLeaseHasEnded()
+    {
+        const string slug = "abandoned-remote";
+        WriteJob(TaskStates.Progress, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        WriteCliLog(folder, "host went away");
+        SetMtimeOldEnough(Path.Combine(folder, "logs", "cli-output.log"));
+        SetMtimeOldEnough(Path.Combine(folder, "task.json"));
+        var now = LeaseClockStart;
+        AcquireRemoteLease(LeaseService(() => now), slug);
+        now = now.AddSeconds(121);
+
+        var (archiver, _) = Build(leases: LeaseService(() => now));
+        var decisions = await archiver.SweepAsync();
+
+        Assert.Equal(StaleProgressDecisionKinds.RequeuedToReady, Assert.Single(decisions).Kind);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
+    }
+
+    [Fact]
+    public async Task Receipt_rechecks_the_run_lease_before_requeueing()
+    {
+        const string slug = "leased-on-receipt";
+        WriteJob(TaskStates.Progress, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        WriteCliLog(folder, "agent started");
+        var log = Path.Combine(folder, "logs", "cli-output.log");
+        SetMtimeOldEnough(log);
+        var subject = $"stale:{slug}:{File.GetLastWriteTimeUtc(log):O}";
+        var payload = new AiOperatorDecisionPayload(AiOperatorDeciders.StaleProgress, subject,
+            StaleProgress: new StaleProgressFacts(false, 7200, 3600, null));
+        var decision = new AiOperatorDecision(AiOperatorDeciders.StaleProgress, subject,
+            AiOperatorDisposition.Act, AutonomyClass.A1, AiOperatorEffects.RequeueToReady,
+            StaleProgressReasons.RunInterrupted, "requeue");
+        var application = new AiOperatorApplication("receipt", ProjectName, slug, TaskStates.Progress,
+            "receipt:write", payload, decision, "", 0, 0);
+        var now = LeaseClockStart;
+        AcquireRemoteLease(LeaseService(() => now), slug);
+        var (archiver, scanner) = Build(leases: LeaseService(() => now));
+
+        await archiver.ApplyAsync(application, default);
+
+        scanner.InvalidateCache();
+        Assert.Equal(TaskStates.Progress, scanner.FindJob(slug, _watchPath)?.State);
+    }
+
+    // The lease authority runs on its own clock; the sweep's log-age window does not read it.
+    private static readonly DateTime LeaseClockStart = new(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+
+    private RunLeaseService LeaseService(Func<DateTime> utcNow)
+        => new(NullLogger<RunLeaseService>.Instance,
+            new AttemptAuthorityService(Config(60), NullLogger<AttemptAuthorityService>.Instance, utcNow), utcNow);
+
+    private static RunLeaseInfoDto AcquireRemoteLease(RunLeaseService leases, string taskKey)
+    {
+        var acquired = leases.TryAcquire(new RunLeaseAcquireRequest(
+            taskKey, "runner-remote", "runner-remote", "remote-host", 42, "remote",
+            RequestedTtlSeconds: 120, RepositoryId: ProjectName, IdempotencyKey: $"{taskKey}-acquire"));
+        Assert.True(acquired.Granted);
+        return acquired.Lease!;
+    }
+
+    private IConfiguration Config(int stuckResumeWindowMinutes)
+        => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["WatchPaths:0:Name"] = ProjectName,
             ["WatchPaths:0:Path"] = _watchPath,
@@ -590,6 +689,11 @@ public sealed class StaleProgressArchiverTests : IDisposable
             ["TaskRepository"] = _workspaceRoot,
             ["Supervisor:StuckResumeWindowMinutes"] = stuckResumeWindowMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture)
         }).Build();
+
+    private (StaleProgressArchiver Archiver, TaskScannerService Scanner) Build(int stuckResumeWindowMinutes = 60,
+        RunLeaseService? leases = null)
+    {
+        var config = Config(stuckResumeWindowMinutes);
 
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
@@ -612,7 +716,7 @@ public sealed class StaleProgressArchiverTests : IDisposable
 
         var archiver = new StaleProgressArchiver(
             scanner, states, transitions, chatLog, sp, config, taskAccess,
-            NullLogger<StaleProgressArchiver>.Instance);
+            NullLogger<StaleProgressArchiver>.Instance, leases: leases);
         return (archiver, scanner);
     }
 

@@ -13,6 +13,13 @@ namespace AgentStudio.Runner;
 
 public sealed record ChatRecipient(string InstanceId, string Handle, string Name, string Role)
 {
+    /// <summary>
+    /// The route a chat with this member runs on unless the conversation is
+    /// switched (AGT-5166): the member's chat model, or the allow-list default.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChatModelRoute? ChatModel { get; init; }
+
     internal static ChatRecipient FromMember(TeamMemberActivationV1 member) =>
         new(member.InstanceId ?? member.TeamMemberId, member.Handle!,
             member.Name ?? member.DisplayName ?? member.Descriptor.Title, member.Descriptor.Title);
@@ -69,8 +76,12 @@ internal sealed record ChatRecipientSelection(
 }
 
 public sealed partial class ChatRecipientResolver(ProjectRegistry projects, TeamMemberActivationStore team,
-    TaskScannerService cards, WorkbenchCatalogueService dossiers, GoalService goals)
+    TaskScannerService cards, WorkbenchCatalogueService dossiers, GoalService goals, ITeamMemberChatModels chatModels)
 {
+    /// <summary>The chat model the project or workspace team file sets for the member, if any (AGT-5166).</summary>
+    internal ChatModelChoice? MemberChatModel(ChatRecipientContext context, string instanceId)
+        => chatModels.Find(context.Project.WorkspaceId, context.Project.Id, instanceId);
+
     internal ChatRecipientContext? ReadContext(string projectName, string watchPath, OrchestratorContextKey? key)
     {
         var project = projects.FindByStorageLocation(watchPath) ?? projects.FindByIdOrDisplayName(projectName);

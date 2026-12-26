@@ -26,8 +26,12 @@ public sealed record EditOrchestratorChatFollowUpRequest(string Text);
 /// <summary>Answer of the add route. <see cref="StartedTurnId"/> is set when no turn ran and the queue was sent at once.</summary>
 public sealed record OrchestratorChatFollowUpQueued(string ContextKey, OrchestratorChatFollowUp Item, string? StartedTurnId);
 
-/// <summary>Answer of Send now: the new turn and the turn it stopped, if one ran.</summary>
-public sealed record OrchestratorChatSendNowAccepted(string ContextKey, string TurnId, string Status, string? StoppedTurnId);
+/// <summary>Answer of Send now: the active or next turn, and the stopped turn on one-shot continuation.</summary>
+public sealed record OrchestratorChatSendNowAccepted(string ContextKey, string TurnId, string Status, string? StoppedTurnId, bool SessionSend = false);
+
+/// <summary>The provider refused a steering message while its turn was still active.</summary>
+public sealed class OrchestratorChatSteeringRefusedException(Exception cause)
+    : InvalidOperationException("The session refused the steering message. It is still queued.", cause);
 
 /// <summary>The queue of one context is full.</summary>
 public sealed class OrchestratorChatFollowUpQueueFullException()
@@ -116,6 +120,18 @@ public sealed class OrchestratorChatFollowUpStore(ILogger<OrchestratorChatFollow
             var path = PathFor(watchPath, context);
             var current = Read(path);
             Write(path, taken.Concat(current.Where(item => taken.All(old => old.Id != item.Id))).ToList());
+        }
+    }
+
+    /// <summary>Restore a refused steering message in its original queue order.</summary>
+    internal void RestoreSteering(string watchPath, OrchestratorContextKey context, OrchestratorChatFollowUp item)
+    {
+        lock (_gate)
+        {
+            var path = PathFor(watchPath, context);
+            var current = Read(path);
+            if (current.Any(existing => existing.Id == item.Id)) return;
+            Write(path, current.Append(item).OrderBy(message => message.QueuedAt).ToArray());
         }
     }
 

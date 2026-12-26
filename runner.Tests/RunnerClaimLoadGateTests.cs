@@ -152,7 +152,7 @@ public sealed class RunnerClaimLoadGateTests
         using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
         using var client = new TaskServerClient(http, options.RunnerId, options: options,
             usesDurableTaskServer: true, runnerInstanceId: "instance-admission", supportsHostOrchestrator: true)
-        { PostMergeCapacityReserved = true };
+        { PostMergeReservation = "coding slots 3/5 in use, above the post-merge share of 50%" };
         var daemon = new RemoteRunnerDaemon(options, client, _ => { },
             telemetryProbe: (active, _) => Sample(clock.GetUtcNow().UtcDateTime, 0, active))
         {
@@ -166,7 +166,8 @@ public sealed class RunnerClaimLoadGateTests
 
         var hold = heartbeats[0].GetProperty("claimHold");
         Assert.Equal("post-merge-reservation", hold.GetProperty("code").GetString());
-        Assert.Equal("Due post-merge window has reserved coding capacity.", hold.GetProperty("reason").GetString());
+        Assert.Equal("Due post-merge window has reserved coding capacity, waiting for: "
+            + "coding slots 3/5 in use, above the post-merge share of 50%.", hold.GetProperty("reason").GetString());
         Assert.Equal(clock.GetUtcNow().UtcDateTime, hold.GetProperty("since").GetDateTime());
         Assert.Equal(0, Assert.Single(reports).Capacity.Free);
     }
@@ -175,12 +176,19 @@ public sealed class RunnerClaimLoadGateTests
     public void Post_merge_reservation_holds_only_an_otherwise_admitting_host()
     {
         var open = new HostResourceAdmissionDecision(3, "load/core 0.10 is below 2.00", 0.1);
-        var held = HostAdmissionPolicy.ReservePostMergeCapacity(open, reserved: true);
-        Assert.Equal((0, "post-merge-reservation", "Due post-merge window has reserved coding capacity."),
+        var condition = PostMergeCodingAdmission.SlotsOrLoad(new CoverageHostLoad(0.72, 6) { CodingSlots = 2 }, 5);
+        Assert.Equal("load/core 0.72, above the limit of 0.50", condition);
+        // Share and slot ceiling count this runner's coding slots, not the six slots of the machine.
+        Assert.Null(PostMergeCodingAdmission.Share(new CoverageHostLoad(0.1, 6) { CodingSlots = 2 }, 5));
+        Assert.Equal("coding slots 5/5 in use, no free coding slot; load/core 0.72, above the limit of 0.50",
+            PostMergeCodingAdmission.SlotsOrLoad(new CoverageHostLoad(0.72, 8) { CodingSlots = 5 }, 5));
+        var held = HostAdmissionPolicy.ReservePostMergeCapacity(open, condition);
+        Assert.Equal((0, "post-merge-reservation",
+                "Due post-merge window has reserved coding capacity, waiting for: load/core 0.72, above the limit of 0.50."),
             (held.AvailableSlots, held.HoldCode, held.Reason));
-        Assert.Same(open, HostAdmissionPolicy.ReservePostMergeCapacity(open, reserved: false));
+        Assert.Same(open, HostAdmissionPolicy.ReservePostMergeCapacity(open, null));
         var loadGate = new HostResourceAdmissionDecision(0, "Sustained load gate closed", 3.1, HoldCode: "host-load-gate");
-        Assert.Same(loadGate, HostAdmissionPolicy.ReservePostMergeCapacity(loadGate, reserved: true));
+        Assert.Same(loadGate, HostAdmissionPolicy.ReservePostMergeCapacity(loadGate, condition));
     }
 
     [Theory]

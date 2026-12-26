@@ -28,16 +28,16 @@ public sealed class SkillSidecarValidatorTests
         """;
 
     [Theory]
-    [InlineData("operator", "operations-warden")]
-    [InlineData("task-api", "queue-keeper")]
-    public void Reads_installed_task_procedure_sidecars(string folder, string owner)
+    [InlineData("operator", "operations-warden", "2.0.0")]
+    [InlineData("task-api", "queue-keeper", "1.0.0")]
+    public void Reads_installed_task_procedure_sidecars(string folder, string owner, string version)
     {
         var package = Assert.Single(AgentStudio.Runner.RunSkillSelector.InstalledPackages(),
             entry => entry.Package == folder);
         Assert.Null(package.Error);
         var skill = Assert.IsType<SkillSidecarV1>(package.Sidecar);
 
-        Assert.Equal(($"studio/{folder}", "1.0.0", "task-procedure", owner),
+        Assert.Equal(($"studio/{folder}", version, "task-procedure", owner),
             (skill.Id, skill.Version, skill.Kind, skill.OwnerRoleId));
         Assert.Contains(owner, skill.Roles);
         Assert.Equal(["coding", "concept"], skill.Triggers.Modes);

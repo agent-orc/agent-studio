@@ -127,6 +127,94 @@ public sealed class ChatModelPolicyTests : IDisposable
         Assert.Equal(new ChatModelRoute(CliTypes.Codex, ModelIds.Gpt6Luna, "medium"), list.Default);
     }
 
+    private static readonly ChatModelChoice MemberSonnet = new("claude", ModelIds.ClaudeSonnet55, "medium");
+    private static readonly ChatModelChoice SwitchedLuna = new("codex", ModelIds.Gpt6Luna, "high");
+
+    [Fact]
+    public void A_conversation_switch_wins_over_the_member_chat_model()
+    {
+        var resolution = ChatModelPolicy.ResolveConversation(ChatModelAllowList.Builtin, SwitchedLuna, MemberSonnet);
+
+        Assert.Equal(new ChatModelRoute(CliTypes.Codex, ModelIds.Gpt6Luna, "high"), resolution.Route);
+        Assert.Equal(ChatModelSources.Conversation, resolution.Source);
+    }
+
+    [Fact]
+    public void Without_a_switch_the_member_chat_model_applies()
+    {
+        var resolution = ChatModelPolicy.ResolveConversation(ChatModelAllowList.Builtin,
+            new ChatModelChoice(null, " ", null), MemberSonnet);
+
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"), resolution.Route);
+        Assert.Equal(ChatModelSources.Member, resolution.Source);
+    }
+
+    [Fact]
+    public void A_member_without_a_chat_model_and_the_studio_chat_take_the_list_default()
+    {
+        var member = ChatModelPolicy.ResolveConversation(ChatModelAllowList.Builtin, null, null);
+        var effortOnly = ChatModelPolicy.ResolveConversation(ChatModelAllowList.Builtin, null,
+            new ChatModelChoice("claude", ModelIds.ClaudeHaiku55, null));
+
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "low"), member.Route);
+        Assert.Equal(ChatModelSources.Default, member.Source);
+        // A member chat model without an effort takes the default's effort on the same CLI.
+        Assert.Equal(new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), effortOnly.Route);
+    }
+
+    [Fact]
+    public void A_member_chat_model_the_list_no_longer_allows_falls_back_to_the_default()
+    {
+        var resolution = ChatModelPolicy.ResolveConversation(ChatModelAllowList.Builtin, null,
+            new ChatModelChoice("claude", "claude-opus-4-8", "low"));
+
+        Assert.Equal(ChatModelAllowList.Builtin.Default, resolution.Route);
+        Assert.Equal(ChatModelSources.Default, resolution.Source);
+        Assert.Null(resolution.Refusal);
+        Assert.Contains("does not include 'claude-opus-4-8'", resolution.MemberRefusal);
+    }
+
+    [Fact]
+    public void A_conversation_switch_outside_the_list_is_refused_and_not_replaced_by_the_member_model()
+    {
+        var resolution = ChatModelPolicy.ResolveConversation(ChatModelAllowList.Builtin,
+            new ChatModelChoice("codex", ModelIds.Gpt6Luna, "xhigh"), MemberSonnet);
+
+        Assert.Null(resolution.Route);
+        Assert.Equal(ChatModelSources.Conversation, resolution.Source);
+        Assert.Contains("does not include effort 'xhigh'", resolution.Refusal);
+    }
+
+    [Fact]
+    public async Task A_stored_switch_runs_its_conversation_and_a_new_conversation_starts_on_the_default()
+    {
+        var (service, runner, sessions) = ServiceWithSessions();
+        Assert.True(OrchestratorContextKey.TryParse("task:project-a/AGT-1", out var switched));
+        Assert.True(OrchestratorContextKey.TryParse("task:project-a/AGT-2", out var next));
+        sessions.SetChatModelOverride(switched.Value, new ChatModelRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "high"));
+
+        await service.SendAsync("project-a", _watchPath, new SendOrchestratorChatRequest("Hi", Attachments: null),
+            null, switched, CancellationToken.None);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeHaiku55, "high"), runner.LastCall);
+
+        await service.SendAsync("project-a", _watchPath, new SendOrchestratorChatRequest("Hi", Attachments: null),
+            null, next, CancellationToken.None);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus56, "low"), runner.LastCall);
+        Assert.Null(sessions.ReadChatModelOverride(next.Value));
+
+        // A stored switch the list no longer allows is passed over instead of refusing every send.
+        sessions.SetChatModelOverride(next.Value, new ChatModelRoute(CliTypes.Claude, "claude-opus-4-8", "low"));
+        var reply = await service.SendAsync("project-a", _watchPath, new SendOrchestratorChatRequest("Hi", Attachments: null),
+            null, next, CancellationToken.None);
+        Assert.Null(reply.ErrorMessage);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus56, "low"), runner.LastCall);
+
+        // A model in the send body is the person's choice for that message and wins over the stored switch.
+        await service.SendAsync("project-a", _watchPath, new SendOrchestratorChatRequest("Hi", Attachments: null,
+            Model: ModelIds.ClaudeSonnet55, CliType: "claude"), null, switched, CancellationToken.None);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeSonnet55, "low"), runner.LastCall);
+    }
+
     [Fact]
     public async Task A_send_without_a_model_runs_the_claude_default_with_its_effort()
     {
@@ -179,6 +267,12 @@ public sealed class ChatModelPolicyTests : IDisposable
 
     private (OrchestratorChatService Service, RecordingRunner Runner) Service()
     {
+        var (service, runner, _) = ServiceWithSessions();
+        return (service, runner);
+    }
+
+    private (OrchestratorChatService Service, RecordingRunner Runner, OrchestratorSessionRegistry Sessions) ServiceWithSessions()
+    {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -195,10 +289,11 @@ public sealed class ChatModelPolicyTests : IDisposable
         var runner = new RecordingRunner();
         var bootstrap = new GlobalOrchestratorBootstrap(
             NullLogger<GlobalOrchestratorBootstrap>.Instance, sessionStore, runner, scanner, config);
+        var sessions = new OrchestratorSessionRegistry(config, sessionStore, NullLogger<OrchestratorSessionRegistry>.Instance);
         var service = new OrchestratorChatService(TokenTestServices.Pricing(),
             new OrchestratorChat(NullLogger<OrchestratorChat>.Instance), runner, sessionStore, bootstrap, scanner, config,
-            NullLogger<OrchestratorChatService>.Instance);
-        return (service, runner);
+            NullLogger<OrchestratorChatService>.Instance, sessions: sessions);
+        return (service, runner, sessions);
     }
 
     private sealed class RecordingRunner() : OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance)

@@ -80,6 +80,68 @@ public sealed class DeadAttemptStaleTokenReleaseTests : IDisposable
         Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
     }
 
+    // AGT-5333 D5: the v1 route answers a revoked, fenced or already released
+    // lease with HTTP 409 lease-not-active. Before the fix the adapter exited 1
+    // at every start and the host agent restarted it every 5 s.
+    [Theory]
+    [InlineData(409, "lease-not-active", true)]
+    [InlineData(409, "stale-fence", true)]
+    [InlineData(404, "not-found", true)]
+    [InlineData(409, "completion-pending", false)]
+    [InlineData(409, null, false)]
+    [InlineData(404, null, false)]
+    [InlineData(503, null, false)]
+    public void Release_refusal_settles_only_when_the_server_holds_no_lease_for_the_runner(
+        int status, string? code, bool settled)
+        => Assert.Equal(settled, RemoteTaskRunner.IsSettledReleaseRefusal(new TaskServerException(status, "refused", code)));
+
+    [Fact]
+    public async Task Startup_purges_a_dead_attempt_whose_release_answers_409_lease_not_active_and_the_daemon_continues()
+    {
+        var options = Options();
+        var lease = Lease(options);
+        new RunnerStateStore(options.StateDir).Create(
+            lease.TaskKey, lease, Path.Combine(options.WorkDir, "missing-worktree"));
+        var server = new StartupServer(lease, ReleaseAnswer.LeaseNotActive);
+        var logs = new ConcurrentQueue<string>();
+        using var client = Client(server, options);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = Daemon(options, client, logs).RunAsync(stop.Token);
+
+        await server.ClaimPolled.Task.WaitAsync(stop.Token);
+        Assert.False(run.IsFaulted, run.Exception?.ToString());
+
+        await stop.CancelAsync();
+        try { await run.WaitAsync(TimeSpan.FromSeconds(15)); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+
+        Assert.Contains(logs, line => line.Contains("coding-slot-reconciliation scope=startup", StringComparison.Ordinal)
+                                      && line.Contains($"attempt={lease.AttemptId}", StringComparison.Ordinal)
+                                      && line.Contains("outcome=purged", StringComparison.Ordinal));
+        Assert.Equal(1, server.Releases);
+        Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
+    }
+
+    [Fact]
+    public async Task Startup_release_answered_completion_pending_retains_the_dead_attempt_and_fails_closed()
+    {
+        var options = Options();
+        var lease = Lease(options);
+        new RunnerStateStore(options.StateDir).Create(
+            lease.TaskKey, lease, Path.Combine(options.WorkDir, "missing-worktree"));
+        var server = new StartupServer(lease, ReleaseAnswer.CompletionPending);
+        var logs = new ConcurrentQueue<string>();
+        using var client = Client(server, options);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Daemon(options, client, logs).RunAsync(stop.Token));
+
+        Assert.Equal(3, server.Releases);
+        Assert.False(server.ClaimPolled.Task.IsCompleted);
+        Assert.Equal(lease.AttemptId, Assert.Single(new RunnerStateStore(options.StateDir).LoadAll()).AttemptId);
+    }
+
     [Fact]
     public async Task Startup_release_transport_failure_retains_the_dead_attempt_and_fails_closed()
     {
@@ -159,6 +221,8 @@ public sealed class DeadAttemptStaleTokenReleaseTests : IDisposable
     {
         StaleToken,
         TransportFailure,
+        LeaseNotActive,
+        CompletionPending,
     }
 
     private sealed class StartupServer(RunLeaseInfoDto lease, ReleaseAnswer release) : HttpMessageHandler
@@ -179,6 +243,16 @@ public sealed class DeadAttemptStaleTokenReleaseTests : IDisposable
                 Interlocked.Increment(ref _releases);
                 if (release == ReleaseAnswer.TransportFailure)
                     throw new HttpRequestException("Connection refused (task-server:8080)");
+                if (release is ReleaseAnswer.LeaseNotActive or ReleaseAnswer.CompletionPending)
+                {
+                    // The shape TaskServerStore answers for a lease that is no longer active.
+                    var refusal = release == ReleaseAnswer.LeaseNotActive
+                        ? new ApiError("lease-not-active", "Lease status is 'revoked'.")
+                        : new ApiError("completion-pending", "The fenced result handoff owns this run through completion.");
+                    var conflict = Respond(refusal);
+                    conflict.StatusCode = HttpStatusCode.Conflict;
+                    return Task.FromResult(conflict);
+                }
                 // The shape RunLeaseService answers for a superseded or revoked attempt.
                 return Task.FromResult(Respond(new RunLeaseResponse(
                     "StaleToken", false, null, "The operator revoked this run.")));

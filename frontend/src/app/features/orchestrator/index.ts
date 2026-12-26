@@ -21,6 +21,8 @@ export type {
   OrchestratorContextDigestSourceName,
   OrchestratorChatTurn,
   ChatModelAllowList,
+  ChatModelRoute,
+  OrchestratorChatModelOverride,
   ChatQuestionAnswer,
   ChatActionResponse,
   ChatRecipientResponse,

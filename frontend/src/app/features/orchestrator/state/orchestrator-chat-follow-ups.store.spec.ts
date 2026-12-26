@@ -181,6 +181,27 @@ describe('OrchestratorChatFollowUpStore', () => {
     expect(activity.pendingContextKeys().has(CONTEXT)).toBe(false);
   });
 
+  it('removes only the steered entry and replays the running turn once', () => {
+    runTurn('turn-1');
+    store.load(CONTEXT);
+    http.expectOne(FOLLOW_UPS).flush({
+      contextKey: CONTEXT, items: [serverItem('srv-1', 'Later'), serverItem('srv-2', 'Steer now')],
+      runningTurnId: 'turn-1',
+    });
+    store.sendNow(CONTEXT, 'srv-2');
+    http.expectOne(`${FOLLOW_UPS}/srv-2/send-now`).flush({
+      contextKey: CONTEXT, turnId: 'turn-1', status: 'running', stoppedTurnId: null, sessionSend: true,
+    });
+    const steering = { ...event('turn-1', 1, 'steering.message'), stepId: 'srv-2', text: 'Steer now' };
+    http.expectOne(`${BASE}/turns/turn-1/events?after=0`).flush({
+      contextKey: CONTEXT, turnId: 'turn-1', status: 'running', lastSeq: 1, droppedEvents: 0, events: [steering],
+    });
+    hub.push(steering);
+    expect(store.itemsFor(CONTEXT).map(item => item.id)).toEqual(['srv-1']);
+    expect(turns.running(CONTEXT)?.steeringMessages).toEqual([{ id: 'srv-2', at: steering.at, text: 'Steer now' }]);
+    expect(activity.pendingContextKeys().has(CONTEXT)).toBe(true);
+  });
+
   it('follows the next turn the backend started when the running turn ended', () => {
     const stored: string[] = [];
     store.questionStored.subscribe(key => stored.push(key));

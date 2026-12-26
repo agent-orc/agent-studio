@@ -140,6 +140,8 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('security', 'Security', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'security' } }),
         view('incidents', 'Incidents', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'incidents' } }),
         view('recovery', 'Recovery', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'recovery' } }),
+        // AGT-5248: quota distribution windows, moves and rounds with undo.
+        view('distribution', 'Distribution', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'distribution' } }),
         view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
         view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
         view('environment', 'Environment', { kind: 'environment' })),
