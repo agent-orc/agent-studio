@@ -105,7 +105,9 @@ The scratch folder is deleted after the turn. A failed or stopped turn stores no
 
 **Wiki.** The project Wiki lists the artifacts under the tree node "Artifacts" (AGT-5178, owner decision E16 of 7 December 2026: the Wiki is the read view over everything). The list reads the first route and shows kind, owner (`ownerMember`, or Orchestrator when it is null), latest version and date, with filters by kind and owner and a search by name. Opening an artifact reads its versions and shows the chosen version's HTML in the Wiki's sandboxed frame (`buildIsolatedHtmlSrcdoc`), naming `<path>/index.html` as the work-app path, so a work app's selection bar hands its references to the chat composer as on a Wiki page. The Wiki never edits an artifact. "Take into docs" shows a card proposal with the artifact path, the version and a target folder suggestion (`docs/prototypes/`, `docs/work-apps/` or `docs/reports/` by kind, editable, kept inside `docs/`); only Create card sends it as `card.create` into `0-backlog` through the chat directive route `POST /api/runner/project:<project>/orchestrator-chat/actions` ([chat actions](../../concepts/orchestrator-chat.md#chat-actions-ch-7)), and the result names the created card.
 
-The Studio panel next to the chat and dev server previews for apps with a build follow in their own cards.
+**Panel next to the chat.** The Orchestrator chat side sheet lists the project's artifacts beside the conversation once it has one (AGT-5168, decision E3). It reads the first two routes, refreshes on each `artifact.version` turn event, shows each version's HTML in the same sandboxed frame without same-origin and network, and compares two versions side by side. An Alt+click on an element in the frame puts `Comment on <label> [<data-ref>] in <name>/v<N>: ` into the composer, so the next message asks the chat for the next version. See [frontend](../domains/frontend.md).
+
+Dev server previews for apps with a build follow in their own card.
 
 ## Project repository write inventory
 
