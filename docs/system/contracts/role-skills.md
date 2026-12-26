@@ -442,7 +442,61 @@ installation. Workspace packages will use `kind` `workspace` with
 version is `contentDigest`; it is empty when none was recorded. `files` lists
 each exported file of the package in ordinal path order with `path` (relative
 to the package folder), `sha256` (lowercase hexadecimal of the file bytes) and
-`size` in bytes. Import and trust follow in AGT-5269.
+`size` in bytes.
+
+## Skill import
+
+`POST /api/workspaces/{workspaceId}/skills/import` (AGT-5269) requires
+`workspace.administer`. Send the exported ZIP bytes as the request body with
+`Content-Type: application/zip`. The query parameter `dryRun` defaults to
+`true`. Studio validates the whole archive offline on each request.
+Omit `trust` for preview or supply the single value `local`. An unsupported or
+repeated trust value returns 400 `skill-trust-required`, including on a preview.
+
+1. Post the archive with the default query. A successful preview returns 200
+   with `dryRun: true`, `archiveSha256` (lowercase hexadecimal over the entire
+   ZIP) and `packages`, starting with the root. Each row gives `id`, `version`,
+   `contentDigest`, `digestVerified: true`, the `replaces` target, the
+   `installedVersion` for that id, `conflictsWith` for declared conflicts in
+   either direction with installed ids, and a blocking `conflict` code.
+   Review the source and instructions locally. A matching digest verifies
+   the bytes against the manifest. The administrator decides whether to trust
+   the publisher.
+2. Resolve blocking conflicts and preview again. Product ids are reserved
+   (`skill-id-taken`). A stored or retired workspace version is immutable
+   (`skill-version-exists`). A replacement needs a valid product target
+   (`skill-replaces-unknown`) and a free replacement slot
+   (`skill-replacement-taken`). A different workspace version can coexist.
+   Declared run conflicts appear for review and follow the normal run policy.
+3. To accept, post the same bytes with `?dryRun=false&trust=local`.
+   Studio checks the archive and current conflicts again. A successful 200
+   returns `dryRun: false`, the archive hash, the package rows with
+   `status: "candidate"`, and `changeRecordId`. The preview leaves `status`
+   and `changeRecordId` empty. The root skill's change record identifies the
+   caller, UTC time, local trust decision, archive SHA-256 and imported versions.
+   Each workspace manifest links to this decision through `importSource`.
+   All versions become visible together when the decision commits.
+4. Compare the candidate with the previous version and use the
+   [workspace release status](#workspace-release-status) operation for each
+   version, dependencies first. Use the returned `id` split into namespace
+   and name, and its `version`. Import stores data only and executes nothing.
+
+The ZIP and the sum of expanded file sizes must each fit in 2 MiB. The
+200-file limit includes `manifest.json`. Every entry must be a regular file
+with a unique, contained relative path. Studio rejects links, absolute paths,
+backslashes, empty or dot segments, case collisions, missing or unlisted
+files, invalid sidecars, and an incomplete or incompatible dependency closure.
+Package folders and relative file paths are each limited to 200 characters.
+Studio verifies file sizes, SHA-256 values and delivery digests before writing.
+
+Failures return `error` and `message`. A 400 identifies `invalid-dry-run`,
+`skill-trust-required`, `skill-archive-too-large`, `invalid-skill-archive` or
+`skill-hash-mismatch`. Unknown workspaces return 404 `unknown-workspace`.
+A blocked write returns 409 with the preview conflict code. A workspace
+without change history returns 503 `skill-history-unavailable` on acceptance.
+A refusal publishes no versions. After an interrupted import, retry the same
+ZIP. The store ignores folders whose import decision never committed and
+reclaims them on retry. A committed version appears as a conflict on replay.
 
 ## Skill review findings
 

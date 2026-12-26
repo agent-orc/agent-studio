@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
@@ -10,7 +11,8 @@ namespace AgentStudio.TeamMembers;
 
 /// <summary>The stored facts of one workspace skill version.</summary>
 public sealed record WorkspaceSkillManifest(int SchemaVersion, string WorkspaceId, string Id, string Version,
-    string Digest, IReadOnlyList<string> Files, DateTimeOffset CreatedAtUtc, string CreatedBy);
+    string Digest, IReadOnlyList<string> Files, DateTimeOffset CreatedAtUtc, string CreatedBy,
+    string? ImportSource = null);
 
 /// <summary>The retirement marker of a workspace skill version.</summary>
 public sealed record WorkspaceSkillRetirement(DateTimeOffset RetiredAtUtc, string RetiredBy);
@@ -69,7 +71,8 @@ public sealed class WorkspaceSkillStore
     {
         _retained = _decisions?.DiscoverSkills(_product(), () => Directory.Exists(_root)
             ? Directory.EnumerateDirectories(_root).Select(Path.GetFileName).OfType<string>()
-                .SelectMany(workspace => Available(workspace).Select(package => (workspace, package)))
+                .SelectMany(workspace => Versions(workspace).Where(version => version.Retirement is null
+                    && version.Manifest.ImportSource is null).Select(version => (workspace, version.Package)))
             : []);
     }
 
@@ -113,7 +116,10 @@ public sealed class WorkspaceSkillStore
 
     /// <summary>The highest non-retired version of each workspace skill id.</summary>
     internal IReadOnlyList<InstalledSkillPackage> Active(string workspaceId) =>
-        Versions(workspaceId).Where(version => version.Retirement is null)
+        ActivePackages(Versions(workspaceId));
+
+    private static IReadOnlyList<InstalledSkillPackage> ActivePackages(IEnumerable<StoredVersion> versions) =>
+        versions.Where(version => version.Retirement is null)
             .GroupBy(version => version.Manifest.Id, StringComparer.Ordinal)
             .Select(group => group.Aggregate((best, next) =>
                 SkillVersionRange.CompareVersions(next.Manifest.Version, best.Manifest.Version) > 0 ? next : best).Package)
@@ -179,6 +185,81 @@ public sealed class WorkspaceSkillStore
         }
     }
 
+    internal (SkillImportResponse? Response, WorkspaceSkillRefusal? Refusal) Import(string workspaceId,
+        SkillImportRequest request, string actor)
+    {
+        RequireSegment(workspaceId);
+        var (packages, invalid) = SkillImport.Check(request);
+        if (packages is null) return (null, invalid);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(request.Archive));
+        lock (_gate)
+        {
+            var versions = Versions(workspaceId).ToArray();
+            var stored = versions.Select(version => (version.Manifest.Id, version.Manifest.Version)).ToHashSet();
+            var (entries, blocked) = SkillImport.Plan(packages, _retained ?? _product(), ActivePackages(versions),
+                stored, request.DryRun, _decisions is not null);
+            if (blocked is not null) return (null, blocked);
+            if (request.DryRun) return (new(true, hash, entries, null), null);
+            return CommitImport(workspaceId, packages, entries, hash, actor);
+        }
+    }
+
+    private (SkillImportResponse? Response, WorkspaceSkillRefusal? Refusal) CommitImport(string workspaceId,
+        IReadOnlyList<SkillImportPackage> packages, IReadOnlyList<SkillImportEntry> entries, string hash, string actor)
+    {
+        var decisions = _decisions!;
+        var source = StudioDecisionWriter.Source(StudioChanges.Kind, "skill-import", Guid.NewGuid().ToString("N"));
+        var now = _clock.GetUtcNow();
+        var author = StudioChangeActor.From(actor, $"Local trust for archive sha256:{hash}");
+        var change = new StudioChange(StudioVersionKinds.Skill, entries[0].Id, null, entries[0].ContentDigest,
+            author.Kind, author.Identity, new([$"workspaces.{workspaceId}.import: sha256:{hash}",
+                .. entries.Select(entry => $"{entry.Id} {entry.Version} candidate")]));
+        var step = StudioDecisionWriter.Step(StudioChanges.Kind, now.UtcDateTime, "candidate", author.Reason,
+            author.Identity, author.Kind) with { Change = change };
+
+        // A single decision publishes the entire closure. Readers ignore manifests until its commit.
+        var decision = decisions.Create(source, null, $"Import skills into {workspaceId} with local trust",
+            [new("candidate", "candidate")], new StudioDecisionPlaces(), step, link: _ => WritePackages());
+        return decision is null
+            ? (null, new(409, WorkspaceSkillUpload.VersionExists, "A package version already exists."))
+            : (new(false, hash, entries, decision), null);
+
+        bool WritePackages()
+        {
+            // Cleanup runs while the immediate transaction still excludes another importer.
+            // A retry can reclaim unpublished versions after a crash or a failed SQLite commit.
+            var written = new List<string>();
+            var complete = false;
+            try
+            {
+                foreach (var item in packages)
+                {
+                    var (sidecar, files, digest) = item.Candidate;
+                    var folder = VersionFolder(workspaceId, sidecar.Id, sidecar.Version);
+                    if (Directory.Exists(folder))
+                    {
+                        var prior = JsonSerializer.Deserialize<WorkspaceSkillManifest>(
+                            File.ReadAllBytes(Path.Combine(folder, ManifestFile)), Json);
+                        if (prior?.ImportSource is not { } previous || decisions.FindId(previous) is not null)
+                            return false;
+                        Directory.Delete(folder, recursive: true);
+                    }
+                    var manifest = new WorkspaceSkillManifest(1, workspaceId, sidecar.Id, sidecar.Version,
+                        digest, files.Keys.Order(StringComparer.Ordinal).ToArray(), now, actor, source);
+                    Write(folder, files, manifest);
+                    written.Add(folder);
+                }
+                complete = true;
+                return true;
+            }
+            finally
+            {
+                if (!complete)
+                    foreach (var folder in written) Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
     private sealed record StoredVersion(WorkspaceSkillManifest Manifest, WorkspaceSkillRetirement? Retirement,
         InstalledSkillPackage Package);
 
@@ -197,7 +278,7 @@ public sealed class WorkspaceSkillStore
     }
 
     // A folder without a readable manifest was never completed and is not a version.
-    private static StoredVersion? ReadVersion(string folder)
+    private StoredVersion? ReadVersion(string folder)
     {
         WorkspaceSkillManifest? manifest;
         WorkspaceSkillRetirement? retirement = null;
@@ -215,23 +296,29 @@ public sealed class WorkspaceSkillStore
             SilentCatch.Warn(ex, "A workspace skill manifest could not be read.");
             return null;
         }
-        if (manifest is null) return null;
-        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (manifest is null || manifest.ImportSource is { } source && _decisions?.FindId(source) is null) return null;
+        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var file in manifest.Files.Where(SkillSidecarValidator.IsPackagePath))
         {
-            try { files[file] = File.ReadAllText(Path.Combine(folder, PackageFolder, file), Encoding.UTF8); }
+            try { files[file] = File.ReadAllBytes(Path.Combine(folder, PackageFolder, file)); }
             // The missing file makes the package an error row below.
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SilentCatch.Warn(ex, "A workspace skill file could not be read.");
             }
         }
-        var package = Load(folder, files);
+        var package = Load(folder, files.ToDictionary(pair => pair.Key,
+            pair => ReadText(pair.Value), StringComparer.Ordinal));
         // Changed bytes on disk are not the stored version: the package stays visible as an error row.
-        if (package.Error is null && WorkspaceSkillUpload.Digest(files.ToDictionary(pair => pair.Key,
-                pair => Encoding.UTF8.GetBytes(pair.Value), StringComparer.Ordinal)) != manifest.Digest)
+        if (package.Error is null && WorkspaceSkillUpload.Digest(files) != manifest.Digest)
             package = package with { Error = "skill-digest-mismatch: the stored files no longer match the manifest digest." };
         return new(manifest, retirement, package);
+    }
+
+    private static string ReadText(byte[] bytes)
+    {
+        using var reader = new StreamReader(new MemoryStream(bytes));
+        return reader.ReadToEnd();
     }
 
     private static InstalledSkillPackage Load(string folder, IReadOnlyDictionary<string, string> files)
