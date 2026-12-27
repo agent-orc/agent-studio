@@ -27,7 +27,7 @@ namespace AgentStudio.Tasks;
 /// callers do not have today.
 /// </para>
 /// </summary>
-public sealed class TimelineLog : IDisposable
+public sealed class TimelineLog : IDisposable, AgentStudio.Diagnostics.IBoundedCacheOwner
 {
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -92,6 +92,19 @@ public sealed class TimelineLog : IDisposable
         _logger = logger;
         _structure = structure;
         _logCache = logCache ?? new AppendOnlyLogCache();
+    }
+
+    /// <summary>
+    /// The log cache for the memory monitor (AGT-5414). The host shares one
+    /// cache with the orchestrator journal, so only this owner reports it.
+    /// </summary>
+    public IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> BoundedCaches()
+    {
+        var cache = _logCache.Statistics();
+        yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(AppendOnlyLogCache), "logs",
+            cache.Entries, cache.UsedBytes, cache.BudgetBytes, null,
+            "the append-only JSONL log, read from the start of its window",
+            cache.Hits, cache.Misses, cache.Evictions);
     }
 
     /// <summary>

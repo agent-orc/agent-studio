@@ -218,7 +218,8 @@ is raised once per crossing: the warning again only after usage fell below
 | `peakBytes`, `peakAtUtc` | Highest reading since start. |
 | `startupPeakBytes`, `startupWindowMinutes` | Highest reading in the first ten minutes. |
 | `lastCrossing` | The last raised level: time, level, reading and `topConsumers` (`owner`, `field`, `items`, `estimatedBytes`). |
-| `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). See [bounded caches](#bounded-caches-agt-4799). |
+| `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). AGT-5414 adds `hits`, `misses` and `evictions` since the cache was created, and `lastHour` with `requests`, `hitRatePercent` (null without a request), `evictionsPerHour` and `windowMinutes`. All four are null for a cache without counters; `lastHour` is also null before the first check. See [bounded caches](#bounded-caches-agt-4799). |
+| `cacheFindings` | AGT-5414: the open findings of caches without effect, oldest first: `detectedAtUtc`, `owner`, `cache`, `limitBytes`, `limitEntries`, `entries`, `requests`, `hitRatePercent`, `evictionsPerHour`, `windowMinutes`, `onMiss`, with the numbers of the check that raised it. Empty when there is none. See [cache without effect](#cache-without-effect-agt-5414). |
 | `warningPercent`, `criticalPercent`, `intervalSeconds`, `startedAtUtc`, `checkedAtUtc` | Thresholds and timing. |
 | `churnStatus` | `ok`, or `warning` while a churn warning is raised (below). |
 | `allocationBytesPerSecond`, `gen2PerMinute`, `gcPausePercent` | Bytes allocated per second, gen2 collections per minute and the share of wall time the GC paused the process, averaged over `churnWindowSeconds`; null before the second reading. |
@@ -546,10 +547,72 @@ read path for an entry it dropped:
 | `GitRepositoryFactCatalog` per repository (K8) | Commits 64 MiB, ranges and open run windows 16 MiB each, diff manifests 16 MiB, in-memory diff objects 64 MiB, all least recently used first; abbreviations, store misses and missing SHAs at most 16,384 entries each. | Commits (also by abbreviation) and ranges: the Git fact store, an indexed read without Git; a store miss is remembered until the producer adds the fact. Manifests: the fact store through `GitCardFactReader.DiffObject` and the producer. Open windows, in-memory diff objects and missing SHAs: the producer's next pass, from Git. |
 
 The archive caches of attempt authority (AGT-4793) also report here
-(`archive-cards`, `archive-shards`). Byte figures are estimates of the
+(`archive-cards`, `archive-shards`). Since AGT-5414 so do the test run distance
+maps (`TestRunAncestryCache`), the [append-only log
+cache](#append-only-log-cache-agt-4796-agt-4821) and the publication answers of
+`GitService`. Byte figures are estimates of the
 retained objects (UTF-16 text plus a fixed overhead per object), not exact
 heap sizes. The census reads only services that already exist, so a cache
 appears after its owner was first used.
+
+## Cache without effect (AGT-5414)
+
+On 27 December 2026 a CPU profile showed 38 % of the managed CPU time of the
+API in two caches that were smaller than one pass over their data:
+`TestRunAncestryCache` (160 MB budget, one pass needs about 10 GB) and the read
+cache of `PipelineExecutionLog` (64 MB budget, one pass needs 129 MB). A least
+recently used cache that is read in the same order over more data than it holds
+drops every value just before its next use. It never returns a stored value,
+and storing and evicting cost more than no cache.
+
+Every five minutes the monitor reads the counters of the bounded caches and
+keeps the last hour. A cache is without effect when in that hour it had:
+
+- at least 1,000 requests,
+- a hit rate below 20 %, and
+- more evictions than it holds entries.
+
+The limits are constants in `ApiMemoryPolicy`, not settings. Two checks in a
+row raise one finding for the cache, so a cache that is without effect from the
+start is reported about ten minutes after it. In the first hour the counts cover
+the time since the start (`windowMinutes`) and are not extrapolated. A cache
+that is still filling evicts nothing and raises no finding. Raising a finding:
+
+- logs one line:
+
+  ```text
+  api-memory-cache-without-effect level=warning owner=PipelineExecutionLog cache=records budget=64 MiB entries=2100 requests=51240 hitRatePercent=0.4 evictionsPerHour=48900 windowMinutes=60 onMiss=<job folder>/pipeline-execution.json
+  ```
+
+- appends one installation-wide operator-feed event: topic
+  `api_memory_cache_without_effect`, no project, severity `Warn`, tags
+  `api-memory` and `installation`, the finding as payload; an event that could
+  not be appended is sent again on the next reading;
+- lists the finding in `cacheFindings` until the hit rate over one full hour is
+  above 40 %, then logs `api-memory-cache-without-effect-ended`. An hour without
+  requests does not end it. A cache that stopped reporting for an hour does.
+
+The Watcher (`Watcher:Enabled`) reads the open findings with its
+`cache-without-effect` probe and drafts one card per cache after two sweeps. The
+card carries the numbers above and `onMiss`. While that card is open, the same
+cache gets no second one. The monitor starts empty after a restart, so for the
+first hour the probe keeps the cases that already have a draft.
+
+Two repairs are usual. The monitor changes no budget itself; the repair is a
+card of its own:
+
+1. **A smaller value per entry.** Store only what readers use, or share strings
+   and objects between entries. Prefer this when one pass is many times the
+   budget, as for `TestRunAncestryCache`.
+2. **A larger budget.** It must hold one full pass over the data plus growth; a
+   budget just below one pass has as little effect as a tiny one. Prefer this
+   when the pass is close to the budget, as for `PipelineExecutionLog`, and
+   check the total against the container limit first.
+
+`estimatedBytes` divided by `entries` gives the size of one value; multiplied by
+the number of distinct keys of one pass it gives the budget the cache needs. If
+neither repair fits, remove the cache: the read named in `onMiss` already
+happens on nearly every request.
 
 ## File watchers (AGT-4800)
 

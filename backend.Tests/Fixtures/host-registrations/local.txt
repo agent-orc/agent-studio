@@ -977,6 +977,7 @@ AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.Integr
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.TaskLaneIntegrationContradictionProbe
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.QuotaProbeSignalProbe
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.OperationalStallProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.CacheWithoutEffectProbe
 AgentStudio.Watcher.ProviderRouteExclusions | Singleton | AgentStudio.Watcher.ProviderRouteExclusions
 AgentStudio.Watcher.QueueEvidenceProjection | Singleton | AgentStudio.Watcher.QueueEvidenceProjection
 AgentStudio.Watcher.StallInterventionEffect | Singleton | AgentStudio.Watcher.StallInterventionEffect

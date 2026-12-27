@@ -29,10 +29,13 @@ internal sealed class ByteBudgetLruCache<TValue> where TValue : class
 
     public long BudgetBytes { get; }
 
-    /// <summary>Entry count and estimated bytes without copying the keys (AGT-4799 memory monitor).</summary>
-    public (int Entries, long UsedBytes) Usage()
+    /// <summary>
+    /// Entry count, estimated bytes and the counters since creation, read
+    /// together without copying the keys (AGT-4799 and AGT-5414 memory monitor).
+    /// </summary>
+    public (int Entries, long UsedBytes, long Hits, long Misses, long Evictions) Usage()
     {
-        lock (_gate) return (_entries.Count, _usedBytes);
+        lock (_gate) return (_entries.Count, _usedBytes, _hits, _misses, _evictions);
     }
 
     /// <summary>
