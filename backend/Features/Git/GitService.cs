@@ -1533,7 +1533,8 @@ public partial class GitService : IApiBudgetedCache
                 return new GitPushResult(false, sha, "cancelled", "Push cancelled.");
 
             last = await PushShaAsync(sha, watchPath, ct, targetBranch);
-            if (last.Success || !IsRetryablePushStatus(last.Status) || attempt == attempts)
+            if (last.Success || !IsRetryablePushStatus(last.Status) || attempt == attempts
+                || LacksOrigin(watchPath))
                 return last;
 
             _logger.LogWarning(
@@ -6072,6 +6073,19 @@ public partial class GitService : IApiBudgetedCache
             return new GitWorktreeResult(false, worktreePath, err.Trim());
         }
         return new GitWorktreeResult(true, worktreePath, null);
+    }
+
+    /// <summary>
+    /// True only when Git confirms that no <c>origin</c> is configured, so waiting cannot help
+    /// a push. A failed read is not a confirmation and keeps the retry.
+    /// </summary>
+    private bool LacksOrigin(string? watchPath)
+    {
+        if (ResolveRepoRootForWatchPath(watchPath) is not { } root) return false;
+        var (remotes, _, code) = RunGitArgs(root, "remote");
+        return code == 0 && !remotes
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains("origin", StringComparer.Ordinal);
     }
 
     private static bool IsRetryablePushStatus(string status)

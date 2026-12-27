@@ -160,7 +160,7 @@ public sealed class HostQuotaPollerTests
         {
             var started = Path.Combine(directory.FullName, "started");
             var binary = Path.Combine(directory.FullName, "claude");
-            await File.WriteAllTextAsync(binary, $$"""
+            ExecutableScript.Write(binary, $$"""
                 #!/bin/sh
                 : > '{{started}}'
                 stty raw -echo
@@ -169,8 +169,6 @@ public sealed class HostQuotaPollerTests
                 printf '%s\r\n' 'Current session 12% used' 'Current week (all models) 27% used'
                 sleep 2
                 """);
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(binary, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
             var clock = new FakeTimeProvider(Start);
             var models = new List<string>();
