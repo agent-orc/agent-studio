@@ -757,12 +757,12 @@ public static partial class LeaseEndpoints
             // AGT-5225: a project's own federated credential is no host sign-in.
             ProviderLeaseUse? HostSignInUse(string project, string? cli)
                 => UsesProviderFederation(project, cli) ? null : signIns.Use(req.RunnerId.Trim(), cli);
-            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, bool leaseRefused = false)
+            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, string reason, bool leaseRefused = false)
             {
                 QuotaWaitMarker.Clear(task.FolderPath);
-                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route),
+                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route, reason),
                     source: "remote-claim", host: req.RunnerId);
-                RecordRejection(task, ClaudeParallelCap.Code, ClaudeParallelCap.Reason, leaseRefused: leaseRefused);
+                RecordRejection(task, ClaudeParallelCap.Code, reason, leaseRefused: leaseRefused);
             }
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
@@ -1272,7 +1272,7 @@ public static partial class LeaseEndpoints
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
                 string? refusedAcquireMessage = null;
-                var claudeCapHeld = false;
+                string? claudeCapReason = null;
                 // AGT-4692: a card that waits on quota admission keeps its
                 // queue position and the scan continues to the next card in
                 // queue order, bounded so one claim cannot walk an unbounded lane.
@@ -1592,10 +1592,11 @@ public static partial class LeaseEndpoints
                                 capabilityAdmission.Message);
                             continue;
                         }
-                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse && !leases.HasClaudeRoom(signInUse))
+                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse
+                            && leases.ClaudeRefusal(signInUse) is { } claudeRefusal)
                         {
-                            HoldForClaudeCap(task, quotaPlan);
-                            claudeCapHeld = true;
+                            HoldForClaudeCap(task, quotaPlan, claudeRefusal);
+                            claudeCapReason = claudeRefusal;
                             continue;
                         }
                         var registryProject = projects.FindByStorageLocation(task.WatchPath)
@@ -1721,7 +1722,7 @@ public static partial class LeaseEndpoints
                             Message: nonRemoteCapableProject is not null
                                 ? $"project '{nonRemoteCapableProject}' is not remote-capable: repository URL is not configured"
                                 : capabilityMismatch ?? refusedAcquireMessage
-                                    ?? (claudeCapHeld ? ClaudeParallelCap.Reason : null),
+                                    ?? claudeCapReason,
                             ReprobeCapabilities: reprobeCapabilities.Count == 0
                                 ? null
                                 : reprobeCapabilities.ToArray())));
@@ -1938,7 +1939,7 @@ public static partial class LeaseEndpoints
                             RecordRejection(candidate, RemoteDispatchRejection.CompletionPendingCode,
                                 CompletionPendingReason(refusedPending), leaseRefused: true);
                         else if (acquire.Outcome == ClaudeParallelCap.Code && candidateQuotaPlan is not null)
-                            HoldForClaudeCap(candidate, candidateQuotaPlan, leaseRefused: true);
+                            HoldForClaudeCap(candidate, candidateQuotaPlan, acquire.Message ?? acquire.Outcome, leaseRefused: true);
                         else
                             RecordRejection(candidate, "lease-acquire-refused",
                                 $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}", leaseRefused: true);
