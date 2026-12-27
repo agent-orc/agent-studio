@@ -57,7 +57,7 @@ export class TeamBriefService {
     return firstValueFrom(this.http.get<TeamMemberDetail>(`${await this.url()}/brief/members/${encodeURIComponent(id)}`));
   }
 
-  /** Renew the permission of every member for seven days. The server asks for a second factor first. */
+  /** Renew the permission of every member for the duration the Owner chose. The server asks for a second factor first. */
   async renew(): Promise<RenewOutcome> {
     try {
       await firstValueFrom(this.http.post(`${await this.url()}/renew-grants`, {}));

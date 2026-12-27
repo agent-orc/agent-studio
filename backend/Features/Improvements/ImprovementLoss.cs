@@ -30,7 +30,9 @@ public sealed record ImprovementExcludedHours(double? Human, double? Dependency)
 /// <c>GET /api/projects/{projectName}/improvements/losses</c>. The window is
 /// the seven full UTC days up to 00:00 of <see cref="Day"/>.
 /// </summary>
-public sealed record ImprovementLossList(DateOnly? Day, IReadOnlyList<ImprovementLoss> Losses, ImprovementExcludedHours ExcludedHours)
+public sealed record ImprovementLossList(DateOnly? Day, IReadOnlyList<ImprovementLoss> Losses, ImprovementExcludedHours ExcludedHours,
+    /// <summary>Cards that finished in the window; null without a list and in lists stored before AGT-5423.</summary>
+    int? FinishedCards = null)
 {
     /// <summary>The answer without a stored list.</summary>
     public static readonly ImprovementLossList Empty = new(null, [], new ImprovementExcludedHours(null, null));

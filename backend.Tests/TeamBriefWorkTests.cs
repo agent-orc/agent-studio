@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.Goals;
 using AgentStudio.Registry;
+using AgentStudio.Security;
 using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -156,7 +157,7 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
         string Id(int index) => "prs_" + index.ToString("x32");
         TeamBriefPerson Person(int index) => new("Maximiliane " + index);
         var answer = new TeamBriefResponse(
-            new("partly-working", at, TeamStopReasons.PermissionEnded, at, "ending", true, 30, 20),
+            new("partly-working", at, TeamStopReasons.PermissionEnded, at, "ending", TeamGrantDurations.UntilEnded, true, 30, 20),
             Enumerable.Range(0, 20).Select(goal => new TeamBriefGoal("PROJ-002", "Agent Studio", "AGT-G" + goal, Words(120), "goal", "waiting-for-owner")
             {
                 Steps = 20, StepsDone = 3, Next = Words(120), WaitsFor = Words(120), Since = at, Lead = Person(goal),

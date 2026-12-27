@@ -19,7 +19,8 @@ export interface FilterSelectOption {
 })
 export class FilterSelectComponent {
   readonly label = input.required<string>();
-  readonly allLabel = input.required<string>();
+  /** The first option, which clears the filter; `null` when a choice is always needed. */
+  readonly allLabel = input.required<string | null>();
   readonly options = input.required<readonly FilterSelectOption[]>();
   /** The chosen value; `''` selects the first option. */
   readonly value = input('');

@@ -19,10 +19,11 @@ internal static class TeamBriefGoalKinds
 
 /// <summary>
 /// The team's state (<see cref="TeamStandingPolicy"/>). <see cref="CanRenew"/> says whether this person may
-/// renew the permission; it does not say that a renewal is due.
+/// renew the permission; it does not say that a renewal is due. <see cref="PermissionDuration"/> is the
+/// Owner's choice (<see cref="AgentStudio.Security.TeamGrantDurations"/>) that a renewal uses.
 /// </summary>
 internal sealed record TeamBriefTeam(string State, DateTime? Since, string? Reason, DateTime? PermissionEndsAt,
-    string? Permission, bool CanRenew, int Members, int WorkingMembers);
+    string? Permission, string PermissionDuration, bool CanRenew, int Members, int WorkingMembers);
 
 /// <summary>
 /// One goal, or one limit the goals keep to. A goal has steps; a limit has what is checked, its threshold

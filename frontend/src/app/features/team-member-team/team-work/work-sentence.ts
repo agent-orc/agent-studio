@@ -63,6 +63,9 @@ export function workNotice(team: TeamFacts, now: Date): WorkNotice | null {
     switch (team.reason) {
       case 'permission-ended':
         return { label, text: `The team's permission has ended. No member starts until ${who} it.`, action: team.canRenew ? 'renew' : null };
+      case 'permission-paused':
+        return { label, text: `The members completed no run for 30 days, so they paused. No member starts until ${who} the permission.`,
+          action: team.canRenew ? 'renew' : null };
       case 'no-members': return { label, text: 'No member is active in this team.', action: people };
       case 'not-onboarded': return { label, text: 'The members are still being hired. They start when their trial has ended.', action: people };
       case 'paused': return { label, text: 'All members are paused. A member starts again when the owner resumes it.', action: people };

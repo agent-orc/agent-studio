@@ -293,7 +293,7 @@ public sealed record ProjectExecutionDefinition(
     public ProjectDeploymentDefinition? Deployment { get; init; }
     public ProjectStructureDefinition? Structure { get; init; }
     public IReadOnlyList<ProjectTestSelectionArea> TestSelection { get; init; } = [];
-    /// <summary>Optional path-scoped build and preparation commands for integration compile checks only.</summary>
+    /// <summary>Optional path-scoped build and preparation commands for integration compile checks. Fast reviews use the same build scopes.</summary>
     public IReadOnlyList<ProjectTestSelectionArea> IntegrationBuild { get; init; } = [];
     /// <summary>Exact paths or directory prefixes outside this project's build and test inputs.</summary>
     public IReadOnlyList<string> VerificationNeutralPaths { get; init; } = [];

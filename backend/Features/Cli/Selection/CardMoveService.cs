@@ -16,7 +16,8 @@ public sealed record CardMoveResponse(CardMove? Move, string? Reason);
 public sealed class CardMoveService(CardMoveStore store, TaskScannerService scanner, TimelineLog timeline,
     AttemptAuthorityService authority, PickupLockFile pickup, QuotaService quota, CliQuotaCapsService caps,
     ModelSelectionPolicyStore selectionPolicy, CliQuotaFallbackService fallback, ModelRoutingPolicyRegistry routing,
-    V1ReviewExecutorRegistry hosts, ProviderFitRegistry fitRegistry, DispatchStore dispatch, TimeProvider clock,
+    V1ReviewExecutorRegistry hosts, ProviderFitRegistry fitRegistry, DispatchStore dispatch,
+    RemoteDispatchRejectionStore rejections, TimeProvider clock,
     LaneMutexRegistry? lanes = null, QuotaHistoryStore? history = null)
 {
     /// <summary>The route-move budget of one round (QD-D2 option B).</summary>
@@ -271,6 +272,12 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
             if (!timeline.Append(currentCard.FolderPath, evt, e => e.Kind == TimelineEventKinds.DistributionMove &&
                 e.Details?.GetValueOrDefault("moveId") == move.Id && e.Details.GetValueOrDefault("operation") == operation))
                 throw new IOException("Could not record distribution move timeline event.");
+            // AGT-5515: before the receipt, so an interrupted clear is repeated. The late
+            // apply receipt of an ended move changes no route.
+            var cleared = operation == "apply"
+                ? move.EndReason is not null || rejections.ClearForRouteChange(currentCard, move.From, Target(move))
+                : rejections.ClearForRouteChange(currentCard, Target(move), StoredRoute(currentCard));
+            if (!cleared) throw new IOException("Could not clear the obsolete dispatch refusal of the moved card.");
             store.Transact<bool>(rows =>
             {
                 var current = rows.Single(m => m.Id == move.Id);

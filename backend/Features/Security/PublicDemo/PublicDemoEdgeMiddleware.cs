@@ -103,6 +103,13 @@ public sealed class PublicDemoEdgeMiddleware(
             return;
         }
 
+        // AGT-5446: the demo has no push messages, so the routes do not exist here.
+        if (AgentStudio.Operator.OperatorPushEndpoints.Owns(path))
+        {
+            await Deny(context, StatusCodes.Status404NotFound, "push-disabled", "Push messages are not available.");
+            return;
+        }
+
         var isApi = path.Equals("/api", StringComparison.OrdinalIgnoreCase)
                     || path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase);
         if (!isReplayIngest)

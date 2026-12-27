@@ -2785,6 +2785,8 @@ public static class V1ReviewPlaneEndpoints
                     ? Contract.ReviewLibraryStepPolicy.RequiredCapabilities(plan)
                     : [],
                 TestLevel = review.Subject.Plan?.TestLevel,
+                DeferredBuildCommands = review.Subject.Plan?.SuiteSelection?.OmittedBuilds?
+                    .Where(build => build.RunsAtIntegration).Select(build => build.Command).ToArray() ?? [],
                 BuildTestGate = buildTestGate switch
                 {
                     RemoteBuildTestGateClass.Passed => ReviewBuildTestGateClasses.Passed,
@@ -3393,7 +3395,9 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string>? changedFiles = null,
         VerifyPlan? verifyOverride = null,
         IReadOnlyList<string>? dotNetReviewReasons = null,
-        VerifyPlan? declaredOverride = null)
+        VerifyPlan? declaredOverride = null,
+        BuildCommandScope? buildScope = null,
+        bool integrationRunsReleaseCheck = false)
     {
         var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
@@ -3418,6 +3422,14 @@ public static class V1ReviewPlaneEndpoints
                 Commands = verify.Commands.Take(firstTest).Concat(guards)
                     .Concat(verify.Commands.Skip(firstTest)).ToArray(),
             };
+        }
+        // Last, because the guards above can add a test that reads the solution build.
+        IReadOnlyList<Contract.ReviewOmittedBuildDto> omittedBuilds = [];
+        if (buildScope is not null)
+        {
+            var (kept, omitted) = buildScope.ForReview(declared, verify.Commands, integrationRunsReleaseCheck);
+            verify = verify with { Commands = kept };
+            omittedBuilds = omitted;
         }
         var preparationPlan = GatePreparationPlanner.PlanWithSkips(
                 repositoryPath ?? string.Empty,
@@ -3536,9 +3548,13 @@ public static class V1ReviewPlaneEndpoints
             BuildProfileFingerprint: BuildProfileValidationFingerprint.Create(profile),
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
-            SuiteSelection = suiteAudit is null ? null : new Contract.ReviewSuiteSelectionDto(
+            SuiteSelection = suiteAudit is null
+                ? omittedBuilds.Count == 0 ? null
+                    : new Contract.ReviewSuiteSelectionDto([], [], []) { OmittedBuilds = omittedBuilds }
+                : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
                 {
+                    OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
                     SuiteCommands = suiteAudit.SuiteCommands,
                     SuiteSteps = suiteAudit.SuiteCommands.Where(suite => commands.Any(command =>
                         command.Arguments.Contains(suite.Value)))

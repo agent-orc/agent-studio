@@ -5,15 +5,21 @@
  */
 
 /** Why a member or the team does not work; the server names the reason as a code. */
-type TeamStopReason = 'permission-ended' | 'permission-missing' | 'paused' | 'not-onboarded' | 'operator-stop' | 'no-members';
+type TeamStopReason =
+  'permission-ended' | 'permission-paused' | 'permission-missing' | 'paused' | 'not-onboarded' | 'operator-stop' | 'no-members';
+
+/** How long a renewal lasts, as the server names it. */
+export type TeamPermissionDuration = '7-days' | '30-days' | '90-days' | 'until-ended';
 
 export interface TeamFacts {
   readonly state: 'working' | 'partly-working' | 'standing-still';
   readonly since?: string;
   readonly reason?: TeamStopReason;
   readonly permissionEndsAt?: string;
-  /** Absent when no member needs a permission. */
+  /** Absent when no member needs a permission, or when nobody works and no permission ended. */
   readonly permission?: 'valid' | 'ending' | 'ended';
+  /** What a renewal gives; an older server leaves it out. */
+  readonly permissionDuration?: TeamPermissionDuration;
   readonly canRenew: boolean;
   readonly members: number;
   readonly workingMembers: number;

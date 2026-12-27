@@ -42,6 +42,13 @@ describe('workNotice', () => {
       text: "The team's permission has ended. No member starts until the owner renews it." });
   });
 
+  it('offers the renewal when the members paused after 30 days without a run', () => {
+    const paused = team({ state: 'standing-still', reason: 'permission-paused', permission: undefined, since: at(23, 8) });
+    expect(workNotice(paused, now)).toEqual({ label: 'Standing still since 23 December', action: 'renew',
+      text: 'The members completed no run for 30 days, so they paused. No member starts until you renew the permission.' });
+    expect(workNotice({ ...paused, canRenew: false }, now)?.action).toBeNull();
+  });
+
   it('counts the hours before the permission ends', () => {
     const ending = (end: Date) => workNotice(team({ permission: 'ending', permissionEndsAt: end.toISOString() }), now);
     expect(ending(new Date(2026, 11, 26, 4, 50))).toEqual({ label: 'Permission ends soon', action: 'renew',

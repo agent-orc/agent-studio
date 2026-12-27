@@ -1,5 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
+import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import { countText, sentenceStart } from './decide-item';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
 export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
@@ -42,6 +42,38 @@ export interface TeamNotice {
   readonly renew: boolean;
 }
 
+interface RenewalTexts {
+  readonly button: string;
+  readonly renewed: string;
+  readonly sheet: string;
+}
+
+const datedRenewal = (days: number): RenewalTexts => ({
+  button: `Renew for ${days} days`,
+  renewed: `The permission is renewed for ${days} days.`,
+  sheet: `The members get their permission for ${days} more days. This needs your second factor.`,
+});
+
+const RENEWALS: Readonly<Record<TeamPermissionDuration, RenewalTexts>> = {
+  '7-days': datedRenewal(7),
+  '30-days': datedRenewal(30),
+  '90-days': datedRenewal(90),
+  'until-ended': {
+    button: 'Continue the team',
+    renewed: 'The team works until you end it.',
+    sheet: 'The members may work until you end it. This needs your second factor.',
+  },
+};
+
+/** The words around a renewal, by the duration the Owner chose; without a known one they name no number. */
+export function renewalTexts(duration: TeamPermissionDuration | undefined): RenewalTexts {
+  return (duration && RENEWALS[duration]) ?? {
+    button: 'Renew the permission',
+    renewed: 'The permission is renewed.',
+    sheet: 'The members get their permission again. This needs your second factor.',
+  };
+}
+
 function sinceText(iso: string | undefined, now: Date): string {
   return iso ? ` since ${momentText(iso, now).replace(/ \d\d:\d\d$/, '')}` : '';
 }
@@ -57,17 +89,20 @@ export function teamLead(brief: TeamBrief): string {
   return team.members === 1 ? `1 member works${target}.` : `${team.members} members work${target}.`;
 }
 
-/** What a person must know before anything else: the team stands still, or its permission ends or ended. */
+/** What a person must know before anything else: the team stands still, members paused, or the permission ends or ended. */
 export function teamNotice(team: TeamFacts, now: Date): TeamNotice | null {
   const again = team.canRenew ? 'after you renew it' : 'after the owner renews it';
   const renew = team.canRenew && (team.permission === 'ending' || team.permission === 'ended');
+  const paused = 'The members completed no run for 30 days, so they paused. '
+    + `They start again ${team.canRenew ? 'after you continue them' : 'after the owner continues them'}.`;
   if (team.state === 'standing-still') {
     const title = 'The team stands still' + sinceText(team.since, now);
     switch (team.reason) {
       // The empty member list says it.
       case 'no-members': return null;
       case 'permission-ended':
-        return { title, text: `The permission of the members ended after seven days. They start again ${again}.`, renew };
+        return { title, text: `The permission of the members ended. They start again ${again}.`, renew };
+      case 'permission-paused': return { title, text: paused, renew: team.canRenew };
       case 'paused': return { title, text: 'All members are paused. The owner starts them again on the desktop.', renew: false };
       case 'not-onboarded': return { title, text: 'The members are still being prepared. The owner starts them on the desktop.', renew: false };
       case 'operator-stop': return { title, text: 'Someone stopped all agents. The owner starts them again on the desktop.', renew: false };
@@ -76,6 +111,7 @@ export function teamNotice(team: TeamFacts, now: Date): TeamNotice | null {
   }
   if (team.permission === 'ended')
     return { title: 'Some members stand still' + sinceText(team.since, now), text: `Their permission ended. They start again ${again}.`, renew };
+  if (team.reason === 'permission-paused') return { title: 'Some members paused', text: paused, renew: team.canRenew };
   if (team.permission === 'ending')
     return { title: `The permission ends ${momentText(team.permissionEndsAt ?? '', now)}`,
       text: `Then the team stands still. ${team.canRenew ? 'Renew it now' : 'The owner can renew it now'}, and the work goes on.`, renew };
@@ -145,6 +181,7 @@ export function memberState(member: TeamMember): StateText {
   switch (member.state) {
     case 'working': return { tone: 'success', label: 'Works' };
     case 'paused': return { tone: 'neutral', label: 'Paused' };
+    case 'permission-paused': return { tone: 'warning', label: 'Paused' };
     case 'not-onboarded': return { tone: 'neutral', label: 'Starts soon' };
     default: return { tone: 'warning', label: 'Stopped' };
   }
