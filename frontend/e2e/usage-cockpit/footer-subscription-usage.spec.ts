@@ -292,7 +292,7 @@ test('footer omits the separator when usage has no visible entries', async ({ pa
   await expect(page.getByTestId('status-bar-separator')).toHaveCount(0);
 });
 
-test('local profile shows Settings without an account control', async ({ page }) => {
+test('local profile shows Settings and an account control with only the theme', async ({ page }) => {
   test.setTimeout(90_000);
   page.setDefaultNavigationTimeout(60_000);
   await page.route('**/api/auth/status', route => route.fulfill({ json: {
@@ -305,7 +305,12 @@ test('local profile shows Settings without an account control', async ({ page })
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('studio-nav-settings')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('studio-titlebar-defaults')).toBeVisible();
-  await expect(page.getByTestId('studio-titlebar-account')).toHaveCount(0);
+  // AGT-5402: without an account the control keeps the theme menu and offers no sign-out.
+  await expect(page.getByTestId('studio-titlebar-account')).toHaveAccessibleName('Theme and account');
+  await page.getByTestId('studio-titlebar-account').click();
+  await expect(page.getByTestId('studio-account-menu-item-theme-system')).toBeVisible();
+  await expect(page.getByTestId('studio-account-menu-item-sign-out')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('status-bar').getByText('Settings', { exact: true })).toHaveCount(0);
 });
 
