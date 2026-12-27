@@ -1,177 +1,258 @@
-using System.Security.Cryptography;
-using System.Text;
+using System.Runtime.InteropServices;
+using AgentStudio.Diagnostics;
 
 namespace AgentStudio.TestRuns;
 
-internal sealed record TestRunDistances(
-    IReadOnlyDictionary<string, Dictionary<string, int>> ToAncestors,
-    IReadOnlyDictionary<string, Dictionary<string, int>> ToRuns)
+/// <summary>
+/// What one card asks the history: does a review commit or a test run contain
+/// <paramref name="Anchor"/>, or else one of <paramref name="IntegrationMerges"/>?
+/// </summary>
+internal sealed record CardAncestryQuery(
+    string Anchor,
+    IReadOnlyList<string> IntegrationMerges,
+    IReadOnlyList<string> ReviewCommits);
+
+/// <summary>Distances per pair of commits that one read answered.</summary>
+internal sealed class TestRunDistances
 {
-    public static readonly TestRunDistances Empty = new(
-        new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase),
-        new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase));
+    private readonly Dictionary<(string Source, string Target), int?> _pairs = [];
+
+    /// <summary>
+    /// Parent edges from <paramref name="source"/> to <paramref name="target"/>,
+    /// or null when the source does not contain the target.
+    /// </summary>
+    public int? Between(string source, string target) => Same(source, target)
+        ? 0
+        : _pairs.GetValueOrDefault(Pair(source, target));
+
+    internal bool Knows(string source, string target) =>
+        Same(source, target) || _pairs.ContainsKey(Pair(source, target));
+
+    internal void Set(string source, string target, int? distance) => _pairs[Pair(source, target)] = distance;
+
+    private static bool Same(string source, string target) =>
+        string.Equals(source, target, StringComparison.OrdinalIgnoreCase);
+
+    private static (string, string) Pair(string source, string target) =>
+        (source.ToLowerInvariant(), target.ToLowerInvariant());
 }
 
+/// <summary>
+/// Keeps one small answer per pair of commits. The history behind a full
+/// commit id does not change, so an answer stays valid for the process.
+/// </summary>
 internal sealed class TestRunAncestryCache
 {
-    private const long BudgetBytes = 160L * 1024 * 1024;
-    private readonly ByteBudgetLruCache<Dictionary<string, int>> _distances = new(BudgetBytes);
+    // 16 MB together. Test runs ask for every card, review reports only for
+    // their own card. Separate shares keep many test runs from evicting the
+    // answers of the reports, which need one walk per report to rebuild.
+    internal const long ReviewBudgetBytes = 4L * 1024 * 1024;
+    internal const long RunBudgetBytes = 12L * 1024 * 1024;
+
+    private readonly ByteBudgetLruCache<PairAnswer> _reviewPairs = new(ReviewBudgetBytes);
+    private readonly ByteBudgetLruCache<PairAnswer> _runPairs = new(RunBudgetBytes);
     private long _computations;
 
+    /// <summary>Number of history walks since the start of the process.</summary>
     internal long Computations => Interlocked.Read(ref _computations);
 
+    public IEnumerable<BoundedCacheReading> BoundedCaches()
+    {
+        yield return Reading("review-ancestry-pairs", _reviewPairs);
+        yield return Reading("run-ancestry-pairs", _runPairs);
+    }
+
+    /// <summary>
+    /// Answers for each card whether its review commits and the test runs
+    /// contain it, and for the runs that do not, whether the card contains the
+    /// run. Only pairs without a cached answer are computed.
+    /// </summary>
     public TestRunDistances Read(
         string repo,
-        IReadOnlyList<string> runCommits,
-        IEnumerable<string> scopedCommits,
-        IEnumerable<string> anchors,
+        IEnumerable<string> runCommits,
+        IReadOnlyCollection<CardAncestryQuery> cards,
         Func<string, IReadOnlyCollection<string>, IReadOnlyDictionary<string, IReadOnlyList<string>>> readGraph)
     {
-        var runs = DistinctTips(runCommits).ToArray();
-        var forward = DistinctTips(runs.Concat(scopedCommits)).ToArray();
-        if (forward.Length == 0) return TestRunDistances.Empty;
+        var result = new TestRunDistances();
+        var runs = runCommits.Where(IsPresent).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (runs.Length == 0 && cards.All(card => card.ReviewCommits.Count == 0)) return result;
 
-        var prefix = CachePrefix(repo);
-        // Anchor results answer queries against this set of runs. A run's state,
-        // result, or branch does not affect the distances.
-        var runSet = prefix is not null && runs.Length > 0 && runs.All(IsObjectId)
-            ? prefix + Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(
-                string.Join(',', runs.Select(sha => sha.ToLowerInvariant()).Order(StringComparer.Ordinal))))) + "\0"
-            : null;
-        var ancestorMaps = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
-        var anchorMaps = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
-        var missingForward = ReadCached(forward, prefix, ancestorMaps);
-        var missingAnchors = ReadCached(DistinctTips(anchors), runSet, anchorMaps);
+        var view = GitHistoryView.Capture(repo);
+        var reviews = new PairReader(_reviewPairs, view, result);
+        var runPairs = new PairReader(_runPairs, view, result);
+        var openReviews = OpenCards(reviews,
+            cards.SelectMany(card => card.ReviewCommits.Where(IsPresent).Select(commit => (commit, card))));
+        var openRuns = OpenCards(runPairs, runs.SelectMany(run => cards.Select(card => (run, card))));
+        // An open run pair may turn out as not contained, so the one graph read
+        // already covers the history behind the card.
+        var openAnchors = OpenReversePairs(runPairs, runs, cards).Select(pair => pair.Anchor);
+        var tips = openReviews.Keys.Concat(openRuns.Keys).Concat(openAnchors)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (tips.Length == 0) return result;
 
-        if (missingForward.Count == 0 && missingAnchors.Count == 0)
-            return new(ancestorMaps, anchorMaps);
-
-        var refs = DistinctTips(missingForward.Concat(missingAnchors)).ToArray();
-        var graph = readGraph(repo, refs);
-        var canPublish = prefix is not null && prefix == CachePrefix(repo);
-        foreach (var tip in missingForward)
-        {
-            var distances = Distances(graph, tip);
-            ancestorMaps.Add(tip, distances);
-            if (canPublish && IsObjectId(tip) && graph.ContainsKey(tip))
-                Store(prefix!, tip, distances);
-        }
-        if (missingAnchors.Count > 0)
-        {
-            ReadAnchorDistances(graph, runs, missingAnchors, anchorMaps);
-            if (canPublish && runSet is not null)
-            {
-                foreach (var anchor in missingAnchors)
-                    if (IsObjectId(anchor) && graph.ContainsKey(anchor))
-                        Store(runSet, anchor, anchorMaps[anchor]);
-            }
-        }
-        Interlocked.Add(ref _computations, missingForward.Count + missingAnchors.Count);
-        return new(ancestorMaps, anchorMaps);
+        var graph = new CommitGraphIndex(readGraph(repo, tips));
+        var publish = view is not null && view == GitHistoryView.Capture(repo);
+        ComputeCards(reviews, openReviews, graph, publish);
+        ComputeCards(runPairs, openRuns, graph, publish);
+        ComputeReversePairs(runPairs, OpenReversePairs(runPairs, runs, cards), graph, publish);
+        return result;
     }
 
-    private static void ReadAnchorDistances(
-        IReadOnlyDictionary<string, IReadOnlyList<string>> graph,
-        IReadOnlyList<string> runs,
-        IReadOnlyList<string> anchors,
-        Dictionary<string, Dictionary<string, int>> anchorMaps)
+    /// <summary>Cards by source commit for which the cached answers do not decide the match.</summary>
+    private static Dictionary<string, List<CardAncestryQuery>> OpenCards(
+        PairReader pairs, IEnumerable<(string Source, CardAncestryQuery Card)> requests)
     {
-        // A path from an anchor to a run through parent edges has the same
-        // length as the reversed path. Walk from each run once and retain only
-        // the answers for missing anchors. Every relevant edge was read from
-        // those anchors even if none of the run tips needed a fresh map.
-        var childrenByParent = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (child, parents) in graph)
+        var open = new Dictionary<string, List<CardAncestryQuery>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (source, card) in requests)
         {
-            foreach (var parent in parents)
+            if (!OpenTargets(pairs, source, card).Any()) continue;
+            if (!open.TryGetValue(source, out var cards)) open.Add(source, cards = []);
+            cards.Add(card);
+        }
+        return open;
+    }
+
+    // The integration merges matter only when the source does not contain the
+    // anchor. An open anchor alone is enough: if the walk does not find it, the
+    // walk has seen the whole history and also answers the merges.
+    private static IEnumerable<string> OpenTargets(PairReader pairs, string source, CardAncestryQuery card)
+    {
+        if (!pairs.TryRead(source, card.Anchor)) return [card.Anchor];
+        return pairs.Result.Between(source, card.Anchor) is null
+            ? card.IntegrationMerges.Where(merge => !pairs.TryRead(source, merge))
+            : [];
+    }
+
+    private void ComputeCards(
+        PairReader pairs, Dictionary<string, List<CardAncestryQuery>> open, CommitGraphIndex graph, bool publish)
+    {
+        foreach (var (source, cards) in open)
+        {
+            var targets = cards.SelectMany(card => OpenTargets(pairs, source, card)).ToArray();
+            // A run of a reviewed commit may already be answered by the review pairs.
+            if (targets.Length == 0) continue;
+            var distance = Walk(graph, source, targets);
+            var store = publish && distance is not null;
+            foreach (var card in cards)
             {
-                if (!childrenByParent.TryGetValue(parent, out var children))
-                    childrenByParent.Add(parent, children = []);
-                children.Add(child);
+                pairs.Add(source, card.Anchor, distance?.Invoke(card.Anchor), store);
+                if (pairs.Result.Between(source, card.Anchor) is not null) continue;
+                foreach (var merge in card.IntegrationMerges)
+                    pairs.Add(source, merge, distance?.Invoke(merge), store);
             }
         }
+    }
 
-        var maps = anchors.Select(anchor => new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)).ToArray();
+    /// <summary>Unanswered pairs from a card to a run that contains neither the card nor its merges.</summary>
+    private static List<(string Anchor, string Run)> OpenReversePairs(
+        PairReader pairs, string[] runs, IReadOnlyCollection<CardAncestryQuery> cards)
+    {
+        var open = new List<(string, string)>();
         foreach (var run in runs)
-        {
-            var descendants = Distances(childrenByParent, run);
-            for (var index = 0; index < anchors.Count; index++)
-                if (descendants.TryGetValue(anchors[index], out var distance))
-                    maps[index].Add(run, distance);
-        }
-        for (var index = 0; index < anchors.Count; index++)
-            anchorMaps.Add(anchors[index], maps[index]);
+            foreach (var card in cards)
+                if (pairs.Result.Between(run, card.Anchor) is null
+                    && card.IntegrationMerges.All(merge => pairs.Result.Between(run, merge) is null)
+                    && !pairs.TryRead(card.Anchor, run))
+                    open.Add((card.Anchor, run));
+        return open;
     }
 
-    private List<string> ReadCached(
-        IEnumerable<string> tips, string? prefix, Dictionary<string, Dictionary<string, int>> result)
+    private void ComputeReversePairs(
+        PairReader pairs, List<(string Anchor, string Run)> open, CommitGraphIndex graph, bool publish)
     {
-        var missing = new List<string>();
-        foreach (var tip in tips)
+        // A path from a card to a run has the same length from either end.
+        // Walk from the side with fewer commits: from a few new cards to their
+        // ancestors, or from a few runs to their descendants.
+        var byAnchor = open.ToLookup(pair => pair.Anchor, pair => pair.Run, StringComparer.OrdinalIgnoreCase);
+        var byRun = open.ToLookup(pair => pair.Run, pair => pair.Anchor, StringComparer.OrdinalIgnoreCase);
+        var children = byRun.Count < byAnchor.Count;
+        foreach (var group in children ? byRun : byAnchor)
         {
-            if (prefix is not null && IsObjectId(tip)
-                && _distances.TryGet(prefix + tip.ToLowerInvariant(), static _ => true, out var cached))
-                result.Add(tip, cached);
-            else
-                missing.Add(tip);
-        }
-        return missing;
-    }
-
-    private void Store(string prefix, string tip, Dictionary<string, int> distances)
-    {
-        var key = prefix + tip.ToLowerInvariant();
-        // Charge dictionary capacity and each SHA string even when several
-        // maps share the strings from the same graph read.
-        var bytes = 256L + 2L * key.Length + 28L * distances.EnsureCapacity(0) + 152L * distances.Count;
-        _distances.Set(key, distances, bytes);
-    }
-
-    private static string? CachePrefix(string repo)
-    {
-        var common = ReadOnlyGitRefFingerprint.ResolveCommonDirectory(repo);
-        // Shallow boundaries, grafts and replace refs can change the Git view
-        // of a fixed SHA. Packed replacements can only change on a rewrite.
-        if (common is null || File.Exists(Path.Combine(common, "shallow"))
-            || File.Exists(Path.Combine(common, "info", "grafts"))
-            || Directory.Exists(Path.Combine(common, "refs", "replace"))
-            || Directory.Exists(Path.Combine(common, "reftable")))
-            return null;
-        try
-        {
-            var packed = new FileInfo(Path.Combine(common, "packed-refs"));
-            return packed.Exists ? $"{common}\0{packed.Length}:{packed.LastWriteTimeUtc.Ticks}\0" : $"{common}\0\0";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            SilentCatch.Note(ex, "TestRunAncestryCache: packed refs unavailable");
-            return null;
-        }
-    }
-
-    private static bool IsObjectId(string value) => value.Length is 40 or 64 && value.All(char.IsAsciiHexDigit);
-
-    private static IEnumerable<string> DistinctTips(IEnumerable<string> tips) => tips
-        .Where(tip => !string.IsNullOrWhiteSpace(tip))
-        .Distinct(StringComparer.OrdinalIgnoreCase);
-
-    internal static Dictionary<string, int> Distances<TNeighbors>(
-        IReadOnlyDictionary<string, TNeighbors> graph, string start)
-        where TNeighbors : IReadOnlyList<string>
-    {
-        var distances = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { [start] = 0 };
-        var queue = new Queue<string>();
-        queue.Enqueue(start);
-        while (queue.TryDequeue(out var current))
-        {
-            if (!graph.TryGetValue(current, out var neighbors)) continue;
-            var distance = distances[current] + 1;
-            for (var index = 0; index < neighbors.Count; index++)
+            var distance = Walk(graph, group.Key, group, children);
+            foreach (var other in group)
             {
-                var next = neighbors[index];
-                if (distances.TryAdd(next, distance)) queue.Enqueue(next);
+                var (anchor, run) = children ? (other, group.Key) : (group.Key, other);
+                pairs.Add(anchor, run, distance?.Invoke(other), publish && graph.Contains(anchor));
             }
         }
-        return distances;
+    }
+
+    /// <summary>One counted walk, or null when Git does not know the start commit.</summary>
+    private Func<string, int?>? Walk(
+        CommitGraphIndex graph, string start, IEnumerable<string> targets, bool children = false)
+    {
+        if (!graph.Contains(start)) return null;
+        Interlocked.Increment(ref _computations);
+        return graph.Walk(start, targets, children);
+    }
+
+    private static BoundedCacheReading Reading(string name, ByteBudgetLruCache<PairAnswer> cache)
+    {
+        var (entries, bytes) = cache.Usage();
+        return new BoundedCacheReading(nameof(TestRunService), name, entries, bytes,
+            cache.BudgetBytes, null, "Git commit graph");
+    }
+
+    private static bool IsPresent(string commit) => !string.IsNullOrWhiteSpace(commit);
+
+    private sealed record PairAnswer(int? Distance)
+    {
+        public static readonly PairAnswer NotContained = new((int?)null);
+    }
+
+    /// <summary>Reads and writes the answers of one cache under one view of the history.</summary>
+    private sealed class PairReader(ByteBudgetLruCache<PairAnswer> cache, string? view, TestRunDistances result)
+    {
+        // Upper estimate for the string header, dictionary slot with growth
+        // reserve, list node, entry and answer. The key text comes on top.
+        private const long EntryOverheadBytes = 200;
+
+        private readonly Dictionary<string, string?> _packed = new(StringComparer.Ordinal);
+
+        public TestRunDistances Result => result;
+
+        public bool TryRead(string source, string target)
+        {
+            if (result.Knows(source, target)) return true;
+            if (Key(source, target) is not { } key) return false;
+            if (cache.TryGet(key, static _ => true, out var answer))
+            {
+                result.Set(source, target, answer.Distance);
+                return true;
+            }
+            // History has no cycles: a target that contains the source is not
+            // contained in it. One entry answers both directions.
+            if (!cache.TryGet(Key(target, source)!, static _ => true, out var opposite) || opposite.Distance is null)
+                return false;
+            result.Set(source, target, null);
+            return true;
+        }
+
+        public void Add(string source, string target, int? distance, bool store)
+        {
+            if (result.Knows(source, target)) return;
+            result.Set(source, target, distance);
+            if (!store || Key(source, target) is not { } key) return;
+            cache.Set(key, distance is null ? PairAnswer.NotContained : new PairAnswer(distance),
+                EntryOverheadBytes + 2L * key.Length);
+            if (distance is not null) cache.Remove(Key(target, source)!);
+        }
+
+        private string? Key(string source, string target) =>
+            view is not null && Pack(source) is { } from && Pack(target) is { } to ? view + from + to : null;
+
+        // Commit ids are packed as bytes, which keeps a key at a third of its
+        // hex text. Null for a name that is not a full commit id.
+        private string? Pack(string commit)
+        {
+            if (!_packed.TryGetValue(commit, out var packed))
+            {
+                packed = IsObjectId(commit) ? new string(MemoryMarshal.Cast<byte, char>(Convert.FromHexString(commit))) : null;
+                _packed.Add(commit, packed);
+            }
+            return packed;
+        }
+
+        private static bool IsObjectId(string value) => value.Length is 40 or 64 && value.All(char.IsAsciiHexDigit);
     }
 }
