@@ -23,6 +23,8 @@ export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';
 export * from './components/segmented-control/segmented-control.component';
+export * from './components/setting-group/setting-group.component';
+export * from './components/setting-row/setting-row.component';
 export * from './components/sidesheet/sidesheet.component';
 export * from './components/status-indicator/status-indicator.component';
 export * from './components/studio-icon/studio-icon.component';
