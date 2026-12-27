@@ -230,6 +230,15 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
+group of machines whose sign-in at one provider is confirmed invalid. The event
+is installation-wide, suggests `owner.decide`, and names the machines, the time
+since when and the number of waiting cards in `reason`. The first `evidence`
+link opens the page of the first machine. The event clears when every named
+machine is signed in again. Only a person can sign in; an operator hands the
+item to the Owner. See
+[Sign-in requests](../system/domains/runner.md).
+
 The quota distribution round service publishes `quota.reset-headroom` and
 `quota.near-limit` (AGT-5246). Both are installation-wide and suggest
 `capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly

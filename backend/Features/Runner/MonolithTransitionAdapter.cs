@@ -75,6 +75,25 @@ public static class MonolithTransitionAdapter
     internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
         => ReviewCapabilityBlockerPolicy.Reason(missing);
 
+    internal static ProviderSignInRun NextProviderSignIn(ProviderSignInRun? run, CapabilityHealthDto report)
+        => ProviderSignInPolicy.Next(run, ProviderSignInPolicy.Classify(report), report.AdvertisedAt, report.FreshUntil);
+
+    internal static (ProviderSignInState State, DateTime SinceUtc) HostSignIn(
+        IReadOnlyCollection<ProviderSignInRun> roles, DateTime nowUtc) => ProviderSignInPolicy.Host(roles, nowUtc);
+
+    internal static IReadOnlyList<IReadOnlyList<StallSignInHost>> GroupSignIns(IEnumerable<StallSignInHost> hosts)
+        => ProviderSignInPolicy.Group(hosts);
+
+    internal static IReadOnlyList<StallSignInHost> ExtendSignIns(IReadOnlyList<StallSignInHost> open,
+        IEnumerable<StallSignInHost> unnamed) => ProviderSignInPolicy.Extend(open, unnamed);
+
+    internal static bool SignInsRecovered(IEnumerable<ProviderSignInState> named) => ProviderSignInPolicy.Recovered(named);
+
+    internal static string SignInTitle(string provider, IReadOnlyList<StallSignInHost> hosts)
+        => ProviderSignInPolicy.Title(provider, hosts);
+
+    internal static StallInterventionPlan SignInRequest(StallSignInFacts facts) => ProviderSignInPolicy.Plan(facts);
+
     internal static bool IsCheckoutIncidentCandidate(string project, string state)
         => CheckoutIncidentRecoveryPolicy.IsCandidate(project, state);
 

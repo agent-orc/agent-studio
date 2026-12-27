@@ -4177,8 +4177,8 @@ Proposals and escalations are recorded in every mode except `off`.
 | `host-offline`, `idle-capacity` of a review daemon or pull gate worker | Restart the allowlisted service through the Operations Server (`service.restart`) only while the host is drained and waiting work is claimable. Review needs fresh zero-slot telemetry and no host-owned review lease; a pull gate worker needs zero claimed jobs and a queued pull gate job. When SSH fallback uses the same host, its remote slot sample must also be fresh and empty. Pending batch members do not count | A1 | The Operations Server attempt reports `restarted` |
 | The same with running or unknown work, or nothing claimable (pending batch gate members wait for the batch plan, not for the gate worker) | Proposal to restart once the work finished or to check the worker | A2 | None |
 | Gate host reports every slot busy while this Studio holds none and runs no batch or per-task gate (orphaned gate workers after a Studio restart) | Proposal to stop the orphaned workers (`propose-release-gate-slots`; the automatic release is AGT-3237) | A2 | None |
-| `provider-auth-invalid` on a review host with healthy hosts | Route the provider away from the host until its login works again, and propose the renewal | A1 + A2 | The review registry no longer admits `provider-auth:<provider>` on the host |
-| `provider-auth-invalid` on a coding host | Proposal to renew the login | A2 | None |
+| `provider-auth-invalid` on a review host with healthy hosts | Route the provider away from the host until its login works again. The Owner also gets the shared sign-in request below | A1 + A2 | The review registry no longer admits `provider-auth:<provider>` on the host |
+| `provider-auth-invalid` on a coding host, or on a review host without a healthy one | One sign-in request to the Owner for all machines that lost the provider together | A2 | Every named machine reports a valid sign-in |
 | `provider-rate-limited` | For each affected card in Ready whose last run ended on a rate limit and whose next run would start without a base or from an empty salvage: pin the last completed, reviewed delivery (immutable result ref and SHA) as `continuation-base.json` | A1 | The pin reads back, or the card already started from it |
 | `batch-gate-stuck` | Drop the frozen review attempts whose card (found by its authority key) is completed or positively left review; close the forming batch when its oldest Auto Review member waits past `GateMemberDeadlineHours` (6). A member with no readable card holds; Human Review and Escalated members stay with the pilot | A1 | No dropped attempt is still pending |
 | `deploy-drift` with a start error and no known missing variable | Start the service again through the Operations Server, which validates the compose configuration first | A1 | The attempt reports `restarted` |
@@ -4208,6 +4208,41 @@ case is resolved and the host reported after the proposal was decided
 (`ProposalRecoveryPolicy`); the receipt keeps its text, gains the outcome "The
 host reported after this proposal was decided." and no longer reads as a
 current proposal.
+
+**Sign-in requests (AGT-5480).** Only the Owner can renew a provider sign-in,
+so the request does not wait for a failed card. The registry remembers, for
+each runner role and provider, since when the `provider-auth:<provider>`
+reports say the same (`ProviderSignInTracker`), and `ProviderSignInPolicy`
+reads coding and review roles by the same rules:
+
+- A sign-in is confirmed invalid after 3 minutes and at least two fresh
+  reports in a row. A single failed check, a rate limit, a network failure, an
+  unverified probe, a stale report and a missing capability confirm nothing.
+  The roles of one host are joined, so a host that codes and reviews gives one
+  `auth-invalid` fact. While a host's reports tell its state, a card's
+  `CredentialInvalid` claim failure adds cards to the fact but never makes one.
+- Each pass (`IntervalSeconds`, 60) reads the reports directly and not the
+  Watcher case, so the request appears within 5 minutes of the first invalid
+  report. Machines that lost the same provider within 15 minutes of the first
+  one share a request, also when they follow later. A machine that an open
+  request names is never asked for twice.
+- The request lists the machines by display name with the time since when, and
+  the number of waiting cards that need the provider: cards in Ready with that
+  CLI, and pending reviews whose plan runs a step with it. The number is kept
+  current and can be 0. The text comes from these values only. It never
+  contains a report's detail, a token or the path of a token file.
+- It is an intervention record with the action `propose-provider-login` and the
+  machines in `signInHosts`. The decision stream publishes it as
+  `provider.sign-in-required`, so it is in Needs you and on the phone page
+  Decide, with a link to the page of the first machine. The Watcher drafts no
+  card for the same finding.
+- It closes as `superseded` with the outcome "sign-in works again" when every
+  named machine reports a valid sign-in twice in a row. A machine that is still
+  invalid or silent keeps it open. A later failure opens a new request.
+- The report history is in memory. After a restart of the Studio backend the 3
+  minutes start again, while open requests stay on disk. With
+  `StallIntervention:Mode` `off` no request opens, but open ones still close.
+
 An admission reduction also checks fresh overload or memory pressure immediately
 before the side effect. Both lowering and restoring admission use an atomic
 compare-and-set against the planned before-value, so a capacity edit made by a

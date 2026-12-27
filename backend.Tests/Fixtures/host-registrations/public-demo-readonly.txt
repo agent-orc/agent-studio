@@ -392,6 +392,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentS
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorReviewHostDriftFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorProviderSignInFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorServerCheckoutFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Tasks.ArchiveRequestFactSource
@@ -971,6 +972,7 @@ AgentStudio.Watcher.IBatchGateControl | Singleton | AgentStudio.Watcher.BatchGat
 AgentStudio.Watcher.IContinuationControl | Singleton | AgentStudio.Watcher.DeliveryContinuationControl
 AgentStudio.Watcher.IHostAdmissionControl | Singleton | AgentStudio.Watcher.ClientIdentityAdmissionControl
 AgentStudio.Watcher.IProviderRouteControl | Singleton | AgentStudio.Watcher.ReviewProviderRouteControl
+AgentStudio.Watcher.IProviderSignIns | Singleton | AgentStudio.Watcher.ProviderSignInReader
 AgentStudio.Watcher.IServiceRestartControl | Singleton | AgentStudio.Watcher.OperationsServerRestartControl
 AgentStudio.Watcher.IServiceWorkload | Singleton | AgentStudio.Watcher.ServiceWorkloadReader
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.HygieneDescriptorProbe
