@@ -1,5 +1,11 @@
 {
   "documented": {
+    "src/app/features/orchestrator/components/orchestrator-chat-model-source/orchestrator-chat-model-source.component.html": {
+      "reason": "AGT-5437: the Artifact switch is one on/off toggle for the messages of a conversation, not a choice between options.",
+      "controls": [
+        "testid:orch-chat-artifact-switch:pressed"
+      ]
+    },
     "src/app/features/mobile/pages/now/now.html": {
       "reason": "AGT-5398: the day bars are chart marks. A tap shows the number of that day and a second tap hides it; they are not a compact preference.",
       "controls": [

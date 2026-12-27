@@ -10,22 +10,34 @@ import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
 import { DecideListService } from '../../services/decide-list.service';
+import { DecideOutboxService } from '../../services/decide-outbox.service';
+import { DecideQuestionService } from '../../services/decide-question.service';
+import { MobileConnectionService } from '../../services/mobile-connection.service';
+import { MobileInstallService } from '../../services/mobile-install.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
+import { MobileScrollService } from '../../services/mobile-scroll.service';
+import { MobileUpdateService } from '../../services/mobile-update.service';
 import { MobileMenuComponent } from '../mobile-menu/mobile-menu';
+import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line';
 
 /**
  * The phone view (`#/m/<page>`): one scrolling page and the navigation bar at
  * the bottom. Each page loads lazily; the scroll position of every address is
  * kept while the person switches pages. Sub-pages hide the navigation bar.
+ * The phone view provides its own services, so what one person loaded is gone
+ * from memory when the view closes at a sign-out (AGT-5399).
  */
 @Component({
   selector: 'app-mobile-root',
-  imports: [NgComponentOutlet, CountBadgeComponent, MobileMenuComponent, MobileStateComponent],
+  imports: [NgComponentOutlet, CountBadgeComponent, MobileMenuComponent, MobileStateComponent, MobileStateLineComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './mobile-root.html',
   styleUrl: './mobile-root.scss',
-  providers: [{ provide: MOBILE_MENU, useExisting: MobileRootComponent }],
+  providers: [
+    { provide: MOBILE_MENU, useExisting: MobileRootComponent },
+    MobileBadgesService, MobileConnectionService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
+  ],
 })
 export class MobileRootComponent implements MobileMenu {
   private readonly route = inject(MobileRouteService);
@@ -34,6 +46,7 @@ export class MobileRootComponent implements MobileMenu {
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
 
   protected readonly pages = MOBILE_PAGES;
+  protected readonly updates = inject(MobileUpdateService);
   protected readonly badges = inject(MobileBadgesService).counts;
   protected readonly activePage = computed(() => this.route.page() ?? 'decide');
   protected readonly subPage = computed(() => this.route.subPath().length > 0);
@@ -49,6 +62,13 @@ export class MobileRootComponent implements MobileMenu {
   constructor() {
     // The Decide tab shows its count on every page.
     void inject(DecideListService).load();
+    inject(MobileInstallService).countVisit();
+    const scroll = inject(MobileScrollService);
+    afterNextRender(() => {
+      const scroller = this.scroller().nativeElement;
+      scroll.attach(scroller);
+      this.destroyRef.onDestroy(() => scroll.detach(scroller));
+    });
     effect(() => {
       const page = this.activePage();
       this.route.route();

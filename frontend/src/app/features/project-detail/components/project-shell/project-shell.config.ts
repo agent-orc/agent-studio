@@ -29,6 +29,7 @@ export type ProjectRailKey =
   | 'quality-studio'
   | 'token-usage'
   | 'cycle-time'
+  | 'improvements'
   | 'agent-activity'
   | 'observability'
   | 'steering'
@@ -192,6 +193,15 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     description: 'Machine cycle, resource waits, daily throughput, tokens and cost for completed tasks',
     empty: 'No completed task in the selected window.',
     icon: '◷',
+    railIcon: 'activity',
+  },
+  {
+    key: 'improvements',
+    group: 'insight',
+    label: 'Improvements',
+    panelTitle: 'Improvements',
+    description: 'Where the time goes, which cards change it, and what helped',
+    empty: 'The first list appears tomorrow morning.',
     railIcon: 'activity',
   },
 

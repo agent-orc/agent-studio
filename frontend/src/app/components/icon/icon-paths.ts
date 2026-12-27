@@ -192,6 +192,14 @@ export const ICON_PATHS: Readonly<Record<IconName, readonly string[]>> = {
     'm5 8 14 8',
     'm19 8-14 8',
   ],
+  'arrow-up': [
+    'M12 19V5',
+    'm6 11 6-6 6 6',
+  ],
+  'arrow-down': [
+    'M12 5v14',
+    'm18 13-6 6-6-6',
+  ],
 };
 
 /** Every icon name, in the order of the set. */

@@ -1,16 +1,14 @@
 <app-mobile-page title="Decide" [lead]="lead()" data-testid="mobile-page-decide">
+  @for (entry of outbox.unsent(); track entry.question.item.occurrenceId) {
+    <app-mobile-not-sent data-testid="decide-failure" [message]="entry.message" [repeatable]="entry.repeatable" (retry)="outbox.retry(entry)">
+      <h2 class="m-open"><a [href]="href(entry.question.item)" (click)="open($event, entry.question.item)">{{ entry.question.item.title }}</a></h2>
+    </app-mobile-not-sent>
+  }
   @switch (list.state()) {
     @case ('ready') {
       <div class="m-segments">
         <app-segmented-control ariaLabel="What waits" [options]="segments()" [value]="list.group()" (valueChange)="list.group.set($event)" />
       </div>
-      @for (failure of list.failures(); track failure.item.occurrenceId) {
-        <article class="m-card m-card--warning m-open" role="alert" data-testid="decide-failure">
-          <p class="m-meta">Your answer was not sent</p>
-          <h2><a [href]="href(failure.item)" (click)="open($event, failure.item)">{{ failure.item.title }}</a></h2>
-          <p>{{ failure.message }}</p>
-        </article>
-      }
       @if (items().length > 0) {
         <article class="m-card m-card--accent">
           <h2>Go through them one by one</h2>

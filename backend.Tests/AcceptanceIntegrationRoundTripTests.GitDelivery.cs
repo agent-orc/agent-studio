@@ -89,7 +89,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             "develop",
             IntegrationStrategies.DirectMerge,
             PipelineTypes.Task,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow,
+            // The card waits in Human Review. The queue takes a delivery from
+            // there only as a retry that names this lane (AGT-5487).
+            CatalogRetrySourceLane: TaskStates.HumanReview));
         Assert.Equal(MergeIntoIntegrationOutcome.AgentRoundRequired, immediate.Outcome);
 
         var outcome = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);

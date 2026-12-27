@@ -624,6 +624,43 @@ compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
 
+**A card that leaves its lane (AGT-5487).** A queued delivery is owed only while
+its card is in its expected lane: Auto Review, or the source lane of a catalog
+retry (`CatalogRetrySourceLane`). `QueuedDeliveryLanePolicy` in
+`orchestration-decisions/` holds the rule; `DeliveryLaneRule` reads the facts.
+The rule covers every delivery in the queue, also one that the batch gate's
+per-task handoff queued without a review attempt. It is checked four times:
+
+1. When the card moves. A waiting delivery leaves the queue at once.
+2. When the queue takes the delivery, before its integration starts.
+3. When the gate returned, whatever its verdict was.
+4. Inside the publication fence, under the project's lane mutex, directly before
+   the push. The check and the lane row `publication-started` are one step, so a
+   move either stops the push or is answered with the notice below.
+
+A delivery that a person or an operator took out this way is not pushed, and
+its local merge is rolled back. It leaves the train: the next planning compiles
+the remaining cards again when their tree contained it. The card gets one
+timeline entry, `integration_withdrawn`, which names the move and says that the
+delivery was not merged. The lane row is `ejected` with outcome `Withdrawn`.
+Nothing else happens: no failed step, no agent round, no retry and no
+intervention. Only a rollback that needs manual repair is still reported as a
+failure. A move by the engine keeps the result `stale-attempt`.
+
+When the push has started or is done, the move still succeeds and the merge ends
+normally. The answer to the move carries `message`: "This delivery is already
+being merged into develop. Moving the card does not stop it." The card detail,
+the board and `studio-op move` show the sentence. A card that the engine moved
+to Human Review after the merge gets it too, for every move except its
+acceptance. A publication of an earlier round does not count.
+
+When the card returns to Auto Review with the same reviewed delivery, the
+delivery joins the queue again and the passed review counts. A delivery whose
+build test is deferred to the batch gate joins on the next batch gate tick, any
+other one on the next Auto Review resume pass. When the orchestration engine
+owns Auto Review, the stranding watchdog asks the engine again after its
+threshold (30 minutes by default).
+
 **Speculative integration gate.** Reviewed remote deliveries with direct
 publication to `develop` use a queue depth of two. When the head starts its
 normal gate, the coordinator can test the next eligible delivery on the exact

@@ -53,6 +53,11 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "*.svg",
+                "input": "src/assets/portraits",
+                "output": "assets/portraits"
               }
             ],
             "styles": [

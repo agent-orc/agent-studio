@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -19,9 +21,11 @@ describe('SubAppRootComponent', () => {
     fixture = TestBed.createComponent(SubAppRootComponent);
     await fixture.whenStable();
   }
+  /** The page of the sub-app reads its projects; there is none here. */
   async function shows(id: string): Promise<void> {
-    await vi.waitFor(async () => {
-      await fixture.whenStable();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      for (const read of TestBed.inject(HttpTestingController).match('/api/v1/workspaces')) read.flush([]);
       expect(find(id)).not.toBeNull();
     }, { timeout: 10_000 });
   }
@@ -30,7 +34,7 @@ describe('SubAppRootComponent', () => {
     storedChoice = localStorage.getItem(SUB_APP_START_KEY);
     localStorage.removeItem(SUB_APP_START_KEY);
     setHash('#/apps/morning-round');
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
   });
 
   afterEach(() => {
@@ -54,6 +58,7 @@ describe('SubAppRootComponent', () => {
 
   it('sets and clears the start choice in the menu of the control', async () => {
     await open();
+    await shows('morning-round-empty');
     for (const [stored, hint] of [['morning-round', 'Off. Studio opens as usual.'], [null, 'On. Morning round opens first.']] as const) {
       find('sub-app-studio-options')!.click();
       await fixture.whenStable();

@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import type { NowResponse } from '../../src/app/features/mobile/pages/now/models/now.model';
+import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -287,6 +288,7 @@ for (const theme of ['light', 'dark'] as const) {
     await next(null, 3);
     await expect(page.getByTestId('mobile-now-state')).toContainText('Could not refresh.');
     await capture(page, `refresh-failed--${theme}`);
+    await emptyCopy(page);
     await page.reload();
     await expect(page.getByTestId('mobile-state-error')).toBeVisible();
     await capture(page, `first-read-failed--${theme}`);

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobilePageComponent } from '../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { MobileNowSheetComponent } from './components/now-sheet/now-sheet';
@@ -24,6 +25,9 @@ export class MobileNowPageComponent {
 
   protected readonly response = this.now.response;
   protected readonly failed = this.now.failed;
+  protected readonly fromCopy = this.now.fromCopy;
+  private readonly connection = inject(MobileConnectionService);
+  protected readonly offline = this.connection.offline;
   protected readonly clock = this.now.clock;
   protected readonly age = computed(() => age(this.now.ageMs()));
   protected readonly problems = computed(() => this.response()?.health?.problems ?? []);
@@ -62,6 +66,8 @@ export class MobileNowPageComponent {
   protected readonly sheetOpen = signal(false);
 
   constructor() {
+    this.connection.describe(this.now.pageState);
+    this.connection.onReturn(() => this.now.refresh());
     inject(DestroyRef).onDestroy(this.now.watch());
     effect(() => {
       const key = untracked(this.card)?.key;

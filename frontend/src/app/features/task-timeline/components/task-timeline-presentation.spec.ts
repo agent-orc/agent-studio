@@ -156,6 +156,21 @@ describe('task timeline presentation', () => {
     expect(timelineEventSummary(recovery)).toBe('Rebase task/AGT-2412 onto develop.');
   });
 
+  it('names the move that took a delivery out of the integration queue once', () => {
+    const summary = 'The card moved from 4-auto-review to 5e-escalated before its delivery was merged. '
+      + 'The delivery was not merged into develop.';
+    const withdrawn = event({
+      kind: TIMELINE_KIND.integrationWithdrawn,
+      summary,
+      details: { from: '4-auto-review', to: '5e-escalated', movedBy: 'human:local-default',
+        integrationBranch: 'develop', stage: 'pre-human-review' },
+    });
+
+    expect(timelineEventTitle(withdrawn)).toBe('Delivery not merged');
+    expect(timelineEventSummary(withdrawn)).toBe(summary);
+    expect(timelineDetailEntries(withdrawn).map(entry => entry.key)).toEqual(['movedBy']);
+  });
+
   it('folds generated review and step summaries into their titles', () => {
     const preStep = event({
       kind: TIMELINE_KIND.preStepFinished,

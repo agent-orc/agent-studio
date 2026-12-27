@@ -30,6 +30,7 @@ import { ProjectDetailComponent } from '../../../project-detail/lazy';
 import { ProjectTokenUsagePanelComponent } from '../../../project-token-usage';
 import { TokenAnalysisViewComponent } from '../../../token-analysis';
 import { ProjectCycleTimePanelComponent } from '../../../project-cycle-time';
+import { ImprovementsPageComponent } from '../../../improvements';
 import { PromptAdminPanelComponent } from '../../../orchestrator/lazy';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { RegressionRadarComponent } from '../../../regression-radar';
@@ -106,6 +107,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     ProjectTokenUsagePanelComponent,
     TokenAnalysisViewComponent,
     ProjectCycleTimePanelComponent,
+    ImprovementsPageComponent,
     ProjectObservabilityPanelComponent,
     ProjectProductRuntimePanelComponent,
     ApiStallPanelComponent,

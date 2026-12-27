@@ -107,7 +107,7 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.',
     ].join('\n');
     const weekly = formatUsedPct(findWindow(cli.windows, 'weekly')?.usedPct);
-    return { name, account, state: view.state, windows, weekly, age, ariaLabel, tooltip };
+    return { name, account, state: view.state, windows, weekly, ariaLabel, tooltip };
   }
 
   private footerWindows(cli: UsageCli, timeZone: string, now: number, weeklyTag: string, fableTag: string) {

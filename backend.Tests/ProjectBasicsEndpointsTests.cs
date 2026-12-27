@@ -956,6 +956,50 @@ public sealed class ProjectBasicsEndpointsTests
     }
 
     [Fact]
+    public async Task PostUrl_starts_the_checkout_even_when_a_later_step_of_the_save_fails()
+    {
+        var taskRepository = TempPath("project-url-checkout-order");
+        Directory.CreateDirectory(taskRepository);
+        var writer = new ControllableAtomicJsonFileWriter();
+        try
+        {
+            await using var baseFactory = BuildFactory(taskRepository);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services =>
+                    services.AddSingleton(sp => new ClientIdentityStore(
+                        sp.GetRequiredService<IConfiguration>(),
+                        NullLogger<ClientIdentityStore>.Instance, writer))));
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Url Before Failure", "UBF");
+            var identities = factory.Services.GetRequiredService<ClientIdentityStore>();
+            var host = identities.Register(new RegisterClientRequest { DisplayName = "url-host", Kind = ClientIdentityKinds.Service });
+            identities.SetRunnerProjectPreflight(host.Id, new RunnerProjectPreflight
+            {
+                ProjectId = project.Id, ProjectName = project.DisplayName, Status = "ready", CheckedAt = DateTime.UnixEpoch,
+            });
+            writer.ShouldFail = (path, _) => path.EndsWith(host.Id + ".json", StringComparison.OrdinalIgnoreCase);
+
+            HttpStatusCode? status = null;
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                using var response = await client.PostAsJsonAsync($"/api/projects/{project.Id}/urls",
+                    new { label = "repo", url = "https://example.test/ordered.git" });
+                status = response.StatusCode;
+            });
+
+            Assert.True(failure is not null || status == HttpStatusCode.InternalServerError, $"The save did not fail: {status}");
+            // The URL is stored, so a retry changes nothing; the checkout must already have been started.
+            Assert.Contains(factory.Services.GetRequiredService<ProjectServerCheckoutService>().Get(project.Id)!.State,
+                new[] { "running", "failed" });
+        }
+        finally
+        {
+            DeleteBestEffort(taskRepository);
+        }
+    }
+
+    [Fact]
     public async Task PostProject_AppendPersistFailure_RemovesFreshCentralStoreFolder()
     {
         var taskRepository = TempPath("project-basics-create-cleanup");

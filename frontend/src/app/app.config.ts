@@ -13,6 +13,8 @@ import { offlineGuardInterceptor } from './services/offline-guard.interceptor';
 import { publicDemoGuardInterceptor } from './services/public-demo-guard.interceptor';
 import { sessionSecurityInterceptor } from './services/session-security.interceptor';
 import { shellReadInterceptor } from './services/shell-read.interceptor';
+import { serverConnectionInterceptor } from './services/server-connection.service';
+import { MobileDeviceService, MobileInstallService } from './features/mobile';
 import { buildIdentityInterceptor } from './services/build-identity.interceptor';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
 import { loadReferenceHydratorsOnFirstDocument } from './services/reference-hydrator-loader';
@@ -38,6 +40,7 @@ export const appConfig: ApplicationConfig = {
       sessionSecurityInterceptor,
       clientIdInterceptor,
       buildIdentityInterceptor,
+      serverConnectionInterceptor,
     ])),
     { provide: ErrorHandler, useClass: ModalErrorHandler },
     // Click-to-enlarge images route into the app's existing root service.
@@ -51,6 +54,12 @@ export const appConfig: ApplicationConfig = {
       provide: ENVIRONMENT_INITIALIZER,
       multi: true,
       useValue: loadReferenceHydratorsOnFirstDocument,
+    },
+    {
+      provide: ENVIRONMENT_INITIALIZER,
+      multi: true,
+      // AGT-5399: the copy of the phone view belongs to one person, also when the desktop signs out.
+      useValue: () => { inject(MobileDeviceService); inject(MobileInstallService); },
     },
     {
       provide: ENVIRONMENT_INITIALIZER,

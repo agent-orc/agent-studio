@@ -1,0 +1,22 @@
+<div class="member-actions">
+  <button type="button" (click)="asked.emit()" data-testid="team-member-ask">Ask</button>
+  @if (canRunNow()) {
+    <button type="button" [disabled]="busy() || run.requesting() || run.blocked()" (click)="run.request()"
+      data-testid="team-member-run-now">Run now</button>
+  }
+  @if (person().activation?.state !== 'retired') {
+    @if (person().activation?.state === 'paused') {
+      <button type="button" [disabled]="busy()" (click)="changed.emit('resume')">Resume</button>
+    } @else if (reactivatable()) {
+      <ng-container *ngTemplateOutlet="verification()" />
+      <button type="button" [disabled]="busy()" (click)="changed.emit('activate')">Reactivate</button>
+    } @else {
+      <button type="button" [disabled]="busy() || !person().activation" (click)="changed.emit('pause')">Pause</button>
+    }
+    <button type="button" [disabled]="busy() || !person().activation" (click)="changed.emit('deactivate')">Deactivate</button>
+    <button type="button" [disabled]="busy() || !person().activation" (click)="retired.emit()"
+      data-testid="team-member-retire">Retire</button>
+  }
+</div>
+<app-team-member-run-line #run [workspaceId]="workspaceId()" [memberId]="canRunNow() ? person().id : null"
+  [refresh]="person().activation" (failed)="runFailed.emit($event)" />

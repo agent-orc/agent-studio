@@ -134,6 +134,7 @@ internal static class TaskEndpointHelpers
 
     internal static IResult MoveResult(MoveJobOutcome outcome) => outcome.Status switch
     {
+        MoveJobStatus.Success when outcome.Notice is { } notice => Results.Ok(new { message = notice }),
         MoveJobStatus.Success => Results.Ok(),
         MoveJobStatus.NotFound => Results.NotFound(),
         MoveJobStatus.TargetFolderExists => Results.Conflict(new { error = outcome.Message }),

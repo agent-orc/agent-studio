@@ -68,7 +68,7 @@ public static class ImprovementLossBuilder
             })
             .ToList();
         return new ImprovementLossList(day, losses,
-            new ImprovementExcludedHours(FlowHours(current, "humanWait"), FlowHours(current, "dependencyWait")));
+            new ImprovementExcludedHours(FlowHours(current, "humanWait"), FlowHours(current, "dependencyWait")), cards);
     }
 
     private static Loss Run(string key, string label, string kind, Func<string, bool> category)

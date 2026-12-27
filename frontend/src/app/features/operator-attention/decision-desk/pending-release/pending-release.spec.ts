@@ -55,6 +55,15 @@ describe('PendingReleaseComponent', () => {
     expect(references.openCreatedTask).toHaveBeenCalledExactlyOnceWith('/alpha', 'lib-1');
   });
 
+  it('names the condition that holds the automatic release only when the server sends one', () => {
+    const { fixture, host } = render(item());
+    const hold = () => host.querySelector('[data-testid="pending-release-policy-hold"]')?.textContent;
+    expect(hold()).toBeUndefined();
+    fixture.componentRef.setInput('release', { ...item().pendingRelease, policyHold: 'No full check is recorded for production commit 0b353f4845.' });
+    fixture.detectChanges();
+    expect(hold()).toBe('Not released automatically: No full check is recorded for production commit 0b353f4845.');
+  });
+
   it('releases the finished card, drops the item and ignores a read that began before', async () => {
     const { fixture, http, attention, button, put } = render(item());
     const released = vi.fn();

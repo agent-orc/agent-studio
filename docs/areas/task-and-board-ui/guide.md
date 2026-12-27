@@ -82,7 +82,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 
 ### Sub-apps
 
-A sub-app is another way to look at the same work, next to the normal Studio pages. The first one is the morning round. It is an experiment and its page is still empty (content: AGT-5496). The design is in the [sub-apps Dossier](../../studio-sub-apps/index.html).
+A sub-app is another way to look at the same work, next to the normal Studio pages. The first one is the morning round. It is an experiment. The design is in the [sub-apps Dossier](../../studio-sub-apps/index.html).
 
 | Element | Behaviour |
 |---|---|
@@ -90,6 +90,18 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Return | "Studio" at the top right returns to the page before it. Browser Back works too |
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
+
+The morning round shows where one project stands, through the six people who answer for it. It only reads; it changes nothing.
+
+| Element | Behaviour |
+|---|---|
+| Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
+| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six |
+| One person | Portrait, figure, the goals this member leads and the latest report on one page, with the entries behind the figure. Cards, goals, the report and the Studio page of the figure are links |
+| Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
+| Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
+| Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
+| Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
 
 ## How it fits together
 
