@@ -1,19 +1,24 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, viewChildren, type ElementRef } from '@angular/core';
+import { FirstLoadComponent } from '../../../../components/first-load/first-load';
 import { TaskState } from '../../../../models/task.model';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { attentionAge } from '../../models/operator-attention.model';
+import type { FirstLoadRead } from '../../../../utils/first-load';
 import type { DecisionQueueRow } from '../decision-queue';
 import type { decisionWaitingGroups, WaitingRow } from '../decision-waiting';
 
 @Component({
   selector: 'app-decision-waiting-list',
+  imports: [FirstLoadComponent],
   templateUrl: './decision-waiting-list.html',
   styleUrl: './decision-waiting-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DecisionWaitingListComponent {
   readonly panels = input.required<ReturnType<typeof decisionWaitingGroups>>();
+  /** Whether the panels come from an answer (AGT-5403). */
+  readonly read = input.required<FirstLoadRead>();
   readonly selectedId = input<string | null>(null);
   readonly inspectRequested = output<string>();
   readonly selectionRequested = output<string>();

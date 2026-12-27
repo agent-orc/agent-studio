@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { SUB_APPS } from '../../sub-app.registry';
+import { SUB_APP_START_KEY } from '../../services/sub-app-route.service';
+import { SubAppRootComponent } from './sub-app-root';
+
+function setHash(hash: string): void {
+  window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
+}
+
+describe('SubAppRootComponent', () => {
+  const originalHash = window.location.hash;
+  let storedChoice: string | null;
+  let fixture: ComponentFixture<SubAppRootComponent>;
+
+  const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  async function open(): Promise<void> {
+    fixture = TestBed.createComponent(SubAppRootComponent);
+    await fixture.whenStable();
+  }
+  async function shows(id: string): Promise<void> {
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(find(id)).not.toBeNull();
+    }, { timeout: 10_000 });
+  }
+
+  beforeEach(() => {
+    storedChoice = localStorage.getItem(SUB_APP_START_KEY);
+    localStorage.removeItem(SUB_APP_START_KEY);
+    setHash('#/apps/morning-round');
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+    if (storedChoice === null) localStorage.removeItem(SUB_APP_START_KEY);
+    else localStorage.setItem(SUB_APP_START_KEY, storedChoice);
+    setHash(originalHash);
+  });
+
+  it('frames the page with its name, the Experiment label and the way back', async () => {
+    await open();
+    await shows('morning-round-empty');
+    expect(find('sub-app-name')?.textContent).toBe('Morning round');
+    expect(find('sub-app-state')?.textContent?.trim()).toBe('Experiment');
+    find('sub-app-studio')!.click();
+    await fixture.whenStable();
+    expect(window.location.hash).toBe('');
+    expect(find('sub-app-root')).toBeNull();
+  });
+
+  it('sets and clears the start choice in the menu of the control', async () => {
+    await open();
+    for (const [stored, hint] of [['morning-round', 'Off. Studio opens as usual.'], [null, 'On. Morning round opens first.']] as const) {
+      find('sub-app-studio-options')!.click();
+      await fixture.whenStable();
+      const row = find('sub-app-studio-menu-item-open-at-start')!;
+      expect(row.textContent).toContain(hint);
+      row.click();
+      await fixture.whenStable();
+      expect(localStorage.getItem(SUB_APP_START_KEY)).toBe(stored);
+    }
+  });
+
+  it('offers "Try again" when the page does not load', async () => {
+    vi.spyOn(SUB_APPS[0], 'load').mockRejectedValueOnce(new Error('offline'));
+    await open();
+    await shows('sub-app-error');
+    find('sub-app-retry')!.click();
+    await shows('morning-round-empty');
+  });
+});

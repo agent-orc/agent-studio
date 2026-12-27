@@ -22,6 +22,7 @@ export class DecisionHistoryComponent {
   readonly emptyChange = output<boolean>();
   readonly entries = input<readonly DecisionJournalEntry[] | null>(null);
   readonly error = input(false);
+  readonly retry = output<void>();
   private readonly actions = inject(DecisionActionService);
   /** Only receipts with a recorded outcome count as answers; journal rows replace their receipts. */
   /** A receipt opened from a link that has no recorded outcome is named, not shown as an answer. */

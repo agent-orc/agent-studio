@@ -37,6 +37,8 @@ export interface PaneTabDef {
   readonly emoji?: string;
   /** Numeric badge shown after the label (e.g. evidence count). */
   readonly badge?: number | string | null;
+  /** Keeps the badge's room while its number is not known, so the next tabs do not move when it appears. */
+  readonly badgeSlot?: boolean;
   /** Disables the button but keeps it in the strip. */
   readonly disabled?: boolean;
   /** Stable test hook; falls back to no `data-testid`. */
@@ -253,6 +255,7 @@ export class PaneTabsComponent implements AfterViewInit, OnDestroy {
       'pane-tab': true,
       'pane-tab--active': active,
     };
+    if (tab.badgeSlot) classes['pane-tab--badge-slot'] = true;
     if (tab.modifier) {
       classes[`pane-tab--${tab.modifier}`] = true;
     }

@@ -1431,6 +1431,31 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
     }
 
     [Fact]
+    public async Task An_expired_sign_in_wait_returns_the_task_and_leaves_its_failure_budget_unchanged()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+
+        const string failed = "runner-environment-preparation-failed";
+        string[] outcomes = [failed, AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitReasons.Expired, failed, failed];
+        for (var run = 0; run < outcomes.Length; run++)
+        {
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+            Assert.Equal("claimed", claim.Status);
+            await store.ReleaseLeaseAsync(claim.Run!.RunId,
+                new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                    claim.Lease.Fence, outcomes[run], Detail: "fatal: not a git repository"), "runner-a", default);
+            // The wait neither counts as a failure nor resets the count: the third failure escalates.
+            Assert.Equal(run == 3 ? "5e-escalated" : "2-ready",
+                (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        }
+        Assert.Equal(3, Assert.Single(await store.ListRunnerInfrastructureFailuresAsync(default)).Attempts);
+    }
+
+    [Fact]
     public async Task Incompatible_project_definition_parks_on_first_release_and_replays_without_host_failure()
     {
         using var temp = _fixture.CreateDirectory();

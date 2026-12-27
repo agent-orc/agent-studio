@@ -12,6 +12,7 @@ import type {
   TokenTimeline,
   WorkspaceExpensiveJob,
 } from '../models/tokens.model';
+import type { IconName } from '../../../models/icon-name';
 
 /**
  * One derived per-CLI quota row: the strip's compact hover popover and
@@ -21,7 +22,7 @@ import type {
 export interface CliUsageQuotaRow {
   cliType: CliType;
   subscriptionKey?: string | null;
-  icon: string;
+  icon: IconName;
   label: string;
   plan: string | null;
   fetchedAt: string | null;

@@ -3,8 +3,12 @@ using System.Security.Cryptography;
 namespace AgentStudio.CliHosting;
 
 /// <summary>Host-local process admission. OS file handles release reservations when a worker exits.</summary>
-public sealed class ProviderProcessAdmission(string codexHome, string claudeHome)
+public sealed class ProviderProcessAdmission(string codexHome, string claudeHome, TimeProvider? clock = null)
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
+
     public const int ClaudeHeavyLimit = 6;
     public const int ClaudeChatLimit = 20;
     public const string CodexBusy = "codex-sign-in-busy";
@@ -86,14 +90,18 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
             return new CodexSignInState(entry.Id, IsSignedIn(entry.Home), Directory.Exists(entry.Home) && available is null);
         }).ToArray();
 
+    /// <param name="maximumWait">
+    /// AGT-5481: the longest wait before <see cref="ProviderProcessWaitExpiredException"/>. Null waits without a limit.
+    /// </param>
     public async Task<ProviderProcessLease> AcquireAsync(string provider, bool heavy,
         Action<string>? waiting, CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task>? renewWait = null)
+        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null)
     {
         if (provider == "codex" && !heavy) return new(EntryOne, null);
         if (provider is not ("codex" or "claude")) return new(null, null);
         string? reported = null;
         var nextRenewal = DateTimeOffset.MinValue;
+        var started = _clock.GetTimestamp();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -108,12 +116,14 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
                 reported = reason;
                 nextRenewal = DateTimeOffset.MinValue;
             }
-            if (renewWait is not null && DateTimeOffset.UtcNow >= nextRenewal)
+            if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
+                throw new ProviderProcessWaitExpiredException(reason, limit);
+            if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
             {
                 await renewWait(reason, cancellationToken);
-                nextRenewal = DateTimeOffset.UtcNow.AddSeconds(5);
+                nextRenewal = _clock.GetUtcNow().AddSeconds(5);
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
         }
     }
 
@@ -197,6 +207,13 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
         try { return File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException) { return null; }
     }
+}
+
+/// <summary>The wait for a provider process slot reached its limit; no process started.</summary>
+public sealed class ProviderProcessWaitExpiredException(string reason, TimeSpan limit)
+    : Exception($"No free provider sign-in after {limit.TotalMinutes:0.##} minutes: {reason}")
+{
+    public string Reason { get; } = reason;
 }
 
 public sealed record CodexSignInState(int Id, bool SignedIn, bool InUse);

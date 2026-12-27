@@ -33,9 +33,9 @@
                 [disabled]="readOnly() || uploading()"
                 (click)="triggerFilePicker()"
                 data-testid="prompt-editor-attach"
-                [attr.aria-label]="uploading() ? 'Uploading image' : 'Insert image'"
-                [cacTooltip]="uploading() ? 'Uploading…' : 'Insert image (Ctrl+V also works)'">
-          {{ uploading() ? '⏳' : '📎' }}
+                [attr.aria-label]="uploading() ? 'Uploading image' : 'Insert image (Ctrl+V also works)'"
+                [cacTooltip]="uploading() ? 'Uploading image' : 'Insert image (Ctrl+V also works)'">
+          <app-icon [name]="uploading() ? 'hourglass' : 'paperclip'" />
         </button>
       }
       <span class="md-editor__status" data-testid="prompt-editor-status">
@@ -48,7 +48,7 @@
                 [disabled]="readOnly()"
                 data-testid="prompt-editor-save"
                 aria-label="Save (Ctrl+S)"
-                [cacTooltip]="'Save (Ctrl+S)'">💾</button>
+                [cacTooltip]="'Save (Ctrl+S)'"><app-icon name="save" /></button>
       </span>
       <button #modeMenuTrigger
               class="md-editor__icon-btn"

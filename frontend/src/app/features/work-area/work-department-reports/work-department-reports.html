@@ -6,9 +6,7 @@
     </div>
     <a class="department-reports__link" href="#/workspace/team/departments">All reports <span aria-hidden="true">→</span></a>
   </header>
-  @if (loading()) {
-    <app-loading-surface kind="list" label="Loading department reports…" />
-  } @else {
+  <app-first-load [read]="read()" kind="list" label="department reports">
     @let data = reports();
     @if (data?.unavailable?.length) {
       <p class="department-reports__sub" role="status">Reports unavailable for {{ data?.unavailable?.join(', ') }}.</p>
@@ -55,5 +53,5 @@
     } @else if (!data?.unavailable?.length) {
       <p class="department-reports__sub">No departments available.</p>
     }
-  }
+  </app-first-load>
 </section>

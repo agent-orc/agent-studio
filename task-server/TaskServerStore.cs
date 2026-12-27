@@ -2194,7 +2194,9 @@ public sealed partial class TaskServerStore
                     "SELECT attempts FROM runner_infrastructure_failures WHERE task_id = $task;",
                     ct, transaction, ("$task", lease.TaskId)) ?? 0, CultureInfo.InvariantCulture);
             }
-            else if (!typedInfrastructureFailure)
+            // AGT-5481: a run that only waited for a sign-in proves nothing about the host.
+            else if (!typedInfrastructureFailure
+                && request.Outcome != AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitReasons.Expired)
                 await ExecuteAsync(connection,
                     "DELETE FROM runner_infrastructure_failures WHERE task_id = $task;",
                     ct, transaction, ("$task", lease.TaskId));

@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { ReadStatus } from '../../../utils/first-load';
 import type { TeamRights, TeamRightsDuration } from '../team-rights.model';
 import { TeamManageComponent, type TeamManageAction, type TeamManageTarget } from './team-manage';
 
@@ -23,7 +24,9 @@ function render(owner: boolean) {
     { provide: StudioTabStateService, useValue: {} },
   ] });
   const fixture = TestBed.createComponent(TeamManageComponent);
-  const inputs = { workspace, owner, ready: true, memberCount: 8, roleCount: 30,
+  const read = new ReadStatus(() => undefined);
+  read.succeed();
+  const inputs = { workspace, read, owner, ready: true, memberCount: 8, roleCount: 30,
     rights: rights(), totals: { used: 29135, allocated: 495000, pool: 1200000 } };
   for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
   const opened: TeamManageTarget[] = [];
@@ -73,6 +76,21 @@ describe('TeamManageComponent', () => {
     expect(opened).toEqual([{ page: 'editor' }, { page: 'evaluation' }, { page: 'editor:web' }, { page: 'evaluation:web' },
       { page: 'dispatch:web' }, { page: 'roles' }, { page: 'catalog' }, { page: 'skills' }, { page: 'installation' },
       { page: 'magazine', issueId: 'weekly-1' }, { page: 'line-guardian' }]);
+  });
+
+  it('states the token sums only from an answer (AGT-5403)', () => {
+    const { fixture, root, text } = render(false);
+    const read = new ReadStatus(() => undefined);
+    fixture.componentRef.setInput('read', read);
+    fixture.componentRef.setInput('ready', false);
+    fixture.componentRef.setInput('totals', { used: 0, allocated: 0, pool: 0 });
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="manage-budget-row"] [data-testid="first-load-skeleton"]')).not.toBeNull();
+    expect(text('manage-budget-row')).not.toMatch(/\d/);
+    read.fail();
+    fixture.detectChanges();
+    expect(text('manage-budget-row')).toContain('Not available');
+    expect(text('manage-budget-row')).not.toMatch(/\d/);
   });
 
   it('opens assignments and monthly reviews below their own row', () => {

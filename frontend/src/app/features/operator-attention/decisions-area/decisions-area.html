@@ -8,7 +8,7 @@
       </p>
     }
     <app-decision-desk [allowed]="allowed()" [view]="deskView()" [pageHeading]="pageHeading()"
-                       [queue]="r3.queue()" [panels]="r3.panels()"
+                       [queue]="r3.queue()" [panels]="r3.panels()" [panelsRead]="r3.decisionsRead"
                        (showLog)="showLog.emit()"
                        (openShortcuts)="openShortcuts.emit()"
                        (openOwner)="openOwner.emit($event)"

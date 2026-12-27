@@ -2,7 +2,7 @@
       <section class="vdbg__panel" role="dialog" aria-label="Verbose debug" (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation(); $event.preventDefault()">
         <header class="vdbg__header">
           <div class="vdbg__title-block">
-            <strong class="vdbg__title">🐞 Verbose Debug</strong>
+            <strong class="vdbg__title">Verbose Debug</strong>
             <span class="vdbg__subtitle">{{ subtitle() }}</span>
           </div>
           <div class="vdbg__head-actions">
@@ -22,7 +22,7 @@
                     [class.vdbg__tab--active]="activeTab() === tab.id"
                     [attr.data-testid]="'verbose-debug-tab-' + tab.id"
                     (click)="activeTab.set(tab.id)">
-              <span aria-hidden="true">{{ tab.icon }}</span>
+              <app-icon [name]="tab.icon" />
               <span>{{ tab.label }}</span>
               @if (tabBadge(tab.id); as badge) {
                 <span class="vdbg__tab-badge" aria-hidden="true">{{ badge }}</span>
@@ -93,7 +93,7 @@
                 <div class="vdbg__rows" data-testid="verbose-debug-actor-rows">
                   @for (row of actorRows(); track row.key) {
                     <div class="vdbg__row" [attr.data-testid]="'verbose-debug-actor-row-' + row.key">
-                      <span class="vdbg__row-icon" aria-hidden="true">{{ row.glyph }}</span>
+                      <app-icon class="vdbg__row-icon" [name]="row.icon" />
                       <span class="vdbg__row-label">{{ row.label }}</span>
                       <i class="vdbg__row-bar"><em [style.width.%]="rowPercent(row.count, maxActorCount())"></em></i>
                       <b class="vdbg__row-value">{{ row.count }}</b>
@@ -263,7 +263,7 @@
                 <div class="vdbg__rows" data-testid="verbose-debug-task-rows">
                   @if (job(); as info) {
                     <div class="vdbg__row" data-testid="verbose-debug-task-summary">
-                      <span class="vdbg__row-icon" aria-hidden="true">🎯</span>
+                      <app-icon class="vdbg__row-icon" name="clipboard-check" />
                       <span class="vdbg__row-label">{{ info.title }}</span>
                       <span class="vdbg__row-meta">lane: {{ info.state }}</span>
                     </div>
@@ -333,7 +333,7 @@
                       @if (row.url) {
                         <img [attr.src]="row.url" [attr.alt]="row.caption" loading="lazy" />
                       } @else {
-                        <div class="vdbg__artifact-placeholder" aria-hidden="true">📷</div>
+                        <div class="vdbg__artifact-placeholder" aria-hidden="true"><app-icon name="image" /></div>
                       }
                       <figcaption>
                         <strong>{{ row.caption || 'screenshot' }}</strong>

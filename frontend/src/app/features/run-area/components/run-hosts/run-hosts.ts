@@ -1,7 +1,8 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { FirstLoadComponent } from '../../../../components/first-load/first-load';
+import { firstLoad, type FirstLoadRead } from '../../../../utils/first-load';
 import { formatUtc, hostSlots } from '../../models/run-figures';
-import { readValue, runRead } from '../../models/run-read';
 import type { RunExecutionSnapshot, RunUsageSnapshot } from '../../models/run-sources';
 
 const POOL_LABEL: Record<string, string> = { remote: 'Coding', review: 'Review', auto: 'Automatic' };
@@ -14,18 +15,19 @@ const POOL_LABEL: Record<string, string> = { remote: 'Coding', review: 'Review',
  */
 @Component({
   selector: 'app-run-hosts',
+  imports: [FirstLoadComponent],
   templateUrl: './run-hosts.html',
   styleUrl: './run-hosts.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RunHostsComponent {
   readonly usage = input<RunUsageSnapshot | null>(null);
-  readonly usageFailed = input(false);
+  readonly usageRead = input.required<FirstLoadRead>();
 
-  protected readonly execution = runRead(inject(HttpClient).get<RunExecutionSnapshot>('/api/v1/operations/structure/execution'));
-  protected readonly hosts = computed(() => hostSlots(readValue(this.execution())));
-  protected readonly sampledAt = computed(() => readValue(this.execution())?.sampledAt ?? null);
-  protected readonly pools = computed(() => this.usage()?.slots ?? null);
+  protected readonly execution = firstLoad(inject(HttpClient).get<RunExecutionSnapshot>('/api/v1/operations/structure/execution'));
+  protected readonly hosts = computed(() => hostSlots(this.execution.value()));
+  protected readonly sampledAt = computed(() => this.execution.value()?.sampledAt ?? null);
+  protected readonly pools = computed(() => this.usage()?.slots ?? []);
   protected readonly utc = formatUtc;
 
   protected poolLabel(name: string): string {

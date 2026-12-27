@@ -262,8 +262,8 @@ def verify_edge_proxy(directory, env_file):
         fail("running edge needs the direct API retry configuration")
 
 
-def copy_web_assets(root, staged, release):
-    """Claim the entire static bundle, using identical bytes at shared URLs."""
+def copy_web_assets(root, staged, release, include=None):
+    """Claim the static bundle, or its included names, using identical bytes at shared URLs."""
     root, staged = Path(root), Path(staged)
     files = root / "files"
     if not re.fullmatch(r"[0-9a-f]{12,64}", release):
@@ -275,6 +275,8 @@ def copy_web_assets(root, staged, release):
         if source.is_symlink():
             fail(f"web bundle contains a symbolic link: {relative}")
         if not source.is_file() or relative.as_posix() == "index.html":
+            continue
+        if include and not include(relative.as_posix()):
             continue
         target = files / relative
         if target.is_file():
@@ -301,36 +303,56 @@ def copy_web_assets(root, staged, release):
 
 def record_web_releases(root, staged_releases):
     """Keep the newest releases and their files in a private snapshot."""
+    claim_web_releases(root, staged_releases)
+    prune_web_releases(root, RETAINED_WEB_RELEASES)
+
+
+def web_manifests(root):
+    return {path.stem: json.loads(path.read_text()) for path in (Path(root) / "releases").glob("*.json")}
+
+
+def claim_web_releases(root, staged_releases):
+    """Record the files of each release, oldest first, without removing anything."""
     root = Path(root)
     files, releases = root / "files", root / "releases"
     files.mkdir(parents=True, exist_ok=True)
     releases.mkdir(parents=True, exist_ok=True)
-    manifests = {path.stem: json.loads(path.read_text()) for path in releases.glob("*.json")}
+    manifests = web_manifests(root)
     for release, names in staged_releases:
         sequence = max((value["sequence"] for value in manifests.values()), default=0) + 1
-        manifests[release] = {"sequence": sequence, "files": names}
+        manifests[release] = {"sequence": sequence, "files": names, "retainedAt": time.time()}
         descriptor, temporary = tempfile.mkstemp(prefix=".release-", dir=releases)
         with os.fdopen(descriptor, "w") as stream:
             json.dump(manifests[release], stream)
         os.replace(temporary, releases / f"{release}.json")
+    # The web container reads as another user, whatever umask created these.
+    for path in (files, *(path for path in files.rglob("*") if path.is_dir())):
+        path.chmod(0o755)
 
-    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-RETAINED_WEB_RELEASES:]
+
+def prune_web_releases(root, count, max_age_seconds=None):
+    """Remove releases beyond the count or age, and every file no kept release claims."""
+    root = Path(root)
+    files, releases = root / "files", root / "releases"
+    manifests = web_manifests(root)
+    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-count:]
+    if max_age_seconds is not None:
+        # Manifests written before the timestamp existed fall back to their file time.
+        oldest = time.time() - max_age_seconds
+        kept = [key for key in kept if manifests[key].get(
+            "retainedAt", (releases / f"{key}.json").stat().st_mtime) >= oldest]
     referenced = {name for key in kept for name in manifests[key]["files"]}
     for key in set(manifests) - set(kept):
         (releases / f"{key}.json").unlink()
-    files.chmod(0o755)
     for path in sorted(files.rglob("*"), reverse=True):
         relative = path.relative_to(files).as_posix()
         if path.is_file() and relative not in referenced:
             path.unlink()
-        elif path.is_dir():
-            if any(path.iterdir()):
-                path.chmod(0o755)
-            else:
-                path.rmdir()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
 
 
-def stage_web_assets(root, source, release, from_image):
+def stage_web_assets(root, source, release, from_image, include=None):
     """Copy /srv/studio out of a web image or running container into the retained set."""
     created = run(["docker", "create", "--pull=never", source]) if from_image else None
     with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
@@ -339,7 +361,7 @@ def stage_web_assets(root, source, release, from_image):
         finally:
             if created:
                 subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
-        return release, copy_web_assets(root, staged, release)
+        return release, copy_web_assets(root, staged, release, include)
 
 
 def seed_web_snapshot(previous, snapshot):

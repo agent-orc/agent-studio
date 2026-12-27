@@ -329,6 +329,7 @@ public sealed partial class PostMergeIncidentService
                 || incident?.FirstRedAtUtc > (run.FinishedAtUtc ?? run.StartedAtUtc))) continue;
             if ((incident is null || laterRuns is not null) && !IsNewObservation(state, quarantine, run, test.Test)
                 || incident is null && test.Attempts.Count == 0) continue;
+            var failure = run.FailureFor(test.SuiteId);
             // Preserve incident identity when diagnostics change between receipts.
             var fingerprint = incident?.Fingerprint ?? Fingerprint(run, test);
             if (incident is not null) ReadyQueuedRepair(project, incident.RepairCardId);
@@ -353,15 +354,15 @@ public sealed partial class PostMergeIncidentService
                 incident = new(fingerprint, card, actions.Any(action => action.Action == RedTestAction.ProposeRevert)
                     ? "Revert" : "FixForward", run.FinishedAtUtc ?? _clock.GetUtcNow(), null,
                     decision.AttributedMerge, [test.Test], test.CoveringFolders ?? [],
-                    OriginalTaskId: decision.AttributedMerge is not null && decision.AttributedMerge == run.Failure?.AttributedMerge
-                        ? run.Failure.AttributedTaskId : null)
+                    OriginalTaskId: decision.AttributedMerge is not null && decision.AttributedMerge == failure?.AttributedMerge
+                        ? failure.AttributedTaskId : null)
                 { TestId = test.Test, SuiteId = test.SuiteId, SuiteCategory = test.SuiteCategory, ModelRung = nameof(RedTestModelRung.Medium), LatestEvidenceRunId = run.Id };
                 _store.UpdateIncidents(project.Id, items => [.. items, incident]);
             }
             if (!clockOnly && incident is not null && incident.LatestEvidenceRunId != run.Id && test.Attempts.Count > 0)
             {
                 if (!_mutations.AppendContinuationNote(incident.RepairCardId,
-                        Prompt(project, run, state.LastGreenSha, run.Failure,
+                        Prompt(project, run, LastGreen(state, run, test), failure,
                             incident.Action == "Revert" ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward,
                             fingerprint), project.StorageLocation))
                     throw new InvalidOperationException("The red-test repair could not receive updated evidence.");
@@ -412,6 +413,7 @@ public sealed partial class PostMergeIncidentService
     {
         var now = _clock.GetUtcNow();
         var state = _store.Read(project.Id);
+        var failure = run.FailureFor(test.SuiteId);
         observations ??= state.Runs;
         var entries = _quarantines.Read(project.Id).Entries;
         var entry = entries.LastOrDefault(item => item.Test == test.Test && item.IncidentFingerprint == fingerprint
@@ -420,7 +422,7 @@ public sealed partial class PostMergeIncidentService
             .MaxBy(item => item.LiftedAtUtc)?.LiftedAtUtc;
         var controls = test.Attempts.Where(attempt => attempt.Phase == PostMergeRunPhases.Control)
             .Select(attempt => Result(attempt.Result)).Take(2).ToArray();
-        var points = (run.Failure?.Attribution?.Points ?? []).Where(point => point.ParentResults?.Count == 2)
+        var points = (failure?.Attribution?.Points ?? []).Where(point => point.ParentResults?.Count == 2)
             .Select(point => new RedTestBisectPoint(point.Sha, Pair(point.Results), Pair(point.ParentResults!))).ToArray();
         var lane = incident is null ? null : _scanner.FindJob(incident.RepairCardId, project.StorageLocation)?.State;
         return new(test.Test, test.SuiteId, test.SuiteCategory == "base" ? RedTestCategory.Base : RedTestCategory.Routine)
@@ -462,8 +464,8 @@ public sealed partial class PostMergeIncidentService
             LineStopAge = incident?.LineStopReason is null ? TimeSpan.Zero : now - incident.FirstRedAtUtc,
             LineStopActive = incident?.LineStopReason is not null,
             IncidentOpen = incident is not null,
-            RevertAppliesCleanly = run.Failure?.RevertAppliesCleanly == true,
-            LaterMergeCoupled = run.Failure?.LaterMergeDependsOnSuspect == true,
+            RevertAppliesCleanly = failure?.RevertAppliesCleanly == true,
+            LaterMergeCoupled = failure?.LaterMergeDependsOnSuspect == true,
             AreaHasNewFailure = observations.Where(candidate => candidate.FinishedAtUtc > incident?.FirstRedAtUtc)
                 .Any(candidate => (candidate.TestVerdicts ?? []).Any(other =>
                     (other.Test == test.Test || (other.CoveringFolders ?? []).Intersect(test.CoveringFolders ?? [],
@@ -496,7 +498,7 @@ public sealed partial class PostMergeIncidentService
                     {
                         SuiteId = test.SuiteId, TestFile = test.TestFile,
                         ConfirmedSuspectPaths = incident.AttributedMerge is not null
-                            ? run.Failure?.FailingPaths ?? [] : [],
+                            ? run.FailureFor(test.SuiteId)?.FailingPaths ?? [] : [],
                         AttributedRevertCardId = incident.Action == "Revert" ? incident.RepairCardId : null,
                     }), ActiveQuarantines(project));
                 break;
@@ -641,11 +643,13 @@ public sealed partial class PostMergeIncidentService
             ReadyQueuedRepair(project, created.Id);
             return created.Id;
         }
+        var failure = run.FailureFor(test.SuiteId);
         // Quarantines and incident clocks remain per test; overlapping red sets share the coding repair.
+        // Separately attributed suites of one run get separate repairs.
         var related = relapse ? null : (_store.Read(project.Id).Incidents ?? [])
-            .Where(item => item.ResolvedAtUtc is null && (item.LatestEvidenceRunId == run.Id
+            .Where(item => item.ResolvedAtUtc is null && (item.LatestEvidenceRunId == run.Id && run.FailureFor(item.SuiteId) == failure
                 || MonolithTransitionAdapter.SameRedRepair(item.FailingTests,
-                    run.Failure?.FailingTests ?? [test.Test])))
+                    failure?.FailingTests ?? [test.Test])))
             .Select(item => _scanner.FindJob(item.RepairCardId, project.StorageLocation))
             .FirstOrDefault(card => card is not null
                 && MonolithTransitionAdapter.RecurringRepairCard(card.State) != RecurringRepairCardAction.CreateNew);
@@ -665,7 +669,7 @@ public sealed partial class PostMergeIncidentService
             return prior.Id;
         }
         var cardId = CreateTestRepair(project, repairId, test.Test, principal, MonolithTransitionAdapter.RedRepairCreationLane,
-            Brief(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
+            Brief(project, run, LastGreen(_store.Read(project.Id), run, test), failure,
                 proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint, test.Test));
         _states.SetOrderInLane(cardId, project.StorageLocation, 0);
         return cardId;
@@ -773,8 +777,13 @@ public sealed partial class PostMergeIncidentService
         return TestEnvelope.MatchesReference(actual, expected);
     }
 
+    /// <summary>A green merge window never ran a nightly suite; its runner names the control tip.</summary>
+    private static string? LastGreen(PostMergeProjectState state, PostMergeRunRecord run, PostMergeTestVerdict test)
+        => test.SuiteCategory == ProjectTestSuiteCategories.Nightly
+            ? run.FailureFor(test.SuiteId)?.Attribution?.LastGreenSha : state.LastGreenSha;
+
     private static string Fingerprint(PostMergeRunRecord run, PostMergeTestVerdict test)
-        => run.Failure?.Fingerprint ?? Digest(test.Test + "\n" + string.Join("\n", run.Verdicts
+        => run.FailureFor(test.SuiteId)?.Fingerprint ?? Digest(test.Test + "\n" + string.Join("\n", run.Verdicts
             .Where(verdict => verdict.ExitCode != 0).Select(verdict => verdict.OutputTail)))[..16];
     private static string Digest(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     private static RedTestRunPair Pair(IReadOnlyList<string> results)

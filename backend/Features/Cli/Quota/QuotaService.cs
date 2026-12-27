@@ -35,7 +35,7 @@ public sealed class QuotaService : IQuotaChangeEvidence
     private readonly ConcurrentDictionary<string, DateTime> _demoRecordedTicks = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, QuotaSnapshot> _pendingHostDrops = new();
-    private readonly Dictionary<string, DateTime> _seenHostObservations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (DateTime Good, DateTime Report)> _seenHostObservations = new(StringComparer.Ordinal);
     private readonly object _evidenceGate = new();
 
     public QuotaService(
@@ -225,11 +225,17 @@ public sealed class QuotaService : IQuotaChangeEvidence
         var key = reading.Provider + ":" + reading.SubscriptionKey;
         lock (_evidenceGate)
         {
+        // A run line can be newer than the last good reading and still older than a failed try.
+        var goodAt = reading.Error is null ? reading.ObservedAt : default;
         var reportAt = reading.ProbeFailedAt ?? reading.ObservedAt;
-        if (_seenHostObservations.TryGetValue(key, out var seen) && seen >= reportAt)
+        if (_seenHostObservations.TryGetValue(key, out var seen) && seen.Good >= goodAt && seen.Report >= reportAt)
             return;
-        _seenHostObservations[key] = reportAt;
+        _seenHostObservations[key] = (seen.Good > goodAt ? seen.Good : goodAt,
+            seen.Report > reportAt ? seen.Report : reportAt);
         _cache.TryGetValue(key, out var previous);
+        // After a restart a delayed run line can be older than the reading loaded from disk.
+        if (reading.Error is null && reading.ProbeFailedAt is null && HasLastGood(previous)
+            && previous!.FetchedAt > reading.ObservedAt) return;
         var source = reading.Provider == CliTypes.Claude ? "host /usage" : "host /status";
         var candidate = new QuotaSnapshot
         {

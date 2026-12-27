@@ -101,12 +101,56 @@ public sealed partial class RemoteProjectChatRunnerTests
             new ChatSessionPool(2, RunnerChatSessions.IdleLimit, new FakeTimeProvider(), NullLogger.Instance),
             NullLogger.Instance);
 
+        var log = new List<string>();
         var (exitCode, completion, _) = await RunArtifactTurnAsync(cli, "codex", sessions,
-            new RemoteChatSessionTurn("project:project-1", "hash-1", "refresh", "Build a timer"));
+            new RemoteChatSessionTurn("project:project-1", "hash-1", "refresh", "Build a timer"), log.Add);
 
         Assert.Equal(0, exitCode);
+        Assert.Contains(log, line => line.Contains("project-chat-session-skipped workId=work-1 reason=artifacts", StringComparison.Ordinal));
         Assert.Equal(0, factory.Opened);
         Assert.Equal("pomodoro", Assert.Single(completion.GetProperty("artifacts").EnumerateArray()).GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Turns_without_artifacts_share_the_session_and_a_note_about_an_artifact_turn_reaches_it_once()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var cli = Path.Combine(_root, "claude");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "cli", "sessions", "fake-session-cli.py"), cli);
+        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var options = Options(cli);
+        var handler = new CompletionHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var sessions = new RunnerChatSessions(options, log.Enqueue);
+        async Task<string?> TurnAsync(string text, IReadOnlyList<ChatArtifactNote>? notes = null)
+        {
+            var work = Work(origin, "claude") with
+            {
+                Prompt = "Full prompt\n" + text,
+                Session = new RemoteChatSessionTurn("project:project-1", "hash-1", "refresh", text, notes),
+            };
+            Assert.Equal(0, await new RemoteProjectChatRunner(options, client, log.Enqueue, sessions).RunAsync(work, CancellationToken.None));
+            var completion = JsonDocument.Parse(handler.CompletionJson!).RootElement;
+            Assert.Equal("Answer: " + text, completion.GetProperty("replyText").GetString());
+            return completion.GetProperty("providerThreadId").GetString();
+        }
+        ChatArtifactNote[] notes = [new("reply-2", "- Stored: pomodoro version 1 (prototype).")];
+
+        var first = await TurnAsync("First");
+        Assert.Equal(first, await TurnAsync("Third", notes));
+        Assert.Equal(first, await TurnAsync("Fourth", notes));
+
+        Assert.NotNull(first);
+        Assert.Single(await File.ReadAllLinesAsync(Path.Combine(_root, "launches.log")));
+        Assert.DoesNotContain(log, line => line.Contains("project-chat-session-skipped", StringComparison.Ordinal));
+        var input = (await File.ReadAllLinesAsync(Path.Combine(_root, "claude-input.log")))
+            .Where(line => line.Contains("\"role\":\"user\"", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(3, input.Length);
+        Assert.Equal([false, true, false], input.Select(line => line.Contains("pomodoro version 1", StringComparison.Ordinal)));
     }
 
     private sealed class RefusingSessionFactory : IChatCliSessionFactory
@@ -203,7 +247,8 @@ public sealed partial class RemoteProjectChatRunnerTests
         """;
 
     private async Task<(int ExitCode, JsonElement Completion, CompletionHandler Handler)> RunArtifactTurnAsync(string cli,
-        string cliType, RunnerChatSessions? sessions = null, RemoteChatSessionTurn? session = null)
+        string cliType, RunnerChatSessions? sessions = null, RemoteChatSessionTurn? session = null,
+        Action<string>? log = null)
     {
         var options = Options(cli);
         var handler = new CompletionHandler();
@@ -217,7 +262,7 @@ public sealed partial class RemoteProjectChatRunnerTests
             Session = session,
         };
 
-        var exitCode = await new RemoteProjectChatRunner(options, client, _output.WriteLine, sessions)
+        var exitCode = await new RemoteProjectChatRunner(options, client, log ?? _output.WriteLine, sessions)
             .RunAsync(work, CancellationToken.None);
 
         Assert.NotNull(handler.CompletionJson);

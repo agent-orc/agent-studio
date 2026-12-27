@@ -1,0 +1,4 @@
+:host { display: block; min-width: 0; }
+
+/* The line reads as body text; the shared indicator is smaller by default. */
+.run-line { --status-font-size: 1em; min-height: 1lh; overflow-wrap: anywhere; }

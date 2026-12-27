@@ -15,6 +15,7 @@ Both variants share:
 - `.pane-tab__count`: numeric badge (canonical for this family).
 - `.pane-tab__icon`: leading icon slot.
 - `.pane-tab__spinner`: 10px spinner for "loading" tab state.
+- `badgeSlot`: keeps the badge's room while its number is not known, so the next tabs do not move.
 - `.pane-tab__livedot`: 6px pulse dot for "live" tab state.
 
 ## Usage

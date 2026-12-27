@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { MOBILE_THEME } from '../../models/mobile-theme';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
+import { MobileNowService } from '../../pages/now/services/mobile-now.service';
+import { ReadingListStore } from '../../pages/read/state/reading-list.store';
 import { MobileRootComponent } from './mobile-root';
 
 function setHash(hash: string): void {
@@ -71,11 +73,11 @@ describe('MobileRootComponent', () => {
   });
 
   it('shows the badge a page sets on its tab', async () => {
-    TestBed.inject(MobileBadgesService).set('decide', 6);
+    fixture.debugElement.injector.get(MobileBadgesService).set('decide', 6);
     await waitForPage(fixture, () => {
       expect(root.querySelector('[data-testid="mobile-tab-decide"] .count-badge')?.textContent?.trim()).toBe('6');
     });
-    TestBed.inject(MobileBadgesService).set('decide', 0);
+    fixture.debugElement.injector.get(MobileBadgesService).set('decide', 0);
     await waitForPage(fixture, () => {
       expect(root.querySelector('[data-testid="mobile-tab-decide"] .count-badge')).toBeNull();
     });
@@ -118,6 +120,57 @@ describe('MobileRootComponent', () => {
       expect(root.querySelector('[data-testid="mobile-page-title"]')?.textContent).toBe('Decide');
       expect(top).toBe(240);
     });
+  });
+
+  /** Every card and row is 100 px high and stands below the one before it; jsdom has no layout of its own. */
+  function layOut(scroller: HTMLElement): void {
+    let top = 0;
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => top, set: value => { top = value; } });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const index = [...scroller.querySelectorAll('.m-card, .m-row')].indexOf(this);
+      return new DOMRect(0, index < 0 ? 0 : index * 100 - top, 390, 100);
+    });
+  }
+
+  it('keeps the place on the Now page when a fresh answer adds a card above it', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const answer = (problems: object[]) => http.expectOne('/api/operator/now').flush({
+      at: '2026-12-27T10:00:00Z', timeZone: 'UTC', health: { state: 'good', problems }, counts: null, days: null, running: [], version: null,
+      subscriptions: [], unavailable: [],
+    });
+    TestBed.inject(MobileRouteService).open('now');
+    await waitForPage(fixture, () => expect(root.querySelector('[data-testid="mobile-page-now"]')).not.toBeNull());
+    answer([]);
+    await waitForPage(fixture, () => expect(root.querySelector('[data-testid="mobile-now-version"]')).not.toBeNull());
+    const scroller = root.querySelector<HTMLElement>('[data-testid="mobile-scroll"]')!;
+    layOut(scroller);
+    scroller.scrollTop = 120;
+    TestBed.inject(MobileNowService).refresh();
+    answer([{ level: 'slow', text: 'The queue is slow.', target: '#/board' }]);
+    await waitForPage(fixture, () => expect(root.querySelector('[data-testid="mobile-now-problem"]')).not.toBeNull());
+    expect(scroller.scrollTop).toBe(220);
+  });
+
+  it('keeps the place in the Read list when a fresh answer adds a document above it', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const answer = (ids: string[]) => http.expectOne('/api/workbenches?view=brief').flush({ count: ids.length, projects: [{
+      id: 'PROJ-1', name: 'Demo', documents: ids.map((id, index) => ({
+        id, key: null, title: id, kind: 'concept', updatedAt: new Date(Date.UTC(2026, 0, 20 - index)).toISOString(), sentence: '', minutes: 1,
+        questions: 0, current: true,
+      })),
+    }] });
+    const rows = () => [...root.querySelectorAll('[data-testid="read-row"] h3')].map(row => row.textContent);
+    TestBed.inject(MobileRouteService).open('read');
+    await waitForPage(fixture, () => expect(root.querySelector('app-read-list')).not.toBeNull());
+    answer(['one', 'two', 'three']);
+    await waitForPage(fixture, () => expect(rows()).toEqual(['one', 'two', 'three']));
+    const scroller = root.querySelector<HTMLElement>('[data-testid="mobile-scroll"]')!;
+    layOut(scroller);
+    scroller.scrollTop = 120;
+    TestBed.inject(ReadingListStore).refresh();
+    answer(['new', 'one', 'two', 'three']);
+    await waitForPage(fixture, () => expect(rows()).toEqual(['new', 'one', 'two', 'three']));
+    expect(scroller.scrollTop).toBe(220);
   });
 
   it('opens the menu from the page header', async () => {
