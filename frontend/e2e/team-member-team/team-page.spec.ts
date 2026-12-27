@@ -481,7 +481,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       .map(entry => options.inactiveTeamMembers?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
   if (options.reportIssues) await stubReportIssues(page);
-  await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto('/#/workspace/team?tab=people', { waitUntil: 'domcontentloaded', timeout: 60_000 });
   if (options.instanceTeam) {
     await expect(page.getByTestId('team-node-prs_proj-002')).toBeVisible({ timeout: 60_000 });
   } else if (options.retiredTeamMember) {

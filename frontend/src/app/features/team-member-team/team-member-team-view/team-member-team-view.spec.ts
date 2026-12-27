@@ -144,6 +144,8 @@ describe('TeamMemberTeamViewComponent', () => {
     (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.team-link')!.click();
     expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws' });
     fixture.componentInstance.showPage('people');
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'people', workspaceId: 'ws' });
+    fixture.componentInstance.showPage('work');
     expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, workspaceId: 'ws' });
     fixture.componentRef.setInput('pageTab', 'manage');
     fixture.componentInstance.changeWorkspace('other');

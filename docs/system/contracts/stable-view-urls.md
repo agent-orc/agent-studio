@@ -20,7 +20,8 @@ that origin.
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
 | Project Dossier overview | `/#/projects/PROJ-002/workbenches[?<document-view-query>]` | Project id plus optional view state |
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
-| Team page, tab People | `/#/workspace/team[?workspace=<workspace-id>]` | Optional workspace registry ID |
+| Team page, tab Work | `/#/workspace/team[?workspace=<workspace-id>]` | Optional workspace registry ID |
+| Team page, tab People | `/#/workspace/team?tab=people[&workspace=<workspace-id>]` | Fixed tab name plus optional workspace registry ID |
 | Team page, tab Manage | `/#/workspace/team?tab=manage[&workspace=<workspace-id>]` | Fixed tab name plus optional workspace registry ID |
 | Agent roles | `/#/workspace/team/roles[?workspace=<workspace-id>]` | Optional workspace registry ID |
 | Project Goals page | `/#/workspace/team/goals%3APROJ-002` | Project registry ID |

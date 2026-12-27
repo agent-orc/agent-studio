@@ -52,7 +52,7 @@
     <app-change-preview class="team-change-preview" [request]="pending.request" [confirmLabel]="pending.label"
       [busy]="!!busy()" (confirmed)="pending.save($event)" (cancelled)="pendingChange.set(null)" />
   }
-  @if (!departments() && teamMemberId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (!departments() && teamMemberId() !== 'magazine' && loading() && (teamMemberId() || pageTab() !== 'work')) { <app-loading-surface kind="list" label="Loading team…" /> }
   @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (departments()) {
     <app-departments-view [workspaces]="workspaces()" />
@@ -82,6 +82,10 @@
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
       [rights]="rights()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event, 'Model settings could not be saved.')">
+      @if (pageTab() === 'work' && workspaceId()) {
+        <app-team-work [workspaceId]="workspaceId()" [refresh]="overviewRefresh()" [duration]="rights().duration" [busy]="!!busy()"
+          [renewing]="manage.pending() === 'renew'" [verifying]="manage.verifying() === 'renew'" [renewal]="manage.renewal()" (renew)="manage.run('renew')" />
+      }
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
           [memberCount]="servingCount()" [roleCount]="agentRoles().length" [rights]="rights()" [chosenDuration]="manage.chosenDuration()"

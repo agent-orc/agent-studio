@@ -623,6 +623,27 @@ lists only goals of projects the person can read. It starts no Git process.
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
+With `?view=work` the same address adds what the tab Work of the Team page
+shows. Every other value of `view` gives the answer above.
+
+| Field with `view=work` | Meaning |
+| --- | --- |
+| `today` | Sessions that finished since midnight in the time zone of the workspace, also failed ones. |
+| `proposalsOpen` | Proposals and decision requests of the members that wait for a decision, in projects the person can read. |
+| `week` | `used` and `limit`: the tokens of the whole team in the current week. |
+| `next` | At most eight sessions: the running ones (`running` is true, `at` is the start), then the planned ones of the next seven days by time. A planned time in the past waits for a free place. `member` is the instance id, `target` the title of the goal or the name of the member's project. |
+| `next[].kind` | `goal-check`, `weekly-look`, `regular-look` (another rhythm than a week, or a time the member chose), `second-try` (it was due and could not start, or its first answer was refused) or `asked` (by a person). |
+| `goals[].lead`, `goals[].contributors` | Each has a `name`. Limits have none of the goal fields. |
+| `goals[].due`, `goals[].stepList` | Target date, and the steps by date with `title`, `due` and `state` (`planned`, `overdue`, `reached` or `missed`). The next step is `next`, or `waitsFor` while the goal waits. |
+| `goals[].lastReport` | `at`, `by` and `text` of the last report of the lead, one sentence of at most 240 characters. |
+| `activity[].result` | `waits-for-you`, `accepted`, `rejected`, `nothing-to-do` or `failed`: what became of the proposals of that session. |
+| `activity[].reason`, `activity[].nextTryAt` | Only for `failed`. The reason as a sentence, and the time of the next session about the same subject. `nextTryAt` is absent after a later session succeeded and while the member does not work. |
+| `activity[].target.id` | For a document: its id in the address of its page. |
+
+With this view a session that started and failed is part of `activity`; one that
+never started is not. The answer stays below 60 KB with 30 members and 20 goals
+of 20 steps each.
+
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
 with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
