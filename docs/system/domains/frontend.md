@@ -951,6 +951,12 @@ AGT-2410 acute-only status contract, and every event kind uses the same
 row-width grid so Watcher Problem and Decision projections can join the stream
 without a parallel surface.
 
+The feed is requested only while the Activity view or the project feed overlay
+is open. The store sends the last `ETag` and keeps its entries after a 304. The
+list carries shortened texts; opening an entry loads the full text in the
+detail pane. The shortened text stays until then, and also after a failed
+request, with the line "The full text could not be loaded."
+
 Owner actions join the workspace chronology from the task timeline and Dossier
 decision descriptor. The Owner actions class includes accepted and reissued
 lane moves, refused moves with their reason, decision cards, created cards, and

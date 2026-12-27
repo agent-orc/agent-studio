@@ -324,13 +324,15 @@ public static class GitReadSpawnScenarios
                 await host.Get("/api/git/cleanup/plan" + project);
             }),
         Scenario("Idle polls: orchestrator feed cold and warm (AGT-3793)", "Inventory boundary: other reads",
-            ["/api/runner/orchestrator-feed"],
+            ["/api/runner/orchestrator-feed", "/api/runner/orchestrator-feed/entry"],
             async host =>
             {
                 await host.Get("/api/runner/orchestrator-feed");
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
                     .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
                 await host.Get("/api/runner/orchestrator-feed");
+                // The entry route composes the same feed before it searches, also for an entry that is gone.
+                await host.Get("/api/runner/orchestrator-feed/entry?topic=gate&ts=2026-11-10T08:00:00Z"); // clock-independent: only an address
             }),
         Scenario("Product state: warming, then background facts for cards, documents and paths (AGT-4785)",
             "Inventory boundary: other reads",

@@ -849,7 +849,8 @@ export class App implements OnInit, OnDestroy {
     });
     effect(() => {
       if (!this.auth.studioAllowed() || !this.shellAccess.operator() || this.mobileRoute.active()) return;
-      const needsFeed = this.studioTabState.activeTab()?.kind !== 'board' || this.projectOverlays.orchFeedProject() !== null;
+      // Only the Activity view and the project overlay show feed entries (AGT-5413).
+      const needsFeed = this.studioTabState.activeTab()?.kind === 'feed' || this.projectOverlays.orchFeedProject() !== null;
       untracked(() => this.orchestratorFeedStore.start(needsFeed));
     });
     effect(() => {

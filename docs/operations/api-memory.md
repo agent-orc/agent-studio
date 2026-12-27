@@ -525,6 +525,12 @@ whole journal only when that tail holds fewer entries than requested:
 | Duplicate checks before an append (`PipelineHealthService.BatchAdmissionFailed`, `DecisionReminderSweep`, `AutoTaggingService`, the engine admission and applier checks, receipt replays in `OrchestratorLog.Append`) | Whole journal |
 | `BetterCandidateUsageReportService` (admissions of every job in a date range) | Whole journal |
 
+The workspace feed also keeps its finished parts between requests: the card
+order and the owner rows of each card timeline, and the steering feedback of a
+card until its attempts, stop receipts or settlement files change. The feedback
+cache holds at most 16 MiB. Every part is shared between users; the projects a
+user may read are applied afterwards, for each request.
+
 The whole-journal readers keep the full journal in the cache, so the bounded
 readers are served from it without reading; the bounded tail matters when the
 cache holds no whole read, for example after a restart or an eviction.
