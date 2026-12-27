@@ -120,6 +120,11 @@
         @if (selected.ownerOnly) {
           <app-status-indicator tone="neutral" label="Locked by the owner limits" />
         }
+        @if (acceptance(); as right) {
+          <app-team-editor-acceptance [member]="person" [right]="right" [rights]="rights()" [team]="team()" [members]="members()"
+            [relations]="relations()" [disabled]="disabled() || !!connection()"
+            (changed)="changeAcceptance.emit($event)" (relationAdd)="relationSave.emit($event)" />
+        }
         @if (explicitRight()) {
           <button type="button" class="btn btn--ghost clear-right" [disabled]="disabled()" (click)="updateRight(selected, null)">Clear explicit right</button>
         }

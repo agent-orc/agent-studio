@@ -1,0 +1,45 @@
+<div class="acceptance" data-testid="team-acceptance">
+  <fieldset [disabled]="disabled()">
+    <legend>What the two members may do</legend>
+    @for (option of modes; track option.mode) {
+      <label class="option">
+        <input type="radio" name="acceptance-mode" [value]="option.mode" [checked]="mode() === option.mode"
+          (change)="changed.emit({ mode: option.mode })" />
+        {{ option.label }}
+      </label>
+    }
+  </fieldset>
+
+  @if (giver()) {
+    <p data-testid="team-acceptance-effect">{{ effect() }}</p>
+  } @else {
+    <div class="missing" data-testid="team-acceptance-missing">
+      <p>No one gives a second opinion for {{ member().name }}, so every card stays with you.</p>
+      @if (chosen(); as selected) {
+        <label>Second opinion from
+          <select [value]="selected.id" [disabled]="disabled()" (change)="choice.set($any($event.target).value)">
+            @for (candidate of candidates(); track candidate.id) {
+              <option [value]="candidate.id" [selected]="candidate.id === selected.id">{{ candidate.name }}</option>
+            }
+          </select>
+        </label>
+        <button type="button" class="btn" [disabled]="disabled()" (click)="addGiver()">Add second opinion</button>
+      } @else {
+        <p>No other member of this team can give it. Add a team member first.</p>
+      }
+    </div>
+  }
+  @if (obstacle()) { <p class="obstacle" role="note" data-testid="team-acceptance-obstacle">{{ obstacle() }}</p> }
+
+  <fieldset [disabled]="disabled()">
+    <legend>Always leave to me</legend>
+    <div class="kinds">
+      @for (option of kinds(); track option.value) {
+        <label class="option">
+          <input type="checkbox" [checked]="option.kept" (change)="keep(option.value, $any($event.target).checked)" />
+          {{ option.label }}
+        </label>
+      }
+    </div>
+  </fieldset>
+</div>
