@@ -16,21 +16,56 @@ stored file and computes nothing.
 |---|---|
 | `200` with the list | The day, or without `day` any day, has a stored list. |
 | `200` with `day: null` and `losses: []` | The project has no list, or none for the selected day. |
-| `400` `Invalid day '<value>'. Use YYYY-MM-DD.` | `day` is not a calendar date in this format. |
-| `404` | The project is unknown. |
+| `400` with `{ "error": "Invalid day '<value>'. Use YYYY-MM-DD." }` | `day` is not a calendar date in this format. |
+| `404` with `{ "error": "Unknown project '<value>'" }` | The project is unknown. |
+
+```json
+{
+  "projectId": "PROJ-002",
+  "project": "Agent Studio",
+  "day": "2026-12-27",
+  "since": "2026-12-20T00:00:00Z",
+  "until": "2026-12-27T00:00:00Z",
+  "computedAt": "2026-12-27T03:00:12Z",
+  "finishedCards": 10,
+  "finishedCardsBefore": 10,
+  "losses": [
+    {
+      "key": "wait.coding-slot",
+      "label": "Waiting for a coding slot",
+      "group": "wait",
+      "hours": 15,
+      "minutesPerCard": 90,
+      "minutesPerCardBefore": 120,
+      "changePercent": -25,
+      "examples": ["AGT-12", "AGT-7", "AGT-31"]
+    }
+  ],
+  "overlapNote": "Extra rounds are part of the coding hours above.",
+  "excludedHours": { "human": 4.5, "dependency": 0 }
+}
+```
 
 | Field | Meaning |
 |---|---|
 | `projectId`, `project` | Registry id and name of the project. |
 | `day`, `since`, `until` | The day of the list and its window. |
-| `computedAt` | When the list was computed. |
+| `computedAt` | When the list was computed (UTC). |
 | `finishedCards`, `finishedCardsBefore` | Finished cards of the window and of the week before. |
-| `losses[]` | `key`, `label`, `group`, `hours`, `minutesPerCard`, `minutesPerCardBefore`, `changePercent`, `examples`; largest hours first. |
-| `overlapNote` | "Extra rounds are part of the coding hours above." |
+| `losses[]` | One row per key of the [table of losses](#table-of-losses), largest hours first. |
+| `overlapNote` | Always the text above. |
 | `excludedHours` | `human` and `dependency`: hours spent waiting for a person or for another card. They are not losses of the studio. |
 
-`examples` names up to three cards with the largest share, largest first. It is
-empty for the group `run`, because the run-time report has no value per card.
+| Field of a loss | Meaning |
+|---|---|
+| `key`, `label`, `group` | As in the table of losses; `group` is `run`, `wait` or `rework`. |
+| `hours` | Hours in the window, two decimals. |
+| `minutesPerCard`, `minutesPerCardBefore` | Minutes per finished card of the window and of the week before, or `null`; see [Window and minutes per card](#window-and-minutes-per-card). |
+| `changePercent` | Change of the minutes per card against the week before, or `null`. |
+| `examples` | Up to three card keys with the largest share in the window, largest first. Empty for the group `run`, because the run-time report has no value per card. |
+
+Without a list, `projectId`, `project` and `overlapNote` keep their values,
+`losses` is `[]` and all other fields are `null`.
 
 ## Table of losses
 
@@ -57,19 +92,23 @@ empty for the group `run`, because the run-time report has no value per card.
 `resources`, `holds` and `steps` from the
 [cycle-time report](../concepts/cycle-time-stage-model.md#flow-episode-and-throughput).
 A key with zero hours in both weeks is left out.
+Workspace preparation in coding runs has no row.
 
-There is no total over the groups. The rows of the group `rework` repeat hours
-of the `coding.*` rows.
+There is no total over the groups. The rows of the group `rework` are also
+contained in the `coding.*` rows, as `overlapNote` says.
 
 **Extra rounds.** An attempt follows an event when the card's timeline has the
-event between the start of its previous attempt and its own start. The latest
-of the two event kinds decides, so one attempt counts in one row only. A
-later attempt without a new event, for example after a lost lease, is not an
-extra round. Attempts without command events are left out, as in `composition`.
+event between the start of its previous attempt and its own start. It counts
+with its whole wall time, once per row. An attempt that follows events of both
+kinds counts in `rework.conflict` and in `rework.findings`. A later attempt
+without a new event, for example after a lost lease, is not an extra round.
+Attempts without command events are left out, because the `coding.*` rows do
+not contain them either.
 
-Studio also writes `integration_recovery_queued` when it queues a fix round
-for a red merge gate or continues a delivery after a gate host failed. Coding
-attempts that follow such an event count in `rework.conflict` too.
+The event alone decides, not its reason. Studio also writes
+`integration_recovery_queued` when it queues a fix round for a red merge gate
+or continues a delivery after a gate host failed, so `rework.conflict` can
+contain rounds without a merge conflict.
 
 ## Window and minutes per card
 
@@ -79,7 +118,9 @@ attempts that follow such an event count in `rework.conflict` too.
   rows, `rework.no-delivery` and `excludedHours` count the time of the cards
   that finished in the window, also the part that lies before it.
 - `minutesPerCard` = hours x 60 / finished cards of the window
-  (`coverage.tasksInWindow`), one decimal. It is `null` when no card finished.
+  (`coverage.tasksInWindow`), one decimal, computed before `hours` is rounded.
+  It is `null` when no card finished. `minutesPerCardBefore` is the same figure
+  of the week before.
 - `changePercent` compares `minutesPerCard` with `minutesPerCardBefore`, one
   decimal; a negative value is an improvement. It is `null` when one side is
   missing or the week before is zero.

@@ -100,6 +100,12 @@ public sealed class ImprovementLossBuilderTests
         Assert.Equal(30.0, Loss(list, "review.other").MinutesPerCard);
         Assert.Equal(new ImprovementExcludedHours(2, 1), list.ExcludedHours);
         Assert.All(list.Losses, l => Assert.Equal(l.Group == "run" ? [] : ["AGT-1"], l.Examples));
+        // The published table names exactly these rows.
+        var page = File.ReadAllLines(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
+        var published = page.Select(line => line.Split('|', StringSplitOptions.TrimEntries))
+            .Where(cells => cells.Length == 6 && cells[3] is ("run" or "wait" or "rework"))
+            .Select(cells => (cells[1].Trim('`'), cells[2], cells[3]));
+        Assert.Equal(published.Order(), list.Losses.Select(l => (l.Key, l.Label, l.Group)).Order());
     }
 
     [Fact]
@@ -132,7 +138,7 @@ public sealed class ImprovementLossBuilderTests
     }
 
     [Fact]
-    public void An_attempt_counts_once_for_the_latest_event_since_its_previous_attempt()
+    public void An_attempt_counts_once_for_each_kind_of_event_since_its_previous_attempt()
     {
         var start = Since.AddHours(1);
         var rounds = ImprovementExtraRounds.Find(
@@ -153,12 +159,17 @@ public sealed class ImprovementLossBuilderTests
                 Event(TimelineEventKinds.QualityLoopReopened, Since.AddHours(-2)),
                 Event(TimelineEventKinds.IntegrationRecoveryQueued, start.AddMinutes(30)),
                 Event(TimelineEventKinds.QualityLoopReopened, start.AddMinutes(60)),
+                Event(TimelineEventKinds.IntegrationRecoveryQueued, start.AddMinutes(90)),
                 Event(TimelineEventKinds.LaneChanged, start.AddMinutes(150)),
                 Event(TimelineEventKinds.IntegrationRecoveryQueued, start.AddHours(4)),
                 Event(TimelineEventKinds.IntegrationRecoveryQueued, Until.AddMinutes(-1)),
             ]);
 
-        Assert.Equal([new ImprovementExtraRound(TimelineEventKinds.QualityLoopReopened, "AGT-1", 30)], rounds);
+        Assert.Equal(
+        [
+            new ImprovementExtraRound(TimelineEventKinds.IntegrationRecoveryQueued, "AGT-1", 30),
+            new ImprovementExtraRound(TimelineEventKinds.QualityLoopReopened, "AGT-1", 30),
+        ], rounds);
     }
 
     // ---- fixture ----

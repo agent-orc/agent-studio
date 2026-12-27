@@ -6,7 +6,7 @@ public sealed record ImprovementExtraRound(string Trigger, string TaskKey, doubl
 /// <summary>
 /// Finds the extra coding rounds. An attempt is an extra round when the card's
 /// timeline has a queue event between the start of its previous attempt and its
-/// own start; the latest such event names the reason, so an attempt counts once.
+/// own start. It counts once for each kind of event it follows.
 /// </summary>
 public static class ImprovementExtraRounds
 {
@@ -33,9 +33,8 @@ public static class ImprovementExtraRounds
             {
                 if (InWindow(attempt) && attempt.HasCommandEvents)
                 {
-                    var trigger = triggers.Where(t => t.At > previous && t.At <= attempt.StartedAt)
-                        .OrderBy(t => t.At).Select(t => t.Kind).LastOrDefault();
-                    if (trigger is not null)
+                    foreach (var trigger in triggers.Where(t => t.At > previous && t.At <= attempt.StartedAt)
+                                 .Select(t => t.Kind).Distinct(StringComparer.Ordinal))
                         rounds.Add(new ImprovementExtraRound(trigger, attempt.TaskKey, attempt.WallSeconds));
                 }
                 previous = attempt.StartedAt;
