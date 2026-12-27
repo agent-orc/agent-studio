@@ -41,12 +41,32 @@ internal interface IChatTurnRuntime
     Task<OrchestratorDecisionResult> RunAsync(ChatRuntimeTurn turn, CancellationToken ct);
 }
 
+/// <summary>Live input to a running chat turn that runs in a CLI session.</summary>
+internal interface IChatTurnControl
+{
+    /// <summary>True when the session can feed a message into its running turn.</summary>
+    bool CanSteer { get; }
+
+    /// <summary>
+    /// Hand a follow-up to the running turn. Null when the turn no longer takes
+    /// input, so the caller queues the message for the next turn instead.
+    /// </summary>
+    Task<ChatFollowUpReport?> SteerAsync(string id, string text, CancellationToken ct);
+}
+
 internal sealed class OneShotChatTurnRuntime(OrchestratorRunner runner) : IChatTurnRuntime
 {
     public Task<OrchestratorDecisionResult> RunAsync(ChatRuntimeTurn turn, CancellationToken ct)
-        => string.Equals(turn.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
+    {
+        if (!string.Equals(turn.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+            return runner.DecideWithCliAsync(turn.CliType, turn.Prompt, turn.Model, turn.ThinkingLevel,
+                turn.WorkingDirectory, ct);
+        // CH-11: composer images reach Codex as `--image` files.
+        var images = OrchestratorChatService.LoadAttachmentImages(turn.WatchPath, turn.Attachments);
+        return images is null
             ? runner.DecideCodexAsync(turn.Prompt, turn.Model, turn.ThinkingLevel, turn.WorkingDirectory,
                 ct, turn.Project, turn.WatchPath)
-            : runner.DecideWithCliAsync(turn.CliType, turn.Prompt, turn.Model, turn.ThinkingLevel,
-                turn.WorkingDirectory, ct);
+            : runner.DecideCodexWithImagesAsync(turn.Prompt, turn.Model, turn.ThinkingLevel, turn.WorkingDirectory,
+                images, ct, turn.Project, turn.WatchPath);
+    }
 }

@@ -170,6 +170,7 @@ public static class ContinueModes
 /// <summary>Canonical model id constants. Call sites should reference these instead of repeated literals.</summary>
 public static class ModelIds
 {
+    public const string ClaudeOpus56 = ClaudeCliRelease.Opus56;
     public const string ClaudeOpus55 = ClaudeCliRelease.Opus55;
     public const string ClaudeOpus5 = "claude-opus-5";
     public const string ClaudeFable52 = "claude-fable-5-2";
@@ -179,6 +180,7 @@ public static class ModelIds
     public const string ClaudeOpus46 = "claude-opus-4-6";
     public const string ClaudeOpus45 = "claude-opus-4-5";
     public const string ClaudeSonnet5 = "claude-sonnet-5";
+    public const string ClaudeSonnet56 = ClaudeCliRelease.Sonnet56;
     public const string ClaudeSonnet55 = ClaudeCliRelease.Sonnet55;
     public const string ClaudeSonnet46 = "claude-sonnet-4-6";
     public const string ClaudeSonnet45 = "claude-sonnet-4-5";
@@ -272,9 +274,9 @@ public static class ModelFamilyResolver
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             [ModelFamilies.ClaudeHaiku] = [ModelIds.ClaudeHaiku55, ModelIds.ClaudeHaiku45],
-            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
+            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet56, ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
             [ModelFamilies.ClaudeOpus] =
-                [ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
+                [ModelIds.ClaudeOpus56, ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
         };
 
     private static readonly IReadOnlyDictionary<string, string> VendorForFamily =
@@ -339,8 +341,20 @@ public static class ModelMetadataRegistry
 
     private static readonly ModelMetadata[] Entries =
     [
+        // Claude Code 2.1.354 effort defaults for the 5.6 family (21 December 2026):
+        // 1M context, 128K output, default medium.
+        Claude(ModelIds.ClaudeOpus56, "Claude Opus 5.6", isDefault: true, context: 1_000_000,
+            aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus56),
+            thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56))
+            with { MaximumOutputTokens = 128_000 },
+        Claude(ModelIds.ClaudeSonnet56, "Claude Sonnet 5.6", context: 1_000_000,
+            aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeSonnet56),
+            thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeSonnet56))
+            with { MaximumOutputTokens = 128_000 },
         // Current Claude Code effort defaults for the 5.5 family.
-        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", isDefault: true, context: 1_000_000,
+        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
             defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus55)),
@@ -636,7 +650,7 @@ public static class ModelMetadataRegistry
         var canonical = trimmed is null ? null : NormalizeId(trimmed);
         // Preserve historic alias storage for existing models. New generation
         // spellings must become the exact ids accepted by their CLIs.
-        var normalized = canonical is ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna or ModelIds.Gpt62Sol or ModelIds.Gpt62Astra
+        var normalized = canonical is ModelIds.ClaudeOpus56 or ModelIds.ClaudeSonnet56 or ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna or ModelIds.Gpt62Sol or ModelIds.Gpt62Astra
             or ModelIds.Gpt63Astra
             ? canonical
             : trimmed;

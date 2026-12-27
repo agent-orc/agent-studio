@@ -38,6 +38,8 @@ internal static class DiagnosticsRegistration
         registrations.AddSingleton<IApiBudgetedCache>(sp => sp.GetRequiredService<AgentStudio.Search.GlobalSearchIndexes>());
         registrationOrder.Add(510, () => registrations.AddHostedService(sp => sp.GetRequiredService<ApiMemoryMonitor>()));
         registrations.AddSingleton<RunnerEventJournal>();
+        // AGT-5350: outage records of the Studio outage watch and Studio host service reports.
+        registrations.AddSingleton<AgentStudio.Diagnostics.HostRecovery.HostRecoveryStore>();
         registrations.AddSingleton<FilesystemLayerSnapshotService>();
         registrations.AddSingleton(sp => new ArtifactUploadAfterSettlementSensor(
             sp.GetRequiredService<TimeProvider>(),

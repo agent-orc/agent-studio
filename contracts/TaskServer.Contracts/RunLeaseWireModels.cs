@@ -53,7 +53,9 @@ public sealed record RunLeaseHeartbeatRequest(
     string? IdempotencyKey = null,
     string? StartedPromptSha256 = null,
     bool Finalizing = false,
-    RunnerProcessInventory? Inventory = null);
+    RunnerProcessInventory? Inventory = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CodingBaseCommit = null);
 
 /// <summary>
 /// Release: drops the lease only for the matching current holder; the fencing

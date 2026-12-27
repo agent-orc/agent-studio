@@ -660,6 +660,46 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Failed_throttled_receipt_survives_http_replay_without_stopping_develop()
+    {
+        using var factory = CreateIsolatedFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var project = Register(factory.Services, "pressure");
+        var route = $"/api/runner/post-merge/projects/{project.Id}/runs";
+        var started = new PostMergeRunRecord("pressure", project.DisplayName, "window", new string('a', 40),
+            null, null, null, 1, ["test"], [], "running", _clock.GetUtcNow(), null);
+        using (var response = await client.PostAsJsonAsync(route, started)) response.EnsureSuccessStatusCode();
+        var sample = new TestMemoryEvidence(1000, 900, 948, 15, 20_000_000);
+        var command = new PostMergeCommandMemory(new string('f', 64), 1, false, sample);
+        var terminal = started with
+        {
+            Status = "red", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 1, false)],
+            CommandMemory = [command],
+            Envelope = new("0123456789abcdef", "fedcba9876543210", "worker", null, 3, null, "suite=1", null, null)
+                { Memory = sample },
+        };
+        using (var invalid = await client.PostAsJsonAsync(route, terminal with
+            { CommandMemory = [command with { Memory = sample with { HighEvents = -1 } }] }))
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            using var response = await client.PostAsJsonAsync(route, terminal);
+            response.EnsureSuccessStatusCode();
+            var state = (await response.Content.ReadFromJsonAsync<PostMergeProjectState>())!;
+            var stored = Assert.Single(state.Runs);
+            Assert.Equal("inconclusive", stored.Status);
+            Assert.Equal("inconclusive", state.DevelopState);
+            Assert.Equal(sample, stored.Envelope!.Memory);
+            Assert.Equal(command, Assert.Single(stored.CommandMemory!));
+            Assert.Contains("20.000 s", state.InconclusiveReason);
+            Assert.Null(state.LineStop);
+            Assert.Empty(state.Incidents ?? []);
+            Assert.Empty(state.Quarantines);
+        }
+    }
+
+    [Fact]
     public async Task HostWithoutAnEnvelopeCannotDiscoverClaimOrRenewAndItsReceiptIsInconclusive()
     {
         using var factory = CreateIsolatedFactory(networked: true);

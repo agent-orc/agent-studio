@@ -26,6 +26,20 @@ public partial class ProjectSettingsService
         return steps.Select(step => ReadStepRoute(settings, step.Type, step.Step)).ToArray();
     }
 
+    /// <summary>
+    /// True when the step setting, the step selection, its pipeline type or its consumer
+    /// carries a hard pin; quota distribution never moves such a step (AGT-5244).
+    /// </summary>
+    internal bool StepRouteHardPinned(string project, string type, string step)
+    {
+        var settings = Get(project);
+        var snapshot = ReadStepRoute(settings, type, step);
+        var consumer = settings.ModelSelectionOverrides?.GetValueOrDefault(ModelConsumerForStep(step));
+        return new[] { snapshot.Setting?.PinMode, snapshot.Selection?.PinMode,
+                consumer?.ByPipelineType?.GetValueOrDefault(type)?.PinMode, consumer?.PinMode }
+            .Any(pin => string.Equals(pin, "hard", StringComparison.OrdinalIgnoreCase));
+    }
+
     internal StepRouteChange ApplyStepRoutes(string project, IReadOnlyList<(string Type, string Step)> steps,
         ScopedRoute route, string actor, string? reason, DateTimeOffset now)
     {

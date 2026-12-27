@@ -25,6 +25,10 @@ public static class OperatorDecisionTypes
     public const string PushBlocked = "push.blocked";
     public const string QuotaExhausted = "quota.exhausted";
     public const string QuotaFallbackActive = "quota.fallback-active";
+    /// <summary>AGT-5246: a weekly window in its reset tail with points left; it triggers a distribution round.</summary>
+    public const string QuotaResetHeadroom = AgentStudio.OrchestrationDecisions.QuotaDistributionRoundPolicy.ResetHeadroom;
+    /// <summary>AGT-5246: a window near or at its limit before its reset; it triggers a distribution round.</summary>
+    public const string QuotaNearLimit = AgentStudio.OrchestrationDecisions.QuotaDistributionRoundPolicy.NearLimit;
     public const string IntegrationConflictHold = "integration.conflict-hold";
     public const string GateHostUnreachable = "gate-host.unreachable";
     public const string OperatorApprovalPending = "operator-approval.pending";
@@ -35,6 +39,7 @@ public static class OperatorDecisionTypes
     public const string ReviewHostDrift = "review-host.drift";
     public const string ReviewRetrySchedulerStalled = "review-retry.scheduler-stalled";
     public const string EnvironmentIncidentOpen = "environment.incident-open";
+    public const string ServerCheckoutDamaged = "server-checkout.damaged";
     public const string ServerCheckoutBehind = "server-checkout.behind";
     /// <summary>AGT-3965: a fast or balanced project whose develop moved without a post-merge run.</summary>
     public const string PostMergeRunsMissing = "post-merge.missing";
@@ -52,8 +57,8 @@ public static class OperatorDecisionTypes
     [
         EscalationOpened, HumanReviewReady, AcceptanceCandidateChanged, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
-        IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
-        PostMergeRedIncident, ServerCheckoutBehind,
+        QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
+        PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
         CapacityUnderused, ChainHeadHolding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
@@ -107,6 +112,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.PushBlocked => [CardInspect, PushInspect],
         OperatorDecisionTypes.QuotaExhausted => [CapacityRead, RoutingChange],
         OperatorDecisionTypes.QuotaFallbackActive => [CapacityRead, RoutingChange],
+        OperatorDecisionTypes.QuotaResetHeadroom or OperatorDecisionTypes.QuotaNearLimit => [CapacityRead, RoutingChange],
         // The repair is the gate host itself or the RemoteGate:SshHost setting (AGT-3792).
         OperatorDecisionTypes.IntegrationConflictHold => [CardInspect],
         OperatorDecisionTypes.GateHostUnreachable => [StallsInspect, BatchTriage],
@@ -118,6 +124,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
         OperatorDecisionTypes.ReviewRetrySchedulerStalled => [StallsInspect, CardInspect],
         OperatorDecisionTypes.EnvironmentIncidentOpen => [CardInspect],
+        OperatorDecisionTypes.ServerCheckoutDamaged => [OwnerDecide, PushInspect],
         OperatorDecisionTypes.ServerCheckoutBehind => [PushInspect],
         // The repair is the post-merge timers on a host, or the strategy, both the owner's (AGT-3965).
         OperatorDecisionTypes.PostMergeRunsMissing => [OwnerDecide],

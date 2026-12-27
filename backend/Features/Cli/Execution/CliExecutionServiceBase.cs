@@ -378,6 +378,18 @@ public partial class GenericCliExecutionService : ICliExecutionService
         if (!_processes.TryGetValue(jobKey, out var info)) return false;
         try
         {
+            // CAR stops the CLI before a quota wait, so a waiting run has no
+            // live process. Since CAR 0.10.0 its Stop ends the wait for good
+            // (CAR-47); skipping it would let CAR start the CLI again at reset.
+            if (info.CarDriver != null && !IsLive(info)
+                && string.Equals(info.CarDriver.GetExecution(jobKey)?.Status, "waiting", StringComparison.Ordinal))
+            {
+                info.StopReason = reason;
+                var stopped = info.CarDriver.Stop(jobKey, reason);
+                if (stopped)
+                    _logger.LogInformation("Stopped {Cli} CAR run for job {JobId} during its quota wait (reason={Reason})", CliType, jobKey, reason);
+                return stopped;
+            }
             if (IsLive(info))
             {
                 // Record the intent BEFORE Kill so MonitorProcessAsync's

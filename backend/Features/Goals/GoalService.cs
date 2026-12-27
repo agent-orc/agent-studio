@@ -36,6 +36,7 @@ public sealed partial class GoalService
     private readonly TeamMemberGoalDecisionStore? _decisions;
     private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly ILogger<GoalService>? _logger;
+    private readonly IGoalChronicle? _chronicle;
 
     internal GoalService(
         TaskScannerService scanner,
@@ -48,7 +49,8 @@ public sealed partial class GoalService
         TeamMemberActivationStore? activations = null,
         TeamMemberGoalDecisionStore? decisions = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
-        ILogger<GoalService>? logger = null)
+        ILogger<GoalService>? logger = null,
+        IGoalChronicle? chronicle = null)
     {
         _versions = versions;
         _scanner = scanner;
@@ -61,6 +63,7 @@ public sealed partial class GoalService
         _activations = activations;
         _decisions = decisions;
         _logger = logger;
+        _chronicle = chronicle;
     }
 
     /// <summary>
@@ -90,9 +93,10 @@ public sealed partial class GoalService
     private GoalList ListFromSource(string projectName, ProjectRecord project, string? legacyRoot, bool includeReports,
         IReadOnlyList<WorkbenchListItem>? catalogueItems = null)
     {
+        StudioProjectView view;
         List<LoadedGoal> goals;
         List<GoalFileError> invalid;
-        try { (goals, invalid) = ReadGoals(_data.View(project), legacyRoot); }
+        try { view = _data.View(project); (goals, invalid) = ReadGoals(view, legacyRoot); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger?.LogWarning(ex, "Goals of {Project} could not be read from the Studio data repository.", project.Id);
@@ -105,14 +109,46 @@ public sealed partial class GoalService
         var recentReports = includeReports ? LatestReports(project) : null;
         var items = goals.Select(loaded =>
         {
-            var goal = Project(loaded, documents, teamMembers, project);
+            var goal = Project(loaded, documents, teamMembers, project, view.Snapshot);
             return includeReports ? WithReport(goal, loaded, recentReports?[(goal.Key, goal.OwnerInstanceId ?? goal.Owner)].FirstOrDefault()) : goal;
         }).OrderBy(SortKey).ToList();
         return new GoalList(projectName, Folder, items.Count, items, invalid);
     }
 
+    internal bool ValidDecisionGoals(string projectName, IReadOnlyList<string>? keys)
+    {
+        if (keys is null || keys.Count == 0) return true;
+        if (keys.Any(key => !GoalContracts.IsKey(key))) return false;
+        var available = ListForOrdering(projectName)?.Items;
+        return available is not null && keys.All(key => available.Any(goal => goal.Key == key));
+    }
+
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
+
+    /// <summary>The registered project id a route name, id or short code resolves to; null for an unknown project.</summary>
+    internal string? ProjectId(string projectName) =>
+        ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry)?.Id;
+
+    /// <summary>
+    /// AGT-5281: the paused Outcomes of a project for the pickup paths, read from the
+    /// published data snapshot so a board or status read starts no Git. A pause is a data
+    /// repository write, so the legacy goal folder holds no paused Outcome.
+    /// </summary>
+    internal IReadOnlyList<PausedOutcome> PausedOutcomes(string projectName)
+    {
+        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
+        if (project == null) return [];
+        return StudioProjectData.View(_data.Published(), project.WorkspaceId, project.Id).Goals.Values
+            .Select(Loaded)
+            .Where(loaded => Text(loaded.Goal["type"]) == GoalContracts.Outcome && Text(loaded.Goal["state"]) == "paused")
+            .Select(loaded => new PausedOutcome(loaded.Key,
+                (loaded.Goal["history"] as JsonArray ?? []).OfType<JsonObject>()
+                    .LastOrDefault(entry => entry["field"] == null && Text(entry["to"]) == "paused") is { } pause
+                    ? Text(pause["at"]) : null,
+                Text(loaded.Goal["pausedUntil"])))
+            .ToArray();
+    }
 
     private ILookup<(string Key, string Owner), GoalReportView>? LatestReports(ProjectRecord? project)
     {
@@ -222,10 +258,8 @@ public sealed partial class GoalService
         var reason = string.IsNullOrWhiteSpace(body.Reason) ? "Created." : body.Reason.Trim();
         if (GoalContracts.LineError(reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var draft = new JsonObject { ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = type };
-        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
-        var error = ApplyCommon(draft, body.Title, body.Owner, body.Contributors, creating: true, project)
-            ?? (type == GoalContracts.Outcome
-                ? ApplyOutcome(draft, body.Measure, body.TargetDate, health: null)
+        var error = (type == GoalContracts.Outcome
+                ? ApplyOutcome(draft, body.Measure, body.TargetDate)
                 : CreateGuardrailFields(draft, body.CheckWhat, body.CheckFrequency, body.Threshold,
                     body.Consequence, body.ReviewDate, body.Rank, body.HardLimit));
         if (error != null) return Validation(error);
@@ -237,6 +271,10 @@ public sealed partial class GoalService
 
         return WithFolder(projectName, Author(user), context =>
         {
+            if (ApplyTeamFields(draft, body.HumanOwner, body.Team, body.TeamLeadRole, context, out var lead) is { } teamError)
+                return Validation(teamError);
+            if (ApplyCommon(draft, body.Title, lead ?? body.Owner, body.Contributors, creating: true, context.Project) is { } common)
+                return Validation(common);
             if (type == GoalContracts.Guardrail && RankTaken(context, draft["rank"]!.GetValue<int>(), exceptKey: null) is { } holder)
                 return GoalWriteResult.Failure("rank-taken", $"Rank {draft["rank"]} is held by {holder}.");
             var key = IssueKey(context);
@@ -256,18 +294,22 @@ public sealed partial class GoalService
         {
             var type = goal["type"]!.GetValue<string>();
             if (body is { Title: null, Owner: null, Contributors: null, Measure: null, TargetDate: null, Health: null,
-                CheckWhat: null, CheckFrequency: null, Threshold: null, Consequence: null, ReviewDate: null })
+                CheckWhat: null, CheckFrequency: null, Threshold: null, Consequence: null, ReviewDate: null,
+                HumanOwner: null, Team: null, TeamLeadRole: null })
                 return Refusal("validation", "Nothing to change.");
-            if (ApplyCommon(goal, body.Title, body.Owner, body.Contributors, creating: false, context.Project) is { } common)
+            if (ApplyTeamFields(goal, body.HumanOwner, body.Team, body.TeamLeadRole, context, out var lead) is { } teamError)
+                return Refusal("validation", teamError);
+            if (ApplyCommon(goal, body.Title, lead ?? body.Owner, body.Contributors, creating: false, context.Project) is { } common)
                 return Refusal("validation", common);
             if (type == GoalContracts.Outcome)
             {
                 if (body.CheckWhat != null || body.CheckFrequency != null || body.Threshold != null
                     || body.Consequence != null || body.ReviewDate != null)
                     return Refusal("validation", "check, threshold, consequence and review date apply to Guardrails.");
-                if (body.Health != null && goal["state"]?.GetValue<string>() != "active")
-                    return Refusal("validation", "health applies only while the Outcome is active.");
-                return ApplyOutcome(goal, body.Measure, body.TargetDate, body.Health) is { } outcome
+                // Owner decision E3 (21 December 2026): the Studio computes the state; a stored health stays readable.
+                if (body.Health != null)
+                    return Refusal("validation", "health is computed");
+                return ApplyOutcome(goal, body.Measure, body.TargetDate) is { } outcome
                     ? Refusal("validation", outcome) : null;
             }
             if (body.Measure != null || body.TargetDate != null || body.Health != null)
@@ -288,6 +330,8 @@ public sealed partial class GoalService
             var from = goal["state"]!.GetValue<string>();
             if (!GoalContracts.IsState(type, to))
                 return Refusal("validation", $"'{to}' is not a {type} state.");
+            if ((to == "paused" || from == "paused") && user?.Role != StudioRoles.Owner)
+                return Refusal("owner-required", "Owner role is required.");
             if (!GoalContracts.CanMove(type, from, to))
             {
                 var next = GoalContracts.NextStates(type, from);
@@ -295,7 +339,16 @@ public sealed partial class GoalService
                     ? $"{key} is {from}; that state is final."
                     : $"{key} is {from}; it can move to {string.Join(" or ", next)}.");
             }
+            if (body.PausedUntil is { } date)
+            {
+                if (to != "paused") return Refusal("validation", "pausedUntil is only allowed when pausing an Outcome.");
+                var today = _clock.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                if (!GoalContracts.IsDate(date) || string.CompareOrdinal(date, today) <= 0)
+                    return Refusal("validation", "pausedUntil must be a future date yyyy-MM-dd.");
+            }
             goal["state"] = to;
+            if (to == "paused" && body.PausedUntil != null) goal["pausedUntil"] = body.PausedUntil;
+            else goal.Remove("pausedUntil");
             if (type == GoalContracts.Outcome)
             {
                 if (to == "active") goal["health"] ??= "on-track";
@@ -545,7 +598,7 @@ public sealed partial class GoalService
         var view = StudioProjectData.View(_data.Data.Published ?? context.Snapshot, context.Scope.WorkspaceId, context.Scope.ProjectId);
         var loaded = view.Goals.TryGetValue(key, out var file) ? Loaded(file) : context.Goals.GetValueOrDefault(key);
         if (loaded == null) return GoalWriteResult.Failure("write-failed", $"{key} could not be read back after the write.");
-        var goal = Project(loaded, Documents(projectName), GoalTeamMembers(context.Project), context.Project);
+        var goal = Project(loaded, Documents(projectName), GoalTeamMembers(context.Project), context.Project, view.Snapshot);
         return new GoalWriteResult(true, null, null,
             WithReport(goal, loaded, LatestReports(context.Project)?[(key, goal.OwnerInstanceId ?? goal.Owner)].FirstOrDefault()));
     }
@@ -622,7 +675,54 @@ public sealed partial class GoalService
                 .OrderByDescending(teamMember => teamMember.Place?.Id == project?.Id)
                 .ThenBy(teamMember => teamMember.ActivatedAt).FirstOrDefault();
 
-    private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate, string? health)
+    private string? ApplyTeamFields(JsonObject goal, string? humanOwner, string? team, string? role, FolderContext context, out string? leadHandle)
+    {
+        leadHandle = null;
+        foreach (var (field, value) in new[] { ("humanOwner", humanOwner), ("team", team), ("teamLeadRole", role) })
+            if (value is not null) goal[field] = value.Trim();
+        if (GoalContracts.OutcomeTeamError(goal) is { } error) return error;
+        if (Text(goal["teamLeadRole"]) is not { } roleId) return null;
+        var members = GoalTeamMembers(context.Project);
+        var candidates = TeamLeadCandidates(goal, members, context.Project, context.Snapshot);
+        if ((team is not null || role is not null) && candidates.Count == 0)
+            return $"Role '{roleId}' is not a member of the named team.";
+        leadHandle = ResolveTeamLead(roleId, candidates, context.Project)?.Handle;
+        return null;
+    }
+
+    private IReadOnlyList<TeamMemberActivationV1> TeamLeadCandidates(JsonObject goal,
+        IReadOnlyList<TeamMemberActivationV1> members, ProjectRecord? project, StudioDataSnapshot snapshot)
+    {
+        if (project is null || Text(goal["teamLeadRole"]) is not { } role || _teamMembers.Find(role) is null)
+            return [];
+        var scope = Text(goal["team"]) switch
+        {
+            "workspace" => new TeamScope(project.WorkspaceId),
+            "project" => new TeamScope(project.WorkspaceId, project.Id),
+            _ => null,
+        };
+        if (scope is null || !snapshot.Files.TryGetValue(scope.Path, out var content)) return [];
+        var team = TeamDefinition.Parse(content);
+        var place = scope.ProjectId is { } projectId
+            ? new TeamMemberPlace(TeamMemberPlaces.Project, projectId)
+            : new TeamMemberPlace(TeamMemberPlaces.Workspace, scope.WorkspaceId);
+        return members.Where(member => member.RoleId == role && member.Place == place
+            && member.InstanceId is { } id && team.Members.Contains(id)).ToArray();
+    }
+
+    private static TeamMemberActivationV1? ResolveTeamLead(string role,
+        IReadOnlyList<TeamMemberActivationV1> candidates, ProjectRecord? project) =>
+        ResolveTeamMember(role, candidates.Where(member => member.State != TeamMemberStates.Inactive).ToArray(), project);
+
+    /// <summary>Goal-specific authority, evaluated against current team membership and instance identity.</summary>
+    public bool HoldsPursue(string goalKey, string memberHandle)
+    {
+        if (!GoalContracts.IsKey(goalKey) || !GoalContracts.IsTeamMemberHandle(memberHandle)) return false;
+        var projects = _registry.List().Where(project => GoalContracts.TryKeyNumber(goalKey, project.ShortCode, out _)).ToArray();
+        return projects.Length == 1 && Get(projects[0].Id, goalKey)?.TeamLeadInstance == memberHandle;
+    }
+
+    private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate)
     {
         if (measure != null)
         {
@@ -635,11 +735,6 @@ public sealed partial class GoalService
             if (targetDate.Trim().Length == 0) goal.Remove("targetDate");
             else if (!GoalContracts.IsDate(targetDate.Trim())) return "targetDate must be a date yyyy-MM-dd.";
             else goal["targetDate"] = targetDate.Trim();
-        }
-        if (health != null)
-        {
-            if (!GoalContracts.OutcomeHealth.Contains(health)) return "health must be on-track, at-risk or off-track.";
-            goal["health"] = health;
         }
         return null;
     }
@@ -712,8 +807,8 @@ public sealed partial class GoalService
     /// <summary>Rewrites a goal in the documented key order; unknown keys a later schema adds stay behind them.</summary>
     private static JsonObject Ordered(JsonObject source, string key, string state, string? createdAt)
     {
-        string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors",
-            "measure", "targetDate", "health", "heldAs",
+        string[] order = ["schemaVersion", "key", "type", "title", "state", "owner", "contributors", "humanOwner", "team", "teamLeadRole",
+            "measure", "targetDate", "health", "pausedUntil", "heldAs", "milestones",
             "rank", "hardLimit", "check", "threshold", "consequence", "reviewDate", "continuesOutcome",
             "createdAt", "history"];
         var copy = (JsonObject)source.DeepClone();
@@ -786,10 +881,12 @@ public sealed partial class GoalService
         return (goals, invalid);
     }
 
-    private static GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
-        IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project)
+    private GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
+        IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project, StudioDataSnapshot snapshot)
     {
         var goal = loaded.Goal;
+        var today = DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
+        var milestones = (goal["milestones"] as JsonArray ?? []).Select(item => ProjectMilestone(item!.AsObject(), today));
         var history = (goal["history"] as JsonArray ?? [])
             .OfType<JsonObject>()
             .Select(entry => new GoalHistoryEntry(
@@ -799,7 +896,9 @@ public sealed partial class GoalService
         var check = goal["check"] as JsonObject;
         var threshold = goal["threshold"] as JsonObject;
         var owner = Text(goal["owner"])!;
-        var resolvedOwner = ResolveTeamMember(owner, teamMembers, project);
+        var lead = Text(goal["teamLeadRole"]) is { } role
+            ? ResolveTeamLead(role, TeamLeadCandidates(goal, teamMembers, project, snapshot), project) : null;
+        var resolvedOwner = lead ?? ResolveTeamMember(owner, teamMembers, project);
         var contributors = Strings(goal["contributors"]).OfType<string>().ToArray();
         var resolvedContributors = contributors.Select(id => ResolveTeamMember(id, teamMembers, project)).ToArray();
         return new GoalView
@@ -814,9 +913,16 @@ public sealed partial class GoalService
             OwnerRoleId = resolvedOwner?.RoleId,
             Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),
             ContributorNames = contributors.Select((id, i) => resolvedContributors[i]?.DisplayName ?? id).ToArray(),
+            HumanOwner = Text(goal["humanOwner"]),
+            Team = Text(goal["team"]),
+            TeamLeadRole = Text(goal["teamLeadRole"]),
+            TeamLeadInstance = lead?.Handle,
+            Mode = Text(goal["mode"]) ?? "shadow",
+            ShadowSince = Text(goal["shadowSince"]),
             Measure = Text(goal["measure"]),
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),
+            PausedUntil = Text(goal["pausedUntil"]),
             HeldAs = Text(goal["heldAs"]),
             Check = check == null ? null : new GoalCheck(Text(check["what"]) ?? "", Text(check["frequency"]) ?? ""),
             Threshold = threshold == null ? null
@@ -826,12 +932,32 @@ public sealed partial class GoalService
             Rank = goal["rank"]?.GetValue<int>(),
             HardLimit = goal["hardLimit"]?.GetValue<bool>() ?? false,
             ContinuesOutcome = Text(goal["continuesOutcome"]),
+            Limits = goal["limits"] is JsonObject limits
+                ? new GoalLimits(Strings(limits["ownerOnly"]).OfType<string>().ToArray(),
+                    Strings(limits["forbidden"]).OfType<string>().ToArray())
+                : null,
+            Milestones = milestones.OrderBy(milestone => milestone.Due, StringComparer.Ordinal)
+                .ToArray(),
             History = history,
             LastStateChange = history.LastOrDefault(entry => entry.Field == null),
             Documents = documents.TryGetValue(loaded.Key, out var links) ? [.. links] : [],
             Path = loaded.RelPath,
             Revision = loaded.Revision,
         };
+    }
+
+    private static GoalMilestone ProjectMilestone(JsonObject milestone, DateOnly today)
+    {
+        var criteria = milestone["criteria"]!.AsArray().Select(entry => new GoalMilestoneCriterion(
+            Text(entry!["id"])!, Text(entry["text"])!, entry["done"]!.GetValue<bool>(),
+            Text(entry["evidenceRef"]), Text(entry["checkedBy"]), Text(entry["checkedAt"]))).ToArray();
+        var moves = milestone["moves"]!.AsArray().Select(entry => new GoalMilestoneMove(
+            Text(entry!["at"])!, Text(entry["actor"])!, Text(entry["fromDue"])!,
+            Text(entry["toDue"])!, Text(entry["reason"])!)).ToArray();
+        var result = new GoalMilestone(Text(milestone["id"])!, Text(milestone["title"])!, Text(milestone["due"])!,
+            criteria, Text(milestone["state"])!, moves, Text(milestone["reachedAt"]),
+            Text(milestone["reachedBy"]), Text(milestone["chronicleMilestoneId"]));
+        return result with { DisplayState = result.DisplayStateOn(today) };
     }
 
     /// <summary>Guardrails first by rank, then Outcomes by key number.</summary>

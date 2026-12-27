@@ -507,7 +507,7 @@ On Ubuntu, install the base tools and the agent host dependencies:
 sudo apt-get update
 sudo apt-get install -y git curl build-essential
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.177.4
+  @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.4
 npx playwright install --with-deps chromium
 ```
 
@@ -530,7 +530,7 @@ verifies the pinned tarball and probes `agy --version`. It switches the
 launchers after the probes and restores the previous links if activation fails. Success and failure are host events. Drift produces
 one feed alarm after more than one hour.
 
-The rollout targets are Codex CLI `0.177.4`, Claude Code `2.1.332`, and agy
+The rollout targets are Codex CLI `0.177.4`, Claude Code `2.1.354`, and agy
 `1.5.30`. Follow the [CLI rollout runbook](cli-rollout.md).
 
 1. On the central run host, deploy the updated Task Server target and host
@@ -646,13 +646,13 @@ settlement moves the card first). The client re-reads in both cases, and review
 facts are never withheld with the card's Git facts after a lane move.
 
 Root SSH with
-`/usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332` is an emergency
+`/usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.354` is an emergency
 fallback only. Drain first, verify both role rows have zero active slots, and
 retain the `agent-runner-deploy` journal entry as incident evidence. Do not run
 an unpinned global npm update on a managed host. If the helper is unavailable
 during an incident, the 2026-09-12 fallback is a root SSH session followed by
 the exact pinned `npm install --global @openai/codex@0.177.4
-@anthropic-ai/claude-code@2.1.332`, explicit version checks, and both service
+@anthropic-ai/claude-code@2.1.354`, explicit version checks, and both service
 restarts. That path has no staged rollback and must be recorded as an incident.
 
 Provision Claude authentication in the wizard, or afterward with **Sign in

@@ -49,7 +49,7 @@ internal static class RunnerRegistration
             sp.GetRequiredService<PeoplePartnerReviews>()));
         registrations.AddSingleton<ChatRecipientResolver>();
         registrations.AddSingleton<ChatMemberGrounds>();
-        registrations.AddSingleton<CodexAppServerChatRuntime>();
+        registrations.AddSingleton<ChatSessionRuntime>();
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatFollowUpStore>();
         registrations.AddSingleton<OrchestratorChatTurnService>();

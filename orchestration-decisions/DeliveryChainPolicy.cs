@@ -9,6 +9,7 @@ namespace AgentStudio.OrchestrationDecisions;
 /// <param name="Integrated">Git reports the current delivery as integrated.</param>
 /// <param name="RequiresEscalation">The integration failed in a way a person must resolve (conflict, no branch, typed failure).</param>
 /// <param name="AcceptedDeliveryStale">The acceptance of a Delivered card no longer matches its current delivery.</param>
+/// <param name="GateHostWaitExpired">Null for other failures, false for a current transport wait, true when its outage bound passes.</param>
 /// <param name="CompletedReopenLimitReached">More Delivered cards would reopen in this pass than the per-pass bound allows.</param>
 public sealed record DeliveryChainOperatorFacts(
     string State,
@@ -19,7 +20,9 @@ public sealed record DeliveryChainOperatorFacts(
     bool CompletedReopenLimitReached,
     bool RecoverableConflict = false,
     bool ReviewVerdictStale = false,
-    StaleVerdictRecoveryFacts? Recovery = null);
+    StaleVerdictRecoveryFacts? Recovery = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? GateHostWaitExpired = null);
 
 public enum DeliveryChainAction
 {
@@ -101,6 +104,9 @@ public static class DeliveryChainPolicy
             if (facts.Integrated)
                 return new(DeliveryChainAction.PromoteToHumanReview, DeliveryChainReasons.Integrated,
                     "The integrated delivery waits for the human verdict.");
+            if (facts.GateHostWaitExpired == false)
+                return new(DeliveryChainAction.Leave, DeliveryChainReasons.IntegrationPending,
+                    "Waiting for the gate host to answer.");
             if (facts.RecoverableConflict) return MergeRound();
             return facts.RequiresEscalation
                 ? Escalate()

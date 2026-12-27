@@ -485,5 +485,14 @@
       }
     }
   ],
-  "key": "AGT-W3507"
+  "key": "AGT-W3507",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision",
+    "guideline",
+    "task-and-board-ui",
+    "execution-and-runner",
+    "docs"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -64,6 +64,7 @@ public static class TaskCoreEndpoints
                 WatchPath = core.WatchPath, FolderPath = core.FolderPath,
                 Title = core.Title, Summary = core.Summary, Kind = core.Kind, TaskType = core.TaskType,
                 MagazineDeliverable = core.MagazineDeliverable,
+                Goal = core.Goal,
                 Lane = core.State, ArchiveState = core.ArchiveState,
                 EnteredLaneAt = core.EnteredLaneAt, Phase = core.Phase,
                 PhaseEnteredAt = core.PhaseEnteredAt, Order = core.Order,

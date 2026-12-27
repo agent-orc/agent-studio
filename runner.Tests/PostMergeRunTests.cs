@@ -17,6 +17,41 @@ public sealed class PostMergeRunTests
         => Assert.Equal(promoted, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.DeadlineReached(
             Now.AddMinutes(-age), 30, Now));
 
+    [Theory]
+    [InlineData(-1, 5, true)]
+    [InlineData(4, 5, false)]
+    [InlineData(5, 5, true)]
+    [InlineData(0, 0, true)]
+    public void CodingSlotsAreFullAtTheLimitOrWithAnUntrustedCount(int occupied, int slots, bool full)
+        => Assert.Equal(full, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingSlotsFull(occupied, slots));
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(0.5, false)]
+    [InlineData(0.72, true)]
+    [InlineData(-0.1, true)]
+    [InlineData(double.NaN, true)]
+    [InlineData(double.PositiveInfinity, true)]
+    public void LoadIsAboveTheLimitOnlyWhenKnownAndHigherOrUntrusted(double? load, bool above)
+    {
+        Assert.Equal(above, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.LoadAboveLimit(load, 0.5));
+        // The server's capacity rule is the negation of both waiting conditions.
+        Assert.Equal(!above, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingHostHasCapacity(2, 5, load, 0.5));
+    }
+
+    /// <summary>AGT-5344: a reservation yields after the measured bound and may reserve again one bound later.</summary>
+    [Theory]
+    [InlineData(49, false)]
+    [InlineData(50, true)]
+    [InlineData(51, true)]
+    public void ReservationYieldsAfterTheBoundAndReservesAgainOneBoundLater(int heldMinutes, bool overdue)
+    {
+        Assert.Equal(TimeSpan.FromMinutes(50), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound);
+        Assert.Equal(overdue, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationOverdue(
+            Now.AddMinutes(-heldMinutes), Now));
+        Assert.Equal(Now.AddMinutes(50), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.YieldEnds(Now));
+    }
+
     [Fact]
     public void OwnerDeadlineIsThreeWindowsAndSupersessionStopsAtTestStart()
     {

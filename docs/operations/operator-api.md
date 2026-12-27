@@ -222,6 +222,16 @@ the head, its blocker, the kind of step it needs and the held Ready cards in
 the kind of step as `stepCategory`. See
 [Chain heads that hold Ready cards](../system/domains/tasks.md#chain-heads-that-hold-ready-cards-agt-5229).
 
+The quota distribution round service publishes `quota.reset-headroom` and
+`quota.near-limit` (AGT-5246). Both are installation-wide and suggest
+`capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly
+provider window in its last six hours with points left before its reset.
+`quota.near-limit` names a window near or at its limit before its reset. Each
+event carries the provider, window and reset in `reason`, with a link to
+`/api/cli/quota/outlook`. A provider window raises at most one of them per
+hour, and a new event starts a distribution round at once. See
+[Distribution rounds](../system/contracts/model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
+
 ## Queue evidence
 
 `GET /api/watcher/queue-evidence?limit=50` reads Ready cards, current pending
@@ -400,6 +410,10 @@ failed sync is visible after the sweep. An ahead-only checkout warns when its
 oldest unpublished commit is more than one hour old. Both views include the
 repository path, local commit count, and oldest commit age where Git can read
 them. The notice clears when the checkout follows origin.
+A failed Git connectivity check is reported as a project-scoped
+`server-checkout.damaged` Needs you occurrence with the checkout path and
+object diagnostics. Studio attempts object-only recovery from origin and
+clears the occurrence after connectivity is restored.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -510,6 +524,10 @@ with a written `reason` and an `idempotencyKey` chosen by the caller. Send
 `instruction` with `send-back`. API tokens also need the card attention
 lease. Human sessions use their project review permission for accept and
 send-back and need the normal card override permission for an override.
+
+If the reviewed delivery names a different attempt from the live run,
+acceptance returns HTTP 409 and names the current RunAttempt in the receipt's
+`failure.error`. The card stays in its lane and the live run keeps its lease.
 
 Operator sessions use the card move or continue permission for the chosen
 action. Acceptance uses the `gate.bypass` approval tier of a direct move

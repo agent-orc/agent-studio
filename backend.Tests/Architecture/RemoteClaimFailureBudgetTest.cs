@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Architecture-level breaker for the loop-inventory entry

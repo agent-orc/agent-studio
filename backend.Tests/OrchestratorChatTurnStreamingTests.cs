@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -5,6 +7,9 @@ using System.Text.Json;
 using AgentStudio.Host;
 using AgentStudio.Orchestrator;
 using AgentStudio.Registry;
+using AgentStudio.Projects;
+using AgentStudio.Security;
+using RunnerApi = Runner::AgentRunner;
 using AgentStudio.Runner;
 using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
@@ -198,6 +203,115 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task Remote_claude_turn_replays_live_deltas_and_finishes_with_the_full_answer()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake Claude uses POSIX shell.");
+        var release = Path.Combine(_root, "release-claude");
+        var cli = WriteFakeCodex($$$$"""
+            if [ "$1" = "--version" ]; then echo "2.1.269 (Claude Code)"; exit 0; fi
+            case " $* " in *" --include-partial-messages "*) ;; *) exit 15 ;; esac
+            printf '%s\n' '{"type":"system","subtype":"init"}'
+            printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg-1"}}}'
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"tool-1","name":"Read"}}}'
+            printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1"}]}}'
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}}'
+            while [ ! -f '{{{{release}}}}' ]; do sleep 0.05; done
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" world"}}}'
+            printf '%s\n' '{"type":"assistant","message":{"id":"msg-1","content":[{"type":"text","text":"Hello world"}]}}'
+            printf '%s\n' '{"type":"result","result":"Hello world","is_error":false,"usage":{"input_tokens":7,"output_tokens":2}}'
+            """);
+        var origin = Path.Combine(_root, "origin");
+        Directory.CreateDirectory(origin);
+        foreach (var args in new[]
+        {
+            new[] { "init", "-b", "main" },
+            new[] { "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit", "--allow-empty", "-m", "seed" },
+        })
+        {
+            var result = await RunnerApi.ProcessRunner.RunAsync("git", args, origin);
+            Assert.True(result.Success, result.StdErr);
+        }
+        using var factory = CreateFactory(cli);
+        using var client = CreateClient(factory);
+        var projects = factory.Services.GetRequiredService<ProjectRegistry>();
+        var project = projects.EnsureProjectForStorage(_watchPath, Project, "default");
+        projects.AddUrl(project.Id, "repo", "https://example.invalid/chat.git", actor: new StudioUser
+        {
+            Id = "usr_test_owner", Username = "test.owner", DisplayName = "Test Owner",
+            Role = StudioRoles.Owner, PasswordHash = "unused",
+        });
+        var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+        settings.SetExecutionRunner(Project, "runner-01", remoteExecutionEnabled: true);
+        settings.SetIntegrationBranch(Project, "main");
+        var broker = factory.Services.GetRequiredService<RemoteChatWorkBroker>();
+        var claimRequest = new RemoteChatWorkClaimRequest("runner-01", "runner-01", "fixture-host");
+        // Claim directly from the broker to isolate provider capability admission.
+        broker.TryClaim(claimRequest);
+        var turnId = await StartSessionTurnAsync(client, "Say hello.");
+        RemoteChatWorkItem? work = null;
+        await WaitForAsync(() => (work = broker.TryClaim(claimRequest).Work) is not null);
+        // Use the fixture repository and provider in the claimed execution;
+        // the HTTP progress and completion calls use the actual claim fence.
+        work = work! with { RepositoryUrl = origin, CliType = "claude", Model = "claude-opus-5" };
+        var options = new RunnerApi.RunnerOptions
+        {
+            ServerUrl = "http://localhost", RunnerId = "runner-01", RunnerName = "runner-01",
+            Hostname = "fixture-host", BackendName = "test", WorkDir = Path.Combine(_root, "runner"),
+            StateDir = Path.Combine(_root, "state"), BaseBranch = "main", RunTimeoutSeconds = 25,
+            ClaudeCliBin = cli,
+        };
+        using var runnerClient = new RunnerApi.TaskServerClient(CreateClient(factory), options.RunnerId, configuredClientId: "local-default");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = new RunnerApi.RemoteProjectChatRunner(options, runnerClient, _output.WriteLine)
+            .RunAsync(work, timeout.Token);
+        var eventsRoute = $"/api/runner/project:{Project}/orchestrator-chat/turns/{turnId}/events";
+        try
+        {
+            OrchestratorChatTurnEventPage? live = null;
+            do
+            {
+                live = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(eventsRoute, timeout.Token);
+                Assert.Equal("running", live!.Status);
+                if (live.Events.Any(item => item.Type == "text.delta")) break;
+                await Task.Delay(20, timeout.Token);
+            } while (true);
+
+            Assert.Equal(new[] { "step.started", "step.completed", "text.delta" }, live.Events.Select(item => item.Type));
+            Assert.Equal("Hello", live.Events[^1].Text);
+            Assert.False(run.IsCompleted);
+
+            var stale = new RemoteChatWorkProgressRequest(work.WorkId, "stale", options.RunnerId,
+                2, [new("text.delta", CapturedAt, "Answer", Text: "unfenced")]);
+            using var refused = await client.PostAsJsonAsync("/api/runner/project-chat/progress", stale);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            var replay = await client.GetFromJsonAsync<OrchestratorChatTurnEventPage>(eventsRoute + "?after=1", timeout.Token);
+            Assert.Equal(live.Events.Skip(1), replay!.Events);
+
+            File.WriteAllText(release, "");
+            Assert.Equal(0, await run);
+            var final = await WaitForTerminalAsync(client, turnId);
+            Assert.Equal("completed", final.Status);
+            Assert.Equal(new[] { "step.started", "step.completed", "text.delta", "text.delta", "text.completed", "turn.finished" },
+                final.Events.Select(item => item.Type));
+            Assert.Equal(Enumerable.Range(1, final.Events.Count).Select(i => (long)i), final.Events.Select(item => item.Seq));
+            var reply = await ReadReplyAsync(client, final.Events[^1].ReplyTurnId!);
+            Assert.Equal("Hello world", reply.GetProperty("text").GetString());
+            Assert.Equal(live.Events[^1].At, final.FirstTextAt);
+            Assert.True(final.FirstEventAt <= final.FirstTextAt);
+            var sequence = string.Join("\n", final.Events.Select(item => $"{item.At:O} {item.Seq} {item.Type} {item.Text ?? item.Label}"));
+            _output.WriteLine(sequence);
+            if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { Length: > 0 } results)
+                await File.WriteAllTextAsync(Path.Combine(results, "fake-claude-event-sequence.txt"), sequence + "\n");
+        }
+        finally
+        {
+            File.WriteAllText(release, "");
+            await run;
+        }
+    }
+
+    [SkippableFact]
     public async Task Stop_kills_the_codex_process_tree_within_two_seconds_and_stores_the_partial_answer()
     {
         Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX shell script.");
@@ -330,296 +444,6 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
         }
     }
 
-    [SkippableFact]
-    public async Task Default_runtime_and_unapproved_session_setting_use_one_shot()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX script.");
-        // Codex exec reads the prompt from stdin before replying.
-        var codex = WriteFakeCodex("""
-            test "$1" = exec &&
-                cat > /dev/null &&
-                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"One-shot answer."}}'
-            """);
-        var admission = new SessionAdmission(new ChatSessionSignIn("test-sender", Path.Combine(_root, "codex")));
-        using var defaults = CreateFactory(codex, null, admission);
-        using var client = CreateClient(defaults);
-        var turn = await StartSessionTurnAsync(client, "Default");
-        var page = await WaitForTerminalAsync(client, turn);
-        Assert.True(page.Status == OrchestratorChatTurnStatus.Completed, JsonSerializer.Serialize(page));
-        Assert.Equal("One-shot answer.", Assert.Single(page.Events, item => item.Type == "text.completed").Text);
-        Assert.Empty(admission.Requests);
-
-        using var denied = CreateFactory(codex, "codex-app-server");
-        using var deniedClient = CreateClient(denied);
-        turn = await StartSessionTurnAsync(deniedClient, "Terms are unrecorded");
-        page = await WaitForTerminalAsync(deniedClient, turn);
-        Assert.True(page.Status == OrchestratorChatTurnStatus.Completed, JsonSerializer.Serialize(page));
-        Assert.Equal("One-shot answer.", Assert.Single(page.Events, item => item.Type == "text.completed").Text);
-    }
-
-    [SkippableFact]
-    public async Task App_server_streams_maps_and_persists_stop_then_recovers_from_crash_and_host_restart()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
-        var (codex, home, admission) = CreateFakeAppServer();
-        const string turnRoute = $"/api/runner/project:{Project}/orchestrator-chat/turns";
-        string thread;
-        using (var factory = CreateFactory(codex, "codex-app-server", admission))
-        using (var client = CreateClient(factory))
-        {
-            var attachment = new OrchestratorChatAttachment { InlineBase64 = "AA==", MimeType = "image/png" };
-            var accepted = await StartSessionTurnAsync(client, "First", attachment);
-            var completed = await WaitForTerminalAsync(client, accepted);
-            Assert.Equal("completed", completed.Status);
-            Assert.Equal("turn.finished", completed.Events[^1].Type);
-            Assert.Equal("Read README.md", completed.Events.Single(item => item.Type == "step.started").Label);
-            Assert.Equal("failed", completed.Events.Single(item => item.Type == "step.completed").Status);
-            Assert.Equal("Partial answer.\n", string.Concat(completed.Events
-                .Where(item => item.Type == "text.delta").Select(item => item.Text)));
-            Assert.Equal("Partial answer.", completed.Events.Single(item => item.Type == "text.completed").Text);
-            var requests = ReadRequests(home);
-            Assert.Contains(requests, frame => frame.TryGetProperty("id", out var id)
-                && id.ValueKind == JsonValueKind.String && id.GetString() == "approval"
-                && frame.GetProperty("result").GetProperty("decision").GetString() == "decline");
-            var firstInput = requests.Single(frame => IsMethod(frame, "turn/start")).GetProperty("params").GetProperty("input");
-            Assert.Equal("data:image/png;base64,AA==", firstInput[1].GetProperty("url").GetString());
-            thread = requests.Single(frame => IsMethod(frame, "turn/start")).GetProperty("params")
-                .GetProperty("threadId").GetString()!;
-
-            var updated = await StartSessionTurnAsync(client, "Use the updated evidence",
-                navigation: new ChatNavigationContext(CurrentPage: "Measurement view"));
-            Assert.Equal("completed", (await WaitForTerminalAsync(client, updated)).Status);
-            var update = ReadRequests(home).Last(frame => IsMethod(frame, "turn/start")).GetProperty("params");
-            Assert.Equal(thread, update.GetProperty("threadId").GetString());
-            var updatedInput = update.GetProperty("input")[0].GetProperty("text").GetString();
-            Assert.Contains("CURRENT CONTEXT EVIDENCE", updatedInput);
-            Assert.Contains("Measurement view", updatedInput);
-            Assert.Single(ReadRequests(home), frame => IsMethod(frame, "thread/start"));
-
-            var holding = await StartSessionTurnAsync(client, "Hold");
-            await WaitForTextAsync(client, holding);
-            using var stop = await client.PostAsync($"{turnRoute}/{holding}/stop", null);
-            stop.EnsureSuccessStatusCode();
-            var stopped = await WaitForTerminalAsync(client, holding);
-            var stoppedReply = await ReadReplyAsync(client, stopped.Events[^1].ReplyTurnId!);
-            Assert.Equal("turn.stopped", stopped.Events[^1].Type);
-            Assert.Equal("stopped", stoppedReply.GetProperty("metadata").GetProperty("status").GetString());
-            Assert.Equal("Partial answer.", stoppedReply.GetProperty("text").GetString()?.TrimEnd());
-            Assert.Contains(ReadRequests(home), frame => IsMethod(frame, "turn/interrupt"));
-
-            var crash = await StartSessionTurnAsync(client, "Crash");
-            Assert.Equal("turn.failed", (await WaitForTerminalAsync(client, crash)).Events[^1].Type);
-            var recovered = await StartSessionTurnAsync(client, "Recover");
-            Assert.Equal("completed", (await WaitForTerminalAsync(client, recovered)).Status);
-            requests = ReadRequests(home);
-            Assert.Equal(2, requests.Count(frame => IsMethod(frame, "initialize")));
-            Assert.Single(requests, frame => IsMethod(frame, "thread/start"));
-            Assert.Equal(thread, requests.Single(frame => IsMethod(frame, "thread/resume"))
-                .GetProperty("params").GetProperty("threadId").GetString());
-            Assert.Contains("CURRENT CONTEXT EVIDENCE", requests.Last(frame => IsMethod(frame, "turn/start"))
-                .GetProperty("params").GetProperty("input")[0].GetProperty("text").GetString());
-
-            var diagnostics = await client.GetFromJsonAsync<JsonElement>("/api/diagnostics/memory-footprint");
-            Assert.Equal(1, diagnostics.GetProperty("chatSessions").GetProperty("openSessions").GetInt32());
-            Assert.Equal(1, diagnostics.GetProperty("chatSessions").GetProperty("appServerProcesses").GetInt32());
-            if (OperatingSystem.IsLinux())
-                Assert.True(diagnostics.GetProperty("chatSessions").GetProperty("appServerTreeRssBytes").GetInt64() > 0);
-        }
-
-        using var restarted = CreateFactory(codex, "codex-app-server", admission);
-        using var restartedClient = CreateClient(restarted);
-        var resumed = await StartSessionTurnAsync(restartedClient, "Restart");
-        Assert.Equal("completed", (await WaitForTerminalAsync(restartedClient, resumed)).Status);
-        Assert.Equal(thread, ReadRequests(home).Last(frame => IsMethod(frame, "thread/resume"))
-            .GetProperty("params").GetProperty("threadId").GetString());
-    }
-
-    [SkippableFact]
-    public async Task Members_in_one_context_use_distinct_threads_in_the_same_app_server()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
-        var (codex, home, admission) = CreateFakeAppServer();
-        var (developer, reviewer) = SeedChatMembers();
-        using var factory = CreateFactory(codex, "codex-app-server", admission);
-        using var client = CreateClient(factory);
-
-        foreach (var member in new[] { developer, reviewer, developer })
-        {
-            var turnId = await StartSessionTurnAsync(client, $"Question for {member.Handle}.");
-            var completed = await WaitForTerminalAsync(client, turnId);
-            Assert.Equal("completed", completed.Status);
-            var reply = await ReadReplyAsync(client, completed.Events[^1].ReplyTurnId!);
-            Assert.Equal(member.InstanceId, reply.GetProperty("memberInstanceId").GetString());
-        }
-
-        var requests = ReadRequests(home);
-        Assert.Single(requests, frame => IsMethod(frame, "initialize"));
-        var starts = requests.Where(frame => IsMethod(frame, "thread/start")).ToArray();
-        Assert.Equal(2, starts.Length);
-        Assert.Contains(developer.Descriptor.Charter, starts[0].GetProperty("params").GetProperty("developerInstructions").GetString());
-        Assert.Contains(reviewer.Descriptor.Charter, starts[1].GetProperty("params").GetProperty("developerInstructions").GetString());
-        var ids = requests.Where(frame => IsMethod(frame, "turn/start")).Select(frame =>
-            frame.GetProperty("params").GetProperty("threadId").GetString()).ToArray();
-        Assert.Equal(ids[0], ids[2]);
-        Assert.NotEqual(ids[0], ids[1]);
-    }
-
-    private (TeamMemberActivationV1 Developer, TeamMemberActivationV1 Reviewer) SeedChatMembers()
-    {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["TaskRepository"] = _root }).AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
-        var workspace = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance).EnsureDefaultWorkspace();
-        var project = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance)
-            .EnsureProjectForStorage(_watchPath, Project, workspace.Id);
-        var catalogue = new TeamMemberCatalogue();
-        var developer = Member("developer", "prs_000000000001", "@dev-project-a");
-        var reviewer = Member("quality-lead", "prs_000000000002", "@review-project-a");
-        var directory = Path.Combine(_root, ".metadata", "team-members");
-        Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, workspace.Id + ".json"),
-            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, workspace.Id, [developer, reviewer], []),
-                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        return (developer, reviewer);
-
-        TeamMemberActivationV1 Member(string role, string id, string handle)
-        {
-            var descriptor = catalogue.Find(role)!.Descriptor;
-            return new(id, TeamMemberSources.Catalogue, TeamMemberStates.Active, 1, descriptor.Revision,
-                TeamMemberDescriptorDigest.Compute(descriptor), descriptor, new(null, null, null), descriptor.Attributes,
-                descriptor.Budget, new([project.Id], descriptor.Scope.Areas), descriptor.Operations,
-                CapturedAt, "fixture-owner", CapturedAt, null, null, [])
-            {
-                InstanceId = id,
-                RoleId = role,
-                Name = descriptor.Title,
-                Handle = handle,
-                Place = new(TeamMemberPlaces.Project, project.Id),
-            };
-        }
-    }
-
-    [SkippableFact]
-    public async Task App_server_closes_lru_and_idle_threads_then_resumes_them()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
-        var (codex, home, admission) = CreateFakeAppServer();
-        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
-        using var factory = CreateFactory(codex, "codex-app-server", admission, clock);
-        using var client = CreateClient(factory);
-        var first = await StartSessionTurnAsync(client, "One");
-        Assert.Equal("completed", (await WaitForTerminalAsync(client, first)).Status);
-        var second = await StartSessionTurnAsync(client, "Two", scope: $"task:{Project}/CARD-1");
-        Assert.Equal("completed", (await WaitForTerminalAsync(client, second, $"task:{Project}/CARD-1")).Status);
-        var reopened = await StartSessionTurnAsync(client, "One again");
-        Assert.Equal("completed", (await WaitForTerminalAsync(client, reopened)).Status);
-
-        var frames = ReadRequests(home);
-        Assert.Equal(2, frames.Count(frame => IsMethod(frame, "thread/start")));
-        Assert.Equal(2, frames.Count(frame => IsMethod(frame, "thread/unsubscribe")));
-        Assert.Single(frames, frame => IsMethod(frame, "thread/resume"));
-        clock.Advance(TimeSpan.FromMinutes(15));
-        await WaitForAsync(() => ReadRequests(home).Count(frame => IsMethod(frame, "thread/unsubscribe")) == 3);
-        var afterIdle = await StartSessionTurnAsync(client, "One after idle");
-        Assert.Equal("completed", (await WaitForTerminalAsync(client, afterIdle)).Status);
-        Assert.Equal(2, ReadRequests(home).Count(frame => IsMethod(frame, "thread/resume")));
-    }
-
-    [SkippableFact]
-    public async Task An_unresponsive_interrupt_retires_the_app_server_and_the_next_turn_resumes()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
-        var (codex, home, admission) = CreateFakeAppServer();
-        Directory.CreateDirectory(home);
-        File.WriteAllText(Path.Combine(home, "ignore-stop"), "");
-        using var factory = CreateFactory(codex, "codex-app-server", admission);
-        using var client = CreateClient(factory);
-        var turnId = await StartSessionTurnAsync(client, "Hold");
-        await WaitForTextAsync(client, turnId);
-        using var stop = await client.PostAsync($"/api/runner/project:{Project}/orchestrator-chat/turns/{turnId}/stop", null);
-        stop.EnsureSuccessStatusCode();
-        Assert.Equal("stopped", (await WaitForTerminalAsync(client, turnId)).Status);
-        var next = await StartSessionTurnAsync(client, "After timeout");
-        Assert.Equal("completed", (await WaitForTerminalAsync(client, next)).Status);
-        var requests = ReadRequests(home);
-        Assert.Equal(2, requests.Count(frame => IsMethod(frame, "initialize")));
-        Assert.Single(requests, frame => IsMethod(frame, "thread/resume"));
-    }
-
-    [SkippableFact]
-    [Trait("Category", "MachineBound")]
-    public async Task Scripted_app_server_latency_evidence()
-    {
-        Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
-        var (codex, _, admission) = CreateFakeAppServer();
-        using var factory = CreateFactory(codex, "codex-app-server", admission);
-        using var client = CreateClient(factory);
-        using var warmup = await client.GetAsync($"/api/runner/project:{Project}/orchestrator-chat");
-        warmup.EnsureSuccessStatusCode();
-
-        var clock = Stopwatch.StartNew();
-        var first = await StartSessionTurnAsync(client, "Warm the thread");
-        var done = await WaitForTerminalAsync(client, first);
-        Assert.Equal("completed", done.Status);
-        var coldFinal = clock.Elapsed.TotalMilliseconds;
-
-        clock.Restart();
-        var warm = await StartSessionTurnAsync(client, "Measure the warm thread");
-        await WaitForTextAsync(client, warm);
-        var warmFirstText = clock.Elapsed.TotalMilliseconds;
-        Assert.Equal("completed", (await WaitForTerminalAsync(client, warm)).Status);
-        var warmFinal = clock.Elapsed.TotalMilliseconds;
-
-        var held = await StartSessionTurnAsync(client, "Hold");
-        await WaitForTextAsync(client, held);
-        clock.Restart();
-        using var stop = await client.PostAsync($"/api/runner/project:{Project}/orchestrator-chat/turns/{held}/stop", null);
-        stop.EnsureSuccessStatusCode();
-        var stopped = await WaitForTerminalAsync(client, held);
-        var stored = await ReadReplyAsync(client, stopped.Events[^1].ReplyTurnId!);
-        var stopPersisted = clock.Elapsed.TotalMilliseconds;
-        Assert.Equal("stopped", stored.GetProperty("metadata").GetProperty("status").GetString());
-        Assert.StartsWith("Partial answer.", stored.GetProperty("text").GetString());
-        _output.WriteLine(JsonSerializer.Serialize(new
-        {
-            runtime = "scripted fake Codex app-server through the Studio HTTP turn service",
-            coldFinalMilliseconds = coldFinal,
-            warmFirstTextMilliseconds = warmFirstText,
-            warmFinalMilliseconds = warmFinal,
-            stopPersistedMilliseconds = stopPersisted,
-        }));
-        Assert.True(stopPersisted < 1000, $"Partial reply persisted after {stopPersisted:F0} ms.");
-    }
-
-    private (string Codex, string Home, SessionAdmission Admission) CreateFakeAppServer()
-    {
-        var path = Path.Combine(_root, "fake-app-server.py");
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "cli", "codex", "fake-chat-app-server.py"), path);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var home = Path.Combine(_root, "codex");
-        return (path, home, new SessionAdmission(new ChatSessionSignIn("test-sender", home)));
-    }
-
-    private sealed class SessionAdmission(ChatSessionSignIn signIn) : IChatSessionAdmission
-    {
-        public System.Collections.Concurrent.ConcurrentQueue<ChatSessionAdmission> Requests { get; } = new();
-
-        public ChatSessionSignIn? Resolve(ChatSessionAdmission request)
-        {
-            Requests.Enqueue(request);
-            return request is { CliType: "codex", Runtime: "codex-app-server", StudioProfile: "local", ClientId: "local-default" }
-                ? signIn : null;
-        }
-    }
-
-    private static JsonElement[] ReadRequests(string home)
-        => File.ReadAllLines(Path.Combine(home, "requests.jsonl"))
-            .Where(line => line.EndsWith('}'))
-            .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
-
-    private static bool IsMethod(JsonElement frame, string method)
-        => frame.TryGetProperty("method", out var value) && value.GetString() == method;
-
     private static async Task<string> StartSessionTurnAsync(HttpClient client, string text,
         OrchestratorChatAttachment? attachment = null, string scope = $"project:{Project}",
         ChatNavigationContext? navigation = null)
@@ -663,8 +487,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
         return transcript.GetProperty("turns").EnumerateArray().Single(item => item.GetProperty("id").GetString() == replyId);
     }
 
-    private WebApplicationFactory<Program> CreateFactory(string codexPath, string? sessionRuntime = null,
-        SessionAdmission? admission = null, TimeProvider? clock = null) =>
+    private WebApplicationFactory<Program> CreateFactory(string codexPath) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -672,21 +495,12 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
             {
                 ["TaskRepository"] = _root,
                 ["CodexCli:Path"] = codexPath,
-                ["Orchestrator:ChatSessionRuntime"] = sessionRuntime,
-                ["Orchestrator:ChatMaxOpenSessions"] = clock is null ? "8" : "1",
                 ["WatchPaths:0:Name"] = Project,
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath,
             }));
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<CodexAppServerChatRuntime>();
-                services.AddSingleton(provider => new CodexAppServerChatRuntime(
-                    provider.GetRequiredService<IConfiguration>(),
-                    NullLogger<CodexAppServerChatRuntime>.Instance,
-                    new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter(),
-                    admission, Path.Combine(_root, "app-server-state"), clock ?? new Microsoft.Extensions.Time.Testing.FakeTimeProvider(),
-                    TimeSpan.FromMinutes(15)));
                 // Dispatch the admitted Codex route straight to the fake CLI;
                 // the host's one-shot quota routing is not under test here.
                 services.RemoveAll<OrchestratorRunner>();

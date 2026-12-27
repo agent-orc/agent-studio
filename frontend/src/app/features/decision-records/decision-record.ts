@@ -423,7 +423,8 @@ export function changeEffectTone(effect: Pick<ChangeEffectSummary, 'state' | 'ou
 /** AGT-4979: one sampled run a comparison would replay, with the estimate of its three calls. */
 export interface ComparisonCandidate {
   run: string;
-  kind: 'team-member' | 'engine';
+  kind: 'team-member' | 'engine' | 'coding';
+  replayable?: boolean;
   atUtc: string;
   cli: string | null;
   model: string;
@@ -452,7 +453,24 @@ type ComparisonVerdict = 'better' | 'worse' | 'same';
 
 export interface ComparisonSide { score: number | null; verdict: ComparisonVerdict | null; note: string | null; costUsd: number }
 
+interface SkillCriterion {
+  criterion: 'correctness' | 'permissionSafety' | 'completeness' | 'style';
+  cases: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  failed: number;
+  missing: number;
+  winShare: number | null;
+  lower95: number | null;
+  upper95: number | null;
+  beforeVersion: string;
+  afterVersion: string;
+  judgeModels: string[];
+}
+
 interface ComparisonCase {
+  criteria?: Record<SkillCriterion['criterion'], ComparisonVerdict> | null;
   run: string;
   kind: ComparisonCandidate['kind'];
   atUtc: string;
@@ -481,6 +499,7 @@ export interface ChangeComparison {
   estimatedUsd: number;
   actualUsd: number;
   cases: ComparisonCase[];
+  report?: { matched: number; insufficient: boolean; passes: boolean; criteria: SkillCriterion[] } | null;
 }
 
 export interface ChangeComparisonView { plan: ComparisonPlan; result: ChangeComparison | null }

@@ -141,7 +141,9 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
         Assert.Equal(496, sent[1].Request.EstimatedDurationSeconds);
         // The worker deadline holds the queue wait and the run, both now from the class budget.
         Assert.Equal(2 * (3600 - 1488), sent[0].OverallTimeoutSeconds - sent[1].OverallTimeoutSeconds);
-        Assert.Contains($" {sent[1].OverallTimeoutSeconds}s ", commands[1]);
+        // AGT-5317: the outer limit follows the worker deadline plus two minutes.
+        Assert.Contains($" --kill-after=20s {sent[0].OverallTimeoutSeconds + 120}s ", commands[0]);
+        Assert.Contains($" --kill-after=20s {sent[1].OverallTimeoutSeconds + 120}s ", commands[1]);
         Assert.True(sent[1].OverallTimeoutSeconds < 13647 / 2);
         // A full suite of the same project keeps its own class and budget.
         Assert.Null(history.Estimate(GateClassBudgetPolicy.ClassKey("ai-patterns",

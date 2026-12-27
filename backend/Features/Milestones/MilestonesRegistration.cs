@@ -7,5 +7,6 @@ internal static class MilestonesRegistration
         registrations.AddSingleton<MilestoneStore>();
         registrations.AddSingleton<IMilestoneCardUsage, MilestoneCardUsage>();
         registrations.AddSingleton<MilestoneService>();
+        registrations.AddSingleton<AgentStudio.Goals.IGoalChronicle, MilestoneGoalChronicle>();
     }
 }

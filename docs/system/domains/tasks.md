@@ -63,7 +63,12 @@ or commit attribution.
 
 Studio's project dialog offers an existing repository and a generated GitHub
 repository. The generated mode sends owner, repository name, visibility and
-template to `POST /api/projects` in `createRepository`. An omitted `host` or
+template to `POST /api/projects` in `createRepository`. Accepted template IDs
+are `static-web`, `container-service` and `web-app`. The web-app starter
+includes PostgreSQL managed database declarations for edge hosting, account
+and session routes, numbered migrations, an installable PWA and a backup
+row-count check. See [its README](../../../project-templates/web-app/README.md).
+An omitted `host` or
 `host: "github"` selects GitHub. Set `ProjectOnboarding:AllowedOwners` to the
 list of GitHub account logins Studio may provision for. An empty list disables
 GitHub repository creation. In the networked profile this operation requires
@@ -333,6 +338,26 @@ and the creation-only `mutation.key`,
 `mutation.index`, and `mutation.timeline` spans, plus workspace scans and Git
 process count. The spans are stage costs; their sum can be below wall time
 because validation and response coordination are outside them.
+
+`POST /api/tasks/{jobId}/move`, `/continue` and `/attention` carry the same
+`breakdown` (AGT-5318). Their spans: `lock.claim-gate` and `lock.lane` (lock
+waits), `move.checks` (route checks), `move.admission` (transition preflight),
+`move.lane-write` (lane write and ledger row), `move.board-projection`,
+`move.follow-up` (work after the lane write), `move.provenance` (pinning the
+anchor), `move.deferred-enqueue` (writing the follow-up file), `move.events`
+(`OnJobMoved` subscribers), `continue.write`, `continue.supersede` and
+`attention.write`; `index.wait` is time spent waiting for an index refresh,
+and `gitSpawns` and `gitMs` count Git work. A lane move of a card that keeps
+its folder publishes the card into the board generation instead of
+invalidating the whole index, so the lookups after the write do not wait for
+a scan of every card. The provenance anchor pins the branch tip and the
+integration head from the ref files in the request; its Git reads, its
+`task.json` write and the branch reclaim of an archive move run after the
+answer from `<TaskRepository>/.metadata/move-follow-ups/` (see
+[filesystem contract](../contracts/filesystem.md)). On 2,000 cards
+(`MoveRouteLatencyTests`) the move answered at p95 3,296 ms before this change
+and 221 to 767 ms after it, depending on host IO load; the remaining largest
+part is the flushed lane write itself.
 
 When a create request leaves the model or thinking level to policy, the create
 path previews the routing policy over the CLI model catalogue. It waits at most
@@ -1179,7 +1204,20 @@ The same basic values remain editable after creation in Project Settings.
 name, short code, workspace, colour, repository checkout, working directory,
 repository URL, default CLI/model, and execution runner. The request uses
 optional patch fields plus explicit `clear*` flags for optional values. Registry
-fields are validated together before they are persisted. The runner value is
+fields are validated together before they are persisted. Registry settings saves
+serialize the registry mutation, project preflight invalidation, settings rekey
+and local runner refresh. A failed preflight or settings-store write returns
+a server error and compensates the registry mutation where possible. A retry
+can rebuild any invalidated preflight receipts. A supplied checkout
+must exist and contain a Git checkout marker, and a supplied working directory
+must exist within a Git checkout. An existing local runner keeps its starting
+identity and paths until its active cards and their finalization drain. The
+next pickup uses the saved values without a restart; the immutable task storage
+identifies the runner across renames. The update response includes
+`configurationAppliesAfterJobIds`, listing the local card ids that still use
+the previous configuration (empty if no cards are draining). Wiki checkout
+watchers follow the saved checkout and current name. A runner assignment in
+the same patch also updates the live pickup mode. The runner value is
 delegated to `ProjectSettingsService`; it is not duplicated in the project
 registry. The Project Settings UI continues to edit runner assignment through
 the dedicated `PUT /api/projects/{projectName}/execution-runner` contract.
@@ -1229,6 +1267,14 @@ folder-backed workspace into the SQLite authority store. Discovery examines
 selected task metadata in every live and archive state. For each successfully
 scanned task directory, `task.json` wins when present, with `job.json` accepted
 only as the fallback.
+
+For folder-backed cards, `task.json` may carry an optional direct goal link
+`goal: { "key": "AGT-G12", "milestone": "M2" }`. The key identifies a goal,
+and the optional milestone uses `M<n>` or is absent. Card list, grouped,
+detail and core reads return the link when present, including completed-card
+summaries. Existing cards without a goal omit the field. Metadata rewrites,
+including lane moves, preserve the stored link. This read contract requires
+no migration.
 
 For folder-backed cards, `task.json` may persist `tags[]` and
 `taggingStatus`. Auto-tagging writes `taggingStatus: "tagged"` when it applies
@@ -3594,8 +3640,8 @@ not an observed saving or a frontend saving.
 ## Task detail resources (AGT-2955)
 
 `GET /api/tasks/{jobId}/details/{resource}?project=PROJ-002&generation=N`
-serves the enrichment a selected task needs after its core painted. The five
-resources are `git`, `usage`, `review`, `documents` and `history`. They are
+serves the enrichment a selected task needs after its core painted. The six
+resources are `git`, `usage`, `review`, `documents`, `history` and `skills`. They are
 additive: the legacy `GET /api/tasks/{jobId}` full-detail route is unchanged,
 and no resource calls its handler. Each resource returns an explicit record
 (`TaskGitResource`, `TaskUsageResource`, `TaskReviewResource`,
@@ -3639,6 +3685,11 @@ cannot reappear behind a new path.
     its summary state). A read failure answers `unavailable` with
     `document-read-failed` or `document-access-denied`.
   - `history`: prompt history, title history and the task log. Always `ready`.
+  - `skills` (AGT-5262): the card's Developer skill receipts, `receipts` and
+    `unreadable`. Each receipt entry carries `attempt`, `file`, `writtenUtc` and
+    the parsed `receipt` (see [Role skills](../contracts/role-skills.md#run-selection-and-receipts)).
+    Always `ready`. The card detail reads it without `generation`, since
+    receipts only grow.
 
 The existing specialized routes stay the continuation path wherever their
 authorization and version contract already suffices. The core links the full

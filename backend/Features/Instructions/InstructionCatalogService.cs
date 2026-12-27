@@ -250,7 +250,7 @@ public sealed class InstructionCatalogService
         foreach (var package in RunSkillSelector.InstalledPackages())
         {
             var metadata = SkillLibrary.Entry(package);
-            var content = RunSkillSelector.ReadResource($"{package.Package}.SKILL.md");
+            var content = package.MainText;
             if (metadata.Error is not null || content is null) continue;
 
             var path = $".agents/skills/{package.Package}/SKILL.md";

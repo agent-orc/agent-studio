@@ -146,6 +146,12 @@
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
 /api/model-selection/policy/provider-preference	free	-	-	-
+/api/model-selection/policy/quota-distribution	free	-	-	-
+/api/quota-distribution/active	free	-	-	-
+/api/quota-distribution/step-moves	free	-	-	-
+/api/quota-distribution/allowances	free	-	-	-
+/api/quota-distribution/rounds	free	-	-	-
+/api/quota-distribution/fit-outcomes	free	-	-	-
 /api/model-selection/events	free	-	-	-
 /api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-
@@ -205,6 +211,7 @@
 /api/orchestrator/context/task:{projectId}/{taskKey}	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/orchestrator/context/workbench:{projectId}/{workbenchKey}	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/orchestrator/sessions/	free	-	-	-
+/api/orchestrator/sessions/chat-model	free	-	-	-
 /api/orchestrator/sessions/{**contextKey}	free	-	-	-
 /api/parked-cards	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
 /api/team-members/installation/assignments/	free	-	-	-
@@ -247,11 +254,15 @@
 /api/projects/{projectId}/completed-lane/report	free	-	-	-
 /api/projects/{projectId}/delivery-claims	reachable	measured-zero	-	-
 /api/projects/{projectId}/server-checkout	free	-	-	-
+/api/projects/{projectId}/skill-pins/{skillNamespace}/{skillName}/	free	-	-	-
 /api/projects/{projectName}/acceptance-rail	free	-	-	-
 /api/projects/{projectName}/architecture	free	-	-	-
 /api/projects/{projectName}/architecture/decisions/{id}	free	-	-	-
 /api/projects/{projectName}/areas	free	-	-	-
 /api/projects/{projectName}/areas/{areaId}/glossary	free	-	-	-
+/api/projects/{projectName}/artifacts	free	-	-	-
+/api/projects/{projectName}/artifacts/{name}/versions	free	-	-	-
+/api/projects/{projectName}/artifacts/{name}/versions/{version:int}	free	-	-	-
 /api/projects/{projectName}/autonomy	free	-	-	-
 /api/projects/{projectName}/batch-gate	free	-	-	-
 /api/projects/{projectName}/batch-gate/failed-tests	free	-	-	-
@@ -331,6 +342,7 @@
 /api/projects/{project}/dispatch/team-members	free	-	-	-
 /api/projects/{project}/dispatch/recuts	free	-	-	-
 /api/projects/{project}/dispatch/review	free	-	-	-
+/api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{projectName}/environments	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/health	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/{environmentId}/databases/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -346,6 +358,9 @@
 /api/projects/{projectName}/gate-result-cache	free	-	-	-
 /api/projects/{projectName}/goals	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}/decisions	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}/journal	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}/status	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
@@ -502,6 +517,7 @@
 /api/system/gate-capacity	free	-	-	-
 /api/system/gate-slots	free	-	-	-
 /api/system/readiness	free	-	-	-
+/api/system/host-recovery	free	-	-	-
 /api/system/version	free	-	-	-
 /api/tags/	free	-	-	-
 /api/tasks/	free	-	-	-
@@ -539,6 +555,7 @@
 /api/tasks/{jobId}/details/history	free	-	-	-
 /api/tasks/{jobId}/details/overview	free	-	-	-
 /api/tasks/{jobId}/details/review	free	-	-	-
+/api/tasks/{jobId}/details/skills	free	-	-	-
 /api/tasks/{jobId}/details/usage	free	-	-	-
 /api/tasks/{jobId}/failure/continue	free	-	-	-
 /api/tasks/{jobId}/files/{**path}	free	-	-	-
@@ -616,6 +633,7 @@
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
 /api/versions/history/{kind}/{**id}	free	-	-	-
+/api/versions/runs/{**run}	free	-	-	-
 /api/versions/{kind}/{**rest}	free	-	-	-
 /api/watch-paths	free	-	-	-
 /api/watcher/cases	free	-	-	-
@@ -675,6 +693,10 @@
 /api/workspaces/{workspaceId}/quota/audit	free	-	-	-
 /api/workspaces/{workspaceId}/skills/	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/deliveries	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
+/api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

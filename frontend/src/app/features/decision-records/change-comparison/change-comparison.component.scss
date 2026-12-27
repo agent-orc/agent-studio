@@ -82,6 +82,27 @@ input[type='number'] {
 .note { display: block; margin-block-start: var(--studio-spacing-1); }
 .comparison-table tbody th { min-inline-size: 14rem; }
 
+.criteria {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-4);
+  margin-block: var(--studio-spacing-3);
+}
+
+.criteria > div {
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--studio-border-muted);
+  padding-block-start: var(--studio-spacing-2);
+}
+
+.criteria dt {
+  color: inherit;
+  font-weight: 600;
+  margin-block-end: var(--studio-spacing-1);
+}
+
+.criteria .detail, .candidates span, .comparison-table th { overflow-wrap: anywhere; }
+
 .candidates {
   display: grid;
   gap: var(--studio-spacing-1);
@@ -102,6 +123,10 @@ input[type='number'] {
 .unavailable { margin-block-start: var(--studio-spacing-2); }
 
 .phone-label { display: none; }
+
+@container (width <= 640px) {
+  .criteria { grid-template-columns: 1fr; }
+}
 
 @container (width <= 560px) {
   .comparison-table thead { display: none; }

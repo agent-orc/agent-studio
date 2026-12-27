@@ -299,7 +299,7 @@ public sealed partial class AccessSecurityStore
     }
 
     /// <summary>Cancels every open approval <paramref name="match"/> selects; the caller saves and audits.</summary>
-    private static List<OperatorApproval> CancelOpenApprovalsLocked(
+    internal static List<OperatorApproval> CancelOpenApprovalsLocked(
         SecurityState state, Func<OperatorApproval, bool> match, DateTime now, string reason)
     {
         var cancelled = new List<OperatorApproval>();

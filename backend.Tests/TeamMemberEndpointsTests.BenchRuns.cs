@@ -25,7 +25,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -459,8 +459,11 @@ public sealed partial class TeamMemberEndpointsTests
             Project = project.Id, Title = "Forged plan card", PromptMarkdown = "Draft.", CreationSource = " " + cards[0].CreationSource,
         }));
     }
+}
 
-    private sealed class BenchGitHubTrap(BenchGitHubTrap? counter = null) : HttpMessageHandler
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class BenchGitHubTrap(BenchGitHubTrap? counter = null) : HttpMessageHandler
     {
         private int _requests;
         public int Requests => Volatile.Read(ref _requests);
@@ -471,7 +474,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner
+    private protected sealed class BenchFakeProvisioner(string root) : IProjectRepositoryProvisioner
     {
         public Task<ProvisionedRepository> CreateAsync(CreateRepositoryRequest request, CancellationToken cancellationToken)
         {
@@ -494,10 +497,9 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class BenchGreenBuild : IBuildCommandRunner
+    private protected sealed class BenchGreenBuild : IBuildCommandRunner
     {
         public Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct) =>
             Task.FromResult(new BuildCommandResult(0, ""));
     }
-
 }

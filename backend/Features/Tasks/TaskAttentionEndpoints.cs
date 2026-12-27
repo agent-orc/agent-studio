@@ -12,7 +12,8 @@ public static class TaskAttentionEndpoints
         group.MapPost("/{jobId}/attention", async (string jobId, HttpContext context, TaskScannerService scanner,
             ProjectRegistry projects, OperatorCoordinationStore store, CancellationToken ct) =>
         {
-            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            using (TaskSwitchTrace.Span("lock.claim-gate"))
+                await LeaseEndpoints.ClaimGate.WaitAsync(ct);
             try
             {
                 var project = AddressedTaskProject(context);
@@ -24,6 +25,7 @@ public static class TaskAttentionEndpoints
                 var owner = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
                     && human.User.Role == StudioRoles.Owner;
                 var actor = OperatorEndpoints.Actor(context);
+                using var write = TaskSwitchTrace.Span("attention.write");
                 if (owner) await store.OwnerActionAsync(card.TaskKey, project?.Id ?? card.ProjectName, actor, ct);
                 var lease = store.Acquire(card.TaskKey, actor, owner);
                 return lease is null

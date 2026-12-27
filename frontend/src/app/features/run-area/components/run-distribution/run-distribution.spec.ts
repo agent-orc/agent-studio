@@ -1,0 +1,143 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CardMove, DistributionRound, QuotaOutlookWindow } from '../../models/run-distribution';
+import { RunDistributionComponent } from './run-distribution';
+
+const OUTLOOK: QuotaOutlookWindow[] = [
+  { cliType: 'claude', subscriptionKey: 'acct-1', windowLabel: 'Weekly', usedPct: 95, resetAt: '2026-12-15T12:00:00Z',
+    hoursToReset: 2, capPct: 100, codingCapPct: 90, unusedAtResetPoints: 4.6, evidence: 'fresh' },
+  { cliType: 'codex', subscriptionKey: null, windowLabel: 'Weekly', usedPct: 12, resetAt: '2026-12-21T00:00:00Z',
+    hoursToReset: 134, capPct: 100, codingCapPct: 90, unusedAtResetPoints: null, evidence: 'fresh' },
+];
+
+function move(id: string, cardKey: string, until: string): CardMove {
+  return { id, cardKey, project: 'PROJ-001', targetCli: 'claude', model: 'claude-opus-5', thinkingLevel: 'high', until,
+    endsAtUsedPct: null, roundId: 'r-1', decisionRecordId: 'DEC-INST-12', reason: 'use-before-reset', setBy: 'system',
+    setAt: '2026-12-15T10:00:00Z', from: { cliType: 'codex', model: 'gpt-6.2-sol', thinkingLevel: 'high' } };
+}
+
+function round(id: string, status: string, applied = true): DistributionRound {
+  return { id, at: '2026-12-15T10:00:00Z', trigger: 'quota.reset-headroom', mode: 'rules', status, chooser: 'rules',
+    windows: [{ cliType: 'claude', subscriptionKey: 'acct-1', windowLabel: 'weekly', state: 'use-before-reset' }],
+    refusedCandidates: [{}, {}], chosenMoves: [
+      { action: { kind: 'card-move', subject: 'AGT-1' }, project: 'PROJ-001', moveId: 'm-1', result: 'applied', undo: null },
+      { action: { kind: 'card-move', subject: 'AGT-2' }, project: 'PROJ-001', moveId: null, result: 'claimed', undo: null },
+    ], skipReason: null, repeats: 0, decisionRecordId: 'DEC-INST-12', applied };
+}
+
+function text(root: HTMLElement, testid: string): string {
+  return root.querySelector(`[data-testid="${testid}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+describe('RunDistributionComponent (AGT-5248)', () => {
+  afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+  async function render(mode = { mode: 'rules', canChange: true }, moves = [move('m-2', 'AGT-2', '2026-12-15T12:00:00Z'), move('m-1', 'AGT-1', '2026-12-15T11:00:00Z')],
+    rounds = [round('r-1', 'applied')]): Promise<{ fixture: ComponentFixture<RunDistributionComponent>; root: HTMLElement; http: HttpTestingController }> {
+    await TestBed.configureTestingModule({
+      imports: [RunDistributionComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RunDistributionComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/cli/quota/outlook').flush(OUTLOOK);
+    http.expectOne('/api/quota-distribution/active').flush(moves);
+    http.expectOne('/api/quota-distribution/rounds?limit=20').flush(rounds);
+    http.expectOne('/api/model-selection/policy/quota-distribution').flush(mode);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    return { fixture, root: fixture.nativeElement as HTMLElement, http };
+  }
+
+  function flushRefresh(http: HttpTestingController, moves: CardMove[], rounds: DistributionRound[]): void {
+    http.expectOne('/api/cli/quota/outlook').flush(OUTLOOK);
+    http.expectOne('/api/quota-distribution/active').flush(moves);
+    http.expectOne('/api/quota-distribution/rounds?limit=20').flush(rounds);
+    http.expectOne('/api/model-selection/policy/quota-distribution').flush({ mode: 'rules', canChange: true });
+  }
+
+  it('shows each window with the state the latest round gave it, and the moves soonest expiry first', async () => {
+    const { root } = await render();
+    const windows = [...root.querySelectorAll('[data-testid="distribution-window-row"]')].map(row => row.textContent!.replace(/\s+/g, ' '));
+    expect(windows[0]).toContain('Claude Weekly');
+    expect(windows[0]).toContain('95 %');
+    expect(windows[0]).toContain('2.0 h');
+    expect(windows[0]).toContain('Use before reset');
+    expect(windows[0]).toContain('5 pts');
+    expect(windows[1]).toContain('Not evaluated');
+    expect(windows[1]).toContain('134 h');
+    const moves = [...root.querySelectorAll<HTMLElement>('[data-testid="distribution-move-row"]')];
+    expect(moves.map(row => row.dataset['moveId'])).toEqual(['m-1', 'm-2']);
+    expect(moves[0].textContent).toContain('codex/gpt-6.2-sol/high');
+    expect(moves[0].textContent).toContain('claude/claude-opus-5/high');
+    expect(moves[0].querySelector('a.run-link')?.getAttribute('href')).toBe('#/decisions/DEC-INST-12');
+    expect(text(root, 'distribution-round-row')).toContain('1 / 2');
+  });
+
+  it('undoes one move, hides it at once and reads the moves again', async () => {
+    const { fixture, root, http } = await render();
+    root.querySelector<HTMLButtonElement>('[data-move-id="m-1"] [data-testid="distribution-move-undo"]')!.click();
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('[data-move-id="m-1"] [data-testid="distribution-move-undo"]')!.disabled).toBe(true);
+    const undo = http.expectOne('/api/quota-distribution/moves/m-1/undo');
+    expect(undo.request.method).toBe('POST');
+    undo.flush({ ...move('m-1', 'AGT-1', '2026-12-15T11:00:00Z'), endReason: 'undone' });
+    fixture.detectChanges();
+    expect([...root.querySelectorAll<HTMLElement>('[data-testid="distribution-move-row"]')].map(row => row.dataset['moveId'])).toEqual(['m-2']);
+    flushRefresh(http, [move('m-2', 'AGT-2', '2026-12-15T12:00:00Z')], [round('r-1', 'applied')]);
+    fixture.detectChanges();
+    expect(text(root, 'distribution-moves-count')).toBe('1');
+  });
+
+  it('keeps a move whose undo failed and names the reason', async () => {
+    const { fixture, root, http } = await render();
+    root.querySelector<HTMLButtonElement>('[data-move-id="m-2"] [data-testid="distribution-move-undo"]')!.click();
+    http.expectOne('/api/quota-distribution/moves/m-2/undo').flush(null, { status: 404, statusText: 'Not Found' });
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="distribution-move-row"]')).toHaveLength(2);
+    expect(text(root, 'distribution-error')).toContain('Could not undo the move of AGT-2: not found');
+  });
+
+  it('undoes an applied round and offers no undo for a shadow or undone round', async () => {
+    const { fixture, root, http } = await render(undefined, [], [round('r-2', 'recorded', false), round('r-1', 'applied'), round('r-0', 'undone')]);
+    const buttons = root.querySelectorAll<HTMLButtonElement>('[data-testid="distribution-round-undo"]');
+    expect(buttons).toHaveLength(1);
+    buttons[0].click();
+    http.expectOne('/api/quota-distribution/rounds/r-1/undo').flush({ error: 'round-undo-incomplete', round: null }, { status: 409, statusText: 'Conflict' });
+    fixture.detectChanges();
+    expect(text(root, 'distribution-error')).toContain('round-undo-incomplete');
+    flushRefresh(http, [], [round('r-1', 'applied')]);
+  });
+
+  it('switches the mode for a settings writer', async () => {
+    const { fixture, root, http } = await render({ mode: 'shadow', canChange: true });
+    root.querySelector<HTMLButtonElement>('[data-testid="distribution-mode-rules"]')!.click();
+    const put = http.expectOne('/api/model-selection/policy/quota-distribution');
+    expect(put.request.method).toBe('PUT');
+    expect(put.request.body).toEqual({ mode: 'rules' });
+    put.flush({ mode: 'rules' });
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="distribution-mode-rules"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(text(root, 'distribution-mode-description')).toContain('rule plan');
+
+    // A later read wins over the local switch, for example after another Owner switched again.
+    root.querySelector<HTMLButtonElement>('[data-move-id="m-1"] [data-testid="distribution-move-undo"]')!.click();
+    http.expectOne('/api/quota-distribution/moves/m-1/undo').flush(move('m-1', 'AGT-1', '2026-12-15T11:00:00Z'));
+    http.expectOne('/api/cli/quota/outlook').flush(OUTLOOK);
+    http.expectOne('/api/quota-distribution/active').flush([]);
+    http.expectOne('/api/quota-distribution/rounds?limit=20').flush([]);
+    http.expectOne('/api/model-selection/policy/quota-distribution').flush({ mode: 'team', canChange: true });
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="distribution-mode-team"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('shows the mode read-only to a session without settings write', async () => {
+    const { root } = await render({ mode: 'team', canChange: false });
+    expect(root.querySelector('[data-testid="distribution-mode-rules"]')).toBeNull();
+    expect(text(root, 'distribution-mode-value')).toBe('Team');
+  });
+});

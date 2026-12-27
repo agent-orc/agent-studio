@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "studio/angular",
+  "version": "1.0.0",
+  "kind": "area-best-practice",
+  "ownerRoleId": "quality-lead",
+  "roles": [
+    "design-lead"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "frontend/**"
+        ]
+      }
+    ],
+    "modes": [
+      "coding"
+    ]
+  },
+  "deliveryFiles": []
+}

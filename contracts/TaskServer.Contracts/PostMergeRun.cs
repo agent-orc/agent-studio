@@ -23,6 +23,7 @@ public sealed record PostMergeRunRecord(
     public IReadOnlyList<PostMergeFocusedRun>? FocusedRuns { get; init; }
     /// <summary>RT-3 (RT-D10 B, fingerprint part): the test envelope the run's commands saw.</summary>
     public PostMergeEnvelopeFingerprint? Envelope { get; init; }
+    public IReadOnlyList<PostMergeCommandMemory>? CommandMemory { get; init; }
     public ReviewSuiteSelectionDto? SuiteSelection { get; init; }
     /// <summary>Measured envelope checks when available. Null keeps compatibility with pre-RT-6 receipts.</summary>
     public bool? EnvelopeCanaryPassed { get; init; }
@@ -131,7 +132,17 @@ public sealed record PostMergeFocusedRun(string Phase, string Sha, int Tests, in
 /// </summary>
 public sealed record PostMergeEnvelopeFingerprint(string AllowlistDigest, string DeclaredEnvironmentDigest,
     string CgroupKind, string? CpuMax, int ProcessorCount, string? SdkVersion, string ShardPlan,
-    double? StartLoadPerCore, double? PeakLoadPerCore);
+    double? StartLoadPerCore, double? PeakLoadPerCore)
+{
+    // Runtime measurements must stay out of the checkpoint input hash.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TestMemoryEvidence? Memory { get; init; }
+}
+
+public sealed record TestMemoryEvidence(long? MaxBytes, long? HighBytes, long? PeakBytes,
+    long? HighEvents, long? FullStallMicroseconds);
+
+public sealed record PostMergeCommandMemory(string CommandDigest, int ExitCode, bool TimedOut, TestMemoryEvidence Memory);
 
 /// <summary>
 /// RT-3 (RT-D9 B): the attribution protocol's evidence. Results are
@@ -201,7 +212,9 @@ public sealed record PostMergeProjectState(
     public RuntimeReaderCohort? RuntimeReaders { get; init; }
     public string? InconclusiveRunId { get; init; }
     public string? InconclusiveReason => InconclusiveRunId is { } id
-        && Runs.Any(run => run.Id == id && run.HasMissingEnvelopeEvidence()) ? PostMergeRunRecord.MissingEnvelopeReason : null;
+        && Runs.LastOrDefault(run => run.Id == id) is { } receipt
+            ? receipt.HasMissingEnvelopeEvidence() ? PostMergeRunRecord.MissingEnvelopeReason : receipt.Reason
+            : null;
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     public IReadOnlyList<TestQuarantineHoldFact> Holds { get; init; } = [];
     /// <summary>

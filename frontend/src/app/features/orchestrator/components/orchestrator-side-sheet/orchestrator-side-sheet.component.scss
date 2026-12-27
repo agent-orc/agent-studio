@@ -1,4 +1,5 @@
 @use 'orchestrator-context-menu';
+@use 'orchestrator-recipient-chip';
 
 :host {
   --orch-panel-bg: color-mix(in srgb, var(--studio-fg) 3%, var(--studio-bg-surface));

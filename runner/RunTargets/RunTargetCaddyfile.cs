@@ -83,15 +83,15 @@ public static class RunTargetCaddyfile
                     ? $"\ttls {OriginCertificate} {OriginKey}\n"
                     : "\ttls internal\n");
             }
-            text.Append("\tencode zstd gzip\n\treverse_proxy ").Append(route.Upstream);
+            text.Append("\tencode zstd gzip\n\treverse_proxy ").Append(route.Upstream).Append(" {\n");
             if (settings.UpstreamTls)
             {
                 // The public proxy terminates HTTPS. Docker's host port may
                 // translate the peer to a bridge address, so derive the scheme
                 // from host configuration instead of trusting a supplied header.
-                text.Append(" {\n\t\theader_up Host {http.request.host}\n\t\theader_up X-Forwarded-Proto https\n\t}");
+                text.Append("\t\theader_up Host {http.request.host}\n\t\theader_up X-Forwarded-Proto https\n");
             }
-            text.Append("\n}\n");
+            text.Append("\t\theader_up X-Studio-Client-IP {http.request.client_ip}\n\t}\n}\n");
         }
         return new(text.ToString(), conflicts);
     }

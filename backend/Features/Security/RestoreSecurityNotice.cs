@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Security;
 
@@ -48,10 +49,5 @@ public static class RestoreSecurityNotice
     }
 
     private static void WriteAtomic(string path, string content)
-    {
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, content);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.Move(temporary, path, overwrite: true);
-    }
+        => DurableFile.WriteAllText(path, content, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 }

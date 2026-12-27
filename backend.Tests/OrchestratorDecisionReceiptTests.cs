@@ -450,7 +450,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
-            id = card, title = "Active decision", state = TaskStates.Progress,
+            id = card, key = card, title = "Active decision", state = TaskStates.Progress,
             order = 1, agent = "codex", kind = TaskKinds.Task,
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Build and verify.");
@@ -753,7 +753,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         };
         File.WriteAllText(Path.Combine(cardFolder, "task.json"), JsonSerializer.Serialize(new
         {
-            id = card, title = "Shadow decision", state = TaskStates.Progress,
+            id = card, key = card, title = "Shadow decision", state = TaskStates.Progress,
             order = 1, agent = "codex", kind = TaskKinds.Task,
             tokenSummary = new
             {
@@ -1206,6 +1206,8 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
                     ["Runner:RunLiveness:Enabled"] = "false",
                     ["Runner:ReviewInfrastructureRetry:Enabled"] = "false",
                     ["DeliveryChain:Guarded"] = "false",
+                    // The direct start needs the card in Progress; no boot sweep requeues it.
+                    ["Supervisor:StuckResumeWindowMinutes"] = "0",
                     ["Orchestration:Transitions:CodingCompletion"] = "Monolith",
                 }));
         });

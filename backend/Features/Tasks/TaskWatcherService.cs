@@ -34,6 +34,7 @@ public class TaskWatcherService : BackgroundService
     private readonly ILogger<TaskWatcherService> _logger;
     private readonly List<SelectiveDirectoryWatcher> _watchers = [];
     private readonly List<SelectiveDirectoryWatcher> _wikiWatchers = [];
+    private readonly object _wikiRegistrationGate = new();
     private readonly TimeSpan _debounce;
     private readonly TimeSpan _archiveReconcileInterval;
     /// <summary>
@@ -60,6 +61,12 @@ public class TaskWatcherService : BackgroundService
     /// task index by itself.
     /// </summary>
     public event Action<string>? OnPathChanged;
+    /// <summary>
+    /// A task folder watcher reported an error, such as a kernel queue
+    /// overflow, or was started again after it stopped. Events may have been
+    /// lost, so the task index has to rescan (AGT-5341).
+    /// </summary>
+    public event Action? OnWatchError;
 
     private static StringComparer PathComparer =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -91,7 +98,11 @@ public class TaskWatcherService : BackgroundService
         lock (_lock)
         {
             if (!_disposed)
-                _archiveReconcileTimer = new Timer(_ => ReconcileArchivedCards(), null,
+                _archiveReconcileTimer = new Timer(_ =>
+                {
+                    RestartStoppedWatchers();
+                    ReconcileArchivedCards();
+                }, null,
                     _archiveReconcileInterval, _archiveReconcileInterval);
         }
         stoppingToken.Register(DisposeResources);
@@ -127,6 +138,11 @@ public class TaskWatcherService : BackgroundService
     public bool EnsureWatching(WatchPathEntry entry)
     {
         EnsureWikiWatching(entry);
+        return EnsureTaskWatching(entry);
+    }
+
+    private bool EnsureTaskWatching(WatchPathEntry entry)
+    {
         if (string.IsNullOrWhiteSpace(entry.Path))
         {
             _logger.LogWarning("WatchPath '{Name}' resolved to empty path; skipping watcher", entry.Name);
@@ -152,11 +168,7 @@ public class TaskWatcherService : BackgroundService
                 watchPath,
                 directory => IsArchivedCardFolder(watchPath, directory),
                 change => HandleChange(watchPath, change.FullPath, change.ChangeType, change.OldFullPath),
-                error =>
-                {
-                    lock (_lock) _lastError = error.Message;
-                    _logger.LogWarning(error, "Task folder watcher error for {Path}", watchPath);
-                },
+                error => HandleWatcherError(entry, error),
                 _logger);
             bool added;
             lock (_lock)
@@ -186,54 +198,158 @@ public class TaskWatcherService : BackgroundService
         }
     }
 
-    private void EnsureWikiWatching(WatchPathEntry entry)
+    /// <summary>
+    /// A watcher error means events may be lost: ask for a rescan. A watcher
+    /// that stopped is dropped and started again, so file events resume
+    /// without a process restart. If the new start fails, the periodic
+    /// archive reconciliation retries it.
+    /// </summary>
+    private void HandleWatcherError(WatchPathEntry entry, Exception error)
+    {
+        lock (_lock) _lastError = error.Message;
+        _logger.LogWarning(error, "Task folder watcher error for {Path}", entry.Path);
+        RaiseWatchError();
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.Path));
+        SelectiveDirectoryWatcher[] stopped;
+        bool restartNow;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            stopped = _watchers.Where(watcher => watcher.IsFaulted
+                && string.Equals(watcher.Root, root, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (stopped.Length == 0) return;
+            foreach (var watcher in stopped) _watchers.Remove(watcher);
+            _restartEntries[root] = entry;
+            // A watcher that keeps failing right after its start waits for
+            // the periodic retry instead of restarting in a tight loop.
+            var now = DateTime.UtcNow;
+            restartNow = !_restartedAt.TryGetValue(root, out var last) || now - last >= _archiveReconcileInterval;
+            if (restartNow) _restartedAt[root] = now;
+        }
+        foreach (var watcher in stopped)
+        {
+            try { watcher.Dispose(); }
+            catch (Exception ex) { SilentCatch.Note(ex, "TaskWatcherService: faulted watcher dispose"); }
+        }
+        // Start the replacement off the failed watcher's reader thread.
+        if (restartNow) ThreadPool.QueueUserWorkItem(_ => RestartStoppedWatchers());
+    }
+
+    private void RestartStoppedWatchers()
+    {
+        // The timer and an error can both ask; one restart per root at a time.
+        lock (_restartGate)
+        {
+            KeyValuePair<string, WatchPathEntry>[] entries;
+            lock (_lock)
+            {
+                if (_disposed) return;
+                entries = _restartEntries.ToArray();
+            }
+            foreach (var (root, entry) in entries)
+            {
+                // Recovery owns only task folders; wiki registration follows the current registry.
+                if (!EnsureTaskWatching(entry)) continue;
+                lock (_lock) _restartEntries.Remove(root);
+                _logger.LogInformation("Task folder watcher restarted for {Path}", entry.Path);
+                // Changes between the failure and the restart raised no event.
+                RaiseWatchError();
+            }
+        }
+    }
+
+    private void RaiseWatchError()
+    {
+        try { OnWatchError?.Invoke(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "OnWatchError subscriber threw"); }
+    }
+
+    private static string? WikiWatchPath(WatchPathEntry entry)
     {
         var repositoryRoot = !string.IsNullOrWhiteSpace(entry.RepositoryPath)
             && Directory.Exists(entry.RepositoryPath)
                 ? entry.RepositoryPath
                 : entry.RootPath;
-        if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot)) return;
+        if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot)) return null;
         var docsPath = Path.Combine(repositoryRoot, ProjectDocsService.WikiRel);
-        if (!Directory.Exists(docsPath)) return;
+        return Directory.Exists(docsPath) ? docsPath : null;
+    }
 
-        lock (_lock)
+    /// <summary>Reconcile checkout watchers after a saved registry path or identity change.</summary>
+    internal void RefreshWikiWatching()
+    {
+        lock (_wikiRegistrationGate)
         {
-            if (_wikiWatchers.Any(w => string.Equals(w.Root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(docsPath)),
-                    StringComparison.OrdinalIgnoreCase)))
-                return;
-        }
-
-        try
-        {
-            var watcher = new SelectiveDirectoryWatcher(
-                WikiWatchOwner,
-                docsPath,
-                _ => false,
-                change => HandleWikiChange(entry.Name, change.FullPath),
-                error =>
-                {
-                    lock (_lock) _lastError = error.Message;
-                    _logger.LogWarning(error, "Wiki watcher error for {Path}", docsPath);
-                },
-                _logger);
-            bool added;
+            var entries = _scanner.GetWatchPaths();
+            var docsPaths = entries.Select(WikiWatchPath).Where(path => path is not null).ToArray();
+            SelectiveDirectoryWatcher[] stale;
             lock (_lock)
             {
-                added = !_disposed;
-                if (added) _wikiWatchers.Add(watcher);
+                stale = _wikiWatchers.Where(watcher =>
+                    !docsPaths.Any(path => WatchPathComparison.PathsEqual(watcher.Root, path))).ToArray();
+                foreach (var watcher in stale) _wikiWatchers.Remove(watcher);
             }
-            if (!added)
+            foreach (var watcher in stale)
             {
-                watcher.Dispose();
-                return;
+                try { watcher.Dispose(); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Failed to dispose old wiki watcher for {Path}", watcher.Root); }
             }
-            _logger.LogInformation("wiki-watch-activated project={Name} path={Path} directories={Directories}",
-                entry.Name, docsPath, watcher.WatchedDirectoryCount);
+            foreach (var entry in entries) EnsureWikiWatching(entry);
         }
-        catch (Exception ex)
+    }
+
+    private void EnsureWikiWatching(WatchPathEntry entry)
+    {
+        lock (_wikiRegistrationGate)
         {
-            lock (_lock) _lastError = ex.Message;
-            _logger.LogError(ex, "Failed to start wiki watcher for {Path}", docsPath);
+            var docsPath = WikiWatchPath(entry);
+            if (docsPath is null) return;
+
+            lock (_lock)
+            {
+                if (_disposed || _wikiWatchers.Any(w => WatchPathComparison.PathsEqual(w.Root, docsPath)))
+                    return;
+            }
+
+            try
+            {
+                var watcher = new SelectiveDirectoryWatcher(
+                    WikiWatchOwner,
+                    docsPath,
+                    _ => false,
+                    change =>
+                    {
+                        // A shared checkout can serve multiple projects, and its
+                        // current registry name may differ from the registration.
+                        foreach (var project in _scanner.GetWatchPaths())
+                            if (WatchPathComparison.PathsEqual(WikiWatchPath(project), docsPath))
+                                HandleWikiChange(project.Name, change.FullPath);
+                    },
+                    error =>
+                    {
+                        lock (_lock) _lastError = error.Message;
+                        _logger.LogWarning(error, "Wiki watcher error for {Path}", docsPath);
+                    },
+                    _logger);
+                bool added;
+                lock (_lock)
+                {
+                    added = !_disposed;
+                    if (added) _wikiWatchers.Add(watcher);
+                }
+                if (!added)
+                {
+                    watcher.Dispose();
+                    return;
+                }
+                _logger.LogInformation("wiki-watch-activated project={Name} path={Path} directories={Directories}",
+                    entry.Name, docsPath, watcher.WatchedDirectoryCount);
+            }
+            catch (Exception ex)
+            {
+                lock (_lock) _lastError = ex.Message;
+                _logger.LogError(ex, "Failed to start wiki watcher for {Path}", docsPath);
+            }
         }
     }
 
@@ -266,6 +382,10 @@ public class TaskWatcherService : BackgroundService
     private readonly Dictionary<string, PendingWikiDispatch> _pendingWikiDispatches =
         new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
+    /// <summary>Watch paths whose task folder watcher stopped and is not running again yet.</summary>
+    private readonly Dictionary<string, WatchPathEntry> _restartEntries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _restartedAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _restartGate = new();
 
     private sealed class PendingDispatch(string path, Timer timer)
     {
@@ -372,7 +492,7 @@ public class TaskWatcherService : BackgroundService
     internal bool IsWatchingFolder(string watchPath, string folder)
         => FindWatcher(watchPath)?.IsWatching(folder) == true;
 
-    private SelectiveDirectoryWatcher? FindWatcher(string watchPath)
+    internal SelectiveDirectoryWatcher? FindWatcher(string watchPath)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
         lock (_lock)

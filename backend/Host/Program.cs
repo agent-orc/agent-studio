@@ -88,6 +88,13 @@ if (args is [AgentStudio.Gates.BatchGateInstanceInspection.Command, .. var inspe
     return;
 }
 
+// AGT-5177: the agent CLI of the work app format (docs/guides/work-apps.md#validate).
+if (args is [AgentStudio.WorkApps.WorkAppCommand.Flag, .. var workAppArgs])
+{
+    Environment.ExitCode = AgentStudio.WorkApps.WorkAppCommand.Run(workAppArgs, Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--durable-local-cli-worker", var durableLocalCliSpec])
 {
     Environment.ExitCode = await DurableLocalCliProcess.RunWorkerAsync(durableLocalCliSpec);
@@ -217,6 +224,9 @@ builder.Services.Configure<HostOptions>(o =>
 // migration corruption. Never fires in production (xunit is not loaded).
 if (underTestHost)
 {
+    // A chat session starts the machine's real Claude Code, Codex or agy.
+    // Test hosts keep chat one-shot unless a test selects the session runtime.
+    builder.Configuration["Orchestrator:ChatSessionRuntime"] = ChatSessionPolicy.Off;
     var configuredRepo = builder.Configuration["TaskRepository"];
     var tempRoot = Path.GetTempPath().Replace('\\', '/');
     var repoIsIsolated = string.IsNullOrWhiteSpace(configuredRepo)
@@ -355,11 +365,13 @@ else
 // death. The detector is a production operational feature - naming how the one
 // long-lived backend died between OS-level restarts - and has no meaning across
 // ephemeral in-process test boots.
+PreviousRunReport? previousRunReport = null;
 if (!underTestHost)
 {
     try
     {
         var previousRun = crashRecorder.ClassifyPreviousRunAndArm();
+        previousRunReport = previousRun;
         if (previousRun.Verdict == PreviousRunVerdict.SilentKill)
             Console.Error.WriteLine(
                 $"[startup] previous backend run died silently (pid={previousRun.PreviousPid}, " +
@@ -371,6 +383,9 @@ if (!underTestHost)
         Log.ForContext("SourceContext", "Program").Warning(ex, "Boot silent-death detector failed");
     }
 }
+
+// AGT-5350: the operations page names the host's stopped services after an unclean stop.
+builder.Services.AddSingleton(new AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun(previousRunReport));
 
 var registrationOrder = new StartupServiceRegistrationOrder();
 builder.Services.AddAdHoc();
@@ -543,11 +558,27 @@ if (connectorProfile)
 }
 
 var networkedSecurityProfile = SecurityProfiles.IsNetworked(app.Configuration);
+// AGT-5348: an empty or unreadable access state starts from its newest good
+// copy, with an audit entry and a Needs you item. Without a good copy the start
+// stops here with one message, and no empty state is created.
+try { app.Services.GetRequiredService<AccessSecurityStore>().RecoverDamagedStateAtStart(); }
+catch (AccessStateUnrecoverableException exception)
+{
+    app.Services.GetRequiredService<ILogger<Program>>().LogCritical("{Message}", exception.Message);
+    Environment.ExitCode = 1;
+    return;
+}
+catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+{
+    app.Services.GetRequiredService<ILogger<Program>>().LogError(exception,
+        "The access state could not be checked at start; the first request that reads it retries.");
+}
 // Load the access state now, so a pending IAM migration (for example the
 // operator token rebinding of OP-1) and its audit entries run at start
-// rather than on the first request. An unreadable state does not stop the
-// host: the load retries on every request, and the exception handler answers
-// each of them with a 500 until the file is repaired.
+// rather than on the first request. A state that cannot be read for another
+// reason (for example a permission problem) does not stop the host: the load
+// retries on every request, and the exception handler answers each of them
+// with a 500 until the file is repaired.
 if (networkedSecurityProfile)
 {
     try { _ = app.Services.GetRequiredService<AccessSecurityStore>().BootstrapRequired; }
@@ -1138,6 +1169,9 @@ watcher.OnJobChanged += path =>
 // client to revalidate (a conditional read, so an unmoved board costs a 304).
 jobIndexCache.AttachBulkChangedPublisher(app.Services.GetRequiredService<TaskChangeNotifier>().PublishBulkChanged);
 watcher.OnPathChanged += jobIndexCache.NotifyCoreFileChanged;
+// AGT-5341: a watcher overflow or restart may have lost events; rescan now
+// instead of waiting for the periodic reconciliation.
+watcher.OnWatchError += () => _ = jobIndexCache.QueueReconciliation();
 watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // AGT-2703: the board ETag needs the events the line above filters out. The
 // task index only cares about task.json semantics and folder structure, while
@@ -1379,6 +1413,7 @@ var taskRunner = app.Services.GetRequiredService<TaskRunnerService>();
 taskRunner.OnRunnerStatusChanged += (projectName, status) =>
     ProjectEventClients(projectName).SendAsync("runnerStatusChanged", projectName, status.Mode, status.ActiveJobId);
 
+app.Services.GetRequiredService<WorkspaceSkillStore>().InitializeReleases();
 app.MapAllEndpoints();
 app.MapPost("/api/runner/model-calls/invocations",
     (HttpContext http, ClaimedModelInvocation claim, ModelInvocationPublisher publisher, CancellationToken ct) =>

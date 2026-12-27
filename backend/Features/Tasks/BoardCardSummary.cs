@@ -220,6 +220,7 @@ internal static class BoardCardSummary
             ["key"] = job.Key,
             ["title"] = job.Title,
             ["summary"] = job.Summary,
+            ["goal"] = job.Goal,
             ["state"] = job.State,
             ["order"] = job.Order,
             ["agent"] = job.Agent,
@@ -544,7 +545,7 @@ internal static class BoardCardSummary
 
     private static readonly string[] CompletedFields =
     [
-        "id", "key", "title", "summary", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags",
+        "id", "key", "title", "summary", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags", "goal",
     ];
 
     /// <summary>
@@ -556,7 +557,7 @@ internal static class BoardCardSummary
         {
             job.Id, job.Key, job.Title, job.Summary, job.State, job.Order,
             createdAt = WholeSeconds(job.CreatedAt), job.WatchPath, job.ProjectName,
-            job.EnteredLaneAt, job.Tags, completedSummary = true,
+            job.EnteredLaneAt, job.Tags, job.Goal, completedSummary = true,
         }, Json);
 
     /// <summary>The identical summary shape from a restored, already serialized card.</summary>

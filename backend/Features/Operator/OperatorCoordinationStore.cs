@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 namespace AgentStudio.Operator;
 
 public sealed record OperatorLogRequest(string? Project, string? Kind, string? Text,
-    IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds);
+    IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds, IReadOnlyList<string>? GoalKeys = null);
 
 public sealed record OperatorLogEntry(long Cursor, string Actor, DateTime TimeUtc, string Project,
     string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds)
@@ -212,6 +212,7 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
             [new("recorded", "Recorded")],
             new StudioDecisionPlaces
             {
+                GoalKeys = write.GoalKeys?.Distinct().ToArray() ?? [],
                 CardKeys = (write.CardKeys ?? []).Select(value => Redact(value.Trim()))
                     .Where(value => value.Length > 0).Distinct().Take(50).ToArray(),
             }, step);

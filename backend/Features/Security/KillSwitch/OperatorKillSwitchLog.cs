@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Security;
 
@@ -42,11 +43,8 @@ public sealed class OperatorKillSwitchLog(string securityFolder)
                 Kills = next.Kills.OrderByDescending(kill => kill.At).Take(MaxKills).ToList(),
                 Drills = next.Drills.OrderByDescending(drill => drill.StartedAt).Take(MaxDrills).ToList(),
             };
-            Directory.CreateDirectory(securityFolder);
-            var temp = FilePath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(next, Json));
-            Restrict(temp);
-            File.Move(temp, FilePath, true);
+            // AGT-5348: flushed before the rename; a torn kill switch state stops every later update.
+            DurableFile.WriteAllText(FilePath, JsonSerializer.Serialize(next, Json), OwnerOnly);
             return next;
         }
     }
@@ -74,12 +72,10 @@ public sealed class OperatorKillSwitchLog(string securityFolder)
 
     public static void WriteRequest(string path, OperatorKillRequest request)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(request, Json));
-        Restrict(temp);
-        File.Move(temp, path, true);
+        DurableFile.WriteAllText(path, JsonSerializer.Serialize(request, Json), OwnerOnly);
     }
+
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
     private OperatorKillSwitchState ReadLocked()
     {
@@ -88,15 +84,6 @@ public sealed class OperatorKillSwitchLog(string securityFolder)
         catch (JsonException exception)
         {
             throw new InvalidOperationException($"Kill switch state at '{FilePath}' cannot be read safely.", exception);
-        }
-    }
-
-    private static void Restrict(string path)
-    {
-        try { if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            SilentCatch.Note(exception, "OperatorKillSwitchLog: could not restrict file permissions");
         }
     }
 }

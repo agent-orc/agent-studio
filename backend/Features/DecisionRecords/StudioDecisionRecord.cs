@@ -55,6 +55,7 @@ public sealed record StudioDossierDecisionPlace(string Path, string EntryId, str
 
 public sealed record StudioDecisionPlaces
 {
+    public IReadOnlyList<string> GoalKeys { get; init; } = [];
     public IReadOnlyList<string> CardKeys { get; init; } = [];
     public IReadOnlyList<string> DossierPaths { get; init; } = [];
     public IReadOnlyList<StudioDossierDecisionPlace> DossierEntries { get; init; } = [];
@@ -67,6 +68,9 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     string? Reasons, IReadOnlyList<StudioDecisionDecider> Deciders, string? Sensitivity = null,
     string? OverrideReference = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Override { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioDecisionReceiptEvidence? OrchestratorEvidence { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioBriefHoldEvidence? BriefHold { get; init; }
@@ -112,6 +116,14 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChatProposal? ChatProposal { get; init; }
+
+    /// <summary>The readings, window states, allowed, chosen and refused moves of a quota distribution round (AGT-5246).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.Cli.DistributionRound? DistributionRound { get; init; }
+
+    /// <summary>A fit table change the fit outcomes support, open for the Owner (AGT-5249, QD-D5 option B).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.OrchestrationDecisions.FitOutcomeProposal? FitProposal { get; init; }
 
     // The department's expectation and verdict describe a change; they never change its status (AGT-4980).
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
@@ -208,7 +220,7 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
             _ => 0,
         }).First());
 
-    private StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
+    internal StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
 
     public string Status => EffectiveStep.Status;
     public string? Choice => EffectiveStep.Choice;

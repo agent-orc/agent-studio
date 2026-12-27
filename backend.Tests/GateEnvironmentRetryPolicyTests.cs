@@ -34,6 +34,26 @@ public sealed class GateEnvironmentRetryPolicyTests
     }
 
     [Fact]
+    public void RunBudgetStopIsNotReplayedOnAnUnchangedSubject_AndGetsOneAttemptAfterAChange()
+    {
+        var stop = HostFacts() with { RunBudgetStop = true };
+
+        var unchanged = GateEnvironmentRetryPolicy.Decide(stop);
+        Assert.Equal(GateEnvironmentRetryAction.Ignore, unchanged.Action);
+        Assert.Equal(GateEnvironmentRetryReasons.RunBudgetUnchanged, unchanged.Reason);
+
+        var changed = GateEnvironmentRetryPolicy.Decide(stop with { RunBudgetSubjectChanged = true });
+        Assert.Equal(GateEnvironmentRetryAction.Retry, changed.Action);
+        Assert.Equal(GateEnvironmentRetryReasons.RunBudgetSubjectChanged, changed.Reason);
+        Assert.Equal(1, changed.MaxAttempts);
+
+        Assert.Equal(GateEnvironmentRetryAction.Ignore, GateEnvironmentRetryPolicy.Decide(
+            stop with { RunBudgetSubjectChanged = true, AttemptsSpent = 1 }).Action);
+        // The operator's Retry integration stays available for its one attempt.
+        Assert.Null(GateEnvironmentRetryPolicy.OperatorReplayRefusal(stop with { OperatorRequest = true }));
+    }
+
+    [Fact]
     public void ChangedDeliveryDoesNotReplenishTheHostFingerprintBudget()
     {
         var facts = HostFacts() with { AttemptsSpent = 0, HostAttemptsSpent = 3 };

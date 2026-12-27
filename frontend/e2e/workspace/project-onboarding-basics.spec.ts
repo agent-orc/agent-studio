@@ -136,6 +136,34 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     runnerPendingDecisions: [],
     queueHealth: null,
   }));
+  await page.route('**/api/projects/*/milestones*', route => fulfillJson(route, {
+    milestones: [], days: [], summary: { unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
+      teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  }));
+  await page.route('**/api/projects/*/goals', route => fulfillJson(route, {
+    projectName: currentProject().displayName, folder: '', count: 0, items: [], invalid: [],
+  }));
+  await page.route('**/api/projects/*/environments', route => fulfillJson(route, {
+    project: currentProject().displayName, environments: [], promotions: [], failureCards: [],
+  }));
+  await page.route('**/api/projects/*/token-usage/summary', route => fulfillJson(route, {
+    project: currentProject().displayName, hasData: false,
+    lifetimeTotalTokens: 0, lifetimeJobTokens: 0, lifetimeSupportingTokens: 0, lifetimeOrchestratorTokens: 0, lifetimeCalls: 0,
+    last24hTotalTokens: 0, last24hJobTokens: 0, last24hSupportingTokens: 0, last24hOrchestratorTokens: 0, last24hCalls: 0,
+    last7dTotalTokens: 0, last7dJobTokens: 0, last7dSupportingTokens: 0, last7dOrchestratorTokens: 0, last7dCalls: 0,
+    firstActivity: null, lastActivity: null, fetchedAt: new Date().toISOString(), disclaimer: '',
+  }));
+  await page.route('**/api/projects/*/brief-check', route => fulfillJson(route, {
+    enabled: false, cliType: 'claude', model: '', thinkingLevel: '', configured: null,
+  }));
+  await page.route('**/api/projects/*/deploy/settings', route => fulfillJson(route, {
+    deployClass: 'K1', holdAutomatic: false, canEdit: true,
+  }));
+  await page.route('**/api/projects/*/acceptance-rail', route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return fulfillJson(route, { enabled: false, dailyCap: 10, canEdit: true });
+  });
+  await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {
     resolved: {}, overrides: {}, available: ['yolo', 'workspace-write'],
   }));
@@ -567,17 +595,25 @@ test.describe('project onboarding and editable project basics', () => {
     await dialog.getByTestId('onboard-project-repository-owner').fill('my-org');
     await dialog.getByTestId('onboard-project-repository-name').fill('fresh-site');
     await dialog.getByTestId('onboard-project-repository-visibility').selectOption('public');
-    await dialog.getByTestId('onboard-project-repository-template').selectOption('container-service');
+    const templates = dialog.getByTestId('onboard-project-repository-template');
+    await expect(templates.locator('option')).toHaveText([
+      'Static web app', 'Container web service', 'Web app with login and database',
+    ]);
+    await templates.selectOption('web-app');
     await expect(dialog.getByTestId('onboard-project-submit')).toBeEnabled();
     for (const theme of ['dark', 'light'] satisfies Theme[]) {
       await setTheme(page, theme);
       await dialog.screenshot({ path: join(results, `onboarding-new-repository-${theme}--mocked.png`) });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await templates.scrollIntoViewIfNeeded();
+      await dialog.screenshot({ path: join(results, `onboarding-new-repository-${theme}-390px--mocked.png`) });
+      await page.setViewportSize({ width: 1440, height: 900 });
     }
     await dialog.getByTestId('onboard-project-submit').click();
     await expect.poll(() => submitted).not.toBeNull();
     expect(submitted).toMatchObject({
       createRepository: {
-        owner: 'my-org', name: 'fresh-site', visibility: 'public', template: 'container-service',
+        owner: 'my-org', name: 'fresh-site', visibility: 'public', template: 'web-app',
       },
     });
     expect(submitted).not.toHaveProperty('repositoryPath');
@@ -678,81 +714,98 @@ test.describe('project onboarding and editable project basics', () => {
     expect(submitted).not.toHaveProperty('jobsPath');
   });
 
-  test('Project Settings edits the same basics and sends a PUT payload', async ({ page }) => {
-    let submitted: Record<string, unknown> | null = null;
-    let finishSave!: () => void;
-    const pendingSave = new Promise<void>(resolve => { finishSave = resolve; });
-    await page.route('**/api/projects/PROJ-023', async (route) => {
-      if (route.request().method() !== 'PUT') return route.continue();
-      submitted = route.request().postDataJSON() as Record<string, unknown>;
-      await pendingSave;
-      project = {
-        ...project,
-        workspaceId: String(submitted.workspaceId),
-        displayName: String(submitted.displayName),
-        shortCode: String(submitted.shortCode),
-        color: String(submitted.color),
-        repositoryPath: String(submitted.repositoryPath),
-        rootPath: String(submitted.rootPath),
-        repositoryUrl: String(submitted.repositoryUrl),
-        urls: [{
-          id: 'repo', label: 'Repository', url: String(submitted.repositoryUrl), sortOrder: 0, startRule: null,
-        }],
-      };
-      await fulfillJson(route, project);
-    });
-
-    await page.goto('/#/projects/existing-project/settings');
-    await dismissDevErrorDialog(page);
-
-    const card = page.getByTestId('project-basics-card');
-    await expect(card).toBeVisible();
-    await expect(card.getByTestId('project-basics-display-name')).toHaveValue('Existing Project');
-    await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('C:/Projects/existing-project');
-    await expect(card.getByTestId('project-basics-root-path')).toHaveValue('C:/Projects/existing-project/frontend');
-    await expect(card.getByTestId('project-basics-repository-url')).toHaveValue(
-      'https://github.com/example/existing-project',
-    );
-    await expect(card.getByTestId('project-basics-display-name')).toBeEnabled();
-
-    await card.getByTestId('project-basics-short-code').fill('EX2');
-    await card.getByTestId('project-basics-repository-path').fill('D:/Work/quality-studio-next');
-    await card.getByTestId('project-basics-root-path').fill('D:/Work/quality-studio-next/apps/web');
-    await card.getByTestId('project-basics-repository-url').fill('https://github.com/example/quality-studio-next');
-
-    const save = card.getByTestId('project-basics-save');
-    await expect(save).toBeEnabled();
-    await save.click();
-
-    await expect.poll(() => submitted).not.toBeNull();
-    await expect(save).toHaveAttribute('data-pending-label', 'Saving project basics...');
-    await expect(card).not.toContainText('Resolve the highlighted fields before saving.');
-    finishSave();
-    await expect(card.getByTestId('project-basics-save-success')).toContainText('Saved');
-    expect(submitted).toMatchObject({
-      workspaceId: 'ws-default',
-      displayName: 'Existing Project',
-      shortCode: 'EX2',
-      color: '#569cd6',
-      repositoryPath: 'D:/Work/quality-studio-next',
-      clearRepositoryPath: false,
-      rootPath: 'D:/Work/quality-studio-next/apps/web',
-      clearRootPath: false,
-      repositoryUrl: 'https://github.com/example/quality-studio-next',
-      clearRepositoryUrl: false,
-      cliDefault: 'claude',
-    });
-    expect(submitted).not.toHaveProperty('storageLocation');
-
-    await expect(card.getByTestId('project-basics-short-code')).toHaveValue('EX2');
-    await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('D:/Work/quality-studio-next');
-    for (const theme of ['dark', 'light'] satisfies Theme[]) {
-      await setTheme(page, theme);
-      await card.screenshot({
-        path: join(results, `project-basics-settings-saved-${theme}--mocked.png`),
+  for (const pending of [false, true]) {
+    test(`Project Settings edits the same basics and sends a PUT payload (${pending ? 'running card' : 'idle runner'})`, async ({ page }) => {
+      let submitted: Record<string, unknown> | null = null;
+      let finishSave!: () => void;
+      const pendingSave = new Promise<void>(resolve => { finishSave = resolve; });
+      await page.route('**/api/projects/PROJ-023', async (route) => {
+        if (route.request().method() !== 'PUT') return route.continue();
+        submitted = route.request().postDataJSON() as Record<string, unknown>;
+        await pendingSave;
+        project = {
+          ...project,
+          workspaceId: String(submitted.workspaceId),
+          displayName: String(submitted.displayName),
+          shortCode: String(submitted.shortCode),
+          color: String(submitted.color),
+          repositoryPath: String(submitted.repositoryPath),
+          rootPath: String(submitted.rootPath),
+          repositoryUrl: String(submitted.repositoryUrl),
+          urls: [{
+            id: 'repo', label: 'Repository', url: String(submitted.repositoryUrl), sortOrder: 0, startRule: null,
+          }],
+        };
+        await fulfillJson(route, { ...project, configurationAppliesAfterJobIds: pending ? ['active-card'] : [] });
       });
-    }
-  });
+
+      await page.goto('/#/projects/existing-project/settings');
+      await dismissDevErrorDialog(page);
+
+      const card = page.getByTestId('project-basics-card');
+      await expect(card).toBeVisible();
+      await expect(card.getByTestId('project-basics-display-name')).toHaveValue('Existing Project');
+      await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('C:/Projects/existing-project');
+      await expect(card.getByTestId('project-basics-root-path')).toHaveValue('C:/Projects/existing-project/frontend');
+      await expect(card.getByTestId('project-basics-repository-url')).toHaveValue(
+        'https://github.com/example/existing-project',
+      );
+      await expect(card.getByTestId('project-basics-display-name')).toBeEnabled();
+
+      await card.getByTestId('project-basics-short-code').fill('EX2');
+      await card.getByTestId('project-basics-repository-path').fill('D:/Work/quality-studio-next');
+      await card.getByTestId('project-basics-root-path').fill('D:/Work/quality-studio-next/apps/web');
+      await card.getByTestId('project-basics-repository-url').fill('https://github.com/example/quality-studio-next');
+
+      const save = card.getByTestId('project-basics-save');
+      await expect(save).toBeEnabled();
+      await save.click();
+
+      await expect.poll(() => submitted).not.toBeNull();
+      await expect(save).toHaveAttribute('data-pending-label', 'Saving project basics...');
+      await expect(card).not.toContainText('Resolve the highlighted fields before saving.');
+      finishSave();
+      await expect(card.getByTestId('project-basics-save-success')).toHaveText(pending
+        ? 'Saved. Changes apply after active-card finishes running.'
+        : 'Saved. Changes are active for the next pickup.');
+      expect(submitted).toMatchObject({
+        workspaceId: 'ws-default',
+        displayName: 'Existing Project',
+        shortCode: 'EX2',
+        color: '#569cd6',
+        repositoryPath: 'D:/Work/quality-studio-next',
+        clearRepositoryPath: false,
+        rootPath: 'D:/Work/quality-studio-next/apps/web',
+        clearRootPath: false,
+        repositoryUrl: 'https://github.com/example/quality-studio-next',
+        clearRepositoryUrl: false,
+        cliDefault: 'claude',
+      });
+      expect(submitted).not.toHaveProperty('storageLocation');
+
+      await expect(card.getByTestId('project-basics-short-code')).toHaveValue('EX2');
+      await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('D:/Work/quality-studio-next');
+      await expect(page.getByTestId('notification-message').filter({ hasText: 'Project basics saved.' })).toBeHidden({ timeout: 10000 });
+      await page.setViewportSize({ width: 1440, height: 1100 });
+      await card.scrollIntoViewIfNeeded();
+      for (const theme of ['dark', 'light'] satisfies Theme[]) {
+        await setTheme(page, theme);
+        await card.screenshot({
+          path: join(results, `project-basics-settings-saved-${pending ? 'deferred' : 'active'}-${theme}--mocked.png`),
+        });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      const feedback = card.getByTestId('project-basics-save-success');
+      await feedback.scrollIntoViewIfNeeded();
+      await expect(feedback).toBeInViewport();
+      for (const theme of ['dark', 'light'] satisfies Theme[]) {
+        await setTheme(page, theme);
+        await page.screenshot({
+          path: join(results, `project-basics-settings-saved-${pending ? 'deferred' : 'active'}-${theme}-phone--mocked.png`),
+        });
+      }
+    });
+  }
 
   test('Project Settings warns when a remotely routed project has no repository URL', async ({ page }) => {
     project = {

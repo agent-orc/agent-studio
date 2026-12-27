@@ -46,10 +46,43 @@ describe('ServerCheckoutStore (AGT-3809)', () => {
     vi.useRealTimers();
   });
 
-  it('lists only the local URL project without a checkout', () => {
+  it('lists URL projects without a checkout for local sessions and networked Owners', () => {
     expect(store.noticeProjects().map(project => project.id)).toEqual(['PROJ-2']);
     auth.set({ authenticated: true, profile: 'networked', bootstrapRequired: false });
     expect(store.noticeProjects()).toEqual([]);
+    auth.set({ authenticated: true, profile: 'networked', bootstrapRequired: false,
+      user: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', projects: [], disabled: false, mustChangePassword: false } });
+    expect(store.noticeProjects().map(project => project.id)).toEqual(['PROJ-2']);
+  });
+
+  it('does not expose monolith checkout routes on a standalone Task Server', () => {
+    auth.set({ authenticated: true, profile: 'networked', bootstrapRequired: false, standaloneTaskServer: true,
+      user: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', projects: [], disabled: false, mustChangePassword: false } });
+    expect(store.noticeProjects()).toEqual([]);
+    store.load('PROJ-2');
+    store.start('PROJ-2');
+    http.expectNone('/api/projects/PROJ-2/server-checkout');
+  });
+
+  it('keeps progress through a pending start and a transient status read failure', () => {
+    store.load('PROJ-2');
+    const beforeStart = http.expectOne('/api/projects/PROJ-2/server-checkout');
+    store.start('PROJ-2');
+    const start = http.expectOne(request => request.method === 'POST' && request.url.endsWith('/server-checkout'));
+    beforeStart.flush({ projectId: 'PROJ-2', state: 'missing', step: null });
+    store.load('PROJ-2');
+    vi.advanceTimersByTime(3_000);
+    http.expectNone('/api/projects/PROJ-2/server-checkout');
+    expect(store.statusFor('PROJ-2')?.state).toBe('running');
+    start.flush({ projectId: 'PROJ-2', state: 'running', step: 'clone' });
+    vi.advanceTimersByTime(1_000);
+    http.expectOne('/api/projects/PROJ-2/server-checkout').flush(null, { status: 503, statusText: 'Unavailable' });
+    expect(store.statusFor('PROJ-2')?.state).toBe('running');
+    vi.advanceTimersByTime(1_000);
+    http.expectOne('/api/projects/PROJ-2/server-checkout').flush({ projectId: 'PROJ-2', state: 'failed', error: 'Clone failed.' });
+    expect(store.viewFor(lookup.allProjects()[0])?.canStart).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone('/api/projects/PROJ-2/server-checkout');
   });
 
   it('starts the clone, polls progress, and refreshes the registry with the new path', () => {

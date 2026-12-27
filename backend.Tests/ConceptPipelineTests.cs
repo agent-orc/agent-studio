@@ -343,6 +343,8 @@ public sealed class ConceptPipelineTests : IDisposable
             Assert.Equal(TaskAcceptanceDeliveryModes.BoundedSlice,
                 created.AcceptanceScope!.DeliveryMode);
             Assert.Equal(created.Title, created.AcceptanceScope.Slice);
+            Assert.StartsWith("Implement the approved concept",
+                File.ReadAllText(Path.Combine(created.FolderPath, "prompt.md")));
             Assert.Contains(
                 "docs/delivery-flow/index.html",
                 File.ReadAllText(Path.Combine(created.FolderPath, "prompt.md")));
@@ -359,6 +361,77 @@ public sealed class ConceptPipelineTests : IDisposable
         Assert.NotEqual("decided", descriptor.RootElement.GetProperty("status").GetString());
         Assert.Equal(2, scanner.BuildPromoteConceptPlan(source.Id, taskStore)?.Items.Count);
         Assert.Empty(updates);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Promotion_PreservesSliceBriefAndRewritesSiblingReferences(bool failAfterBrief)
+    {
+        var (taskStore, config, scanner, _, mutations, source) = PublishConceptWithTwoSlices();
+        var plan = scanner.BuildPromoteConceptPlan(source.Id, taskStore)!;
+        const string brief = """
+            ## Goal
+            Build the API with entry second-slice and `second-slice`.
+
+            ## Why
+            Follow delivery-mode and leave uncreated-slice available.
+
+            ## Do
+            Integrate second-slice, keeping second-slice-extra intact.
+
+            ## Not in this card
+            UI implementation.
+
+            ## Acceptance
+            API is ready.
+            """;
+        plan = plan with
+        {
+            Items =
+            [
+                plan.Items[0] with { Id = "first-slice", PromptMarkdown = brief,
+                    Summary = "Use entry second-slice and `second-slice`, not second-slice-extra or uncreated-slice." },
+                plan.Items[1] with { Id = "second-slice", PromptMarkdown = brief.Replace("delivery-mode", "delivery-mode-extra") },
+                new() { Id = "uncreated-slice", Title = "Later slice", PromptMarkdown = "Later work." },
+            ],
+            Source = plan.Source with { Decisions =
+            [
+                new() { Id = "delivery-mode", Label = "Delivery mode", OptionId = "direct", OptionLabel = "Direct", OperatorSelected = true },
+                new() { Id = "unrelated", Label = "Unrelated", OptionId = "other", OperatorSelected = true },
+            ] },
+        };
+        var service = new ConceptPromotionService(scanner, mutations,
+            new ManagedRepositoryMutationService(new GitService(NullLogger<GitService>.Instance, scanner, config)),
+            new WorkbenchChangeNotifier(NullLogger<WorkbenchChangeNotifier>.Instance),
+            NullLogger<ConceptPromotionService>.Instance);
+        var request = new PromoteConceptRequest { ItemIndexes = [0, 1] };
+        if (failAfterBrief)
+        {
+            service.FailurePoint = point => { if (point == "after-brief-rewritten") throw new IOException("Injected failure"); };
+            Assert.Throws<IOException>(() => service.Promote(source, plan, request));
+            Assert.Equal("creating-cards", service.GetRecovery(source).Phase);
+            service.FailurePoint = null;
+        }
+        var result = service.Promote(source, plan, request);
+        var first = scanner.FindJob(result.Created[0].JobId, taskStore)!;
+        var second = scanner.FindJob(result.Created[1].JobId, taskStore)!;
+        var reference = $"{second.Key} (second-slice)";
+        var prompt = scanner.ReadJobFile(first.Id, "prompt.md", taskStore)!;
+        Assert.StartsWith("## Goal", prompt);
+        Assert.DoesNotContain("Implement the approved concept", prompt);
+        Assert.Contains($"entry {reference} and `{reference}`", prompt);
+        Assert.Contains($"entry {reference} and `{reference}`", first.Summary);
+        Assert.Contains("second-slice-extra", prompt);
+        Assert.Contains("uncreated-slice", prompt);
+        Assert.Contains("second-slice-extra or uncreated-slice", first.Summary);
+        Assert.Contains("## Why\n\n- Operator-selected decision Delivery mode [delivery-mode]: Direct [direct]", prompt);
+        Assert.DoesNotContain("Unrelated", prompt);
+        Assert.DoesNotContain("Operator-selected decision", scanner.ReadJobFile(second.Id, "prompt.md", taskStore));
+        Assert.Equal(2, SpawnedTaskLedger.Read(source.FolderPath).Count);
+        service.Promote(source, plan, request);
+        Assert.Equal(prompt, scanner.ReadJobFile(first.Id, "prompt.md", taskStore));
+        Assert.Equal(first.Summary, scanner.FindJob(first.Id, taskStore)!.Summary);
     }
 
     [Theory]

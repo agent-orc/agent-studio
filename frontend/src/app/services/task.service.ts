@@ -5,7 +5,7 @@ import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { sortLaneLikeBoard } from './lane-sort.util';
-import type { TaskCore, TaskResource, ResourceName } from '../models/task-core.model';
+import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
   BoardCardReference,
@@ -73,6 +73,7 @@ import type {
   OrchestratorChatFollowUpList,
   OrchestratorChatFollowUpQueued,
   OrchestratorChatSendNowAccepted,
+  ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -1014,6 +1015,21 @@ export class TaskService {
     if (evidence) params = params.set('evidence', 'true');
     return this.http.get<TaskResource<T>>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/${resource}`, { params });
+  }
+
+  /**
+   * The card's Developer skill receipts (AGT-5262), outside the generation-bound
+   * resource set: receipts only grow, so the read is not tied to a painted core.
+   */
+  getSkillReceipts(jobId: string, project: string, attempt = 0): Observable<TaskSkillsData> {
+    const params = new HttpParams().set('project', project);
+    return this.http.get<{ data: TaskSkillsData }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/skills`, { params, observe: 'response' },
+    ).pipe(switchMap(response => response.status === 202
+      ? attempt < 20
+        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
+        : throwError(() => new Error('Task still warming'))
+      : [response.body!.data]));
   }
 
   findCommitOwner(sha: string) {
@@ -3353,10 +3369,36 @@ export class TaskService {
    * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
    * context's own thread exactly as the synchronous route stores it.
    */
+  /**
+   * CH-11: store one composer attachment under the project's
+   * `.orchestrator/chat-attachments/` (PNG, JPEG or WebP up to 5 MB, text up
+   * to 200 KB). The returned `relativePath` goes into the send body's
+   * `attachments` (images) or a `chat-attachment` context reference (text).
+   */
+  uploadOrchestratorChatAttachment(projectName: string, file: Blob, fileName: string) {
+    const form = new FormData();
+    form.append('file', file, fileName);
+    return this.http.post<{ fileName: string; relativePath: string; url: string }>(
+      `${this.baseUrl}/runner/${encodeURIComponent(projectName)}/orchestrator-chat/attachments`, form);
+  }
+
   /** The CLIs, models and efforts the Orchestrator chat may use (CH-10). */
   getOrchestratorChatModelAllowList() {
     return this.http.get<import('../features/orchestrator').ChatModelAllowList>(
       `${this.baseUrl}/runner/orchestrator-chat/model-allow-list`);
+  }
+
+  /** AGT-5166: the model one conversation was switched to, or null when it follows the member. */
+  getOrchestratorChatModelOverride(contextKey: string) {
+    return this.http.get<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { params: { contextKey } });
+  }
+
+  /** Store the conversation's model switch; null clears it, so the member's chat model applies again. */
+  setOrchestratorChatModelOverride(contextKey: string,
+    route: import('../features/orchestrator').ChatModelRoute | null) {
+    return this.http.post<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { contextKey, ...(route ?? {}) });
   }
 
   sendOrchestratorChatByContext(
@@ -3378,11 +3420,21 @@ export class TaskService {
       selectionSource?: 'explicit' | 'inherited';
       /** CH-9: the structured answer to an earlier question this message carries. */
       answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
+      /** AGT-5099: the recipient chosen in the composer; a null `instanceId` is the Studio chat. */
+      recipient?: { instanceId: string | null };
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
+    );
+  }
+
+  /** AGT-5098: who would answer this draft in the context, without sending it. */
+  previewOrchestratorChatRecipient(contextKey: string, text: string) {
+    return this.http.post<ChatRecipientResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/recipient`,
+      { text },
     );
   }
 
@@ -3459,6 +3511,16 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`, body);
   }
 
+  /**
+   * Enter while a turn runs (TM-12): the running turn's CLI session takes the
+   * message when it can steer; otherwise it joins the queue like
+   * {@link queueOrchestratorChatFollowUp}. The item carries the delivery state.
+   */
+  steerOrchestratorChatFollowUp(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<OrchestratorChatFollowUpQueued>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/steer`, body);
+  }
+
   editOrchestratorChatFollowUp(contextKey: string, id: string, text: string) {
     return this.http.put<unknown>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`,
@@ -3471,8 +3533,10 @@ export class TaskService {
   }
 
   /**
-   * Send now (CH-6): stop the running turn and start one turn with its
+   * Send now (CH-6/TM-12): steer a session turn, or stop a one-shot turn and start one turn with its
    * partial answer, finished steps, the other queued messages and this one.
+   * When the running turn's CLI session steers (TM-12), the message goes into
+   * that turn without a stop and `turnId` names the running turn.
    */
   sendOrchestratorChatFollowUpNow(contextKey: string, id: string) {
     return this.http.post<OrchestratorChatSendNowAccepted>(

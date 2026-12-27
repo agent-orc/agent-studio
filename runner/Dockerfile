@@ -16,7 +16,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.177.4
-ARG CLAUDE_CLI_VERSION=2.1.332
+ARG CLAUDE_CLI_VERSION=2.1.354
 # An empty build argument uses the version in the checked-in release pin.
 ARG AGY_CLI_VERSION
 LABEL org.opencontainers.image.title="agent-host" \

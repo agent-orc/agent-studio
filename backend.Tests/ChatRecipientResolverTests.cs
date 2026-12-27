@@ -133,6 +133,54 @@ public sealed class ChatRecipientResolverTests
     }
 
     [Fact]
+    public void Composer_choice_wins_over_handles_and_stickiness_and_refuses_an_unavailable_member()
+    {
+        var quality = Member("@quinn-alpha", "quality", ["review.evidence"]);
+        var docs = Member("@dana-alpha", "docs", ["docs.links"]);
+        var paused = Member("@ops-alpha", "ops", ["review.evidence"]) with { State = TeamMemberStates.Paused };
+
+        var studio = ChatRecipientResolver.Resolve("Ask @quinn-alpha", Card, [quality, docs], quality.InstanceId, new(null));
+        Assert.Null(studio.Member);
+        Assert.Null(studio.Response.Recipient);
+        Assert.Equal("chosen", studio.Response.Reason);
+        Assert.Null(studio.Refusal);
+        Assert.Null(studio.Decorate(new(), null).MemberInstanceId);
+
+        var chosen = ChatRecipientResolver.Resolve("Ask @quinn-alpha", Card, [quality, docs], null, new(docs.InstanceId));
+        Assert.Equal(docs, chosen.Member);
+        Assert.Equal("chosen", chosen.Response.Reason);
+        Assert.Equal("chosen", chosen.Decorate(new(), "run").RecipientReason);
+
+        var refused = ChatRecipientResolver.Resolve("", Card, [quality, paused], null, new(paused.InstanceId));
+        Assert.Null(refused.Member);
+        Assert.Equal("paused", refused.Response.Reason);
+        Assert.Equal("@ops-alpha is paused.", refused.Refusal);
+        Assert.Equal("inactive", ChatRecipientResolver.Resolve("", Card, [quality], null, new("gone")).Response.Reason);
+    }
+
+    [Fact]
+    public void Every_response_lists_covering_candidates_and_the_unavailable_members_of_the_project()
+    {
+        var quality = Member("@quinn-alpha", "quality", ["review.evidence"]);
+        var docs = Member("@dana-alpha", "docs", ["docs.links"]);
+        var paused = Member("@ops-alpha", "ops", ["review.evidence"]) with { State = TeamMemberStates.Paused };
+        var retired = Member("@mara-alpha", "retired", ["review.evidence"]) with { State = TeamMemberStates.Retired };
+        var elsewhere = Member("@zoe-beta", "beta", ["review.evidence"]) with { Place = new(TeamMemberPlaces.Project, "beta") };
+        var workspace = Member("@wes-main", "workspace", ["review.evidence"]) with
+        {
+            Place = new(TeamMemberPlaces.Workspace, Project.WorkspaceId),
+            Scope = new(["beta"], ["review.evidence"]),
+        };
+
+        var result = ChatRecipientResolver.Resolve("", Card, [quality, docs, paused, retired, elsewhere, workspace], null);
+        Assert.Equal(quality, result.Member);
+        Assert.Equal(quality.Handle, Assert.Single(result.Response.Candidates).Handle);
+        Assert.Equal(
+            new[] { ("@dana-alpha", "not-covering"), ("@mara-alpha", "retired"), ("@ops-alpha", "paused"), ("@wes-main", "out-of-scope") },
+            result.Response.Unavailable!.Select(entry => (entry.Member.Handle, entry.Reason)));
+    }
+
+    [Fact]
     public void Grounds_are_bounded_by_utf8_bytes_and_record_ids_read_and_omitted_per_source()
     {
         var member = Member("@quinn-alpha", "quality", ["review.evidence"]);

@@ -18,6 +18,14 @@ it first for runner/orchestrator behavior and known issues.
 
 Add new top-level areas only when they exist as real directories with real pages.
 
+## Work apps and reports
+
+Apps and reports that team members write for the owner use the work-app format:
+one self-contained HTML file with a JSON data block, tabs and stable reference
+ids. Follow the [work app guide](../guides/work-apps.md) and validate each file
+with `--work-app validate` before it lands in `docs/`. Live views keep the block
+catalogue format.
+
 ## Index links
 
 Link new Markdown documents from a documentation index. The coverage check

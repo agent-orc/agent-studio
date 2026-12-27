@@ -4,6 +4,7 @@ import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'cod
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
 import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
 import { questionOptionsEvent } from '../../chat-question';
+import { turnAuthor } from '../../chat-recipient';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /**
@@ -92,7 +93,9 @@ export function sameOrchestratorChatTurns(
       && JSON.stringify(left.decisions ?? null) === JSON.stringify(right.decisions ?? null)
       && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null)
       && JSON.stringify(left.question ?? null) === JSON.stringify(right.question ?? null)
-      && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null);
+      && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null)
+      && (['memberInstanceId', 'memberHandle', 'memberName', 'memberRole'] as const)
+        .every(field => (left[field] ?? null) === (right[field] ?? null));
   });
 }
 
@@ -166,7 +169,8 @@ export function buildOrchestratorConversationEvents(
 ): ConversationEvent[] {
   const persisted = suppressLocalDuplicates(serverTurns, localTurns);
   const turns: readonly OptimisticOrchestratorChatTurn[] = [...persisted, ...localTurns];
-  const projected: { event: ConversationEvent; inputIndex: number }[] = [];
+  const projected: { event: ConversationEvent; inputIndex: number; sortAt?: string }[] = [];
+  const steeringReplies = new Map<string, string>();
 
   turns.forEach((turn, index) => {
     const localAttachments = turn.localAttachments?.map(attachment => ({
@@ -190,6 +194,7 @@ export function buildOrchestratorConversationEvents(
       })})`,
       noted.noteIds.map(id => `- \`${id}\``).join('\n'),
     ].filter(Boolean).join('\n\n') : text;
+    const author = turnAuthor(turn);
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
@@ -205,12 +210,23 @@ export function buildOrchestratorConversationEvents(
         rawRange: rangeFor(source, index),
         body,
         actor: turn.role === 'user' ? 'You' : 'Orchestrator',
+        // TM-5: a member reply shows the member's monogram, name and role in its header.
+        ...(author ? { author } : {}),
         ...(libraryMetadata ? {
           metadata: libraryMetadata.metadata,
           metadataCapabilities: libraryMetadata.capabilities,
         } : {}),
       },
     });
+
+    for (const message of turn.steeringMessages ?? []) {
+      steeringReplies.set(message.id, turn.id);
+      projected.push({
+        inputIndex: index - 0.001,
+        sortAt: turn.ts,
+        event: steeringEvent(message, source, index),
+      });
+    }
 
     attachments.forEach((attachment, attachmentIndex) => {
       projected.push({
@@ -244,15 +260,16 @@ export function buildOrchestratorConversationEvents(
 
   // A turn that ended without a stored reply has no anchor; its rows sort by time.
   liveTurns
-    .filter(turn => turn.status !== 'running' && !turn.replyTurnId)
+    .filter(turn => turn.status !== 'running' && !turn.replyTurnId
+      && !turn.steeringMessages?.some(message => steeringReplies.has(message.id)))
     .flatMap(turn => liveTurnEvents(turn, source))
     .forEach((event, index) => projected.push({ inputIndex: turns.length + inlineEvents.length + index, event }));
 
   const ordered = projected
-    .sort((left, right) => compareTimestamp(left.event.timestamp, right.event.timestamp)
+    .sort((left, right) => compareTimestamp(left.sortAt ?? left.event.timestamp, right.sortAt ?? right.event.timestamp)
       || left.inputIndex - right.inputIndex)
     .map(item => item.event);
-  return placeLiveTurns(ordered, liveTurns, source);
+  return placeLiveTurns(ordered, liveTurns, source, steeringReplies);
 }
 
 /**
@@ -282,22 +299,30 @@ function placeLiveTurns(
   ordered: readonly ConversationEvent[],
   liveTurns: readonly LiveChatTurn[],
   source: string,
+  steeringReplies: ReadonlyMap<string, string>,
 ): ConversationEvent[] {
   let events = [...ordered];
   const tail: ConversationEvent[] = [];
   for (const turn of liveTurns) {
-    if (turn.status !== 'running' && !turn.replyTurnId) continue;
-    const replyIndex = turn.replyTurnId ? events.findIndex(event => event.id === turn.replyTurnId) : -1;
+    const replyId = turn.replyTurnId ?? turn.steeringMessages
+      ?.map(message => steeringReplies.get(message.id)).find(id => id !== undefined);
+    if (turn.status !== 'running' && !replyId) continue;
+    const replyIndex = replyId ? events.findIndex(event => event.id === replyId) : -1;
     if (replyIndex < 0) {
       tail.push(...liveTurnEvents(turn, source));
       continue;
     }
+    // Persisted steering rows are anchored directly before their reply.
+    // Keep the same IDs and position the live steps before the steering rows.
+    let before = replyIndex;
+    while (before > 0 && events[before - 1].id.startsWith('steering:') &&
+      steeringReplies.get(events[before - 1].id.slice('steering:'.length)) === replyId) before--;
     let after = replyIndex + 1;
-    while (after < events.length && events[after].id.startsWith(`${turn.replyTurnId}:attachment:`)) after++;
+    while (after < events.length && events[after].id.startsWith(`${replyId}:attachment:`)) after++;
     events = [
-      ...events.slice(0, replyIndex),
+      ...events.slice(0, before),
       ...turn.steps.map(step => liveStepEvent(turn, step, source)),
-      ...events.slice(replyIndex, after),
+      ...events.slice(before, after),
       ...(turn.status === 'stopped' ? [stoppedMarker(turn, source)] : []),
       ...events.slice(after),
     ];
@@ -309,6 +334,7 @@ function liveTurnEvents(turn: LiveChatTurn, source: string): ConversationEvent[]
   const text = liveTurnText(turn);
   return [
     ...turn.steps.map(step => liveStepEvent(turn, step, source)),
+    ...(turn.steeringMessages ?? []).map(message => steeringEvent(message, source)),
     ...(text ? [{
       id: `live:${turn.turnId}:reply`,
       kind: 'message.orchestrator' as const,
@@ -320,6 +346,17 @@ function liveTurnEvents(turn: LiveChatTurn, source: string): ConversationEvent[]
     }] : []),
     ...(turn.status === 'stopped' ? [stoppedMarker(turn, source)] : []),
   ];
+}
+
+function steeringEvent(message: { id: string; at: string; text: string }, source: string, index = 0): ConversationEvent {
+  return {
+    id: `steering:${message.id}`,
+    kind: 'message.user',
+    timestamp: message.at,
+    rawRange: rangeFor(source, index),
+    body: `**Steering message**\n\n${message.text}`,
+    actor: 'You',
+  };
 }
 
 function liveStepEvent(turn: LiveChatTurn, step: LiveChatTurnStep, source: string): ConversationEvent {

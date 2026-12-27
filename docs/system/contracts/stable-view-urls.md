@@ -22,6 +22,7 @@ that origin.
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
 | Project Goals page | `/#/workspace/team/goals%3APROJ-002` | Project registry ID |
 | Goal | `/#/workspace/team/goals%3APROJ-002?focus=AGT-G1` | Project registry ID plus public Goal key |
+| Goal page | `/#/goals/PROJ-002/AGT-G1` | Project registry ID plus public Goal key |
 | Focus graph | `/#/projects/PROJ-002/graph?focus=goal%3AAGT-G1&depth=3` | Project ID plus graph object ID and view options |
 | Project Wiki page | `/#/projects/PROJ-002/wiki?page=concepts%2Foverview.md` | Project id plus repository-relative page path |
 | Project Wiki folder | `/#/projects/PROJ-002/wiki?folder=concepts` | Project id plus repository-relative folder path |
@@ -75,7 +76,14 @@ loads. The `focus` value is the public key, such as `AGT-G1`. For graph
 links, use a graph object ID such as `goal:AGT-G1`.
 
 Omitting `focus`, passing a blank value, or naming a key absent from the
-loaded list opens the Goals page without focusing a Goal. The optional
+loaded list opens the Goals page without focusing a Goal.
+
+The page of one goal (AGT-5288) is `/#/goals/<project>/<goal-key>`, each part
+one percent-encoded path segment. `<project>` is the registry ID, display name
+or short code, as the goal API accepts; links that Studio writes use the
+project as the Goals page names it. An unknown key shows "Goal <key> was not
+found." on the page. Links of the form `?focus=<goal-key>` keep opening the
+Goals list with that goal selected. The optional
 `workspace=<workspace-id>` route query carries the workspace context when
 available. For local projects without a registry ID, Studio can use the
 project display name in the encoded path segment. Use the registry ID for

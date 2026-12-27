@@ -108,17 +108,17 @@ describe('OnboardProjectDialogComponent', () => {
     expect(manager.refreshAfterProjectCreate).toHaveBeenCalledTimes(1);
   });
 
-  it('submits a template repository without user supplied paths', async () => {
+  it.each(['static-web', 'container-service', 'web-app'] as const)('submits a %s template repository without user supplied paths', async template => {
     const { component, submitted } = await setup();
     component.setRepositoryMode('create');
     component.repositoryOwner.set('example');
     component.repositoryName.set('fresh-site');
     component.repositoryVisibility.set('private');
-    component.repositoryTemplate.set('container-service');
+    component.repositoryTemplate.set(template);
     expect(component.canSubmit()).toBe(true);
     component.onSubmit();
     expect(submitted()?.createRepository).toEqual({
-      owner: 'example', name: 'fresh-site', visibility: 'private', template: 'container-service',
+      owner: 'example', name: 'fresh-site', visibility: 'private', template,
     });
     expect(submitted()?.repositoryPath).toBeUndefined();
     expect(submitted()?.repositoryUrl).toBeUndefined();

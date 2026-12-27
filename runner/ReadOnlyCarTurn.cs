@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using AgentStudio.TaskServer.Contracts;
 using CodingAgentRunner;
 using CodingAgentRunner.Abstractions;
 using CodingAgentRunner.Delegation;
@@ -35,21 +36,43 @@ internal static class ReadOnlyCarTurn
         CancellationToken shutdown,
         int? maxOutputTokens = null,
         int? maxInputTokens = null,
-        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null,
-        Func<bool>? isHeavy = null, Action<string>? observeOutput = null)
+        int? maxRawOutputBytes = null, ModelInvocationCapture? capture = null, Action<string>? observeOutput = null,
+        bool streamChat = false, string? artifactScratch = null, Func<bool>? isHeavy = null)
     {
         using var admission = await ProviderProcessAdmission.ForHost().AcquireAsync(cliType, heavy: false, null, timeoutToken);
+        var isAgy = cliType is "gemini" or "agy";
+        if (artifactScratch is not null && !ChatArtifactSandbox.Supports(cliType))
+            throw new InvalidOperationException($"{cliType} turns cannot write artifacts.");
+        // AGT-5165: a turn with an artifact scratch folder may write there only. The CLI posture
+        // is narrowed to that folder, and the checkout is checked and restored after the turn.
+        var checkout = isAgy || artifactScratch is not null ? new AgyReadOnlyCheckout(workingDirectory) : null;
+        if (checkout is not null && !await checkout.CaptureAsync(shutdown))
+            throw new InvalidOperationException("A read-only turn requires a clean checkout.");
+        var cliDirectory = artifactScratch is not null && cliType == "codex" ? artifactScratch : workingDirectory;
         var logDirectory = Path.Combine(Path.GetTempPath(), logFolder, runId);
         var runner = new CliRunner(
             new CliOptions
             {
                 CodexPath = options.CodexCliBin,
                 ClaudePath = options.ClaudeCliBin,
+                AgyPath = options.AgyCliBin,
+                Spawner = CliProcessSpawner.Decorate(startInfo =>
+                {
+                    if (streamChat && cliType == "claude"
+                        && startInfo.ArgumentList.Contains("--output-format")
+                        && startInfo.ArgumentList.Contains("stream-json")
+                        && !startInfo.ArgumentList.Contains("--include-partial-messages"))
+                        startInfo.ArgumentList.Add("--include-partial-messages");
+                    if (isAgy)
+                        startInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
+                    if (artifactScratch is not null)
+                        ChatArtifactSandbox.Narrow(cliType, startInfo.ArgumentList, artifactScratch, startInfo.WorkingDirectory);
+                }),
                 AllowAgentGitMutation = true,
                 Delegation = new DelegationOptions { Enabled = false },
             },
             logPaths: new TurnLogPathProvider(logDirectory));
-        var driver = runner.Get(cliType);
+        var driver = runner.Get(isAgy ? "agy" : cliType);
         var output = new BoundedTurnOutput(maxRawOutputBytes);
         var outputExceeded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new TaskCompletionSource<CliRunInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -88,7 +111,7 @@ internal static class ReadOnlyCarTurn
                 {
                     RunId = runId,
                     Prompt = prompt,
-                    WorkingDirectory = workingDirectory,
+                    WorkingDirectory = cliDirectory,
                     Model = model,
                     ThinkingLevel = thinkingLevel,
                     PermissionMode = CliPermissionModes.ReadOnly,
@@ -140,6 +163,8 @@ internal static class ReadOnlyCarTurn
             {
                 log($"{logPrefix}-{cliType} log-cleanup-failed path={logDirectory} error={ex.GetType().Name}: {ex.Message}");
             }
+            if (checkout is not null && !await checkout.VerifyAndRestoreAsync())
+                throw new InvalidOperationException("The agent changed the read-only checkout.");
         }
 
         async Task WatchPromotionAsync()

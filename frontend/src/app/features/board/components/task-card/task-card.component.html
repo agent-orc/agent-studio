@@ -258,6 +258,10 @@
         [isDefault]="effectiveModelChip().isDefault"
         testId="task-card-effective-model"
         levelTestId="task-card-thinking-level" />
+      @if (job().goal?.key; as goalKey) {
+        <span class="task-card__goal" data-testid="task-card-goal"
+              [cacTooltip]="'Goal ' + goalKey + (job().goal?.milestone ? ', milestone ' + job().goal?.milestone : '')">{{ goalKey }}</span>
+      }
       @if (!compact()) {
         @defer (when job().modelExplicit || (job().model && job().cliType && job().thinkingLevel)) {
           <app-model-migration-badge

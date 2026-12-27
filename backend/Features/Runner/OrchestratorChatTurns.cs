@@ -24,6 +24,15 @@ public static class OrchestratorChatTurnEventTypes
     public const string TurnFinished = "turn.finished";
     public const string TurnStopped = "turn.stopped";
     public const string TurnFailed = "turn.failed";
+    /// <summary>A follow-up handed to the running turn changed its delivery state (TM-12).</summary>
+    public const string FollowUpUpdated = "follow-up.updated";
+    /// <summary>
+    /// The turn runs in a CLI session. <see cref="OrchestratorChatTurnEvent.Status"/> is
+    /// <c>steer</c> when Enter can feed a message into it, otherwise <c>queue</c>.
+    /// </summary>
+    public const string TurnSession = "turn.session";
+    /// <summary>AGT-5165: the turn stored an artifact version, labelled "wrote &lt;name&gt;/v&lt;N&gt;".</summary>
+    public const string ArtifactVersion = "artifact.version";
 }
 
 /// <summary>
@@ -90,6 +99,9 @@ public sealed class OrchestratorChatTurnStream
     private string? _replyOpening;
     private bool _memberTurn;
 
+    /// <summary>The sender that started the turn. Only this sender may steer its session (AGT-5106).</summary>
+    internal ChatSessionSender? Sender { get; init; }
+
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
     {
@@ -107,12 +119,12 @@ public sealed class OrchestratorChatTurnStream
     public DateTime? FirstEventAt { get; private set; }
     public DateTime? FirstTextAt { get; private set; }
 
-    internal void RecordOutputTimes(DateTime? firstEventAt, DateTime? firstTextAt)
+    internal void RecordOutputTimes(DateTime? firstEventAt, DateTime? firstTextAt, bool authoritative = false)
     {
         lock (_gate)
         {
-            FirstEventAt ??= firstEventAt;
-            FirstTextAt ??= firstTextAt;
+            FirstEventAt = authoritative ? firstEventAt ?? FirstEventAt : FirstEventAt ?? firstEventAt;
+            FirstTextAt = authoritative ? firstTextAt ?? FirstTextAt : FirstTextAt ?? firstTextAt;
         }
     }
 
@@ -134,6 +146,30 @@ public sealed class OrchestratorChatTurnStream
     internal bool FollowUpsClaimed { get; private set; }
 
     internal void ClaimFollowUps() => FollowUpsClaimed = true;
+
+    /// <summary>
+    /// Live input of the turn while it runs in a CLI session, locally or on a
+    /// Runner. Null for one-shot turns, which only take queued follow-ups.
+    /// </summary>
+    internal IChatTurnControl? Control { get; private set; }
+
+    internal void AttachControl(IChatTurnControl? control)
+    {
+        Control = control;
+        if (control is not null)
+            Append(OrchestratorChatTurnEventTypes.TurnSession, control.CanSteer ? "Steer available" : "Queue only",
+                null, "session", control.CanSteer ? "steer" : "queue", null, output: false);
+    }
+
+    /// <summary>Receives the delivery reports of follow-ups handed to this turn.</summary>
+    internal Action<ChatFollowUpReport>? FollowUpReported { get; set; }
+
+    internal void ReportFollowUp(ChatFollowUpReport delivery)
+    {
+        FollowUpReported?.Invoke(delivery);
+        Append(OrchestratorChatTurnEventTypes.FollowUpUpdated, "Follow-up " + delivery.State, delivery.Id,
+            "follow-up", delivery.State, delivery.Reason, output: false);
+    }
 
     /// <summary>Agent messages seen so far, joined the way the one-shot result joins them.</summary>
     internal string PartialText
@@ -186,7 +222,7 @@ public sealed class OrchestratorChatTurnStream
         if (item is not null) ObserveCodexItem(item);
     }
 
-    internal void ObserveCodexDelta(string itemId, string text)
+    internal void ObserveCodexDelta(string itemId, string text, DateTime? at = null)
     {
         string? opening;
         lock (_gate)
@@ -201,10 +237,10 @@ public sealed class OrchestratorChatTurnStream
         // published after the complete message can be stripped.
         if (_memberTurn) return;
         Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null,
-            opening is null ? text : $"{opening}\n\n{text}");
+            opening is null ? text : $"{opening}\n\n{text}", at);
     }
 
-    internal void ObserveCodexItem(CodexItem item)
+    internal void ObserveCodexItem(CodexItem item, DateTime? at = null)
     {
         if (item.Kind == CodexItemKinds.AgentMessage)
         {
@@ -220,7 +256,7 @@ public sealed class OrchestratorChatTurnStream
             {
                 if (Interlocked.Exchange(ref _replyOpening, null) is { } opening)
                     shown = $"{opening}\n\n{shown}";
-                Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown);
+                Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown, at);
             }
             return;
         }
@@ -229,13 +265,40 @@ public sealed class OrchestratorChatTurnStream
         {
             case "started":
                 Append(OrchestratorChatTurnEventTypes.StepStarted, item.StepLabel, item.Id, item.Kind,
-                    OrchestratorChatTurnStatus.Running, null);
+                    OrchestratorChatTurnStatus.Running, null, at);
                 break;
             case "completed":
                 Append(OrchestratorChatTurnEventTypes.StepCompleted, item.StepLabel, item.Id, item.Kind,
                     item.Failed ? OrchestratorChatTurnStatus.Failed : OrchestratorChatTurnStatus.Completed,
-                    !_memberTurn && item.Kind == CodexItemKinds.Reasoning ? item.Text : null);
+                    !_memberTurn && item.Kind == CodexItemKinds.Reasoning ? item.Text : null, at);
                 break;
+        }
+    }
+
+    /// <summary>Apply a runtime-neutral progress event from a CLI session or a Runner.</summary>
+    internal void ObserveProgress(RemoteChatProgressEvent progress)
+    {
+        lock (_gate)
+        {
+            if (Status != OrchestratorChatTurnStatus.Running || StopRequested) return;
+            var id = progress.StepId ?? "answer";
+            switch (progress.Type)
+            {
+                case OrchestratorChatTurnEventTypes.TextDelta:
+                    ObserveCodexDelta(id, progress.Text!, progress.At);
+                    break;
+                case OrchestratorChatTurnEventTypes.TextCompleted:
+                    ObserveCodexItem(new CodexItem("completed", id, null, CodexItemKinds.AgentMessage,
+                        "Answer", "Answer", progress.Text, false), progress.At);
+                    break;
+                case OrchestratorChatTurnEventTypes.StepStarted:
+                case OrchestratorChatTurnEventTypes.StepCompleted:
+                    Append(progress.Type, progress.Label, id, progress.Kind,
+                        progress.Type == OrchestratorChatTurnEventTypes.StepStarted ? OrchestratorChatTurnStatus.Running
+                            : progress.Failed ? OrchestratorChatTurnStatus.Failed : OrchestratorChatTurnStatus.Completed,
+                        !_memberTurn && progress.Kind == CodexItemKinds.Reasoning ? progress.Text : null, progress.At);
+                    break;
+            }
         }
     }
 
@@ -253,6 +316,11 @@ public sealed class OrchestratorChatTurnStream
     }
 
     internal void MarkStoppedReplyStored() => StoppedReplyStored = true;
+
+    /// <summary>AGT-5165: one stored artifact version, after its data commit succeeded.</summary>
+    internal void RecordArtifactVersion(string name, int version)
+        => Append(OrchestratorChatTurnEventTypes.ArtifactVersion, $"wrote {name}/v{version}", $"artifact:{name}/v{version}",
+            "artifact", OrchestratorChatTurnStatus.Completed, null);
 
     /// <summary>Record the terminal state once. Later calls are ignored.</summary>
     internal void Finish(string status, string? replyTurnId, string? error, OrchestratorChatTurn? memberReply = null)
@@ -305,13 +373,14 @@ public sealed class OrchestratorChatTurnStream
         }
     }
 
-    private void Append(string type, string label, string? stepId, string? kind, string? status, string? text)
+    private void Append(string type, string label, string? stepId, string? kind, string? status, string? text,
+        DateTime? observedAt = null, bool output = true)
     {
         lock (_gate)
         {
             if (Status != OrchestratorChatTurnStatus.Running) return;
-            var at = DateTime.UtcNow;
-            FirstEventAt ??= at;
+            var at = observedAt ?? DateTime.UtcNow;
+            if (output) FirstEventAt ??= at;
             if (type is OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted
                 && !string.IsNullOrWhiteSpace(text))
                 FirstTextAt ??= at;
@@ -349,10 +418,13 @@ public sealed class OrchestratorChatTurnStream
 /// context runs waits in <see cref="OrchestratorChatFollowUpStore"/>. When the
 /// turn ends with <c>turn.finished</c> or <c>turn.stopped</c>, every queued
 /// message of the context goes out as one next turn. Send now stops the
-/// running turn and starts one turn with its partial answer, its finished
+/// one-shot turn and starts one turn with its partial answer, its finished
 /// steps, the other queued messages and the chosen message; that stopped
 /// turn starts no follow-up turn of its own. A failed turn leaves the queue
 /// as it is, so the user can remove the messages or send one now.
+/// When the running turn's CLI session can steer (TM-12), Send now hands the
+/// chosen message alone to that turn; when the turn no longer takes input it
+/// falls back to the stop and continue path.
 /// </para>
 /// </summary>
 public sealed class OrchestratorChatTurnService : IDisposable
@@ -403,7 +475,8 @@ public sealed class OrchestratorChatTurnService : IDisposable
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
-            item => _outbox.Writer.TryWrite((projectName, item)));
+            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender };
+        stream.FollowUpReported = delivery => RecordDelivery(projectName, watchPath, context, delivery);
         lock (_gate)
         {
             _turns[stream.TurnId] = stream;
@@ -421,6 +494,113 @@ public sealed class OrchestratorChatTurnService : IDisposable
     /// <summary>Id of the context's running turn, or null when none runs.</summary>
     public string? RunningTurnId(OrchestratorContextKey context) => RunningTurn(context.Value)?.TurnId;
 
+    /// <summary>True while the context's running turn runs in a CLI session that takes steered messages.</summary>
+    public bool CanSteer(OrchestratorContextKey context) => RunningTurn(context.Value)?.Control?.CanSteer == true;
+
+    /// <summary>
+    /// Enter on a running turn (TM-12): hand the message to the turn's CLI
+    /// session when it can steer, so the running turn answers it. Otherwise,
+    /// or when the turn ends before the session takes it, the message waits
+    /// in the queue like <see cref="QueueFollowUp"/>. The returned item carries
+    /// the delivery state; later states arrive as <c>follow-up.updated</c>.
+    /// </summary>
+    public async Task<OrchestratorChatFollowUpQueued> SteerFollowUpAsync(
+        string projectName,
+        string watchPath,
+        SendOrchestratorChatRequest request,
+        string? clientId,
+        OrchestratorContextKey context,
+        CancellationToken ct,
+        ChatSessionSender? sender = null)
+    {
+        var store = RequireFollowUps();
+        _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
+        OrchestratorChatFollowUp item;
+        IChatTurnControl control;
+        lock (_followUpGate)
+        {
+            // AGT-5106: a message from another sender waits in the queue instead of steering.
+            if (RunningTurn(context.Value) is not { Control: { CanSteer: true } steerable } running
+                || running.Sender != sender)
+                return QueueLocked(store, projectName, watchPath, request, clientId, context, sender);
+            control = steerable;
+            item = store.Add(watchPath, context, request, ChatFollowUpDeliveryStates.InTurn, sender);
+        }
+        var delivery = await HandToTurnAsync(store, watchPath, context, control, item, ct).ConfigureAwait(false);
+        if (delivery is not null) return new OrchestratorChatFollowUpQueued(context.Value, delivery, null);
+        lock (_followUpGate)
+        {
+            var queued = store.List(watchPath, context).FirstOrDefault(current => current.Id == item.Id) ?? item;
+            var started = RunningTurn(context.Value) is null
+                ? StartQueuedLocked(store, projectName, watchPath, clientId, context)
+                : null;
+            return new OrchestratorChatFollowUpQueued(context.Value, queued, started?.TurnId);
+        }
+    }
+
+    /// <summary>
+    /// Give a listed message to the running turn's session. Returns the item
+    /// with its delivery state, or null after putting it back in the queue
+    /// because the turn no longer takes input.
+    /// </summary>
+    private async Task<OrchestratorChatFollowUp?> HandToTurnAsync(OrchestratorChatFollowUpStore store, string watchPath,
+        OrchestratorContextKey context, IChatTurnControl control, OrchestratorChatFollowUp item, CancellationToken ct)
+    {
+        var delivery = await control.SteerAsync(item.Id, OrchestratorChatFollowUpPrompt.SteerText(item.Request), ct)
+            .ConfigureAwait(false);
+        lock (_followUpGate)
+        {
+            if (delivery is null)
+            {
+                store.SetDelivery(watchPath, context, item.Id, ChatFollowUpDeliveryStates.Queued, null);
+                return null;
+            }
+            // A delivery report may already have moved the message into the transcript.
+            return store.SetDelivery(watchPath, context, item.Id, delivery.State, delivery.Reason)
+                   ?? item with { Delivery = ChatFollowUpDeliveryStates.Delivered };
+        }
+    }
+
+    /// <summary>Apply a session's delivery report. A delivered message becomes a user turn.</summary>
+    private void RecordDelivery(string projectName, string watchPath, OrchestratorContextKey context,
+        ChatFollowUpReport delivery)
+    {
+        if (_followUps is null) return;
+        try
+        {
+            OrchestratorChatFollowUp? item;
+            // A late state never revives a delivered message: it already left the list.
+            // A queued report puts the message back for the next turn.
+            lock (_followUpGate)
+                item = _followUps.SetDelivery(watchPath, context, delivery.Id, delivery.State, delivery.Reason);
+            if (item is not null && delivery.State == ChatFollowUpDeliveryStates.Delivered)
+                _chat.AppendDeliveredFollowUpAsync(projectName, watchPath, context, item.Request, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception,
+                "orchestrator-chat follow-up delivery could not be recorded contextKey={ContextKey} followUpId={FollowUpId}",
+                context.Value, delivery.Id);
+        }
+    }
+
+    /// <summary>Messages still handed to a turn that ended were never read by its CLI.</summary>
+    private void SettleHandedFollowUps(string watchPath, OrchestratorContextKey context)
+    {
+        if (_followUps is null) return;
+        try
+        {
+            lock (_followUpGate)
+                _followUps.SettleInTurn(watchPath, context, "The turn ended before the CLI read the message.");
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception,
+                "orchestrator-chat follow-ups could not be settled contextKey={ContextKey}", context.Value);
+        }
+    }
+
     /// <summary>
     /// Queue a message for the context. The send is validated like a turn
     /// first. When no turn of the context runs, the queue goes out at once,
@@ -431,18 +611,23 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string watchPath,
         SendOrchestratorChatRequest request,
         string? clientId,
-        OrchestratorContextKey context)
+        OrchestratorContextKey context,
+        ChatSessionSender? sender = null)
     {
         var store = RequireFollowUps();
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
-        lock (_followUpGate)
-        {
-            var item = store.Add(watchPath, context, request);
-            var started = RunningTurn(context.Value) is null
-                ? StartQueuedLocked(store, projectName, watchPath, clientId, context)
-                : null;
-            return new OrchestratorChatFollowUpQueued(context.Value, item, started?.TurnId);
-        }
+        lock (_followUpGate) return QueueLocked(store, projectName, watchPath, request, clientId, context, sender);
+    }
+
+    private OrchestratorChatFollowUpQueued QueueLocked(OrchestratorChatFollowUpStore store, string projectName,
+        string watchPath, SendOrchestratorChatRequest request, string? clientId, OrchestratorContextKey context,
+        ChatSessionSender? sender)
+    {
+        var item = store.Add(watchPath, context, request, sender: sender);
+        var started = RunningTurn(context.Value) is null
+            ? StartQueuedLocked(store, projectName, watchPath, clientId, context)
+            : null;
+        return new OrchestratorChatFollowUpQueued(context.Value, item, started?.TurnId);
     }
 
     /// <summary>Replace the text of a queued message. Null when it was sent or removed.</summary>
@@ -460,7 +645,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
     }
 
     /// <summary>
-    /// Send now: stop the running turn of the context (waiting up to
+    /// Send now: steer a session turn or stop the running one-shot turn (waiting up to
     /// <paramref name="wait"/>) and start one turn with the stopped turn's
     /// partial answer and finished steps, the other queued messages and the
     /// chosen message. Without a running turn the queue goes out with the
@@ -472,15 +657,41 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string? clientId,
         OrchestratorContextKey context,
         string id,
-        TimeSpan wait)
+        TimeSpan wait,
+        ChatSessionSender? sender = null)
     {
         var store = RequireFollowUps();
         OrchestratorChatTurnStream? running;
+        OrchestratorChatFollowUp? steered = null;
         lock (_followUpGate)
         {
-            if (store.List(watchPath, context).All(item => item.Id != id)) return null;
+            var listed = store.List(watchPath, context).FirstOrDefault(item => item.Id == id);
+            if (listed is null || listed.Delivery == ChatFollowUpDeliveryStates.InTurn) return null;
             running = RunningTurn(context.Value);
-            running?.ClaimFollowUps();
+            // AGT-5106: only the sender that started a session turn may steer it.
+            if (running?.Control is { CanSteer: true } && running.Sender != sender)
+                throw new OrchestratorContextEnvelopeException("sender-mismatch", "Only the sender can steer this turn.");
+            // Send again: an undelivered message goes out like a queued one.
+            if (!listed.IsQueued)
+                listed = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.Queued, null)!;
+            // TM-12: a session that steers takes the message into the running turn without a stop.
+            if (running?.Control is { CanSteer: true } && listed.IsQueued)
+                steered = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.InTurn, null);
+            else
+                running?.ClaimFollowUps();
+        }
+        if (steered is not null && running?.Control is { } control
+            && await HandToTurnAsync(store, watchPath, context, control, steered, CancellationToken.None)
+                .ConfigureAwait(false) is not null)
+            return new OrchestratorChatSendNowAccepted(context.Value, running.TurnId, running.Status, null, SessionSend: true);
+        if (steered is not null)
+        {
+            // The turn ended before its session took the message: Send now as before.
+            lock (_followUpGate)
+            {
+                running = RunningTurn(context.Value);
+                running?.ClaimFollowUps();
+            }
         }
         if (running is not null)
             await StopAsync(running.ContextKey, running.TurnId, wait).ConfigureAwait(false);
@@ -505,7 +716,9 @@ public sealed class OrchestratorChatTurnService : IDisposable
                 : OrchestratorChatFollowUpPrompt.SendNow(chosen, others, running.PartialText, running.FinishedSteps());
             try
             {
-                var accepted = Start(projectName, watchPath, request, clientId, context);
+                // The person who sends now runs the turn when every message in it is theirs.
+                var accepted = Start(projectName, watchPath, request, clientId, context,
+                    others.Append(chosen).All(item => item.Sender == sender) ? sender : null);
                 return new OrchestratorChatSendNowAccepted(accepted.ContextKey, accepted.TurnId, accepted.Status,
                     running?.TurnId);
             }
@@ -561,9 +774,12 @@ public sealed class OrchestratorChatTurnService : IDisposable
     {
         var taken = store.TakeAll(watchPath, context);
         if (taken.Count == 0) return null;
+        // One sender's messages may run on that sender's sign-in; a mixed batch runs one-shot.
+        var senders = taken.Select(item => item.Sender).Distinct().ToArray();
         try
         {
-            return Start(projectName, watchPath, OrchestratorChatFollowUpPrompt.Combine(taken), clientId, context);
+            return Start(projectName, watchPath, OrchestratorChatFollowUpPrompt.Combine(taken), clientId, context,
+                senders.Length == 1 ? senders[0] : null);
         }
         catch
         {
@@ -621,8 +837,16 @@ public sealed class OrchestratorChatTurnService : IDisposable
     {
         try
         {
-            var reply = await _chat.SendAsync(projectName, watchPath, request, clientId, context, stream, stream.Token, sender)
-                .ConfigureAwait(false);
+            OrchestratorChatTurn reply;
+            try
+            {
+                reply = await _chat.SendAsync(projectName, watchPath, request, clientId, context, stream, stream.Token, sender)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                SettleHandedFollowUps(watchPath, context);
+            }
             if (stream.StoppedReplyStored)
                 stream.Finish(OrchestratorChatTurnStatus.Stopped, reply.Id, null);
             else if (string.IsNullOrEmpty(reply.ErrorMessage))

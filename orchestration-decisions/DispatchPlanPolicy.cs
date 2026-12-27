@@ -10,7 +10,7 @@ namespace AgentStudio.OrchestrationDecisions;
 ///
 /// <para>
 /// Hard constraints for every strategy: within a priority class owner pins
-/// first, then urgent cards, then the rest by lane entry; a card whose
+/// first, then urgent cards, then quota-hinted cards, then lane entry; a card whose
 /// dependsOn target is not delivered never takes a slot; an exclusive card
 /// runs alone and blocks everybody while it is in the comparison set; at most
 /// the free slots are filled; a hold lasts at most 24 hours, is renewed once,
@@ -39,7 +39,11 @@ public static class DispatchPlanPolicy
         var rules = new Rules(definition, strategy, facts);
         var teamMember = string.IsNullOrWhiteSpace(facts.TeamMember) ? definition.TeamMember : facts.TeamMember.Trim();
 
-        var ordered = facts.Ready.OrderBy(card => card, Comparer<DispatchReadyCard>.Create(CompareOrder)).ToList();
+        var hinted = (facts.QuotaOrderHints ?? []).Where(hint => hint.Until > facts.NowUtc
+                && hint.Window.ResetAt > facts.NowUtc.UtcDateTime)
+            .Select(hint => hint.CardKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ordered = facts.Ready.OrderBy(card => card,
+            Comparer<DispatchReadyCard>.Create((a, b) => CompareOrder(a, b, hinted))).ToList();
         var marks = ExclusiveMarks(ordered, facts, rules);
         var marked = marks.Select(mark => mark.CardKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var subjects = ordered.ToDictionary(card => card.Key,
@@ -65,22 +69,47 @@ public static class DispatchPlanPolicy
             .Where(card => facts.OverlapWindow == DispatchOverlapWindow.InFlight || card.HoldsSlot)
             .Select(card => Subject.Of(card, rules)).ToList();
         var admitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var holdPlan = new HoldPlan(facts, rules);
+        var quota = (facts.QuotaHolds ?? []).Where(hold => hold.WaitsFor > facts.NowUtc
+                && hold.Window.ResetAt > facts.NowUtc.UtcDateTime && hold.ReasonCode == DispatchReasonCodes.QuotaNearLimit)
+            .GroupBy(hold => hold.CardKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.MinBy(hold => hold.WaitsFor)!, StringComparer.OrdinalIgnoreCase);
+        foreach (var card in ordered.Where(card => !card.Pinned && !card.Urgent && card.DependenciesSatisfied
+                     && !chained.Contains(card.Key)))
+        {
+            if (!quota.TryGetValue(card.Key, out var hold)) continue;
+            var reset = new DateTimeOffset(DateTime.SpecifyKind(hold.Window.ResetAt!.Value, DateTimeKind.Utc));
+            var until = reset < hold.WaitsFor ? reset : hold.WaitsFor;
+            holdPlan.Add(card.Key, hold.ReasonCode,
+                $"{hold.Window.CliType} {hold.Window.WindowLabel} reset {until:O}", until);
+        }
+        var quotaHeld = holdPlan.Holds.ToDictionary(hold => hold.CardKey, StringComparer.OrdinalIgnoreCase);
         var slots = new List<DispatchSlotDecision>();
         for (var slot = 1; slot <= Math.Max(0, facts.FreeSlots); slot++)
-            slots.Add(DecideSlot(slot, pickupEligible, admitted, comparison, rules));
+            slots.Add(DecideSlot(slot, pickupEligible, admitted, comparison, rules, quotaHeld));
 
-        var (holds, releases) = Holds(facts, eligible, admitted, comparison, rules);
+        if (rules.Holds)
+        {
+            foreach (var candidate in eligible)
+            {
+                if (admitted.Contains(candidate.Key) || holdPlan.Handled.Contains(candidate.Key)) continue;
+                var check = Check(candidate, comparison, rules);
+                if (!check.Admit && HoldCodes.Contains(check.Code) && check.With is not null)
+                    holdPlan.Add(candidate.Key, check.Code, check.With);
+            }
+        }
+        holdPlan.ReleaseRemaining(admitted);
         return new DispatchPlan(facts.Project, definition.Id, strategy.Revision, teamMember,
-            order, holds, releases, edges, marks, slots);
+            order, holdPlan.Holds, holdPlan.Releases, edges, marks, slots);
     }
 
     /// <summary>
     /// Plan order inside the hard constraints: priority class ascending, then
-    /// owner pins by <c>order</c> ascending, then urgent cards, then the rest;
+    /// owner pins by <c>order</c> ascending, then urgent cards, then quota hints;
     /// unpinned cards flow by lane entry, newest first, with the card key
     /// descending as tiebreaker (LaneSortStrategies lane-entry).
     /// </summary>
-    public static int CompareOrder(DispatchReadyCard a, DispatchReadyCard b)
+    public static int CompareOrder(DispatchReadyCard a, DispatchReadyCard b, IReadOnlySet<string>? hinted = null)
     {
         var byClass = a.PriorityClass.CompareTo(b.PriorityClass);
         if (byClass != 0) return byClass;
@@ -91,6 +120,11 @@ public static class DispatchPlanPolicy
             return byOrder != 0 ? byOrder : CompareKeyDescending(a.Key, b.Key);
         }
         if (a.Urgent != b.Urgent) return a.Urgent ? -1 : 1;
+        if (!a.Urgent)
+        {
+            var byHint = (hinted?.Contains(b.Key) == true).CompareTo(hinted?.Contains(a.Key) == true);
+            if (byHint != 0) return byHint;
+        }
         var byEntry = b.EnteredLaneAt.CompareTo(a.EnteredLaneAt);
         return byEntry != 0 ? byEntry : CompareKeyDescending(a.Key, b.Key);
     }
@@ -137,13 +171,16 @@ public static class DispatchPlanPolicy
     }
 
     private static DispatchSlotDecision DecideSlot(int slot, IReadOnlyList<Subject> eligible,
-        HashSet<string> admitted, List<Subject> comparison, Rules rules)
+        HashSet<string> admitted, List<Subject> comparison, Rules rules,
+        IReadOnlyDictionary<string, DispatchHold> quotaHeld)
     {
         var passedOver = new List<DispatchPassOver>();
         foreach (var candidate in eligible)
         {
             if (admitted.Contains(candidate.Key)) continue;
-            var check = Check(candidate, comparison, rules);
+            var check = quotaHeld.TryGetValue(candidate.Key, out var hold)
+                ? new Verdict(false, hold.ReasonCode, hold.WaitsFor)
+                : Check(candidate, comparison, rules);
             if (!check.Admit)
             {
                 passedOver.Add(new DispatchPassOver(candidate.Key, check.Code, check.With, check.Detail));
@@ -273,73 +310,59 @@ public static class DispatchPlanPolicy
         DispatchReasonCodes.HotModule, DispatchReasonCodes.CollidedPair,
     ];
 
-    /// <summary>
-    /// Holds for eligible cards that a forecast rule keeps behind a named
-    /// in-flight or just admitted card, in plan order up to 25 % of Ready. A
-    /// hold lasts the hold hours, is renewed once, then is released with a
-    /// decision request. Holds whose card no longer waits are released.
-    /// </summary>
-    private static (IReadOnlyList<DispatchHold>, IReadOnlyList<DispatchRelease>) Holds(DispatchFacts facts,
-        IReadOnlyList<Subject> eligible, HashSet<string> admitted, IReadOnlyList<Subject> comparison, Rules rules)
+    /// <summary>Shared duration, renewal and share limits for quota and forecast holds.</summary>
+    private sealed class HoldPlan(DispatchFacts facts, Rules rules)
     {
-        var active = (facts.ActiveHolds ?? [])
+        private readonly Dictionary<string, DispatchHold> _active = (facts.ActiveHolds ?? [])
             .GroupBy(hold => hold.CardKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-        var requested = (facts.DecisionRequestedHolds ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var cap = (int)Math.Floor(facts.Ready.Count * rules.MaxHeldShare + 1e-9);
-        var holds = new List<DispatchHold>();
-        var releases = new List<DispatchRelease>();
-        var handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _requested = (facts.DecisionRequestedHolds ?? [])
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        private readonly int _cap = (int)Math.Floor(facts.Ready.Count * rules.MaxHeldShare + 1e-9);
 
-        if (rules.Holds)
+        public List<DispatchHold> Holds { get; } = [];
+        public List<DispatchRelease> Releases { get; } = [];
+        public HashSet<string> Handled { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Add(string key, string reason, string waitsFor, DateTimeOffset? until = null)
         {
-            foreach (var candidate in eligible)
+            if (_requested.Contains(key)) return;
+            Handled.Add(key);
+            _active.TryGetValue(key, out var existing);
+            if (Holds.Count >= _cap)
             {
-                if (admitted.Contains(candidate.Key) || requested.Contains(candidate.Key)) continue;
-                var check = Check(candidate, comparison, rules);
-                if (check.Admit || !HoldCodes.Contains(check.Code) || check.With is null) continue;
-                handled.Add(candidate.Key);
-                active.TryGetValue(candidate.Key, out var existing);
-                if (holds.Count >= cap)
-                {
-                    if (existing is not null)
-                        releases.Add(new DispatchRelease(candidate.Key, DispatchReasonCodes.HoldShareCap, false));
-                    continue;
-                }
-                if (existing is null)
-                {
-                    holds.Add(new DispatchHold(candidate.Key, check.Code, check.With, facts.NowUtc,
-                        facts.NowUtc.Add(rules.HoldDuration)));
-                }
-                else if (facts.NowUtc < existing.ExpiresAtUtc)
-                {
-                    holds.Add(existing with { ReasonCode = check.Code, WaitsFor = check.With });
-                }
-                else if (existing.Renewals < 1)
-                {
-                    holds.Add(existing with
-                    {
-                        ReasonCode = check.Code, WaitsFor = check.With,
-                        ExpiresAtUtc = facts.NowUtc.Add(rules.HoldDuration), Renewals = existing.Renewals + 1,
-                    });
-                }
-                else
-                {
-                    releases.Add(new DispatchRelease(candidate.Key, DispatchReasonCodes.HoldLimitReached, true));
-                }
+                if (existing is not null)
+                    Releases.Add(new DispatchRelease(key, DispatchReasonCodes.HoldShareCap, false));
+                return;
+            }
+
+            var expiry = facts.NowUtc.Add(rules.HoldDuration);
+            if (until is { } reset && reset < expiry) expiry = reset;
+            if (expiry <= facts.NowUtc && until is not null) return;
+            if (existing is null)
+                Holds.Add(new DispatchHold(key, reason, waitsFor, facts.NowUtc, expiry));
+            else if (facts.NowUtc < existing.ExpiresAtUtc)
+                Holds.Add(existing with { ReasonCode = reason, WaitsFor = waitsFor,
+                    ExpiresAtUtc = until is not null && expiry < existing.ExpiresAtUtc ? expiry : existing.ExpiresAtUtc });
+            else if (existing.Renewals < 1)
+                Holds.Add(existing with { ReasonCode = reason, WaitsFor = waitsFor,
+                    ExpiresAtUtc = expiry, Renewals = existing.Renewals + 1 });
+            else
+                Releases.Add(new DispatchRelease(key, DispatchReasonCodes.HoldLimitReached, true));
+        }
+
+        public void ReleaseRemaining(HashSet<string> admitted)
+        {
+            var ready = facts.Ready.Select(card => card.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var hold in _active.Values.OrderBy(hold => hold.CardKey, StringComparer.Ordinal))
+            {
+                if (Handled.Contains(hold.CardKey)) continue;
+                var code = !ready.Contains(hold.CardKey) ? DispatchReasonCodes.LeftReady
+                    : admitted.Contains(hold.CardKey) ? DispatchReasonCodes.Admitted
+                    : DispatchReasonCodes.BlockerCleared;
+                Releases.Add(new DispatchRelease(hold.CardKey, code, false));
             }
         }
-
-        var ready = facts.Ready.Select(card => card.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var hold in active.Values.OrderBy(hold => hold.CardKey, StringComparer.Ordinal))
-        {
-            if (handled.Contains(hold.CardKey)) continue;
-            var code = !ready.Contains(hold.CardKey) ? DispatchReasonCodes.LeftReady
-                : admitted.Contains(hold.CardKey) ? DispatchReasonCodes.Admitted
-                : DispatchReasonCodes.BlockerCleared;
-            releases.Add(new DispatchRelease(hold.CardKey, code, false));
-        }
-        return (holds, releases);
     }
 
     /// <summary>The normalized facts of one card that the admission rules compare.</summary>
@@ -390,8 +413,10 @@ public static class DispatchPlanPolicy
                 return Math.Min(value, bound);
             }
 
-            HoldDuration = TimeSpan.FromHours(Number(DispatchStrategies.HoldHours, DispatchStrategies.HoldHoursBound));
-            MaxHeldShare = Number(DispatchStrategies.MaxHeldShare, DispatchStrategies.HeldShareBound);
+            HoldDuration = TimeSpan.FromHours(_id == DispatchStrategies.LaneEntry
+                ? DispatchStrategies.HoldHoursBound : Number(DispatchStrategies.HoldHours, DispatchStrategies.HoldHoursBound));
+            MaxHeldShare = _id == DispatchStrategies.LaneEntry
+                ? DispatchStrategies.HeldShareBound : Number(DispatchStrategies.MaxHeldShare, DispatchStrategies.HeldShareBound);
             MaxExclusiveMarks = (int)Number(DispatchStrategies.MaxExclusiveMarks, DispatchStrategies.ExclusiveMarksBound);
             ExclusiveOverModules = (int)Number(DispatchStrategies.ExclusiveOverModules);
             ExclusiveOverPriorFiles = _id == DispatchStrategies.PackageThenChain

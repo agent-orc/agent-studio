@@ -42,6 +42,27 @@ public sealed class WikiContentCacheTests : IDisposable
     }
 
     [Fact]
+    public void FailedInvalidation_ClearsPublishedSnapshotAndAllowsRetry()
+    {
+        var original = _cache.GetSnapshot(ProjectName);
+        Assert.NotNull(original);
+        var fail = false;
+        var cache = new WikiContentCache(_ =>
+        {
+            if (fail) throw new IOException("checkout temporarily unavailable");
+            return original;
+        });
+        Assert.Same(original, cache.GetSnapshot(ProjectName));
+
+        fail = true;
+        Assert.Throws<IOException>(() => cache.Invalidate(ProjectName));
+        Assert.Null(cache.TryGetPublished(ProjectName));
+
+        fail = false;
+        Assert.Same(original, cache.GetSnapshot(ProjectName));
+    }
+
+    [Fact]
     public void Wiki_file_read_refuses_delivered_symlink_outside_docs()
     {
         if (OperatingSystem.IsWindows()) return;

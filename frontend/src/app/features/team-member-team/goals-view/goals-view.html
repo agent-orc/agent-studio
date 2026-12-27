@@ -88,6 +88,8 @@
                             <span class="goals__meta"><span class="goals__key">{{ goal.key }}</span> · {{ goal.type === 'guardrail' ? 'Guardrail' : 'Outcome' }}</span>
                             <span>{{ goal.title }}</span>
                           </button>
+                          <a class="goals__page-link" [href]="goalPageHref(goal.key)" (click)="openGoalPage($event, goal.key)"
+                            [attr.data-testid]="'goal-page-link-' + goal.key" [attr.aria-label]="'Open page of ' + goal.key">Open page</a>
                         </th>
                         <td>{{ goal.ownerName || teamMemberLabel(goal.owner) }}</td>
                         <td class="goals__number"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.decisions?.length, partial: related?.partial }" /></td>
@@ -109,6 +111,11 @@
               </div>
 
               <aside id="goal-detail" class="goals__detail" aria-label="Goal details">
+                @if (selectedDecisions(); as decisions) {
+                  <app-goal-escalations [decisions]="decisions" headingId="goals-escalations-title" />
+                } @else if (selectedDecisionsFailed()) {
+                  <p role="status" class="goals__meta" data-testid="goals-escalations-error">Owner escalations could not be loaded. Open the goal page to retry.</p>
+                }
                 <app-goal-card [goal]="selected" [inspector]="true" (openDocument)="openDocument($event)">
                   <div goalRelations class="goals__relations">
                     @let related = links().get(selected.key);

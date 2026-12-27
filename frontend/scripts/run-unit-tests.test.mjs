@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runAngular, runUnitTests } from './run-unit-tests.mjs';
+import { runAngular, runUnitTests, savingHeapArgs } from './run-unit-tests.mjs';
 
 const gib = 1024 ** 3;
 const parent = '/sys/fs/cgroup/runner';
@@ -20,7 +20,9 @@ for (const scenario of [
   { name: 'smallest ancestor limit', files: { [leaf]: 16 * gib, [root]: 8 * gib }, limit: 8 * gib },
   { name: 'unreadable leaf', files: { [leaf]: 'EACCES', [parent]: 8 * gib }, limit: 8 * gib },
   { name: 'unreadable limits', files: { [leaf]: 'EACCES' }, limit: Infinity },
-  { name: 'caller overrides', files: { [leaf]: 8 * gib }, limit: 8 * gib, env: { GOMEMLIMIT: '2GiB', GOGC: '50' } },
+  { name: 'caller overrides', files: { [leaf]: 8 * gib }, limit: 8 * gib, env: { GOMEMLIMIT: '2GiB', GOGC: '50', NODE_OPTIONS: '--max-old-space-size=6000' }, heap: [] },
+  { name: '10 GiB', files: { [leaf]: 10 * gib }, limit: 10 * gib, heap: ['--max-old-space-size=4096'] },
+  { name: '4 GiB', files: { [leaf]: 4 * gib }, limit: 4 * gib, heap: ['--max-old-space-size=1638'] },
   { name: 'missing cgroup membership', files: {}, limit: Infinity, noMembership: true },
 ]) {
   test(`Angular startup with ${scenario.name}`, async () => {
@@ -43,7 +45,7 @@ for (const scenario of [
         spawned = true;
         assert.equal(executable, process.execPath);
         assert.deepEqual(args, [
-          ...(saving ? ['--optimize-for-size'] : []),
+          ...(saving ? ['--optimize-for-size', ...(scenario.heap ?? ['--max-old-space-size=3276'])] : []),
           join(options.cwd, 'node_modules/@angular/cli/bin/ng.js'),
           'test', 'frontend', '--watch=false', '--progress=false', '--include', 'sample.spec.ts',
         ]);
@@ -66,6 +68,12 @@ for (const scenario of [
     assert.deepEqual(env, { PATH: '/bin', ...scenario.env });
   });
 }
+
+test('the memory-saving heap leaves room for the type-check worker below the V8 default of a large host', () => {
+  assert.deepEqual(savingHeapArgs(10 * gib, {}), ['--max-old-space-size=4096']);
+  assert.deepEqual(savingHeapArgs(6 * gib, {}), ['--max-old-space-size=2457']);
+  assert.deepEqual(savingHeapArgs(6 * gib, { NODE_OPTIONS: '--max-old-space-size=1000' }), []);
+});
 
 test('a completed file report supplies a result when the runner prints no summary', async () => {
   const lines = [];

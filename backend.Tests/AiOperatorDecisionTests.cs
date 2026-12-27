@@ -190,6 +190,15 @@ public sealed class AiOperatorDecisionTests : IDisposable
             DeliveryChain: new DeliveryChainOperatorFacts(state, integrating, integrated, fatal, stale, limit))).Effect);
 
     [Theory]
+    [InlineData(false, AiOperatorEffects.None)]
+    [InlineData(true, AiOperatorEffects.Escalate)]
+    public void Delivery_chain_holds_transport_wait_until_its_outage_bound(bool expired, string effect)
+        => Assert.Equal(effect, AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
+            AiOperatorDeciders.DeliveryChain, "delivery:card",
+            DeliveryChain: new DeliveryChainOperatorFacts(TaskStates.AutoReview, true, false, true,
+                false, false, GateHostWaitExpired: expired))).Effect);
+
+    [Theory]
     [InlineData("5-human-review", false, false, AiOperatorEffects.QueueMergeRound)]
     [InlineData("4-auto-review", false, false, AiOperatorEffects.QueueMergeRound)]
     [InlineData("6-completed", true, false, AiOperatorEffects.QueueMergeRound)]

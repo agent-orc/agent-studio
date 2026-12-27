@@ -613,8 +613,8 @@ public sealed partial class AccessSecurityStore
         var backup = Path.Combine(SecurityFolder, $"access-state.v{fromVersion}.{stamp}.json");
         for (var attempt = 2; File.Exists(backup); attempt++)
             backup = Path.Combine(SecurityFolder, $"access-state.v{fromVersion}.{stamp}-{attempt}.json");
-        File.Copy(StatePath, backup);
-        RestrictPermissions(backup);
+        // AGT-5348: flushed like the state itself; an empty snapshot would stop the next start.
+        WriteOwnerOnly(backup, File.ReadAllBytes(StatePath));
         return backup;
     }
 

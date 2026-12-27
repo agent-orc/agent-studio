@@ -320,7 +320,8 @@ internal static class TaskEndpointHelpers
                 ExecutionLocation: runners.ResolvePlacement(job.ProjectName),
                 AllowsLocalCoding: runners.AllowsLocalCoding,
                 SuggestedRemoteRunnerId: runners.SuggestedRemoteRunnerId,
-                DenyAllLocalRuns: runners.DenyAllLocalRuns))
+                DenyAllLocalRuns: runners.DenyAllLocalRuns,
+                GoalPickup: runners.GoalPickup(job)))
             : null;
         var dispatch = runners.DispatchPresentation(job);
         if (pickupHold is null && dispatch is { Admit: false })

@@ -1,0 +1,25 @@
+# AGT-5350: reports the expected units and containers of the Studio host to the
+# operations page, so a restart after an unclean stop shows what did not come
+# back. Started by agent-host-services-report.timer. Install steps:
+# docs/operations/setup/studio-outage-watch.md.
+[Unit]
+Description=Agent Studio host service report
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=agent-runner
+Group=agent-runner
+WorkingDirectory=/var/lib/agent-runner
+# RUNNER_SERVER_URL, RUNNER_ID and the runner credential of this host.
+EnvironmentFile=/etc/agent-runner/runner.env
+# HOST_SERVICES_UNITS, HOST_SERVICES_CONTAINERS, HOST_SERVICES_RETRY_MINUTES.
+EnvironmentFile=/etc/agent-runner/host-services-report.env
+ExecStart=/opt/agent-host/current/agent-host host-services-report
+# Above the default retry window of 30 minutes while Studio starts.
+TimeoutStartSec=35min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+SyslogIdentifier=agent-host-services-report

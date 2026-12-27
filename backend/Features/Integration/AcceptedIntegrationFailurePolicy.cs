@@ -77,6 +77,8 @@ public static class AcceptedIntegrationFailureCodes
     public const string ServerCheckoutMissing = "server-checkout-missing";
 
     /// <summary>The integration branch could not be synchronized with origin before the merge.</summary>
+    public const string ServerCheckoutDamaged = "server-checkout-damaged";
+
     public const string BranchSyncFailed = "branch-sync-failed";
 
     /// <summary>
@@ -92,7 +94,8 @@ public static class AcceptedIntegrationFailureCodes
 
     /// <summary>The typed code of a failed integration-branch sync.</summary>
     public static string ForBranchSync(IntegrationBranchSyncResult sync)
-        => sync.GitTimedOut ? GitCommandTimeout
+        => GitService.IsCheckoutDamage(sync.Error) ? ServerCheckoutDamaged
+            : sync.GitTimedOut ? GitCommandTimeout
             : RunFailureClassifier.IsGitCredentialRefusal(sync.Error) ? GitCredentialUnavailable : BranchSyncFailed;
 
     /// <summary>
@@ -375,6 +378,10 @@ public static class AcceptedIntegrationFailurePolicy
                 "Server checkout needed",
                 FirstNonBlank(reason, verdictSummary, "This project needs a server checkout before delivery can integrate."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.ServerCheckoutDamaged => new(
+                code, "Server checkout damaged",
+                FirstNonBlank(reason, verdictSummary, "The server checkout needs object recovery."),
+                RebaseRecoveryAvailable: false, FailureClass: RunFailureClass.Infrastructure, FailureSignature: code),
             AcceptedIntegrationFailureCodes.BranchSyncFailed => new(
                 code,
                 "Branch sync failed",
@@ -493,7 +500,8 @@ public static class AcceptedIntegrationFailurePolicy
                 RunFailureSignatures.GatePreparationCacheTorn,
                 "The gate's private NuGet preparation cache was torn before verification completed.");
         }
-        return code is AcceptedIntegrationFailureCodes.GitCommandTimeout
+        return code is AcceptedIntegrationFailureCodes.ServerCheckoutDamaged
+            or AcceptedIntegrationFailureCodes.GitCommandTimeout
             or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
             or AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
             or AcceptedIntegrationFailureCodes.RebaseAttributionFailed ? failure : failure with
@@ -540,6 +548,7 @@ public static class AcceptedIntegrationFailurePolicy
     public static string InferErrorCode(string? reason)
     {
         var detail = reason ?? string.Empty;
+        if (GitService.IsCheckoutDamage(detail)) return AcceptedIntegrationFailureCodes.ServerCheckoutDamaged;
         if (detail.Contains(
                 "no stable key for review-subject validation",
                 StringComparison.OrdinalIgnoreCase))
@@ -587,6 +596,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.StaleAttempt => AcceptedIntegrationFailureCodes.StaleAttempt,
             AcceptedIntegrationFailureCodes.WorktreeUnavailable => AcceptedIntegrationFailureCodes.WorktreeUnavailable,
             AcceptedIntegrationFailureCodes.ServerCheckoutMissing => AcceptedIntegrationFailureCodes.ServerCheckoutMissing,
+            AcceptedIntegrationFailureCodes.ServerCheckoutDamaged => AcceptedIntegrationFailureCodes.ServerCheckoutDamaged,
             AcceptedIntegrationFailureCodes.BranchSyncFailed => AcceptedIntegrationFailureCodes.BranchSyncFailed,
             AcceptedIntegrationFailureCodes.GitCredentialUnavailable => AcceptedIntegrationFailureCodes.GitCredentialUnavailable,
             AcceptedIntegrationFailureCodes.GitCommandTimeout => AcceptedIntegrationFailureCodes.GitCommandTimeout,

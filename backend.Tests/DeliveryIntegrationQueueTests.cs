@@ -118,6 +118,52 @@ public sealed class DeliveryIntegrationQueueTests
             result => Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome));
     }
 
+    /// <summary>
+    /// AGT-5316: a head whose merge check used up its gate-run budget leaves the
+    /// lane after its one attempt, and the train behind it integrates without it.
+    /// </summary>
+    [Fact]
+    public async Task AHeadThatUsedUpTheGateRunBudget_LeavesTheLane_AndTheMembersBehindItIntegrate()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var headStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(30);
+        var integrated = new List<string>();
+        var trains = new List<string[]>();
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(
+            async request =>
+            {
+                lock (integrated) integrated.Add(request.JobId);
+                if (request.JobId != "AGT-5307") return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
+                headStarted.TrySetResult();
+                await release.Task;
+                return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.GateEnvironmentFailure, error:
+                    "The build gate blocked the merge into develop: `dotnet test` violated gate-run budget "
+                    + "(limit=1500000ms, consumed=1500536ms, phase=verification)");
+            },
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            planTrain: queue =>
+            {
+                lock (trains) trains.Add(queue.Select(request => request.JobId).ToArray());
+                return Task.CompletedTask;
+            });
+
+        var head = coordinator.EnqueueAsync(Request("AGT-5307", 0));
+        await headStarted.Task.WaitAsync(timeout);
+        var second = coordinator.EnqueueAsync(Request("AGT-5308", 1));
+        var third = coordinator.EnqueueAsync(Request("AGT-5309", 2));
+        release.SetResult();
+        var results = await Task.WhenAll(head, second, third).WaitAsync(timeout);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateEnvironmentFailure, results[0].Outcome);
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, results[1].Outcome);
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, results[2].Outcome);
+        // One attempt for the head; the lane never replays it on the same tree.
+        Assert.Equal(["AGT-5307", "AGT-5308", "AGT-5309"], integrated);
+        Assert.Equal(["AGT-5308", "AGT-5309"], trains[0]);
+        Assert.False(coordinator.HoldsDelivery("project", "AGT-5307"));
+    }
+
     [Fact]
     public void AWaitingCardNamesItsPositionWhatIsInFrontAndWhyItsLastAttemptFailed()
     {

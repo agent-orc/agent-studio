@@ -12,7 +12,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Theory]
     [InlineData("act", "accept", "accept", TaskStates.Completed, null)]
@@ -150,15 +150,18 @@ public sealed partial class TeamMemberEndpointsTests
             row => row.Details?.GetValueOrDefault("action") == "team-verdicts"
                 && row.Summary.Contains(AcceptanceAnswers.FirstReason) && row.Summary.Contains(AcceptanceAnswers.SecondReason));
     }
+}
 
-    private static void WriteAcceptanceEvidence(string name, StudioDecisionRecord record)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static void WriteAcceptanceEvidence(string name, StudioDecisionRecord record)
     {
         if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { } results && Directory.Exists(results))
             File.WriteAllText(Path.Combine(results, name), JsonSerializer.Serialize(record,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
     }
 
-    private sealed class AcceptanceAnswers(string first, string second) : ICliOneShot
+    private protected sealed class AcceptanceAnswers(string first, string second) : ICliOneShot
     {
         internal const string FirstReason = "The first reviewer evaluated the release plan.";
         internal const string SecondReason = "The second reviewer checked the acceptance gap.";

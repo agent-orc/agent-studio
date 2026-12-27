@@ -12,6 +12,7 @@ public sealed class DecisionCardService
     /// a stale scan never overwrites a decision taken after the scan.
     /// </summary>
     internal static readonly SemaphoreSlim WriteGate = new(1, 1);
+    private readonly AgentStudio.Goals.GoalService? _goals;
     private readonly TaskScannerService _scanner;
     private readonly TaskMutationService _mutations;
     private readonly TaskTransitionService _transitions;
@@ -33,7 +34,7 @@ public sealed class DecisionCardService
     public DecisionCardService(TaskScannerService scanner, TaskMutationService mutations,
         TaskTransitionService transitions, TimelineLog timeline,
         ILogger<DecisionCardService> logger, DecisionRecordService records,
-        OrchestratorLog activityFeed, StudioDecisionStore studioDecisions, DecisionApplyService? apply = null)
+        OrchestratorLog activityFeed, StudioDecisionStore studioDecisions, DecisionApplyService? apply = null, AgentStudio.Goals.GoalService? goals = null)
     {
         _scanner = scanner;
         _mutations = mutations;
@@ -44,6 +45,7 @@ public sealed class DecisionCardService
         _studioDecisions = studioDecisions;
         _activityFeed = activityFeed;
         _apply = apply;
+        _goals = goals;
     }
 
     public async Task<DecisionCardOutcome> DecideAsync(string jobId, string? watchPath,
@@ -64,6 +66,8 @@ public sealed class DecisionCardService
             return new(DecisionCardStatus.NotDecision);
         if (!DecisionCardPolicy.MayDecide(card.Decision, decidedBy, actorRole))
             return new(DecisionCardStatus.Forbidden, Message: "This decision is assigned to another client or role.");
+        if (req?.GoalKeys is { Count: > 0 } keys && _goals?.ValidDecisionGoals(card.ProjectName, keys) != true)
+            return new(DecisionCardStatus.InvalidRequest, Message: "Goal keys must name goals of this project.");
         if (card.State == TaskStates.Preparation
             && card.Decision is { Status: DecisionStatuses.Decided, DecisionId: not null } inProgress
             && string.Equals(inProgress.ChosenOptionId, req?.OptionId?.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -118,11 +122,11 @@ public sealed class DecisionCardService
             return _mutations.SetDecisionContent(jobId, decided, watchPath);
         }
         var written = card.Decision.DecisionId is { } id
-            ? _studioDecisions.Append(id, operation, step, Link)
+            ? _studioDecisions.Append(id, operation, step, Link, goalKeys: req.GoalKeys)
             : _studioDecisions.Create(operation, card.ProjectName, decided.Question,
                 decided.Options.Select(option => new StudioDecisionOption(option.Id.Trim(), option.Label,
                     string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>()))).ToArray(),
-                new StudioDecisionPlaces { CardKeys = [key] }, step, Link, operation: "choice-recorded") is not null;
+                new StudioDecisionPlaces { CardKeys = [key], GoalKeys = req.GoalKeys?.Distinct().ToArray() ?? [] }, step, Link, operation: "choice-recorded") is not null;
         if (!written)
             return new(DecisionCardStatus.Conflict, Message: "Decision card could not be updated.");
         return await FinishDecisionAsync(card, decided, actor, ct);

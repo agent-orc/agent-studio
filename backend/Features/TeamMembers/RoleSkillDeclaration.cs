@@ -38,7 +38,7 @@ internal static partial class RoleSkillValidator
 
     internal static bool IsVersion(string? version) => version is not null && VersionPattern().IsMatch(version);
 
-    private static bool IsRange(string? range) => range is not null &&
+    internal static bool IsRange(string? range) => range is not null &&
         range.Split("||", StringSplitOptions.TrimEntries).All(RangeAlternativePattern().IsMatch);
 
     internal static void Validate(IReadOnlyList<RoleSkillDeclaration>? skills, List<string> errors)

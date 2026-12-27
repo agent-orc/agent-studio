@@ -1,5 +1,7 @@
 using AgentStudio.Bus;
 using AgentStudio.Clients;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Milestones;
 using AgentStudio.Integration;
 using AgentStudio.StudioData;
 using AgentStudio.Registry;
@@ -13,6 +15,7 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -57,6 +60,7 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(Enumerable.Range(1, 8).Select(n => $"AGT-G{n}"), list.Items.Select(goal => goal.Key));
         Assert.All(list.Items, goal =>
         {
+            Assert.Empty(goal.Milestones);
             Assert.Equal(GoalContracts.Guardrail, goal.Type);
             Assert.Equal("defined", goal.State);
             Assert.Equal(GoalContracts.ThresholdProposed, goal.Threshold!.Status);
@@ -68,6 +72,259 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(["AGT-G1", "AGT-G2"], list.Items.Where(goal => goal.HardLimit).Select(goal => goal.Key));
         Assert.Equal("security-officer", list.Items[0].Owner);
         Assert.Equal(["operations-warden", "quality-lead"], list.Items[0].Contributors);
+    }
+
+    [Theory]
+    [InlineData(StudioRoles.Owner, false, null, false, true)]
+    [InlineData(StudioRoles.Operator, true, OperatorOperationIds.GoalChange, false, true)]
+    [InlineData(StudioRoles.Operator, false, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(StudioRoles.Operator, true, null, false, false)]
+    [InlineData(StudioRoles.Contributor, true, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, false, false)]
+    [InlineData(null, true, OperatorOperationIds.GoalChange, true, true)]
+    [InlineData(null, false, OperatorOperationIds.GoalChange, true, false)]
+    [InlineData(null, true, null, true, false)]
+    public void Milestone_write_authority(string? role, bool permission, string? operation, bool isOperatorPrincipal, bool allowed)
+    {
+        var (goals, _, _) = Services();
+        var user = role == null ? null : new StudioUser
+        {
+            Id = "actor", Username = "actor", DisplayName = "Actor", Role = role, PasswordHash = "",
+        };
+        Assert.Equal(allowed, goals.CanWriteMilestones(user, "AGT-G1", permission, operation, isOperatorPrincipal));
+    }
+
+    private static JsonObject Milestone(string id = "M1", string due = "2026-12-08", string state = "planned")
+    {
+        return new JsonObject
+        {
+            ["id"] = id, ["title"] = "Readiness review", ["due"] = due, ["state"] = state,
+            ["criteria"] = new JsonArray(new JsonObject { ["id"] = "C1", ["text"] = "Review complete", ["done"] = true,
+                ["evidenceRef"] = "review:1", ["checkedBy"] = "Owner", ["checkedAt"] = "2026-12-07T10:00:00Z" }),
+            ["moves"] = new JsonArray(),
+        };
+    }
+
+    private static JsonObject DateMove() => new()
+    {
+        ["at"] = "2026-12-07T10:00:00Z", ["actor"] = "Owner",
+        ["fromDue"] = "2026-12-07", ["toDue"] = "2026-12-09", ["reason"] = "More time needed",
+    };
+
+    private static JsonObject OutcomeFile(string key = "AGT-G1") => new()
+    {
+        ["schemaVersion"] = 1, ["key"] = key, ["type"] = "outcome", ["title"] = "Outcome",
+        ["state"] = "active", ["owner"] = "product-manager", ["milestones"] = new JsonArray(Milestone()),
+    };
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("""{"ownerOnly":["create-card"],"forbidden":["write-journal"]}""")]
+    public void Outcome_limits_validate_read_and_classify(string? limitsJson)
+    {
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var file = OutcomeFile(key);
+        if (limitsJson is not null) file["limits"] = JsonNode.Parse(limitsJson);
+        Assert.Null(GoalContracts.FileError(file.ToJsonString(), key));
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"), file.ToJsonString());
+
+        var goal = goals.Get("Project", key);
+        Assert.NotNull(goal);
+        if (limitsJson is null) Assert.Null(goal.Limits);
+        else Assert.NotNull(goal.Limits);
+
+        var restricted = limitsJson?.Contains("ownerOnly") == true;
+        Assert.Equal(restricted ? GoalActionPermission.OwnerNeeded : GoalActionPermission.Allowed,
+            GoalLimitPolicy.Classify("create-card", goal.Limits));
+        Assert.Equal(restricted ? GoalActionPermission.Forbidden : GoalActionPermission.Allowed,
+            GoalLimitPolicy.Classify("write-journal", goal.Limits));
+        Assert.Equal(GoalActionPermission.OwnerNeeded, GoalLimitPolicy.Classify("production-deploy", goal.Limits));
+        Assert.Equal(GoalActionPermission.Forbidden, GoalLimitPolicy.Classify("production-switch-over", goal.Limits));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"ownerOnly":null}""")]
+    [InlineData("""{"forbidden":"purchase"}""")]
+    [InlineData("""{"forbidden":[null]}""")]
+    [InlineData("""{"ownerOnly":[1]}""")]
+    [InlineData("""{"ownerOnly":[" "]}""")]
+    [InlineData("""{"forbidden":[" purchase "]}""")]
+    public void Invalid_outcome_limits_are_refused(string json)
+    {
+        var goal = OutcomeFile();
+        goal["limits"] = JsonNode.Parse(json);
+        Assert.Contains("limits", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Guardrails_refuse_outcome_limits()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["limits"] = new JsonObject();
+        Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Milestones_read_in_due_order_with_derived_display_states()
+    {
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var file = OutcomeFile(key);
+        var moved = Milestone("M2", "2026-12-09");
+        moved["moves"] = new JsonArray(DateMove());
+        var overdue = Milestone("M3", "2026-12-05");
+        overdue["moves"] = new JsonArray(DateMove());
+        var reached = Milestone("M4", "2026-12-06", "reached");
+        reached["reachedAt"] = "2026-12-07T10:00:00Z";
+        reached["reachedBy"] = "Owner";
+        reached["chronicleMilestoneId"] = "MS-1";
+        file["milestones"] = new JsonArray(moved, reached, Milestone(), overdue, Milestone("M5", "2026-12-07", "missed"));
+        Assert.Null(GoalContracts.FileError(file.ToJsonString(), key));
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"), file.ToJsonString());
+
+        var goal = goals.Get("Project", key);
+        Assert.NotNull(goal);
+        Assert.Equal(["M3", "M4", "M5", "M1", "M2"], goal.Milestones.Select(m => m.Id));
+        Assert.Equal(["overdue", "reached", "missed", "planned", "moved"], goal.Milestones.Select(m => m.DisplayState));
+        Assert.Equal("planned", goal.Milestones[0].State);
+        Assert.Equal("MS-1", goal.Milestones[1].ChronicleMilestoneId);
+        Assert.Equal("Owner", goal.Milestones[1].ReachedBy);
+        Assert.Equal("2026-12-07T10:00:00Z", goal.Milestones[1].ReachedAt);
+        Assert.Equal(new GoalMilestoneCriterion("C1", "Review complete", true, "review:1", "Owner",
+            "2026-12-07T10:00:00Z"), Assert.Single(goal.Milestones[3].Criteria));
+        Assert.Equal(new GoalMilestoneMove("2026-12-07T10:00:00Z", "Owner", "2026-12-07", "2026-12-09",
+            "More time needed"), Assert.Single(goal.Milestones[4].Moves));
+    }
+
+    [Theory]
+    [InlineData("milestones", "null", "milestones")]
+    [InlineData("milestones", "{}", "milestones")]
+    [InlineData("milestones/0", "null", "object")]
+    [InlineData("milestones/0/id", "\"M0\"", "ids")]
+    [InlineData("milestones/0/id", "\"C1\"", "ids")]
+    [InlineData("milestones/0/title", "\" \"", "title")]
+    [InlineData("milestones/0/title", "\"a\\nb\"", "title")]
+    [InlineData("milestones/0/due", "\"2026-02-30\"", "due")]
+    [InlineData("milestones/0/state", "\"moved\"", "state")]
+    [InlineData("milestones/0/state", "\"overdue\"", "state")]
+    [InlineData("milestones/0/state", "\"reached\"", "reachedAt")]
+    [InlineData("milestones/0/criteria", "null", "criteria")]
+    [InlineData("milestones/0/criteria/0", "42", "object")]
+    [InlineData("milestones/0/criteria/0/id", "\"M1\"", "ids")]
+    [InlineData("milestones/0/criteria/0/text", "\"\"", "text")]
+    [InlineData("milestones/0/criteria/0/done", "\"true\"", "done")]
+    [InlineData("milestones/0/criteria/0/done", "null", "done")]
+    [InlineData("milestones/0/criteria/0/checkedAt", "\"yesterday\"", "checkedAt")]
+    [InlineData("milestones/0/criteria/0/evidenceRef", "2", "evidenceRef")]
+    [InlineData("milestones/0/criteria/0/checkedBy", "false", "checkedBy")]
+    [InlineData("milestones/0/moves", "{}", "moves")]
+    [InlineData("milestones/0/reachedAt", "\"yesterday\"", "reachedAt")]
+    [InlineData("milestones/0/reachedBy", "false", "reachedBy")]
+    [InlineData("milestones/0/chronicleMilestoneId", "1", "chronicleMilestoneId")]
+    public void Invalid_milestone_fields_are_refused(string path, string json, string expected)
+    {
+        var goal = OutcomeFile();
+        var parts = path.Split('/');
+        JsonNode parent = goal;
+        foreach (var part in parts[..^1])
+            parent = int.TryParse(part, out var index) ? parent[index]! : parent[part]!;
+        if (int.TryParse(parts[^1], out var last)) parent[last] = JsonNode.Parse(json);
+        else parent[parts[^1]] = JsonNode.Parse(json);
+        Assert.Contains(expected, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Theory]
+    [InlineData("at", "null")]
+    [InlineData("actor", "null")]
+    [InlineData("fromDue", "\"2026-2-1\"")]
+    [InlineData("toDue", "\"2026-02-30\"")]
+    [InlineData("reason", "\"\"")]
+    public void Invalid_move_fields_are_refused(string field, string json)
+    {
+        var goal = OutcomeFile();
+        var move = DateMove();
+        move[field] = JsonNode.Parse(json);
+        goal["milestones"]![0]!["moves"] = new JsonArray(move);
+        Assert.Contains(field, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Milestone_limits_unique_ids_and_reach_requirements_are_enforced()
+    {
+        var goal = OutcomeFile();
+        var milestones = goal["milestones"]!.AsArray();
+        var milestone = milestones[0]!.AsObject();
+        var criteria = milestone["criteria"]!.AsArray();
+        milestones.Add(Milestone());
+        Assert.Contains("unique", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        milestones.RemoveAt(1);
+        for (var n = 2; n <= 21; n++) milestones.Add(Milestone($"M{n}"));
+        Assert.Contains("at most 20", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        while (milestones.Count > 1) milestones.RemoveAt(1);
+        criteria.Add(criteria[0]!.DeepClone());
+        Assert.Contains("unique", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        criteria.RemoveAt(1);
+        for (var n = 2; n <= 21; n++)
+            criteria.Add(new JsonObject { ["id"] = $"C{n}", ["text"] = "Check", ["done"] = false });
+        Assert.Contains("at most 20", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        while (criteria.Count > 1) criteria.RemoveAt(1);
+        milestone["title"] = new string('a', 201);
+        Assert.Contains("title", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        milestone["title"] = new string('a', 200);
+        criteria[0]!["text"] = new string('b', 301);
+        Assert.Contains("text", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        criteria[0]!["text"] = new string('b', 300);
+        milestone["state"] = "reached";
+        milestone["reachedAt"] = "2026-12-08T10:00:00Z";
+        criteria[0]!["done"] = false;
+        Assert.Contains("all criteria done", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+        criteria[0]!["done"] = true;
+        Assert.Null(GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Guardrails_refuse_milestones()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["milestones"] = new JsonArray(Milestone());
+        Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Outcome_team_lead_is_resolved_and_only_holds_pursue_for_its_goal()
+    {
+        var (goals, lead, other, _) = TeamLedProject();
+        var request = TeamLedOutcome;
+        var created = goals.Create("Project", request);
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        var read = goals.Get("Project", key)!;
+        Assert.Equal(("human-1", "project", "quality-lead", lead.Handle),
+            (read.HumanOwner, read.Team, read.TeamLeadRole, read.TeamLeadInstance));
+        Assert.Equal(lead.Handle, read.Owner);
+        Assert.Equal(lead.Handle, JsonNode.Parse(DataFile(key)!)!["owner"]!.GetValue<string>());
+        Assert.True(goals.HoldsPursue(key, lead.Handle!));
+        Assert.False(goals.HoldsPursue(other, lead.Handle!));
+        Assert.False(goals.HoldsPursue(key, "@someone-else"));
+
+        Assert.Equal("validation", goals.Create("Project", request with { TeamLeadRole = "product-manager" }).ErrorCode);
+        var before = DataFile(key);
+        Assert.Equal("validation", goals.Set("Project", key, new SetGoalFieldsRequest { Team = "workspace" }).ErrorCode);
+        Assert.Equal(before, DataFile(key));
+
+        var changed = goals.Set("Project", key, new SetGoalFieldsRequest { TeamLeadRole = "design-lead" });
+        Assert.True(changed.Success, changed.Error);
+        Assert.Null(changed.Goal!.TeamLeadInstance);
+        Assert.Equal(lead.Handle, changed.Goal.Owner);
+        Assert.False(goals.HoldsPursue(key, lead.Handle!));
     }
 
     [Fact]
@@ -170,8 +427,22 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Contains("rank is required", goals.Create("Project", new CreateGoalRequest
             { Type = "guardrail", Title = "T", Owner = "quality-lead", CheckWhat = "c", CheckFrequency = "daily", Threshold = "t", Consequence = "k" }).Error);
         var key = CreateOutcome(goals);
-        Assert.Contains("only while the Outcome is active", goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" }).Error);
         Assert.Contains("apply to Guardrails", goals.Set("Project", key, new SetGoalFieldsRequest { Threshold = "t" }).Error);
+    }
+
+    [Fact]
+    public void Outcome_health_is_computed_so_a_write_is_refused_and_the_stored_value_stays_readable()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started." }).Success);
+        var before = DataFile(key);
+
+        var refused = goals.Set("Project", key, new SetGoalFieldsRequest { Health = "at-risk" });
+
+        Assert.Equal(("validation", "health is computed"), (refused.ErrorCode, refused.Error));
+        Assert.Equal(before, DataFile(key));
+        Assert.Equal("on-track", goals.Get("Project", key)!.Health);
     }
 
     [Fact]
@@ -288,6 +559,29 @@ public sealed class GoalServiceTests : IDisposable
 
     [Fact]
     public void A_goal_link_write_is_refused_when_another_descriptor_writer_landed_since_its_snapshot()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateGuardrail(goals, rank: 1);
+        var (_, catalogue, _, git) = Core();
+        var links = new WorkbenchGoalService(catalogue, goals, git, writer: null, mutations: null,
+            afterSnapshot: () =>
+            {
+                var descriptor = JsonNode.Parse(File.ReadAllText(Descriptor()))!.AsObject();
+                descriptor["tags"] = new JsonArray("security");
+                File.WriteAllText(Descriptor(), descriptor.ToJsonString());
+            });
+
+        var result = links.Set("Project", "linked", new SetWorkbenchGoalsRequest { Goals = [key] });
+
+        Assert.False(result.Success);
+        Assert.Equal("stale-revision", result.ErrorCode);
+        using var persisted = JsonDocument.Parse(File.ReadAllText(Descriptor()));
+        Assert.Equal("security", Assert.Single(persisted.RootElement.GetProperty("tags").EnumerateArray()).GetString());
+        Assert.False(persisted.RootElement.TryGetProperty("goals", out _));
+    }
+
+    [Fact]
+    public void The_descriptor_fingerprint_detects_another_writer()
     {
         var (_, catalogue) = Catalogue();
         var snapshot = catalogue.ResolveCanonicalForMutation("Project", "linked")!;
@@ -444,7 +738,10 @@ public sealed class GoalServiceTests : IDisposable
     private TeamMemberGoals Runtime(GoalService goals, ProjectRegistry registry, TaskScannerService scanner,
         TaskMutationService mutations) => new(goals, scanner,
             new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance), mutations, registry,
-            new RunLeaseService(NullLogger<RunLeaseService>.Instance));
+            new RunLeaseService(NullLogger<RunLeaseService>.Instance), Journal(goals, registry));
+
+    private GoalJournal Journal(GoalService goals, ProjectRegistry registry) => new(goals,
+        new StudioDecisionStore(Config(), registry), new MilestoneStore(Config()), new GoalJournalStore(Config()));
 
     private TaskMutationService Mutations(ProjectRegistry registry, TaskScannerService scanner) =>
         new(scanner, new ClientIdentityStore(new ConfigurationBuilder().AddInMemoryCollection(
@@ -467,12 +764,112 @@ public sealed class GoalServiceTests : IDisposable
         foreach (var (method, route) in new[]
                  {
                      ("POST", "/api/projects/{}/goals/{}/move"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones"),
+                     ("PUT", "/api/projects/{}/goals/{}/milestones/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/move"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/reach"),
+                     ("POST", "/api/projects/{}/goals/{}/milestones/{}/miss"),
                      ("PUT", "/api/projects/{}/workbenches/{}/goals"),
                  })
             Assert.Equal(OperatorOperationIds.GoalChange, OperatorOperationCatalog.ResolveWrite(method, route)?.OperationId);
         Assert.Null(OperatorOperationCatalog.ResolveWrite("PUT", "/api/projects/{}/goals/{}/governance"));
         Assert.Contains(IamPermissions.ProjectCardsWrite, IamRoles.All.Single(role => role.Id == IamRoles.OperatorAgent).Permissions);
         Assert.Equal(OperatorConfirmationLevels.Free, OperatorConfirmationLevels.Default(OperatorOperationIds.GoalChange));
+    }
+
+    // AGT-5279: a reached goal milestone proposes one chronicle milestone and links it in a second commit.
+    [Fact]
+    public void Reaching_a_milestone_proposes_one_chronicle_milestone_and_links_it()
+    {
+        var chronicle = new FakeChronicle();
+        var (goals, _, _, _) = ServicesWithDocs(chronicle: chronicle);
+        var owner = new StudioUser
+        {
+            Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner, PasswordHash = "",
+        };
+        var (key, revision) = ReachableMilestone(goals);
+
+        var reached = goals.ReachMilestone("Project", key, "M1", new(revision), owner);
+
+        Assert.True(reached.Success, reached.Error);
+        var request = Assert.Single(chronicle.Requests);
+        Assert.Equal(("Project", "Review", $"{key}/M1", "usr_owner"),
+            (request.Project, request.Request.Name, request.Request.SourceRef, request.Request.ProposedBy));
+        Assert.Equal($"Goal {key} \"Outcome\": milestone M1 \"Review\" reached.\n- Proof (evidence: review:1)\n- Tests",
+            request.Request.Story);
+        var milestone = Assert.Single(reached.Goal!.Milestones);
+        Assert.Equal(("reached", "MS-1"), (milestone.State, milestone.ChronicleMilestoneId));
+        Assert.Equal("MS-1", JsonNode.Parse(DataFile(key)!)!["milestones"]![0]!["chronicleMilestoneId"]!.GetValue<string>());
+        // The link adds no history entry; the reach is the milestone's last entry.
+        Assert.Equal("M1: Reached.", reached.Goal.History[^1].Reason);
+
+        // A repeated reach of a linked milestone stays refused and proposes nothing.
+        var again = goals.ReachMilestone("Project", key, "M1", new(null), owner);
+        Assert.Equal("invalid-transition", again.ErrorCode);
+        Assert.Single(chronicle.Requests);
+    }
+
+    [Fact]
+    public void A_failed_chronicle_proposal_keeps_the_milestone_reached_and_a_repeated_reach_proposes_again()
+    {
+        var chronicle = new FakeChronicle { Next = new GoalChronicleResult(null, "project-repository-unavailable", "No repository.") };
+        var (goals, _, _, _) = ServicesWithDocs(chronicle: chronicle);
+        var (key, revision) = ReachableMilestone(goals);
+
+        var reached = goals.ReachMilestone("Project", key, "M1", new(revision), null);
+
+        Assert.True(reached.Success, reached.Error);
+        var milestone = Assert.Single(reached.Goal!.Milestones);
+        Assert.Equal(("reached", null), (milestone.State, milestone.ChronicleMilestoneId));
+        var failure = reached.Goal.History[^1];
+        Assert.Equal(("reached", "reached", "Operator"), (failure.From, failure.To, failure.Actor));
+        Assert.Equal("M1: Chronicle milestone not proposed (project-repository-unavailable): No repository.", failure.Reason);
+        Assert.Equal("M1: Reached.", reached.Goal.History[^2].Reason);
+
+        // A thrown failure is recorded the same way.
+        chronicle.Throw = true;
+        var thrown = goals.ReachMilestone("Project", key, "M1", new(null), null);
+        Assert.True(thrown.Success, thrown.Error);
+        Assert.Equal("M1: Chronicle milestone not proposed (proposal-failed): store down", thrown.Goal!.History[^1].Reason);
+        Assert.Equal("reached", thrown.Goal.Milestones[0].State);
+
+        // A stale revision refuses the retry; the current one proposes again with the same source.
+        chronicle.Throw = false;
+        chronicle.Next = new GoalChronicleResult("MS-4");
+        Assert.Equal("stale-revision", goals.ReachMilestone("Project", key, "M1", new(revision), null).ErrorCode);
+        var retried = goals.ReachMilestone("Project", key, "M1", new(thrown.Goal.Revision), null);
+        Assert.True(retried.Success, retried.Error);
+        Assert.Equal("MS-4", retried.Goal!.Milestones[0].ChronicleMilestoneId);
+        Assert.Equal(3, chronicle.Requests.Count);
+        Assert.All(chronicle.Requests, call => Assert.Equal($"{key}/M1", call.Request.SourceRef));
+        // The proposal names who reached the milestone, not who retried.
+        Assert.All(chronicle.Requests, call => Assert.Equal("Operator", call.Request.ProposedBy));
+    }
+
+    /// <summary>An Outcome with milestone M1 "Review" whose criteria are done; returns the key and the current revision.</summary>
+    private static (string Key, string Revision) ReachableMilestone(GoalService goals)
+    {
+        var key = CreateOutcome(goals);
+        var added = goals.AddMilestone("Project", key, new("Review", "2027-01-01", ["Proof", "Tests"], null), null);
+        Assert.True(added.Success, added.Error);
+        Assert.True(goals.CheckMilestoneCriterion("Project", key, "M1", "C1", new(true, "review:1", null), null).Success);
+        var checkedAll = goals.CheckMilestoneCriterion("Project", key, "M1", "C2", new(true, null, null), null);
+        Assert.True(checkedAll.Success, checkedAll.Error);
+        return (key, checkedAll.Goal!.Revision);
+    }
+
+    private sealed class FakeChronicle : IGoalChronicle
+    {
+        public List<(string Project, GoalChronicleRequest Request)> Requests { get; } = [];
+        public GoalChronicleResult Next { get; set; } = new("MS-1");
+        public bool Throw { get; set; }
+
+        public GoalChronicleResult Propose(string projectName, GoalChronicleRequest request)
+        {
+            Requests.Add((projectName, request));
+            return Throw ? throw new IOException("store\ndown") : Next;
+        }
     }
 
     private static string CreateOutcome(GoalService goals) =>
@@ -516,6 +913,140 @@ public sealed class GoalServiceTests : IDisposable
         return (registry, new WorkbenchCatalogueService(scanner, registry, git, configuration: config), scanner, git);
     }
 
+    private static readonly CreateGoalRequest TeamLedOutcome = new()
+    {
+        Type = "outcome", Title = "Quality improves", Owner = "product-manager",
+        HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
+    };
+
+    /// <summary>A project team whose quality lead @quinn-project leads <see cref="TeamLedOutcome"/>; <c>other</c> is an Outcome without a team.</summary>
+    private (GoalService Goals, TeamMemberActivationV1 Lead, string Other, ProjectRegistry Registry) TeamLedProject()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (registry, catalogue, scanner, git) = Core();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var membersRoot = Path.Combine(_root, "members");
+        Directory.CreateDirectory(membersRoot);
+        var lead = Activation("quality-lead") with
+        {
+            InstanceId = "quality-instance", Name = "Quinn", DisplayName = "Quinn", Handle = "@quinn-project",
+            Place = new TeamMemberPlace(TeamMemberPlaces.Project, project.Id),
+        };
+        var unavailable = Activation("design-lead") with
+        {
+            InstanceId = "design-instance", Name = "Dana", DisplayName = "Dana", Handle = "@dana-project",
+            Place = lead.Place, State = TeamMemberStates.Inactive,
+        };
+        File.WriteAllText(Path.Combine(membersRoot, project.WorkspaceId + ".json"),
+            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, project.WorkspaceId, [lead, unavailable], []),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var activations = new TeamMemberActivationStore(membersRoot, new TeamMemberCatalogue(),
+            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
+            id => id == project.WorkspaceId ? id : null, clock, registry.FindById);
+        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        // Lives as long as the GoalService that validates team definitions through it.
+        var services = new ServiceCollection().AddSingleton(activations).BuildServiceProvider();
+        var data = ProjectData(registry, scanner, git, new TeamDefinitionValidator(services));
+        var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), data, clock, activations: activations);
+        var other = CreateOutcome(goals);
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        data.Data.Write(data.Snapshot().CommitSha, new Dictionary<string, string?>
+        {
+            [scope.Path] = JsonSerializer.Serialize(new TeamDefinition(1, [lead.InstanceId!, unavailable.InstanceId!], [new(TeamRelation.ReportsTo, unavailable.InstanceId!, lead.InstanceId!)], []), TeamDefinition.Json),
+        }, StudioDataAuthor.Studio, "Define project team");
+        return (goals, lead, other, registry);
+    }
+
+    [Fact]
+    public void Only_the_goal_team_lead_journals_a_team_lead_report_and_a_replay_adds_none()
+    {
+        var (goals, lead, other, registry) = TeamLedProject();
+        var created = goals.Create("Project", TeamLedOutcome);
+        Assert.True(created.Success, created.Error);
+        var key = created.Goal!.Key;
+        var store = new GoalJournalStore(Config());
+        var journal = Journal(goals, registry);
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var at = Now.UtcDateTime.AddHours(1);
+
+        // The publication path names the project by id; the route reads it by name.
+        var report = journal.AppendTeamLeadReport(project.Id, key, lead.Handle!, at, "Goal report: state on-track, trend up.", ["M1"]);
+        Assert.NotNull(report);
+        Assert.Equal((at, lead.Handle, "team-member", GoalJournalKinds.TeamLeadReport, "Goal report: state on-track, trend up."),
+            (report.At, report.Author, report.AuthorKind, report.Kind, report.Text));
+        Assert.Equal(["M1"], report.Refs);
+        Assert.Equal(report.Id, journal.AppendTeamLeadReport(project.Id, key, lead.Handle!, at, "Goal report: state on-track, trend up.", ["M1"])?.Id);
+        Assert.Null(journal.AppendTeamLeadReport(project.Id, key, "@someone-else", at, "Not the lead.", []));
+        Assert.Null(journal.AppendTeamLeadReport(project.Id, other, lead.Handle!, at, "Not this goal's lead.", []));
+        Assert.Null(journal.AppendTeamLeadReport(project.Id, key, lead.Handle!, at.AddHours(1), new string('x', 4_001), []));
+
+        var page = journal.Read("Project", key, null, GoalJournal.DefaultLimit, _ => true)!;
+        Assert.Equal(report.Id, Assert.Single(page.Entries, entry => entry.Kind == GoalJournalKinds.TeamLeadReport).Id);
+        Assert.Empty(store.List(project.Id, other));
+    }
+
+    [Theory]
+    [InlineData("shadow", "2026-12-21T08:00:00Z", true)]
+    [InlineData("active", "2026-12-21T08:00:00+00:00", true)]
+    [InlineData("live", "2026-12-21T08:00:00Z", false)]
+    [InlineData("shadow", "2026-12-21T08:00:00+01:00", false)]
+    public void Goal_mode_and_shadow_since_are_validated(string mode, string since, bool valid)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "goals", "AGT-G1.json");
+        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        goal["mode"] = mode;
+        goal["shadowSince"] = since;
+        Assert.Equal(valid, GoalContracts.FileError(goal.ToJsonString(), "AGT-G1") is null);
+    }
+
+    [Fact]
+    public void Goal_occurrence_reports_are_shadow_journal_entries_and_feed_last_run()
+    {
+        var (goals, lead, other, registry) = TeamLedProject();
+        var key = goals.Create("Project", TeamLedOutcome).Goal!.Key;
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Start." }).Success);
+        Assert.True(goals.Move("Project", other, new MoveGoalRequest { To = "active", Reason = "Start." }).Success);
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var (_, _, scanner, _) = Core();
+        var journalStore = new GoalJournalStore(Config());
+        var decisions = new StudioDecisionStore(Config(), registry);
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var clock = new FakeTimeProvider(Now.AddDays(1));
+        var state = new GoalStateService(goals, scanner, registry, timeline, decisions, clock, journal: journalStore);
+        var runtime = new TeamMemberGoals(goals, scanner, new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance),
+            Mutations(registry, scanner), registry, new RunLeaseService(NullLogger<RunLeaseService>.Instance),
+            Journal(goals, registry), state, decisions);
+        var before = DataFile(key);
+        Assert.Equal("shadow", goals.Get(project.Id, key)!.Mode);
+        Assert.Null(state.Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var triggers = runtime.GoalTriggers(lead, [project], now, TimeZoneInfo.Utc).ToArray();
+        Assert.Contains(triggers, trigger => trigger.Type == GoalOccurrence.Daily && trigger.At.Hour == 8);
+        Assert.Contains(triggers, trigger => trigger.Type == GoalOccurrence.Event);
+        Assert.All(triggers, trigger => Assert.Equal(GoalOccurrence.Reference(project.Id, key), trigger.Ref));
+        var response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(
+            """{"assessment":"Need evidence.","intendedActions":[{"kind":"move-milestone","target":"M1","reason":"Review date"}]}""",
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        foreach (var trigger in triggers)
+        {
+            var receipt = new TeamMemberOccurrenceReceipt(trigger.Type, project.WorkspaceId, lead.TeamMemberId,
+                lead.RoleId!, lead.DescriptorRevision, trigger.At, now, TeamMemberOccurrenceStates.Completed, null,
+                [trigger.Ref], null) { WakeCause = trigger.Type };
+            var ground = runtime.OccurrenceGround(receipt, lead);
+            Assert.NotNull(ground);
+            var id = runtime.PublishOccurrence(lead, ground, response, now);
+            Assert.Equal(id, runtime.PublishOccurrence(lead, ground, response, now));
+            now = now.AddMinutes(1);
+        }
+        var entries = journalStore.List(project.Id, key);
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry => Assert.Equal("Need evidence.\nmove-milestone M1: Review date", entry.Text));
+        Assert.Equal(entries[0].At, state.Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        Assert.Equal(before, DataFile(key));
+        Assert.Empty(journalStore.List(project.Id, other));
+        Assert.Empty(decisions.ListGoal(project.Id, key));
+    }
+
     private IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
         ["TaskRepository"] = _root,
@@ -529,11 +1060,11 @@ public sealed class GoalServiceTests : IDisposable
     private StudioDataRepository? _data;
 
     /// <summary>AGT-4983: the installation data repository that holds the goal files.</summary>
-    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git)
+    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git, params IStudioDataValidator[] additionalValidators)
     {
         var config = Config();
         _data = new StudioDataRepository(config,
-            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator()],
+            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator(), .. additionalValidators],
             new WorkspaceArtifactPushQueue(config),
             new AgentMessageBusBridge(_feed, config, NullLogger<AgentMessageBusBridge>.Instance), registry, scanner,
             NullLogger<StudioDataRepository>.Instance);
@@ -593,6 +1124,43 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(id.Split(':')[0], store.Read(entry.DecisionId)!.Project);
     }
 
+    [Fact]
+    public void The_pause_reader_submits_a_paused_outcome_as_a_fact_until_the_owner_resumes_it()
+    {
+        // AGT-5281: the pickup host reads the goal state through GoalService.
+        var clock = new FakeTimeProvider(Now);
+        var (goals, _, _, _) = ServicesWithDocs(clock);
+        var owner = new StudioUser
+        {
+            Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner,
+            PasswordHash = "unused", CreatedAt = Now.UtcDateTime, PasswordChangedAt = Now.UtcDateTime,
+        };
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started." }).Success);
+        var paused = goals.Move("Project", key,
+            new MoveGoalRequest { To = "paused", Reason = "Focus elsewhere.", PausedUntil = "2027-01-15" }, owner);
+        Assert.True(paused.Success, paused.Error);
+        var reader = new GoalPauseReader(goals, clock);
+        var card = new TaskInfo
+        {
+            Id = "card", Key = "AGT-1", State = TaskStates.Ready, ProjectName = "Project", Goal = new TaskGoalLink(key),
+        };
+
+        var fact = Assert.Single(reader.Paused("Project"));
+        Assert.Equal(new AgentStudio.OrchestrationDecisions.GoalPaused(key, Now, new DateOnly(2027, 1, 15)), fact);
+        var held = reader.Decide(card);
+        Assert.False(held.Admit);
+        Assert.Equal("goal-paused", held.Reason);
+        Assert.True(reader.Decide(card with { State = TaskStates.Progress }).Admit);
+        Assert.True(reader.Decide(card with { Goal = null }).Admit);
+
+        Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Back on it." }, owner).Success);
+        Assert.False(reader.Decide(card).Admit); // the pass still holds its read
+        clock.Advance(GoalPauseReader.PassLifetime);
+        Assert.Empty(reader.Paused("Project"));
+        Assert.True(reader.Decide(card).Admit);
+    }
+
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode) Services()
     {
         var (goals, links, shortCode, _) = ServicesWithDocs();
@@ -601,12 +1169,12 @@ public sealed class GoalServiceTests : IDisposable
 
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs(
         TimeProvider? clock = null, TeamMemberReportStore? reports = null,
-        Func<ProjectRegistry, AgentStudio.DecisionRecords.StudioDecisionStore>? versions = null)
+        Func<ProjectRegistry, AgentStudio.DecisionRecords.StudioDecisionStore>? versions = null, IGoalChronicle? chronicle = null)
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
         var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), ProjectData(registry, scanner, git),
-            clock ?? new FakeTimeProvider(Now), reports: reports, versions: versions?.Invoke(registry));
+            clock ?? new FakeTimeProvider(Now), reports: reports, versions: versions?.Invoke(registry), chronicle: chronicle);
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }

@@ -15,6 +15,10 @@ internal static class StudioProjectDataRegistration
         registrations.AddSingleton<IStudioDataValidator, GoalDataValidator>();
         registrations.AddSingleton<IStudioDataValidator, RuleDataValidator>();
         registrations.AddSingleton<IStudioDataValidator, GoalsAndRulesMigrationValidator>();
+        // AGT-5165: chat artifacts, one immutable version per folder, served from a read cache.
+        registrations.AddSingleton<IStudioDataValidator, ChatArtifactMetaValidator>();
+        registrations.AddSingleton(sp => new ChatArtifactStore(sp.GetRequiredService<StudioDataRepository>(),
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ILogger<ChatArtifactStore>>()));
         registrations.AddSingleton(sp => new StudioProjectData(sp.GetRequiredService<StudioDataRepository>(),
             sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<TaskScannerService>(),
             sp.GetRequiredService<GitService>(), sp.GetRequiredService<ManagedRepositoryMutationService>(),

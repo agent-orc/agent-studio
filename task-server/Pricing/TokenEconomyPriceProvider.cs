@@ -1,4 +1,5 @@
 using EconomyPricing = TokenEconomy;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tokens;
 
@@ -13,6 +14,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     // CreateCatalog reads these fields.
     private static readonly DateTime Gpt62Release = new(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Gpt63AstraRelease = new(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+    // Anthropic release notes: Claude Opus 5.6 and Sonnet 5.6 released 21 December 2026.
+    private static readonly DateTime Claude56Release = new(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
     // OpenAI API changelog: GPT-6 Sol released 22 September 2026, GPT-6.1 Sol 29 September 2026.
     private static readonly DateTime Gpt6SolRelease = new(2026, 9, 22, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Gpt61SolRelease = new(2026, 9, 29, 0, 0, 0, DateTimeKind.Utc);
@@ -46,7 +49,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     {
         var published = EconomyPricing.ModelPriceCatalog.Default;
         // Local dated seeds until the pinned TokenEconomy includes TE-82
-        // (0.3.7 to 0.3.9 carry no Fable 5.2, GPT-6.2 or GPT-6.3 listing). A published
+        // (0.3.7 to 0.3.9 carry no Fable 5.2, GPT-6.2, GPT-6.3 or Claude 5.6 listing). A published
         // entry wins. Fable 5.2: standard API rates; fast mode is $16 input /
         // $80 output per MTok.
         var seeds = new[]
@@ -69,6 +72,9 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                         Note = "Standard API, 5-minute cache writes. Fast mode: $16 input / $80 output per MTok. 1M context, 128K output.",
                     }],
                 },
+                // Anthropic keeps the Opus 5.5 and Sonnet 5.5 API prices for the 5.6 models.
+                ClaudeListing("claude-opus-5-6", "Claude Opus 5.6", 4m, 0.20m, 5m, 8m, 20m),
+                ClaudeListing("claude-sonnet-5-6", "Claude Sonnet 5.6", 2m, 0.10m, 2.50m, 4m, 10m),
                 Gpt62Listing("gpt-6.2-sol", "GPT-6.2 Sol", 2m, 0.10m, 2.50m, 10m,
                     "Long context (>272K input): $4 input, $0.20 cached input, $5 cache write, $15 output per MTok."),
                 Gpt62Listing("gpt-6.2-astra", "GPT-6.2 Astra", 8m, 0.40m, 10m, 40m,
@@ -110,6 +116,30 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             .Concat(seeds)
             .Concat(overrides));
     }
+
+    private static EconomyPricing.ModelListing ClaudeListing(
+        string modelId, string displayName, decimal input, decimal cacheRead,
+        decimal cacheWrite, decimal cacheWriteOneHour, decimal output)
+        => new()
+        {
+            ModelId = modelId,
+            DisplayName = displayName,
+            Vendor = "anthropic",
+            Aliases = [.. ExecutionModelIdentity.AliasesFor(modelId)],
+            ReleaseDate = DateOnly.FromDateTime(Claude56Release),
+            ReleaseDateSource = "https://platform.claude.com/docs/en/release-notes/overview",
+            History = [new EconomyPricing.ModelPrice
+            {
+                InputPerMTok = input, CacheReadPerMTok = cacheRead,
+                OutputPerMTok = output, CacheWritePerMTok = cacheWrite,
+                CacheWriteOneHourPerMTok = cacheWriteOneHour,
+                Currency = "USD", ValidFrom = Claude56Release,
+                Source = "https://platform.claude.com/docs/en/about-claude/pricing",
+                VerifiedOn = new DateOnly(2026, 12, 21),
+                Note = $"Standard API, 5-minute cache writes; 1-hour cache writes ${cacheWriteOneHour} per MTok. "
+                    + "1M context, 128K output. Same prices as the 5.5 model.",
+            }],
+        };
 
     private static EconomyPricing.ModelListing Gpt62Listing(
         string modelId, string displayName,

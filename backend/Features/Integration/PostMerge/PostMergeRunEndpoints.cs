@@ -295,12 +295,19 @@ public static class PostMergeRunEndpoints
                 || !PostMergeRunPhases.All.Contains(item.Phase ?? "") || !IsSha(item.Sha)
                 || item.Tests < 0 || item.Tests > 64 || item.DurationMs < 0)))
             return false;
+        if (run.CommandMemory is { } commands && (commands.Count > 4096 || commands.Any(item => item is null
+            || item.CommandDigest is not { Length: 64 } || !item.CommandDigest.All(Uri.IsHexDigit)
+            || item.Memory is null || !ValidMemory(item.Memory)))) return false;
         return ValidEnvelope(run.Envelope) && ValidEnvelope(run.ReferenceEnvelope);
     }
 
+    private static bool ValidMemory(TestMemoryEvidence? memory)
+        => memory is not ({ MaxBytes: < 0 } or { HighBytes: < 0 } or { PeakBytes: < 0 }
+            or { HighEvents: < 0 } or { FullStallMicroseconds: < 0 });
+
     private static bool ValidEnvelope(PostMergeEnvelopeFingerprint? envelope)
         => envelope is null
-            || IsDigest(envelope.AllowlistDigest) && IsDigest(envelope.DeclaredEnvironmentDigest)
+            || ValidMemory(envelope.Memory) && IsDigest(envelope.AllowlistDigest) && IsDigest(envelope.DeclaredEnvironmentDigest)
             && envelope.CgroupKind is "worker" or "daemon" or "process" or "none" or "unavailable"
             && envelope.CpuMax is not { Length: > 64 }
             && envelope.ProcessorCount is >= 0 and <= 4096

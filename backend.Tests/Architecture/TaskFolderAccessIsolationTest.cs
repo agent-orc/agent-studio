@@ -264,6 +264,11 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/Docs/Dossier/DossierAuthoringService.cs"] =
                 "Deletes a Draft Dossier's own docs/<slug>/ folder in the project checkout, never task storage.",
 
+            // AGT-5259: a workspace skill version is staged beside its final folder and
+            // moved into place in one step; a failed upload deletes its own staging folder.
+            ["backend/Features/TeamMembers/SkillLibrary/WorkspaceSkillStore.cs"] =
+                "Moves and deletes its own staged skill package folders under .metadata/workspace-skills, never task storage.",
+
             // Tier 3 migration complete. All former MIGRATION TARGET
             // entries (ProjectRunner, StaleProgressArchiver,
             // ReviewDecisionOrchestrator, MetaCycleHostedService,

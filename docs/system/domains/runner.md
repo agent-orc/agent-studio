@@ -270,6 +270,17 @@ Provider auth and model probes reuse their provider's dedicated home. Each
 invocation releases its lease when it finishes, allowing later sweeps to reclaim
 expired task homes that share its lock stripe.
 
+Codex launches in a clean context pass `-c features.plugins=false` and
+`-c features.apps=false`. Otherwise each home downloads its own remote plugin
+catalog, plugin cache and apps tool cache, about 250 MB per home, which filled
+runner disks (AGT-5327). The storage sweep also removes the regenerable `cache`
+and `plugins` folders of idle Codex homes. It runs once in the background after
+daemon start and again on each five-minute tick, each pass limited to two minutes.
+It skips homes of reserved slots, homes whose lock stripe a worker or probe
+holds, and homes bound to a live process. It never touches `sessions`,
+`auth.json`, `config.toml` or the state databases, so a continued session
+resumes in the same home.
+
 The same sweep checks the M1 pilot preparation cache in the user data directory.
 It reclaims unbound per-run copies after the existing 24-hour orphan window and
 includes their bytes in the preparation-copy footprint. Published entries and
@@ -754,8 +765,15 @@ state directory, Task Server client, and lease protocol. Separate child
 processes preserve provider CLI home and probe isolation. The host inventory
 is an atomically persisted projection of role slot files, not a lease store.
 Each adapter also holds a role-local process lock so a host-agent restart
-cannot create a second reattacher while its earlier child is alive. A release
-or protocol mismatch holds that adapter until a host-agent restart. See the
+cannot create a second reattacher while its earlier child is alive. A
+replacement adapter waits for that lock instead of exiting, so an adapter that
+outlived a killed host agent does not cause a restart loop (AGT-5333). A
+release or protocol mismatch (HTTP 426) exits the adapter with code 5 and
+holds it until a host-agent restart. An unreachable Task Server or a 5xx
+answer during protocol negotiation is retried in the adapter; any later exit 4
+(Task Server error) is restarted after 5 seconds like other exits. A lease
+release the Task Server refuses with `lease-not-active`, `stale-fence` or
+`not-found` counts as settled; `completion-pending` stays unsettled. See the
 [host-agent migration runbook](../../operations/setup/linux-runner-host.md#host-agent-role-migration)
 for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
@@ -1543,8 +1561,10 @@ automatic HTTPS (`RUN_TARGET_ACME_EMAIL`). `cloudflare` sites use the origin
 certificate in `RUN_TARGET_CLOUDFLARE_CERT_DIR` (`origin.pem`, `origin.key`;
 SSL mode Full strict) or else Caddy's internal CA (SSL mode Full). With
 `RUN_TARGET_CLOUDFLARE_TRUSTED_PROXIES` set, the client IP comes from
-`CF-Connecting-IP`. Studio offers a declared domain only when it falls under one
-of the project's operator-owned suffixes. They are set with
+`CF-Connecting-IP`. The edge overwrites the upstream `X-Studio-Client-IP`
+header with Caddy's resolved client IP for every request. Apps can use this
+header for per-client throttling when access is confined to the edge. Studio
+offers a declared domain only when it falls under one of the project's operator-owned suffixes. They are set with
 `PUT /api/projects/{project}/run-target-domain-suffixes`
 (`{ "suffixes": ["example.com"] }`) and kept in Studio's project settings,
 never in the repository. `example.com` covers itself and its subdomains;
@@ -3177,8 +3197,9 @@ unreported claim expires with its lease and is queued again.
   lifecycle visibility, usage, and short summaries. Project contexts are
   permanent; archived task contexts are retained with `hiddenAt` and omitted
   from the current list. Local orchestrator chat JSONL is migration input only.
-- Project chat reference chips carry stable task, page, repository-file, or
-  project-qualified commit ids only. The backend resolves them on the selected
+- Project chat reference chips carry stable task, page, repository-file,
+  chat-attachment (a composer text file under `.orchestrator/chat-attachments/`,
+  CH-11), or project-qualified commit ids only. The backend resolves them on the selected
   execution checkout after route and project validation. The UI exposes the
   resulting Task Server receipt through the Used context inspector instead of
   trusting browser-supplied source bodies.
@@ -3191,17 +3212,43 @@ unreported claim expires with its lease and is queued again.
   route outside the list with `400 chat-model-not-allowed` before any turn is
   stored, and `GET /api/runner/orchestrator-chat/model-allow-list`
   (`workspace.read`) gives the composer picker the same list, so a CLI that is
-  not listed shows the disabled reason "Not on the chat model allow-list". The
-  selected CLI, model and effort travel on every Board or Task context request
-  as `cliType`, `model` and `thinkingLevel`; a model without a CLI resolves to
-  the CLI whose list names it.
+  not listed shows the disabled reason "Not on the chat model allow-list". A
+  request may carry `cliType`, `model` and `thinkingLevel`; a model without a
+  CLI resolves to the CLI whose list names it.
+- Chat model of a conversation (AGT-5166, owner decision E2 of 19 December
+  2026). `ChatModelPolicy.ResolveConversation` picks the route of each turn in
+  this order: the conversation's switch, then the chat model of the addressed
+  team member, then the list default. The switch is the model in the send
+  body, or, when the body names none, the one stored with the conversation in
+  its session record (`.metadata/orchestrator-sessions/<key>/session.json`,
+  field `chatModelOverride`). A switch outside the list is refused with
+  `400 chat-model-not-allowed`. The member's chat model comes from the
+  optional `memberSettings.<instanceId>.chat` of the project team file, else
+  the workspace team file ([team definition](../contracts/team-definition.md#member-chat-model)),
+  read by `TeamMemberChatModels`; a member without one, the Studio chat and a
+  member value the list no longer allows (logged as a warning) take the list
+  default. `GET /api/orchestrator/sessions/chat-model?contextKey=<key>`
+  (`project.read`) returns `{ contextKey, override }` with `override` null when
+  the conversation follows the member. `POST /api/orchestrator/sessions/chat-model`
+  (`project.chat.write`) with `{ contextKey, cliType, model, thinkingLevel }`
+  stores a switch the list allows and returns the same shape; a body without
+  CLI, model and effort clears it. Another conversation, a new one included,
+  keeps its own switch or none. The recipient preview
+  (`POST .../orchestrator-chat/recipient`) adds `chatModel` to the recipient,
+  the successor and each candidate: the route a chat with that member runs on
+  without a switch. The files that resolve the model:
+  `backend/Features/Runner/ChatModels/ChatModelPolicy.cs`,
+  `backend/Features/Runner/OrchestratorChat.cs` (`ResolveChatModel`),
+  `backend/Features/TeamMembers/TeamMemberChatModels.cs` and
+  `backend/Features/Orchestrator/OrchestratorSessionRegistry.cs`.
 - Without configuration the built-in list applies: `claude` with
-  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and
+  `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-opus-5-5`,
+  `claude-sonnet-5-5`, `claude-haiku-5-5` and
   `claude-fable-5-2`; `codex` with `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-astra`
   and `gpt-6-luna`; both with efforts `low`, `medium` and `high`; `agy` with
   `gemini-4-hydrogen-low`, `gemini-4-carbon-low` and `gemini-4-neon-low` and no
-  effort choice. The default chat model is `claude` / `claude-opus-5-5` /
-  `low`. A configured default outside the list falls back to the first listed
+  effort choice. The default chat model is `claude` / `claude-opus-5-6` /
+  `low` (Opus 5.5 until 21 December 2026). A configured default outside the list falls back to the first listed
   model. History of this default: the concept accepted on 13 December 2026
   chose option A, GPT models only until the provider terms were checked,
   because opening the chat to other providers before that check risked the

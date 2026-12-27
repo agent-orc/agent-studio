@@ -132,15 +132,30 @@ public sealed class WorkerMemoryLimitTests : IDisposable
     }
 
     [Fact]
-    public void Post_merge_test_command_gets_one_workers_memory_ceiling()
+    public void Full_suite_budget_uses_available_memory_and_preserves_coding_and_review_limits()
     {
-        var envelope = WorkerResourceEnvelope.Compute(12, 10, 2, hostMemoryBytes: 62 * GiB);
+        var worker = WorkerResourceEnvelope.Compute(12, 10, 2, hostMemoryBytes: 62 * GiB);
+        var host = new AgentRunner.WorkContainers.HostMemory(36 * GiB, 62 * GiB);
 
-        var memory = WorkerCgroup.TestCommandMemory(envelope);
+        Assert.Equal(8 * GiB, worker.MemoryMaxBytes);
+        Assert.Equal((long)(8 * GiB * 0.9), worker.MemoryHighBytes);
+        Assert.Equal(16 * GiB, WorkerCgroup.TestCommandMemory(host, null).MaxBytes);
+        var measured = WorkerCgroup.TestCommandMemory(host, 12 * GiB);
+        Assert.Equal(18 * GiB, measured.MaxBytes);
+        Assert.Equal(WorkerCgroup.PageAlignedMemory((long)(18 * GiB * 0.9)), measured.HighBytes);
+        Assert.Equal(0, measured.SwapMaxBytes);
+        Assert.True(WorkerCgroup.TestCommandMemory(host, 40 * GiB).MaxBytes <= 36 * GiB - 6.2 * GiB);
+    }
 
-        Assert.Equal(new TestCommandMemoryLimit(8 * GiB, WorkerCgroup.PageAlignedMemory(envelope.MemoryHighBytes!.Value), 0),
-            memory);
-        Assert.Null(WorkerCgroup.TestCommandMemory(WorkerResourceEnvelope.Compute(12, 2, 2)));
+    [Theory]
+    [InlineData(10, 6)]
+    [InlineData(6, 2)]
+    [InlineData(4, 0)]
+    public void Small_host_keeps_the_reserve_even_below_the_worker_floor(int available, int expected)
+    {
+        var limit = WorkerCgroup.TestCommandMemory(new(available * GiB, 10 * GiB), 18 * GiB);
+        Assert.Equal(expected * GiB, limit.MaxBytes);
+        Assert.True(limit.HighBytes <= limit.MaxBytes);
     }
 
     // ------------------------------------------------------- memory-limit kill

@@ -103,6 +103,51 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal(ModelIds.ClaudeSonnet5, claim.RunSpec?.Model);
     }
 
+    [Theory]
+    [InlineData("2.1.332", "preference", ModelIds.ClaudeOpus56, ModelIds.ClaudeOpus55)]
+    [InlineData("2.1.332", "preference", ModelIds.ClaudeSonnet56, ModelIds.ClaudeSonnet55)]
+    [InlineData("2.1.354", "preference", ModelIds.ClaudeOpus56, ModelIds.ClaudeOpus56)]
+    [InlineData("2.1.332", "hard", ModelIds.ClaudeOpus56, null)]
+    public async Task Remote_claim_runs_a_claude_56_route_on_55_on_a_host_below_claude_code_21354(
+        string claudeVersion, string pinMode, string model, string? expectedModel)
+    {
+        const string taskKey = "AGT-CLAUDE-56-CLAIM";
+        SeedTask(TaskStates.Ready, taskKey, "Claude 5.6 default route", "Do the configured thing.",
+            cliType: CliTypes.Claude, model: model, thinkingLevel: "high", pinMode: pinMode);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, claudeVersion: claudeVersion);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/claude-56-claim.git");
+
+        var request = new RClaim(RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: $"claude-56-{claudeVersion}-{pinMode}-{model}");
+        if (expectedModel is null)
+        {
+            var refused = await client.ClaimAsync(request, CancellationToken.None);
+            Assert.NotEqual(RClaimStatus.Claimed, refused.Status);
+            var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(taskKey, _watchPath);
+            Assert.Equal(TaskStates.Ready, card?.State);
+            return;
+        }
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, request);
+
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(CliTypes.Claude, claim.RunSpec?.CliType);
+        Assert.Equal(expectedModel, claim.RunSpec?.Model);
+        Assert.Equal("high", claim.RunSpec?.ThinkingLevel);
+        Assert.Equal(model, factory.Services.GetRequiredService<TaskScannerService>().FindJob(taskKey, _watchPath)?.Model);
+        if (expectedModel != model)
+        {
+            var receipt = factory.Services.GetRequiredService<ModelSelectionLedger>()
+                .Query(project: ProjectName).Events.First(entry => entry.To?.Model == expectedModel);
+            Assert.Equal(model, receipt.From?.Model);
+            Assert.Equal(Contract.SelectionRules.HostCapability, receipt.Rule);
+        }
+    }
+
     private const string ProjectName = "quota-fallback-cross-path";
     private const string RunnerId = "quota-fallback-runner";
 
@@ -695,7 +740,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     }
 
     private static async Task<string> RegisterCodingRunnerAsync(
-        RClient client, HttpClient http, bool advertiseStandardCodex = false, DateTime? observedAt = null)
+        RClient client, HttpClient http, bool advertiseStandardCodex = false, DateTime? observedAt = null,
+        string? claudeVersion = null)
     {
         var observationTime = observedAt ?? DateTime.UtcNow;
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
@@ -719,7 +765,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         foreach (var cliType in new[] { CliTypes.Claude, CliTypes.Codex })
         {
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
-                Contract.CapabilityProtocol.CliExecution(cliType), "cli-execution", "ready"));
+                Contract.CapabilityProtocol.CliExecution(cliType), "cli-execution", "ready",
+                Version: cliType == CliTypes.Claude ? claudeVersion : null));
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.ProviderAuthentication(cliType), "provider-auth", "ready"));
         }
@@ -733,6 +780,13 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.ModelAcceptance(provider, model),
                 "model-acceptance", "ready"));
+        // A runner advertises each version-gated Claude model its CLI offers as ready
+        // and each one it does not offer as unavailable (RunnerCapabilityProbe).
+        if (claudeVersion is not null)
+            foreach (var model in Contract.ClaudeCliRelease.VersionGatedModels)
+                capabilities.Add(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model), "model-acceptance",
+                    Contract.ClaudeCliRelease.Offers(model, claudeVersion) ? "ready" : "unavailable"));
         if (advertiseStandardCodex)
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol),
@@ -764,7 +818,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     private void SeedTask(
         string state, string key, string title, string promptBody,
-        string? cliType = null, string? model = null, string? thinkingLevel = null, int order = 1)
+        string? cliType = null, string? model = null, string? thinkingLevel = null, int order = 1,
+        string pinMode = "preference")
     {
         var dir = Path.Combine(_watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -779,6 +834,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             cliType,
             model,
             thinkingLevel,
+            pinMode,
         }));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), promptBody);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");

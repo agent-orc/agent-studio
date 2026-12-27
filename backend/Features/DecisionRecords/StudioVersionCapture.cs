@@ -21,6 +21,8 @@ namespace AgentStudio.DecisionRecords;
 public sealed class StudioVersionCapture(IServiceProvider services)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    internal const string CodingBrief = "coding-brief";
+    internal const string CodingRules = "coding-platform-rules";
     internal const string TeamMemberPrompt = "team-member-occurrence";
 
     private StudioDecisionStore? Store => services.GetService<StudioDecisionStore>();
@@ -53,13 +55,29 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             Platform() is { } platform ? [platform] : null);
 
     internal void StartCodingRun(string project, string job, string attempt, string? template, string? cli,
-        string? model, string? thinking, RunSkillSelection? selection, DateTime at)
+        string? model, string? thinking, RunSkillSelection? selection, DateTime at,
+        string? briefVersion = null, string? mode = null, string? baseCommit = null, string? platformRules = null, string? brief = null)
     {
         if (Store is not { } store) return;
         var materials = SkillMaterials(selection, watched: false);
+        var input = briefVersion is null ? null : new StudioCodingInput("prompt.md", briefVersion,
+            TaskModes.Normalize(mode), baseCommit, selection?.Receipt.SelectionId,
+            materials.Select(material => material.Entry).Where(entry => entry.Kind == StudioVersionKinds.Skill).ToArray(),
+            platformRules is null ? Platform()?.Version : "sha256:" + Convert.ToHexStringLower(
+                SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(platformRules))),
+            cli, model, thinking);
+        var retained = SkillMaterials(selection, watched: false, includeExtensionCandidates: true).ToList();
+        if (input is not null)
+        {
+            if (brief is not null && RunDispositionPolicy.BriefVersion(brief) == input.BriefVersion)
+                retained.Add(new(new(StudioVersionKinds.Document, CodingBrief, input.BriefVersion), brief));
+            if (platformRules is not null)
+                retained.Add(new(new(StudioVersionKinds.Document, CodingRules, input.PlatformRulesVersion!), platformRules));
+        }
         store.StartRun(StudioRunIds.Coding(project, job, attempt),
             StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at),
-                materials.Select(material => material.Entry)), at, materials);
+                materials.Select(material => material.Entry)), at,
+            retained, input);
     }
 
     internal IReadOnlyList<StudioDecisionVersion> DeliveredSkills(RunSkillSelection? selection, DateTime at,
@@ -73,7 +91,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         return StudioVersionIdentity.Union(materials.Select(material => material.Entry));
     }
 
-    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched)
+    private static IReadOnlyList<StudioVersionMaterial> SkillMaterials(RunSkillSelection? selection, bool watched,
+        bool includeExtensionCandidates = false)
     {
         if (selection is null) return [];
         var entries = new List<StudioVersionMaterial>();
@@ -82,20 +101,22 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(new(role, selection.RoleContent));
         foreach (var candidate in receipt.Candidates)
         {
-            if (!watched && candidate.Reason is not (RunSkillSelection.Included or RunSkillSelection.Extension)) continue;
+            if (!watched && !RunSkillSelection.IsDelivered(candidate.Reason)
+                && !(includeExtensionCandidates && candidate.Reason is "excluded-trigger" or RunSkillSelection.ExcludedDependency)) continue;
             var package = selection.Packages.Single(item => item.SkillId == candidate.SkillId);
             if (package.Text is null || candidate.Version is null) continue;
             var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(package.Text)));
             var entry = new StudioDecisionVersion(StudioVersionKinds.Skill, candidate.SkillId, digest)
                 { Number = candidate.Version };
             entries.Add(new(entry, package.Text));
+            if (!watched && candidate.Reason is "excluded-trigger" or RunSkillSelection.ExcludedDependency) continue;
             // Earlier selection pins did not carry provenance. Recover it only
             // when the pinned design skill is identical to the shipped bundle.
             var rulePackage = package;
             if (package.SkillId == "studio/design" && package.RuleVersion is null)
             {
-                var current = RunSkillSelector.Select("", "coding", null, []).Packages.Single(item => item.SkillId == package.SkillId);
-                if (current.Text == package.Text) rulePackage = current;
+                var current = RunSkillSelector.Select("", "coding", null, []).Packages.SingleOrDefault(item => item.SkillId == package.SkillId);
+                if (current is not null && current.Text == package.Text) rulePackage = current;
             }
             if (rulePackage.RuleVersion is { Length: > 0 } revision && rulePackage.RuleContent is { } content)
             {
@@ -124,7 +145,7 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             return null;
         // The build's rule snapshot and a reviewed checkout with identical rule text
         // refer to the same source revision.
-        var ruleRevision = content.Replace("\r\n", "\n") == RunSkillSelector.ReadResource("DesignRules")?.Replace("\r\n", "\n")
+        var ruleRevision = content.Replace("\r\n", "\n") == SkillCatalogue.ReadDesignRules()?.Replace("\r\n", "\n")
             ? RunSkillSelector.DesignRulesRevision() ?? revision : revision;
         return new(new(StudioVersionKinds.Rule, path, ruleRevision), content);
     }
@@ -355,7 +376,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
     internal IReadOnlyList<StudioDecisionVersion> TeamMemberRun(string workspace, TeamMemberActivationV1 activation,
         string? provider, string model, string? thinking, string instructions,
         IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at,
-        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null)
+        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null,
+        RunSkillSelection? skills = null)
     {
         var instance = activation.InstanceId ?? activation.TeamMemberId;
         var role = activation.RoleId ?? activation.Descriptor.Id;
@@ -382,6 +404,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         entries.Add(StudioVersionIdentity.Model(provider, model, thinking));
         if (Platform() is { } platform) entries.Add(platform);
         entries.AddRange(reads.Select(StudioVersionIdentity.FromSource).OfType<StudioDecisionVersion>());
+        // AGT-5256: each delivered role skill as kind skill, its digest as version (and its rule source).
+        entries.AddRange(DeliveredSkills(skills, at));
         return StudioVersionIdentity.Union(entries);
     }
 
@@ -453,6 +477,10 @@ internal sealed class StudioVersionFacts(StudioVersionCapture capture, IServiceP
                 }
                 // AGT-4976: new versions shipped by commit or deploy, then queued change records.
                 capture.KeepWatched();
+                if (services.GetService<StudioDecisionStore>() is { } deliveries
+                    && services.GetService<AgentStudio.Tasks.TaskScannerService>() is { } scanner)
+                    foreach (var task in scanner.ScanAllJobsWithArchiveForBackgroundIndex())
+                        deliveries.TryImportSkillReceipts(task);
                 services.GetService<StudioDecisionStore>()?.DrainChanges();
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or SqliteException

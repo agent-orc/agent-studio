@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Operator-run GitOps outage drill. See docs/operations/agt-prod/cutover.md."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dev_delivery as delivery
+import dev_delivery_sources as sources
+import deploy_tools as tools
+import rehearsal_receipts as proof
+from dev_observations import WORKLOAD_IMAGES
+
+TARGET = "clusters/dev/studio/studio.yaml"
+FIELDS = ("cardOwnership", "runnerAdmission", "deployIdentity")
+PATCH = """
+  patches:
+    - target:
+        kind: Deployment
+        name: (api|frontend|operations-server|operations-agent|runner-coding|runner-review)
+      patch: |-
+        - op: add
+          path: /spec/replicas
+          value: 0
+"""
+
+
+def compare(before, after):
+    for observation in (before, after):
+        proof.require(observation["environment"] == "agt-prod"
+                      and observation["edgeAvailable"] is True,
+                      "PROD must be reachable")
+        for field in FIELDS:
+            proof.require(isinstance(observation[field], dict) and bool(observation[field]),
+                          f"missing PROD {field}")
+    return [field for field in FIELDS if before[field] != after[field]]
+
+
+def observe(command):
+    return json.loads(tools.run(command, timeout=300).stdout)
+
+
+def wait_for_outage(config, commit):
+    def read(namespace, *args):
+        return json.loads(tools.run(["kubectl", "--context", config["kubeContext"],
+                                     "-n", namespace, "get", *args, "-o", "json",
+                                     "--request-timeout=20s"], timeout=30).stdout)
+
+    deadline = time.monotonic() + config["convergenceTimeoutSeconds"]
+    while time.monotonic() < deadline:
+        root = read("flux-system", "kustomization", config["fluxRoot"])
+        studio = read("flux-system", "kustomization", "studio-dev")
+        deployments = read("studio-dev", "deployments")["items"]
+        pods = read("studio-dev", "pods")["items"]
+        if (delivery.ready_at(root, commit)
+                and studio["status"].get("observedGeneration") == studio["metadata"]["generation"]
+                and any(c["type"] == "Ready" and c["status"] == "True"
+                        for c in studio["status"].get("conditions", []))
+                and {row["metadata"]["name"] for row in deployments} == set(WORKLOAD_IMAGES)
+                and all(row["spec"]["replicas"] == 0 and row["status"].get("replicas", 0) == 0
+                        for row in deployments) and not pods):
+            return
+        time.sleep(10)
+    raise tools.ScriptError("DEV outage did not converge")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--journal", type=Path, required=True)
+    parser.add_argument("--result", type=Path, required=True)
+    parser.add_argument("--observe-command", required=True, help="JSON argv of trusted PROD read-only observer")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    config = proof.read(args.config)
+    command = json.loads(args.observe_command)
+    proof.require(isinstance(command, list) and command and all(isinstance(item, str) for item in command),
+                  "observer must be a nonempty argv")
+    proof.require(config["environment"] == "dev", "DEV configuration required")
+    proof.require(not args.result.exists(), "use a fresh result path")
+    controller = delivery.Delivery(config, args.journal)
+    result = {"environment": "dev", "startedAt": proof.now(), "dryRun": args.dry_run,
+              "path": TARGET, "status": "pending"}
+    proof.write(args.result, result)
+    try:
+        with delivery.lease(args.journal, "delivery"):
+            state = controller.state()
+            proof.require(args.dry_run or state["held"] and state["pending"] is None,
+                          "hold DEV delivery and settle pending switch first")
+            if not args.dry_run:
+                binding = proof.read(args.journal / "binding.json")
+                proof.require(all(binding[key] == config[key] for key in
+                                  ("environment", "environmentRepository", "environmentBranch", "kubeContext", "fluxRoot")),
+                              "journal binding differs from DEV configuration")
+            before = observe(command)
+            compare(before, before)
+            result["before"] = before
+            if args.dry_run:
+                result["patch"] = PATCH
+                after = observe(command)
+            else:
+                # studio.yaml is operator-owned. Use the operator's configured
+                # environment repository SSH identity, separate from deploy keys.
+                with tempfile.TemporaryDirectory(prefix="studio-dev-drill-") as scratch:
+                    repo = Path(scratch) / "environment"
+                    tools.run(["git", "clone", "--quiet", "--single-branch", "--no-tags",
+                               "--branch", config["environmentBranch"], config["environmentRepository"],
+                               str(repo)], timeout=120)
+                    path = repo / TARGET
+                    original = path.read_text()
+                    proof.require("  patches:" not in original and original.rstrip().endswith("digest: replaced-from-release-env"),
+                                  "unexpected DEV Flux template; review patches before drill")
+                    path.write_text(original.rstrip() + "\n" + PATCH)
+                    sources.git(repo, "add", TARGET)
+                    sources.git(repo, "commit", "-m", "Drill DEV outage")
+                    commit = controller.head(repo)
+                    result["outageCommit"] = commit
+                    proof.write(args.result, result)
+                    # Normal push refuses a concurrent update. Record the SHA before the push.
+                    sources.git(repo, "push", "origin", "HEAD:" + config["environmentBranch"])
+                    wait_for_outage(config, commit)
+                    after = observe(command)
+            result["after"] = after
+            result["changed"] = compare(before, after)
+            result["status"] = "fail" if result["changed"] else ("dry-run-pass" if args.dry_run else "pass")
+    except (tools.ScriptError, tools.RecordError, OSError, ValueError, KeyError, TypeError) as failure:
+        result.update(status="fail", error=str(failure))
+    finally:
+        result["finishedAt"] = proof.now()
+        proof.write(args.result, result)
+    print(json.dumps(result, indent=2))
+    return 0 if result["status"] in ("pass", "dry-run-pass") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(tools.main(main))

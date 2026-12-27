@@ -73,7 +73,8 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     {
         var started = Stopwatch.GetTimestamp();
         var recalled = await RecallObsoleteStaleParksAsync(ct);
-        var cards = _scanner.ScanAllAutomationJobs()
+        var allCards = _scanner.ScanAllAutomationJobs();
+        var cards = allCards
             .Where(card => card.State is TaskStates.AutoReview or TaskStates.HumanReview or TaskStates.Completed)
             .ToArray();
         var verdicts = _stranding?.ReadDeliveryVerdictInputs();
@@ -96,6 +97,14 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
         }
 
         var statuses = _statuses.BuildLookup(cards);
+        if (_gateFailures is not null)
+        {
+            var parkedOrigins = allCards.Where(card => card.State == TaskStates.Escalated
+                && card.References.BlockedBy.Count > 0).ToArray();
+            var parkedStatuses = _statuses.BuildLookup(parkedOrigins);
+            foreach (var origin in parkedOrigins)
+                _gateFailures.CloseRecoveredCause(origin, parkedStatuses.GetValueOrDefault(origin.TaskKey));
+        }
         var candidates = new List<(TaskInfo Card, TaskIntegrationStatus? Status, ReconciledFacts Cached)>(cards.Length);
         var recomputed = 0;
         var targetChanged = 0;
@@ -108,9 +117,12 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             var folderVersion = SidecarFileGeneration.FolderVersion(memo.Folder);
             var verdict = verdicts?.GetValueOrDefault(AutoReviewStrandingWatchdog.CardKey(card)) ?? default;
             statuses.TryGetValue(card.TaskKey, out var status);
+            _gateFailures?.CloseRecoveredCause(card, status);
             var cached = memo.Facts;
+            var gateHostWaitExpired = _gateFailures?.HostWaitExpired(card, status);
             if (cached is null || !cached.VerdictConfirmed || cached.Verdict != verdict
-                || cached.FolderVersion != folderVersion || cached.Status != status)
+                || cached.FolderVersion != folderVersion || cached.Status != status
+                || cached.Facts?.GateHostWaitExpired != gateHostWaitExpired)
             {
                 var oldStatus = cached?.Status;
                 var requiresIntegration = AcceptanceIntegrationPolicy.IsIntegrationRequired(card);
@@ -261,7 +273,10 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     private DeliveryChainOperatorFacts CurrentFacts(TaskInfo card, TaskIntegrationStatus? status,
         bool completedReopenLimitReached, bool? staleVerdict = null)
         => Facts(card, status, completedReopenLimitReached) with
-        { ReviewVerdictStale = staleVerdict ?? _stranding?.HasSupersededVerdict(card) == true };
+        {
+            ReviewVerdictStale = staleVerdict ?? _stranding?.HasSupersededVerdict(card) == true,
+            GateHostWaitExpired = _gateFailures?.HostWaitExpired(card, status),
+        };
 
     private static bool Verified(TaskIntegrationStatus? status)
         => status?.Status == IntegrationStatuses.Integrated
@@ -645,13 +660,14 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
                 gateParkCategory = routing.Route.Category;
             }
             else if (card.State == TaskStates.HumanReview
-                     && routing.Route.Action == GateFailureRouteAction.ReplayGate)
+                     && routing.Route.Action is GateFailureRouteAction.ReplayGate or GateFailureRouteAction.WaitForGateHost)
             {
                 // The replay ladder leaves accepted-integration cards to their
                 // backstop, so a stale Human Review card goes back to Auto
                 // Review, where the ladder replays it.
                 fatal = false;
                 target = TaskStates.AutoReview;
+                gateParkReason = routing.ParkReason;
             }
             else return Applied.None;
         }

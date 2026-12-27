@@ -43,7 +43,7 @@ public sealed class WatcherAnalysisService
     public async Task<WatcherAnalysisReceipt> AnalyzeAsync(WatcherCase watcherCase, WatcherEvidencePack pack, CancellationToken ct)
     {
         var cli = _configuration.GetValue("Watcher:AnalysisCli", "claude") ?? "claude";
-        var model = _configuration.GetValue("Watcher:AnalysisModel", ModelIds.ClaudeSonnet55) ?? ModelIds.ClaudeSonnet55;
+        var model = _configuration.GetValue("Watcher:AnalysisModel", ModelIds.ClaudeSonnet56) ?? ModelIds.ClaudeSonnet56;
         var thinkingLevel = _configuration.GetValue("Watcher:AnalysisThinkingLevel", "medium") ?? "medium";
 
         var oneShot = _oneShots?.Get(cli);

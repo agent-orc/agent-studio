@@ -40,6 +40,12 @@ public static class PickupHoldMechanisms
     /// stays held until the operator unparks it.
     /// </summary>
     public const string OperatorPark = "operator-park";
+
+    /// <summary>
+    /// AGT-5281: the card's <c>goal.key</c> names an Outcome its owner paused;
+    /// the card stays held until the goal is active again.
+    /// </summary>
+    public const string GoalPaused = "goal-paused";
 }
 
 /// <summary>

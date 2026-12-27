@@ -269,7 +269,11 @@ authoring shapes into one projection and groups them by the same state machine.
 The descriptor may also carry `pattern: ui | concept`. This presentation hint
 selects the catalogue icon and the article-template variant, not a separate
 lifecycle or content system. Missing and unknown values resolve to `concept`
-without making the descriptor invalid. Existing active documents adopt the
+without making the descriptor invalid. A `phase` outside `informational`,
+`shaping`, `testing` and `decision-ready` likewise reads as absent (`phase:
+null`, the same lifecycle and open-decision projection as a descriptor without
+`phase`), and the catalogue item lists the stored value and the allowed phases
+in its `findings` array instead of turning into a repair row. Existing active documents adopt the
 field and the canonical v3 Dossier template only when their content is
 otherwise revised. The authoring contract and copyable source live in
 [`article-document-authoring.md`](../../operations/article-document-authoring.md).

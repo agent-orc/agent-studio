@@ -26,6 +26,7 @@ public sealed class ReviewPlaneGateLogicTests
     [Theory]
     [InlineData("ToolUnavailable", true, "verification", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
     [InlineData("PreparationFailed", true, "preparation", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
+    [InlineData("ProjectPreparationFailed", true, "preparation", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
     [InlineData("SnapshotUnavailable", true, "after workspace materialization", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
     [InlineData("BaselineUnavailable", true, "baseline verification", ParkedBlockerCatalog.ReviewBaselineUnavailable)]
     [InlineData("SourceUnavailable", false, "source materialization", ParkedBlockerCatalog.ReviewSourceUnavailable)]

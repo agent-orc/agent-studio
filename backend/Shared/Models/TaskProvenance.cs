@@ -73,6 +73,25 @@ public record TaskProvenanceTransition
 }
 
 /// <summary>
+/// AGT-5318: the lane anchor as the move request pinned it, before the Git work
+/// that completes it runs after the answer. <see cref="BranchTipRead"/> and
+/// <see cref="WorkBranchHeadRead"/> say whether the ref files settled that ref
+/// at the instant of the move (a null SHA with the flag set means the ref did
+/// not exist); an unread ref is asked of Git when the anchor is written.
+/// <see cref="RepoRoot"/> is null when the request could not resolve it.
+/// </summary>
+public sealed record TaskProvenanceAnchor(
+    string Lane,
+    DateTime AtUtc,
+    string? RepoRoot,
+    string Branch,
+    string IntegrationBranch,
+    string? BranchTip = null,
+    bool BranchTipRead = false,
+    string? WorkBranchHead = null,
+    bool WorkBranchHeadRead = false);
+
+/// <summary>
 /// The develop merge record. Populated by sibling slice ASS-1721; defined here so
 /// the wire shape is stable and the read path can surface it once it lands.
 /// </summary>

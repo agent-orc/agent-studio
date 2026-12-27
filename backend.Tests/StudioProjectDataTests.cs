@@ -126,6 +126,36 @@ public sealed class StudioProjectDataTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    public void Each_milestone_write_is_one_data_commit_and_one_history_entry()
+    {
+        var goals = Goals();
+        var created = goals.Create("Project", new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Restore", Owner = "product-manager",
+        });
+        Assert.True(created.Success, created.Error);
+        var goal = created.Goal!;
+        var key = goal.Key;
+        void Write(Func<string, GoalWriteResult> apply)
+        {
+            var before = Git(_data.Root, "rev-parse HEAD");
+            var result = apply(goal.Revision);
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(before, Git(_data.Root, "rev-parse HEAD^"));
+            Assert.Equal(goal.History.Length + 1, result.Goal!.History.Length);
+            Assert.Equal("milestone", result.Goal.History[^1].Field);
+            goal = result.Goal;
+        }
+        Write(revision => goals.AddMilestone("Project", key, new("Review", "2027-01-01", ["Proof"], revision), null));
+        Write(revision => goals.CheckMilestoneCriterion("Project", key, "M1", "C1", new(true, "review:1", revision), null));
+        Write(revision => goals.MoveMilestone("Project", key, "M1", new("2027-01-02", "More time", revision), null));
+        Write(revision => goals.ReachMilestone("Project", key, "M1", new(revision), null));
+        Write(revision => goals.AddMilestone("Project", key, new("Another", "2027-01-03", [], revision), null));
+        Write(revision => goals.MissMilestone("Project", key, "M2", new("Late", revision), null));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
     public void A_goal_created_before_migration_copies_the_legacy_files_first_and_writes_only_the_data_repository()
     {
         CommitLegacyFiles();

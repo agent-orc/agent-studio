@@ -38,6 +38,9 @@ public sealed class RemoteRunnerDaemon
     // Test seams for the host-local admission facts. Production leaves them unset
     // and reads the host; telemetry uses the constructor's telemetryProbe.
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
+
+    /// <summary>Clock of the startup authority-deadline watch over persisted coding slots.</summary>
+    internal TimeProvider AuthorityClock { get; init; } = TimeProvider.System;
     internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
     internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
     internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
@@ -494,7 +497,9 @@ public sealed class RemoteRunnerDaemon
                 active.Count,
                 loadGateThresholdSource), decision.Throttle ? memory with { Reason = null } : memory);
         }
-        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
+        // Chat sessions close with the daemon, after the chat drain below.
+        await using var chatSessions = new RunnerChatSessions(_options, _log);
+        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log, chatSessions);
         var roleBudgetProbe = new ReviewPlaneBudgetProbe();
         var diskAdmission = new RunnerDiskAdmission(_options);
         var nextCapabilityAdvertisement = DateTime.MinValue;
@@ -517,7 +522,7 @@ public sealed class RemoteRunnerDaemon
             if (sustainedLoad && decision.HoldCode is null)
                 decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
                     decision.LoadPerCore, HoldCode: "host-load-gate");
-            decision = HostAdmissionPolicy.ReservePostMergeCapacity(decision, _client.PostMergeCapacityReserved);
+            decision = HostAdmissionPolicy.ReservePostMergeCapacity(decision, _client.PostMergeReservation);
 
             if (decision.HoldCode != claimHold?.Code)
                 nextCapabilityAdvertisement = DateTime.MinValue;
@@ -1464,9 +1469,9 @@ public sealed class RemoteRunnerDaemon
         var stopBefore = durable is null || persistedLeaseStopBefore > durable.StopBeforeUtc
             ? persistedLeaseStopBefore
             : durable.StopBeforeUtc;
-        var remaining = stopBefore - DateTime.UtcNow;
+        var remaining = stopBefore - AuthorityClock.GetUtcNow().UtcDateTime;
         if (remaining > TimeSpan.Zero)
-            await Task.Delay(remaining, adopted);
+            await Task.Delay(remaining, AuthorityClock, adopted);
         adopted.ThrowIfCancellationRequested();
 
         _log(

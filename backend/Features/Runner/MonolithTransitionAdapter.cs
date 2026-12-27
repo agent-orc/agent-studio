@@ -10,14 +10,17 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
-    internal static string? SkillContextAdmission(IEnumerable<RunSkillCandidate> candidates)
-        => RunSkillPolicy.AdmissionFailure(candidates);
+    internal static RunSkillAdmissionFailure? SkillContextAdmission(RunSkillSelection selection,
+        IEnumerable<RunSkillCandidate> candidates) => RunSkillPolicy.Admit(selection, candidates);
+
+    internal static IReadOnlyList<RunSkillCandidate> RequireSkills(RunSkillSelection selection)
+        => RunSkillPolicy.ApplyRequirements(selection);
 
     internal static bool MatchesSkill(RunSkillPackage package, string mode, IEnumerable<string> paths)
         => RunSkillPolicy.Matches(package, mode, paths);
 
-    internal static IReadOnlyList<RunSkillCandidate> BudgetSkills(IEnumerable<RunSkillCandidate> candidates)
-        => RunSkillPolicy.ApplyBudget(candidates);
+    internal static IReadOnlyList<RunSkillCandidate> BudgetSkills(RunSkillSelection selection)
+        => RunSkillPolicy.ApplyBudget(selection);
 
     internal static IReadOnlyList<RunSkillCandidate> CheckSkillDelivery(
         RunSkillSelection selection, IReadOnlyList<string> paths) => RunSkillPolicy.Delivery(selection, paths);
@@ -72,6 +75,12 @@ public static class MonolithTransitionAdapter
     internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
         => ReviewCapabilityBlockerPolicy.Reason(missing);
 
+    internal static bool IsCheckoutIncidentCandidate(string project, string state)
+        => CheckoutIncidentRecoveryPolicy.IsCandidate(project, state);
+
+    internal static bool MatchesCheckoutIncident(CheckoutIncidentRecoveryFacts facts)
+        => CheckoutIncidentRecoveryPolicy.Matches(facts);
+
     internal static bool AutomaticAcceptancePermits(int autonomyLevel)
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 
@@ -122,6 +131,8 @@ public static class MonolithTransitionAdapter
         => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
     public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
         => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeMemoryFailure(PostMergeRunRecord run)
+        => PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(run.CommandMemory)?.Reason;
     public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
         => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 
@@ -228,10 +239,51 @@ public static class MonolithTransitionAdapter
         bool authority, IReadOnlySet<string> satisfied)
         => DispatchPickupPolicy.Decide(plan, card, now, authority, satisfied);
 
+    public static DistributionDecision QuotaDistribution(DistributionFacts facts) => QuotaDistributionPolicy.Decide(facts);
+
+    public static string? DistributionCardGuard(DistributionCard card) => QuotaDistributionPolicy.CardGuard(card);
+
+    public static DistributionRoundPlan DistributionRound(string? mode, DistributionDecision decision)
+        => QuotaDistributionRoundPolicy.Plan(mode, decision);
+
+    public static bool DistributionRoundDue(DateTime? lastRoundAt, DateTime now, bool signalled, bool awaitingMember = false)
+        => QuotaDistributionRoundPolicy.Due(lastRoundAt, now, signalled, awaitingMember);
+
+    public static DistributionMemberPlanCheck DistributionMemberPlan(string roundId, IReadOnlyList<DistributionAction> allowed,
+        string? proposedRoundId, IReadOnlyList<DistributionPlanMove?>? moves)
+        => QuotaDistributionRoundPolicy.CheckMemberPlan(roundId, allowed, proposedRoundId, moves);
+
+    public static string DistributionMoveId(int index) => QuotaDistributionRoundPolicy.MoveId(index);
+
+    public static string? DistributionMoveId(IReadOnlyList<DistributionAction> allowed, DistributionAction action)
+        => QuotaDistributionRoundPolicy.MoveId(allowed, action);
+
+    public static bool DistributionMemberTimedOut(DateTime? deadline, DateTime now)
+        => QuotaDistributionRoundPolicy.MemberTimedOut(deadline, now);
+
+    public static IReadOnlyList<DistributionWindowSignal> DistributionSignals(IReadOnlyList<DistributionWindow> windows,
+        IReadOnlyList<DistributionWindowSignal> previous, DateTime now)
+        => QuotaDistributionRoundPolicy.Signals(windows, previous, now);
+
+    public static (IReadOnlyList<QuotaOrderHint> Hints, IReadOnlyList<QuotaHold> Holds) DistributionDispatchTerms(
+        DistributionRoundTermsFacts facts) => QuotaDistributionRoundPolicy.DispatchTerms(facts);
+
+    /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
+    public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
+
+    public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
+        => ProviderFitPolicy.AcceptTable(table, out error);
+
+    public static ProviderFitResult ProviderFit(ProviderFitTable table, string cardKey,
+        IReadOnlyList<string> declaredScope, DispatchForecast forecast, string taskType, string title)
+        => ProviderFitPolicy.Classify(table, cardKey, declaredScope, forecast, taskType, title);
+
+    /// <summary>AGT-5249: fit outcomes per rule, provider and month, and the table changes they support.</summary>
+    public static FitOutcomeReport FitOutcomes(ProviderFitTable table, IReadOnlyList<FitOutcomeCard> cards,
+        DateTime from, DateTime to) => ProviderFitOutcomePolicy.Report(table, cards, from, to);
+
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
-
-    public static int DispatchOrder(DispatchReadyCard a, DispatchReadyCard b) => DispatchPlanPolicy.CompareOrder(a, b);
 
     public static bool DispatchSemanticPair(bool deterministicRed, bool sameWindow, int members,
         bool namedByIsolation, IReadOnlyList<string> forecastOverlap)

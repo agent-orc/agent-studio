@@ -68,12 +68,13 @@ public sealed class RunnerLeaseRequestContractTests
             IdempotencyKey: "renew-1",
             Inventory: Inventory(),
             StartedPromptSha256: new string('a', 64),
-            Finalizing: true);
+            Finalizing: true,
+            CodingBaseCommit: new string('b', 40));
 
         var sent = AssertReadsAllFields(request, typeof(RunLeaseHeartbeatRequest));
         AssertPropertyNames(sent, """
             taskKey leaseId fencingToken runnerId requestedTtlSeconds attemptId authorityEpoch idempotencyKey
-            inventory startedPromptSha256 finalizing
+            inventory startedPromptSha256 finalizing codingBaseCommit
             """);
     }
 
@@ -102,6 +103,7 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(ArtifactTransferReportRequest), typeof(ArtifactTransferReportRequest))]
     [InlineData(typeof(RemoteChatWorkClaimRequest), typeof(RemoteChatWorkClaimRequest))]
     [InlineData(typeof(RemoteChatWorkRenewRequest), typeof(RemoteChatWorkRenewRequest))]
+    [InlineData(typeof(RemoteChatWorkProgressRequest), typeof(RemoteChatWorkProgressRequest))]
     [InlineData(typeof(RemoteChatWorkCompletionRequest), typeof(RemoteChatWorkCompletionRequest))]
     [InlineData(typeof(RunTargetObservedReport), typeof(RunTargetObservedReport))]
     [InlineData(typeof(Runner::AgentRunner.ClientRegisterRequest), typeof(RegisterClientRequest))]

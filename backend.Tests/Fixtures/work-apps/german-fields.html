@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Deploy</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; margin: 20px; }
+section.tab { border-top: 1px solid #ccc; padding-top: 8px; }
+</style>
+</head>
+<body>
+<script type="application/json" id="app-state">
+{
+  "id": "deploy",
+  "titel": "Deploy",
+  "frage": "Wann geht die Stage-Installation auf die neue Version?",
+  "status": "wartet",
+  "stand": "2026-12-19T17:05:00Z",
+  "naechsterSchritt": "Owner entscheidet D1.",
+  "studio": "https://stage.studio.example/",
+  "kennzahlen": [
+    { "label": "Offene Karten", "wert": 3, "hinweis": "im Batch", "ton": "warnung" },
+    { "label": "Gate", "wert": "gruen", "ton": "gut" }
+  ],
+  "karten": [
+    { "key": "AGT-5030", "titel": "Release-Image und k8s-Overlays", "lane": "fertig", "tags": ["deploy"], "notiz": "Gate gruen" }
+  ],
+  "checkliste": [
+    { "id": "K1", "was": "Backup der Stage-Daten", "status": "erledigt" },
+    { "id": "K2", "was": "Rollback getestet", "status": "offen", "notiz": null }
+  ],
+  "entscheidungen": [
+    { "id": "D1", "frage": "Deploy heute Abend oder morgen frueh?", "optionen": ["Heute Abend", "Morgen frueh"], "wahl": null }
+  ],
+  "pruefen": ["Health-URL antwortet", "Runner melden sich zurueck"],
+  "prompts": [ { "titel": "Deploy starten", "text": "Starte den Deploy nach Runbook, wenn D1 entschieden ist." } ],
+  "verlauf": [ { "zeit": "2026-12-19T17:05:00Z", "was": "Angelegt." } ]
+}
+</script>
+<section class="tab" data-tab="uebersicht" data-name="Uebersicht">
+  <article data-ref="K1" data-title="Backup der Stage-Daten">Backup der Stage-Daten</article>
+  <article data-ref="D1" data-title="Deploy heute Abend oder morgen frueh?">
+    <button type="button" data-choice="Heute Abend">Heute Abend</button>
+    <button type="button" data-choice="Morgen frueh">Morgen frueh</button>
+  </article>
+</section>
+<section class="tab" data-tab="verlauf" data-name="Verlauf"><p>Angelegt.</p></section>
+</body>
+</html>

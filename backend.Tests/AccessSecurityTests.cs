@@ -492,6 +492,7 @@ public sealed class AccessSecurityTests : IDisposable
             ("POST", "/api/runner/completion", RunnerScopes.Completion),
             ("POST", "/api/runner/project-chat/claim", RunnerScopes.Claim),
             ("POST", "/api/runner/project-chat/renew", RunnerScopes.Lease),
+            ("POST", "/api/runner/project-chat/progress", RunnerScopes.Lease),
             ("POST", "/api/runner/project-chat/complete", RunnerScopes.Completion),
             ("POST", "/api/runner/orchestrator-decisions/claim", RunnerScopes.Claim),
             ("POST", "/api/runner/orchestrator-decisions/complete", RunnerScopes.Completion),

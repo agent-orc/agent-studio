@@ -71,6 +71,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             ReturnToPrimaryAt = entry.ReturnToPrimaryAt is { } returnAt
                 ? new DateTimeOffset(DateTime.SpecifyKind(returnAt, DateTimeKind.Utc)) : null,
             ClosesId = entry.ClosesId,
+            DistributionMoveId = entry.DistributionMoveId,
             NearbyResetWait = entry.NearbyResetWait,
             AdmissionOutcome = entry.AdmissionOutcome?.ToString().ToLowerInvariant(),
             AccountQuota = entry.AccountQuota,

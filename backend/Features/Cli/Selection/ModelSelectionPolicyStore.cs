@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using AgentStudio.Operator;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projects;
 using AgentStudio.Shared;
@@ -76,6 +77,14 @@ public sealed record SubscriptionWindowCap(string Provider, string SubscriptionK
         Matches(provider, subscription, window) && (ResetAt is null || ResetAt == resetAt);
 }
 
+/// <summary>The workspace setting <c>quotaDistribution.mode</c> (AGT-5246); see <see cref="QuotaDistributionModes"/>.</summary>
+public sealed record QuotaDistributionSetting(string Mode = QuotaDistributionModes.Off)
+{
+    /// <summary>The effective mode; a missing or unknown stored value reads as <c>off</c>.</summary>
+    public static string Of(ModelSelectionPolicy policy) =>
+        policy.QuotaDistribution?.Mode is { } mode && QuotaDistributionModes.IsValid(mode) ? mode : QuotaDistributionModes.Off;
+}
+
 public sealed record ModelSelectionPolicy
 {
     public int Version { get; init; } = 1;
@@ -113,6 +122,11 @@ public sealed record ModelSelectionPolicy
     /// <summary>AGT-4746: prefer one provider for new and waiting coding cards; null when none is set.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProviderPreference? ProviderPreference { get; init; }
+    /// <summary>
+    /// AGT-5246: whether quota distribution rounds only record (<c>shadow</c>) or also apply (<c>rules</c>,
+    /// <c>team</c>). A policy written before it has no entry and reads as <c>off</c>.
+    /// </summary>
+    public QuotaDistributionSetting QuotaDistribution { get; init; } = new();
 
     internal static ConsumerModelPolicy DefaultTeamMember { get; } = new(Category: TeamMemberModelCategory.Default);
 
@@ -131,7 +145,7 @@ public sealed record ModelSelectionPolicy
             ["concept-fit"] = review,
             ["chat"] = new(new ConsumerPolicyRoute(CliTypes.Codex), Fallbacks: ConsumerFallbacks.Catalogue),
             ["one-shot"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), Fallbacks: ConsumerFallbacks.Catalogue),
-            ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
+            ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["card-creation"] = new(Route: "qualification", Fallbacks: ConsumerFallbacks.Catalogue),
             [SelectionConsumers.TeamMember] = DefaultTeamMember,
         };
@@ -320,6 +334,13 @@ public sealed class ModelSelectionPolicyStore(
     public ModelSelectionPolicy SetProviderPreference(ProviderPreference? preference)
     {
         lock (_lock) return SavePolicyEdit(Get() with { ProviderPreference = preference });
+    }
+
+    /// <summary>Sets the quota distribution round mode (AGT-5246).</summary>
+    public ModelSelectionPolicy SetQuotaDistributionMode(string mode)
+    {
+        if (!QuotaDistributionModes.IsValid(mode)) throw new ArgumentException("Unknown quota distribution mode.", nameof(mode));
+        lock (_lock) return SavePolicyEdit(Get() with { QuotaDistribution = new(mode) });
     }
 
     private ModelSelectionPolicy SavePolicyEdit(ModelSelectionPolicy policy) =>

@@ -37,6 +37,7 @@
   <ItemGroup>
     <None Include="Fixtures\cli\claude\outcome-classifier\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\cli\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\cli\sessions\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\quota\claude\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\quota\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\pipeline-health\**\*" CopyToOutputDirectory="PreserveNewest" />
@@ -55,6 +56,11 @@
     <None Include="Fixtures\workload-identity\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\naming-baseline\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\v1-review-plane-routes\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures/skill-catalogue/**/*"
+                      LogicalName="RoleSkills.%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -81,10 +87,11 @@
   <!-- Block 6: same library-type aliases as the app, so tests resolve the adopted
        types to the CodingAgentRunner package too. -->
   <ItemGroup>
-    <Using Include="AgentStudio.Shared.StudioCliTypes" Alias="CliTypes" />
+    <!-- CliTypes is Studio-owned since CAR 0.9.0 dropped "gemini" (Antigravity's persisted id). -->
+    <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
-    <Using Include="AgentStudio.Shared.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
-    <Using Include="AgentStudio.Shared.StudioCliContextModes" Alias="CliContextModes" />
+    <Using Include="AgentStudio.Cli.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
+    <Using Include="AgentStudio.Cli.StudioCliContextModes" Alias="CliContextModes" />
     <Using Include="CodingAgentRunner.Model.CliThinkingLevels" Alias="CliThinkingLevels" />
     <Using Include="CodingAgentRunner.Model.CliOutputLine" Alias="CliOutputLine" />
     <Using Include="CodingAgentRunner.Model.CliModelInfo" Alias="CliModelInfo" />

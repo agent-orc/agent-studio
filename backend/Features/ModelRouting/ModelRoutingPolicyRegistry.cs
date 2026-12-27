@@ -226,6 +226,17 @@ public sealed class ModelRoutingPolicyRegistry
             value => CliTypes.Normalize(value));
 
     /// <summary>
+    /// The declared Claude sibling that an older Claude Code release already
+    /// offers (Opus 5.6 to Opus 5.5), or null. A host below the requested
+    /// model's CLI floor runs a non-hard route on it.
+    /// </summary>
+    public string? OlderReleaseSibling(string? cliType, string? model)
+        => CliTypes.Normalize(cliType) == CliTypes.Claude
+            && ProviderRejectionFallback(cliType, model) is { } sibling
+            && ClaudeCliRelease.IsOlderReleaseSibling(model, sibling.ToModel)
+                ? sibling.ToModel : null;
+
+    /// <summary>
     /// Computes only the hard correctness floor. It deliberately ignores live
     /// model availability and economy state, so a recovery decision cannot
     /// weaken because a catalogue probe failed after the original run.

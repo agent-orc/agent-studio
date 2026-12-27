@@ -315,6 +315,12 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
                     $"refs/heads/{GitService.DossierDeliveryBranch(saved)}").Trim());
             }
             finally { File.Delete(lockFile); }
+            // AGT-5338: a failed publication waits for origin to advance.
+            Assert.False(await worker.ProcessAsync(recovered, CancellationToken.None));
+            Assert.Equal(recovered, Assert.Single(restarted.PendingRequests()));
+            var advanced = Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit-tree", remoteBefore + "^{tree}", "-p", remoteBefore, "-m", "Advance origin").Trim();
+            Git("push", "origin", $"{advanced}:develop");
         }
         var pushed = await worker.ProcessAsync(recovered, CancellationToken.None);
         Assert.True(pushed, log.Read(restarted.IntegrationFolder(recovered))?.Steps

@@ -1621,9 +1621,26 @@ occur. It is not a claim about tunnel transfer time.
 - [`frontend/src/app/features/cli/services/cli-catalog.store.ts`](../../../frontend/src/app/features/cli/services/cli-catalog.store.ts): boot-hydrated CLI model
   catalog cache.
 - `frontend/src/app/features/orchestrator/state/orchestrator-composer-model.service.ts`:
-  workspace-persistent GPT model and reasoning selection for the canonical
-  coding-agent-chat footer. It projects the complete live Codex catalogue and
-  distinguishes an explicit operator choice from an inherited default.
+  model and effort of the canonical coding-agent-chat footer (AGT-5166). It
+  shows the open conversation's switch, else the chat model of the member the
+  next message goes to, else the allow-list default, and stores a switch with
+  its conversation through `POST /api/orchestrator/sessions/chat-model`.
+- `frontend/src/app/features/orchestrator/components/orchestrator-artifact-workspace/`:
+  the chat's artifacts next to the conversation (AGT-5168). Without artifacts
+  the side sheet's chat column renders unchanged; once the project has one,
+  the projected conversation and composer move into `<cac-artifact-workspace>`
+  beside `<cac-artifact-panel>` (coding-agent-chat 0.10.0; tabs below 700 px)
+  without being re-created. The list comes from
+  `GET /api/projects/{project}/artifacts` and each artifact's versions, and
+  refreshes on every `artifact.version` turn event, from the hub or replayed
+  for a turn of this browser. `orchestrator-artifact-frame/` renders a version
+  through `buildIsolatedHtmlSrcdoc(html, { elementReferences: true })` in an
+  `allow-scripts` frame without same-origin or network; an Alt+click posts
+  `agent-studio:isolated-html-element-ref` (`data-ref`, a CSS path of at most
+  four steps, a label), and the panel's `insertComment` puts
+  `Comment on <label> [<data-ref>] in <name>/v<N>: ` into the composer. The
+  turn metadata adapter maps `firstEventAt` and `firstTextAt`, measured from
+  `startedAt`, to `firstOutputMs` and `firstTextMs`.
 - `frontend/src/app/components/menu/`: text-only menu component.
 - `frontend/src/app/components/cli-model-selector/`: shared CLI/model picker.
 - `frontend/src/app/components/task-reference-microcard/`: compact, accessible
@@ -1902,9 +1919,15 @@ header chip, and Result header agree on word and resolved colour, both themes).
   reads the backend chat model allow-list
   (`GET /api/runner/orchestrator-chat/model-allow-list`, CH-10) and offers the
   listed models of each CLI with the listed efforts, using the live CLI
-  catalogue for labels and reasoning ladders. It preserves the full selection
-  across navigation context changes and sends the effective `cliType`, `model`
-  and `thinkingLevel` with every message. Its CLI row still lists the complete
+  catalogue for labels and reasoning ladders. It starts each conversation on
+  the addressed member's chat model (the recipient preview's `chatModel`), or
+  the list default for the Studio chat. A choice in the picker switches the
+  open conversation only and is stored with it; the line under the composer
+  (`orch-chat-model-source`) names the model, effort and source ("Quinn's chat
+  model", "default chat model" or "switched for this conversation") and offers
+  "Use Quinn's model" to clear the switch. A message carries `cliType`,
+  `model` and `thinkingLevel` only while its conversation is switched; without
+  them the backend resolves the member's model (AGT-5166). Its CLI row still lists the complete
   Studio CLI vocabulary; a CLI that is not on the list is disabled with the
   reason "Not on the chat model allow-list" so it is not mistaken for a quota
   or installation detection failure. A turn whose executed model differs from

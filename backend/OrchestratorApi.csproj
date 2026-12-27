@@ -76,7 +76,13 @@
        deployables must run the same CAR (car-migration-plan.md par.6; T4 adds
        the guard test). -->
   <ItemGroup>
-    <PackageReference Include="CodingAgentRunner" Version="[0.9.0]" />
+    <PackageReference Include="CodingAgentRunner" Version="[0.10.0]" />
+  </ItemGroup>
+
+  <!-- The chat session runtime shared with the Runner (E1, AGT-5167). It needs
+       CodingAgentRunner, which cli-hosting must not reference. -->
+  <ItemGroup>
+    <Compile Include="../cli-hosting/ChatSessions/*.cs" Link="Features/Runner/ChatSessions/Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- TokenEconomy owns the shared historical model-price catalog and cost API.
@@ -89,10 +95,11 @@
        already uses, so call-sites resolve to the library after the duplicated
        app type is deleted. Each alias = one type now sourced from the package. -->
   <ItemGroup>
-    <Using Include="AgentStudio.Shared.StudioCliTypes" Alias="CliTypes" />
+    <!-- CliTypes is Studio-owned since CAR 0.9.0 dropped "gemini" (Antigravity's persisted id). -->
+    <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
-    <Using Include="AgentStudio.Shared.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
-    <Using Include="AgentStudio.Shared.StudioCliContextModes" Alias="CliContextModes" />
+    <Using Include="AgentStudio.Cli.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
+    <Using Include="AgentStudio.Cli.StudioCliContextModes" Alias="CliContextModes" />
     <Using Include="CodingAgentRunner.Model.CliThinkingLevels" Alias="CliThinkingLevels" />
     <Using Include="CodingAgentRunner.Model.CliOutputLine" Alias="CliOutputLine" />
     <Using Include="CodingAgentRunner.Model.CliModelInfo" Alias="CliModelInfo" />
@@ -164,16 +171,15 @@
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
-    <EmbeddedResource Include="../.agents/skills/studio-angular/**/*"
-                      LogicalName="RoleSkills.studio-angular.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-dotnet/**/*"
-                      LogicalName="RoleSkills.studio-dotnet.%(RecursiveDir)%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-design/**/*"
-                      LogicalName="RoleSkills.studio-design.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/**/*"
+                      Exclude="../.agents/skills/**/scripts/**;../.agents/skills/**/tests/**"
+                      LogicalName="RoleSkills.%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
+    <EmbeddedResource Include="../docs/app/templates/work-app/work-app.v1.html" LogicalName="WorkApps.Template.v1" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
+    <EmbeddedResource Include="Policies/provider-fit.v1.json" LogicalName="Policies.provider-fit.v1.json" />
     <EmbeddedResource Include="Policies\model-migration-catalog.v1.json" />
     <!-- AGT-4761: the one map of Dossier kinds, states and board columns. -->
     <EmbeddedResource Include="Policies\dossier-kinds.v1.json" LogicalName="Policies.dossier-kinds.v1.json" />

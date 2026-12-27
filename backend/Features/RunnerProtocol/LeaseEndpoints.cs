@@ -216,6 +216,13 @@ public static partial class LeaseEndpoints
                 if (cardAdmission is null || !Directory.Exists(task.FolderPath))
                     return Results.NotFound(new RunLeaseResponse("TaskNotFound", false, null,
                         $"Task '{req.TaskKey}' is being deleted."));
+                // AGT-5331: a direct start runs only a card the claim or an
+                // operator already moved to Progress. It never moves the card.
+                if (task.State != TaskStates.Progress)
+                    return Results.Conflict(new RunLeaseResponse("NotInProgress", false, null,
+                        $"Task '{req.TaskKey}' is in {task.State}; a direct start needs a card in {TaskStates.Progress}."));
+                // One card holds one run under one name, whichever name the caller used.
+                var leaseKey = TaskIdentity.AuthorityKey(task);
                 if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal)
                 {
                     var settingsProject = settings.Get(task.ProjectName);
@@ -252,6 +259,7 @@ public static partial class LeaseEndpoints
                                ?? context.Request.Headers["X-Client-Id"].ToString();
                 var canonical = StampIdentity(req, identity) with
                 {
+                    TaskKey = leaseKey,
                     RepositoryId = repository?.RepositoryId
                                    ?? (string.IsNullOrWhiteSpace(project?.Id) ? task.ProjectName : project.Id),
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
@@ -260,7 +268,7 @@ public static partial class LeaseEndpoints
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch, () => leases.TryAcquire(canonical));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
-                        req.TaskKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
+                        leaseKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
                 return Results.Ok(acquired);
             }
             finally
@@ -330,6 +338,21 @@ public static partial class LeaseEndpoints
                     return Results.Conflict(new RunLeaseResponse(
                         "PromptMismatch", false, renewed.Lease, promptRejection));
                 if (!renewed.Granted) return Results.Ok(renewed);
+                if (ReviewSubjectStore.IsValidResultSha(req.CodingBaseCommit)
+                    && FindTask(scanner, req.TaskKey) is { } launchedTask)
+                {
+                    try
+                    {
+                        context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.SetCodingBase(
+                            AgentStudio.DecisionRecords.StudioRunIds.Coding(launchedTask.ProjectName, launchedTask.Id, req.AttemptId!),
+                            req.CodingBaseCommit!);
+                    }
+                    catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+                    {
+                        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CodingInput")
+                            .LogWarning(ex, "Coding base could not be stored for {TaskKey}", req.TaskKey);
+                    }
+                }
                 var stop = stops.Observe(req.TaskKey, renewed.Lease?.AttemptId, renewed.Lease?.FencingToken ?? -1);
                 return Results.Ok(stop is null
                     ? renewed
@@ -591,9 +614,21 @@ public static partial class LeaseEndpoints
             {
                 if (!RunnerMatches(context, req.RunnerId))
                     return Results.Unauthorized();
-                return broker.Renew(req)
-                    ? Results.Ok(new { renewed = true })
+                return broker.Renew(req) is { } renewed
+                    ? Results.Ok(renewed)
                     : Results.Conflict(new { renewed = false, error = "stale project-chat claim" });
+            }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
+        app.MapPost("/api/runner/project-chat/progress",
+            (RemoteChatWorkProgressRequest req, HttpContext context, RemoteChatWorkBroker broker) =>
+            {
+                if (!RunnerMatches(context, req.RunnerId))
+                    return Results.Unauthorized();
+                if (!RemoteChatWorkBroker.ValidProgress(req))
+                    return Results.BadRequest(new { error = "invalid project-chat progress" });
+                return broker.Progress(req)
+                    ? Results.Ok(new { accepted = true })
+                    : Results.Conflict(new { accepted = false, error = "stale project-chat claim" });
             }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         app.MapPost("/api/runner/project-chat/complete",
@@ -962,7 +997,7 @@ public static partial class LeaseEndpoints
                         {
                             FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
                         };
-                        CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, logger);
+                        CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, replay.Lease.AttemptId!, logger);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Claimed,
                             replay.Lease.TaskKey,
@@ -1012,13 +1047,26 @@ public static partial class LeaseEndpoints
                     var inspection = leases.Inspect(interruptedKey);
                     var lastAuthorityActivity = inspection.Lease?.LastHeartbeatAt
                                                 ?? interrupted.EnteredLaneAt;
+                    // AGT-5332: a class placement makes every runner of the
+                    // class "assigned", so this poll's active set says nothing
+                    // about a lease another runner holds. Its owner's last
+                    // contact with the server decides when it counts as gone.
+                    var leaseOwner = RemoteRunRequeuePolicy.LeaseOwner(
+                        inspection.Lease,
+                        req.RunnerId,
+                        string.IsNullOrWhiteSpace(inspection.Lease?.ClientId)
+                            ? null
+                            : clients.Find(inspection.Lease.ClientId)?.LastSeenAt,
+                        now);
                     var requeueDecision = RemoteRunRequeuePolicy.Decide(
                         new RemoteRunRequeueFacts(
                             Math.Max(0, (now - lastAuthorityActivity.ToUniversalTime()).TotalSeconds),
                             requeueGraceSeconds,
                             RunnerRespondedWithActiveSet: activeTaskKeys is not null,
                             RunnerReportsTaskActive: activeTaskKeys?.Contains(interruptedKey) == true,
-                            CompletionPending: leases.IsCompletionPending(interruptedKey)));
+                            CompletionPending: leases.IsCompletionPending(interruptedKey),
+                            LeaseHeldByOtherRunner: leaseOwner.HeldByOtherRunner,
+                            SecondsSinceLeaseOwnerSeen: leaseOwner.SecondsSinceOwnerSeen));
                     if (requeueDecision.Action != RemoteRunRequeueAction.Requeue)
                     {
                         if (DeferredLeaseLogs.ShouldLog(interruptedKey, inspection.Lease?.LeaseId)) logger.LogInformation(
@@ -1026,6 +1074,9 @@ public static partial class LeaseEndpoints
                             interruptedKey, req.RunnerName, requeueDecision.ReasonCode, requeueDecision.Detail);
                         continue;
                     }
+                    // The same lease check as the stale-progress sweep, again
+                    // right before the move: the owner may have re-acquired.
+                    if (leases.HoldsRun([interruptedKey])) continue;
                     var recoveryWrite = leases.CurrentWriteReference(
                         interruptedKey,
                         $"lane-recovery:{interruptedKey}:{req.RunnerId.Trim()}");
@@ -1127,10 +1178,13 @@ public static partial class LeaseEndpoints
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var dependencyTargets = waitsOn.DependencyTargets(liveSnapshot.Where(t => t.State == TaskStates.Ready));
                 var dependencyStatuses = dependencyGitProjection.ReadDependencyIntegration(dependencyTargets);
+                // AGT-5281: a paused Outcome holds its Ready cards out of the claim.
+                var goalPauses = context.RequestServices.GetService<AgentStudio.Goals.GoalPauseReader>();
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
+                    .Where(t => goalPauses?.Decide(t).Admit != false)
                     // SM-9: a runner credential claims only cards of its bound projects.
                     .Where(t => RunnerProjectBinding.Allows(runnerPrincipal, t.ProjectName, projects))
                     .Where(t =>
@@ -1690,8 +1744,7 @@ public static partial class LeaseEndpoints
                             RegistrationFingerprint: registrationFingerprint)));
                     }
 
-                    var taskKey = candidate.Key ?? candidate.TaskKey;
-                    if (string.IsNullOrWhiteSpace(taskKey)) taskKey = candidate.Id;
+                    var taskKey = TaskIdentity.AuthorityKey(candidate);
                     // From here the claim writes into the candidate's folder and
                     // moves it to Progress. Hold this card's admission mark until the
                     // claim ends so a draft deletion of this card refuses at once.
@@ -1749,18 +1802,18 @@ public static partial class LeaseEndpoints
                             Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
-                        && AiOperatorDecisionGateway.AdmitSkillContext(preparedSkills.Receipt.Candidates) is { } skillFailure)
+                        && AiOperatorDecisionGateway.AdmitSkills(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
                     {
                         RunSkillSelector.Bind(candidate, preparedSkills,
-                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure, taskKey,
-                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), pin: false);
-                        RecordRejection(candidate, skillFailure, "The required Developer skills exceed 6,000 estimated tokens.");
+                            AiOperatorDecisionGateway.FactsSubjectKey(skillFailure.Code, taskKey,
+                                new { preparedSkills.Receipt.ForecastId, preparedSkills.Receipt.Candidates }), skillFailure);
+                        context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
+                        RecordRejection(candidate, skillFailure.Code, skillFailure.Detail);
                         await humanReviewEscalation.EscalateAsync(candidate.Id, candidate.WatchPath,
-                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked, skillFailure, ct,
-                            expectedSourceState: candidate.State);
+                            candidate.ProjectName, HumanReviewEscalationCategories.AgentBlocked,
+                            $"{skillFailure.Code}: {skillFailure.Detail}", ct, expectedSourceState: candidate.State);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
-                            Message: "The required Developer skills exceed 6,000 estimated tokens.",
-                            AdmissionReason: skillFailure)));
+                            Message: skillFailure.Detail, AdmissionReason: skillFailure.Code)));
                     }
                     runSpec = AddPromptEnrichment(runSpec, enrichmentPreparation?.ContextMarkdown);
                     preparationHolds.PrepareForClaim(candidate);
@@ -1839,6 +1892,7 @@ public static partial class LeaseEndpoints
                                 SkillSelection = RunSkillSelector.Bind(candidate, selected, acquire.Lease.AttemptId!),
                                 SkillPlatformRules = enrichmentPreparation.SkillPlatformRules,
                             };
+                            context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(candidate);
                         }
                         dispatchRejections.Clear(candidate);
                         move = await transitions.MoveAsync(
@@ -1879,7 +1933,7 @@ public static partial class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty, Message: $"claim move refused: {move.Status} {move.Message}")));
                     }
-                    CaptureRemoteRunVersions(context.RequestServices, candidate, runSpec, logger);
+                    CaptureRemoteRunVersions(context.RequestServices, candidate, runSpec, acquire.Lease.AttemptId!, logger);
                     // The claim immediately records and then projects its run.
                     // Publish the new lane synchronously instead of waiting for
                     // the filesystem watcher's debounce window.
@@ -4196,15 +4250,17 @@ public static partial class LeaseEndpoints
                     claimId),
             };
 
-    private static void CaptureRemoteRunVersions(IServiceProvider services, TaskInfo task, RunSpecDto runSpec, ILogger logger)
+    private static void CaptureRemoteRunVersions(IServiceProvider services, TaskInfo task, RunSpecDto runSpec, string attemptId, ILogger logger)
     {
-        if (runSpec.SkillSelection is not { } delivered
-            || services.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.Capture is not { } capture)
+        if (services.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.Capture is not { } capture)
             return;
         try
         {
-            capture.StartCodingRun(task.ProjectName, task.Id, delivered.Receipt.AttemptId,
-                null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel, delivered, DateTime.UtcNow);
+            capture.StartCodingRun(task.ProjectName, task.Id, attemptId,
+                null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel, runSpec.SkillSelection, DateTime.UtcNow,
+                runSpec.BriefVersion ?? BriefVersionStore.ReadCurrent(task.FolderPath), task.Mode,
+                platformRules: runSpec.SkillPlatformRules,
+                brief: File.Exists(Path.Combine(task.FolderPath, "prompt.md")) ? File.ReadAllText(Path.Combine(task.FolderPath, "prompt.md")) : null);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {

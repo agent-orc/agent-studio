@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const frontendRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
+const mib = 1024 ** 2;
 const gib = 1024 ** 3;
 const cgroupRoot = '/sys/fs/cgroup';
 
@@ -34,6 +35,18 @@ async function effectiveMemoryLimit(read) {
   return limit;
 }
 
+/**
+ * V8 sizes each isolate's heap to a quarter of the cgroup limit, about 2.5 GiB at 10 GiB.
+ * The Angular type check of the whole application needs about 2 GiB in its compilation
+ * worker, so that default fails the build ("The expression evaluated to a falsy value:
+ * (compilation)"). Two isolates at 40 % plus esbuild under GOMEMLIMIT still fit the limit,
+ * and 4 GiB matches the V8 default of a large host. A caller-provided heap size wins.
+ */
+export function savingHeapArgs(limit, env) {
+  if (/--max-old-space-size\b/.test(env.NODE_OPTIONS ?? '')) return [];
+  return [`--max-old-space-size=${Math.min(4096, Math.floor(limit * 0.4 / mib))}`];
+}
+
 export async function runAngular(args, reportPath, {
   read = readFile, spawnChild = spawn, env = process.env, writeLine = console.log,
 } = {}) {
@@ -47,7 +60,7 @@ export async function runAngular(args, reportPath, {
   writeLine(`Frontend unit tests: memory limit ${Number.isFinite(limit) ? `${limit} bytes` : 'none detected'}, mode ${memorySaving ? 'memory-saving' : 'standard'}`);
   return new Promise((resolve, reject) => {
     const child = spawnChild(process.execPath, [
-      ...(memorySaving ? ['--optimize-for-size'] : []),
+      ...(memorySaving ? ['--optimize-for-size', ...savingHeapArgs(limit, env)] : []),
       join(frontendRoot, 'node_modules/@angular/cli/bin/ng.js'),
       'test', 'frontend', '--watch=false', '--progress=false', ...args,
     ], {

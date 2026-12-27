@@ -7,6 +7,18 @@ namespace AgentRunner.Tests;
 
 public sealed class ReviewAspectInputBudgetTests
 {
+    [Fact]
+    public void Complete_implementation_skill_block_survives_the_final_material_limit()
+    {
+        var block = "\n\n## Skills delivered to the implementation\n" + new string('s', 20_000);
+        var authored = "Review context" + RemoteReviewWorkspace.SharedMaterialMarker
+            + ReviewAspectInputBudget.InstructionsMarker + new string('i', 10_000);
+        var result = ReviewAspectInputBudget.Compose(authored, new string('m', 790_000), "", "", 0, block);
+        Assert.True(result.Prompt.Length <= ReviewAspectInputBudget.MaximumCharacters);
+        Assert.Contains(block, result.Prompt);
+        Assert.Contains("Final input", result.Report);
+    }
+
     [Theory]
     [InlineData("visual-review")]
     [InlineData("code-quality")]

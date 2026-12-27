@@ -3,15 +3,14 @@ using AgentStudio.Cli;
 namespace AgentStudio.TeamMembers;
 
 /// <summary>One model call of a comparison run: a replayed case under one version, or the judge.</summary>
-internal sealed record ChangeComparisonCall(string? Cli, string Model, string? ThinkingLevel, string Prompt, string Purpose);
+internal sealed record ChangeComparisonCall(string? Cli, string Model, string? ThinkingLevel, string Prompt, string Purpose, string? Worktree = null);
 
 /// <summary>The text a call returned and the tokens it used; the service prices them.</summary>
 internal sealed record ChangeComparisonReply(bool Ok, string Text, long InputTokens, long OutputTokens,
     long CacheReadTokens, long CacheWriteTokens, string? Model, string? Error);
 
 /// <summary>
-/// The model seam of a comparison run (AGT-4979). The Studio uses one-shot CLI calls without tools, so
-/// a replayed case can read nothing beyond its stored input and change nothing (Shadow).
+/// Coding calls receive disposable checkouts. Prompt replays and judges retain the read-only one-shot posture.
 /// </summary>
 internal interface IChangeComparisonModel
 {
@@ -33,8 +32,10 @@ internal sealed class CliChangeComparisonModel(CliOneShotRegistry calls) : IChan
             Timeout = CallTimeout,
             Source = "change-comparison",
             StepId = "change-comparison-" + call.Purpose,
-            // Claude gets no tools; the Codex one-shot already runs in a read-only sandbox.
-            ExtraArgs = call.Cli == CliTypes.Claude ? ["--tools", ""] : null,
+            // Only a coding side receives a writable sandbox. The judge never inherits it.
+            WorkingDirectory = call.Worktree,
+            ArtifactScratch = call.Worktree,
+            ExtraArgs = call.Cli == CliTypes.Claude && call.Worktree is null ? ["--tools", ""] : null,
         }, ct).ConfigureAwait(false);
         var usage = result.Usage;
         return new(result.Ok, (result.ParsedText ?? result.Stdout ?? "").Trim(), usage?.InputTokens ?? 0,

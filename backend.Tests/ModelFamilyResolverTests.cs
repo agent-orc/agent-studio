@@ -32,8 +32,8 @@ public sealed class ModelFamilyResolverTests : IDisposable
 
     [Theory]
     [InlineData(ModelFamilies.ClaudeHaiku, ModelIds.ClaudeHaiku55)]
-    [InlineData(ModelFamilies.ClaudeSonnet, ModelIds.ClaudeSonnet55)]
-    [InlineData(ModelFamilies.ClaudeOpus, ModelIds.ClaudeOpus55)]
+    [InlineData(ModelFamilies.ClaudeSonnet, ModelIds.ClaudeSonnet56)]
+    [InlineData(ModelFamilies.ClaudeOpus, ModelIds.ClaudeOpus56)]
     public void Claude_defaults_to_the_current_family_member_before_discovery(string family, string model)
         => Assert.Equal(model, ModelFamilyResolver.Resolve(family));
 
@@ -41,6 +41,8 @@ public sealed class ModelFamilyResolverTests : IDisposable
     [InlineData(ModelFamilies.ClaudeHaiku, ModelIds.ClaudeHaiku55, ModelIds.ClaudeHaiku45)]
     [InlineData(ModelFamilies.ClaudeSonnet, ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5)]
     [InlineData(ModelFamilies.ClaudeOpus, ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5)]
+    [InlineData(ModelFamilies.ClaudeSonnet, ModelIds.ClaudeSonnet56, ModelIds.ClaudeSonnet55)]
+    [InlineData(ModelFamilies.ClaudeOpus, ModelIds.ClaudeOpus56, ModelIds.ClaudeOpus55)]
     public void Claude_discovery_can_promote_or_retain_each_family(string family, string current, string legacy)
     {
         ModelMetadataRegistry.SetDetectedVendorAvailability("anthropic", [legacy, ModelIds.ClaudeFable52]);
@@ -69,7 +71,7 @@ public sealed class ModelFamilyResolverTests : IDisposable
         // still return a usable id rather than throwing or returning null.
         ModelMetadataRegistry.SetDetectedVendorAvailability("anthropic", [ModelIds.ClaudeSonnet5]);
 
-        Assert.Equal(ModelIds.ClaudeOpus55, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus));
+        Assert.Equal(ModelIds.ClaudeOpus56, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus));
     }
 
     [Fact]
@@ -105,8 +107,8 @@ public sealed class ModelFamilyResolverTests : IDisposable
     public void RuntimeDefaultsThatUsedToHardcodeHaiku_NowResolveViaTheFamily()
     {
         Assert.Equal(ModelIds.ClaudeHaiku55, OrchestratorRunner.DefaultModel);
-        Assert.Equal(ModelIds.ClaudeSonnet55, AgentStudio.Docs.WikiMaintenanceModelService.DefaultModel);
-        Assert.Equal(ModelIds.ClaudeOpus55, AgentStudio.Cli.GenericCliExecutionService.DefaultOpusModel);
+        Assert.Equal(ModelIds.ClaudeSonnet56, AgentStudio.Docs.WikiMaintenanceModelService.DefaultModel);
+        Assert.Equal(ModelIds.ClaudeOpus56, AgentStudio.Cli.GenericCliExecutionService.DefaultOpusModel);
         Assert.Equal(ModelIds.Gpt62Sol, AgentStudio.Pipeline.PipelineStepModelDefaults.SupportModel);
         Assert.Equal(ModelIds.Gpt62Sol, AgentStudio.Drift.DriftPostStepRunner.DefaultModel);
     }

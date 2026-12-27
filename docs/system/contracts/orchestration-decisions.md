@@ -150,6 +150,24 @@ inventory of every hosted service and its owner is
 the engine, `GET /healthz/orchestration-engine` answers `ready` or
 `engine-not-live`.
 
+For the 2026-12-22 server checkout incident (AGT-5349), the acceptance
+backstop applies an earlier acceptance after the checkout is repaired. The
+`CheckoutIncidentRecoveryPolicy` validates the recorded lane history and
+review timestamp through `MonolithTransitionAdapter`. The host verifies the
+current delivery's published containment and the state machine rechecks the
+acceptance claim and source-card fences before applying the recovery. This is
+an application-recovery operation for an existing acceptance, so it uses the
+backstop's existing recovery authority.
+
+For a merge-gate transport wait (AGT-5300), `delivery-chain` carries the
+optional `gateHostWaitExpired` fact. Absent retains the legacy decision and
+subject identity. False holds an integrating Auto Review card, and true
+allows its existing escalation route. The host re-reads the exact gate
+receipt and the monitor's outage bound when submitting and applying the
+occurrence, so an expired wait gets a new decision subject even in Engine
+mode. The gate environment retry sweep reuses the saved review when the host
+answers, as it does for transport escalations.
+
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,
 source state and task-file write fence. A cleared `git-ancestor` condition
@@ -237,6 +255,20 @@ once, and at most 25 % of Ready held. `lane-entry-v1` with the `Running`
 window equals the `LaneSortApplier` order and `ParallelSlotPolicy` admissions
 (`DispatchPlanPolicyEquivalenceTests`). DS-5 records shadow plans. DS-6 applies the leased live plan through
 `DispatchPickupPolicy` on both pickup paths.
+
+AGT-5281: `GoalPausePickupPolicy.Decide(GoalPickupFacts)` refuses a card in a
+pickup lane whose `goal.key` names a paused Outcome, with reason
+`goal-paused` and the `GoalPaused(goalKey, pausedAt, pausedUntil?)` fact that
+holds it. A card outside the pickup lane, a card without a goal link and a
+card of a goal that is not paused are admitted, so running cards finish.
+`pausedUntil` is the Owner's planned resume date and releases nothing. The
+host `GoalPauseReader` reads the paused Outcomes of a project through
+`GoalService` from the published data snapshot, which starts no Git, once per
+dispatch pass (five seconds). An unreadable or warming snapshot holds no card.
+It submits the facts
+through `MonolithTransitionAdapter.GoalPickup`; the local pickup, the remote
+claim, the board hold, the hold sweep and the starvation watchdog apply the
+same decision.
 
 ## Decision grounds, shadow receipts and active coding choice
 
@@ -924,7 +956,9 @@ behaviour and never asks.
 rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind
 except `unavailable`), `HostMayExecute` (the reported envelope, else the host's
 latest receipt), `TerminalStatus` (red without the envelope or with a failed
-canary is `inconclusive`) and `LiftRefusal` for the Owner's lift of the current
+canary is `inconclusive`), `FirstMemoryFailure` (a failed command with high
+events and at least ten seconds of full memory stalls makes the receipt
+inconclusive before red-test triage) and `LiftRefusal` for the Owner's lift of the current
 stop. `PostMergeVerification.ForPlacement` measures the newest pending tip
 while a fresh-run request exists.
 
@@ -959,7 +993,12 @@ RT-5 (AGT-4006) adopts these hold rules in both integration hosts.
 names the blocking quarantine, test and folder. Scope facts include the test
 file, covering folders, confirmed suspect files, recursive fallback areas,
 expiry and repair, revert and owner exemptions. No latest-red predicate limits
-these holds. `IntegrationResultPolicy` maps both the wire and local held outcome
+these holds. `IntegrationQueuePriorityPolicy` recognizes the repair card from
+the active held quarantine facts independently of the develop disposition, as
+well as the existing open red-develop incident registration. The local queue
+uses the hold decision before selecting a delivery or planning a train, and
+rechecks pending deliveries on queue changes and the hold interval.
+`IntegrationResultPolicy` maps both the wire and local held outcome
 to requeue, with a thirty-second recheck and no repair round. Hosts apply that
 decision through `MonolithTransitionAdapter`; dispatcher consumption remains
 for DS-6. The shared contracts `TestQuarantinePolicy` owns file parsing and
@@ -1012,7 +1051,15 @@ not acquire a lease or pass a rollout gate; DS-7 owns those gates.
 expiry, dependency edges and slot decisions. Hosts pass the remaining routable
 pickup candidates so a skipped head cannot reserve capacity. A resumed card
 never overlaps itself. Owner pins, urgent, existing dependencies and project
-capacity remain the planner's hard constraints. Edges stay in the plan with
+capacity remain the planner's hard constraints. Optional quota order hints
+place unpinned, non-urgent cards ahead of other cards in their priority class
+until the hint or provider window expires. Optional quota holds skip those
+cards during slot admission with reason `quota-near-limit` and a named
+provider window reset. Quota and forecast holds share the existing cap of
+25 percent of Ready, at most 24 hours per hold and one renewal. Quota holds
+end by the reset at the latest. Absent quota terms preserve the existing
+dispatch behavior. Applied distribution rounds supply these terms
+(AGT-5246, see Quota distribution rounds below). Edges stay in the plan with
 the dispatcher origin; they never rewrite owner or Dossier edges. Exclusive
 marks survive reevaluation while their cards remain Ready or in flight.
 
@@ -1486,3 +1533,70 @@ windows of at least 24 hours with at least 20 comparable coding publications
 per arm. Counts and evidence references are Owner attestations. The
 standalone Task Server runtime-capacity authority returns an unsupported
 preview for this backend adapter.
+
+## Provider fit (AGT-5241, QD-D5 B)
+
+The embedded `backend/Policies/provider-fit.v1.json` table is loaded once at
+backend startup. Schema version 1 has a revision and ordered rules with unique
+IDs, a fit (`claude`, `codex` or `either`), and match criteria. A match is
+any case-insensitive module segment prefix, declared repository path glob
+(`*`, `?`, `**`), execution mode, or whole title word. Declared paths
+include prompt scope and explicit cited paths. The classifier considers all
+matching rules in table order. Mixed fits and unmatched cards yield `either`.
+An invalid table logs `provider-fit-table-invalid` and uses revision
+`unavailable` with no matches and fit `either`.
+
+`GET /api/projects/{project}/distribution/fit` requires project read access
+and returns an array for the project's Ready and Backlog cards (404 for an
+unknown project, 403 for denied access). Each row has `cardKey`, `lane`,
+`fit`, `ruleIds`, `tableRevision` and `evidence` (matched rule ID, field
+and value). The view has no routing or settings mutation. Table revisions
+change through recorded Owner decisions delivered as repository changes.
+
+### Quota distribution (AGT-5242)
+
+`QuotaDistributionPolicy.Decide(DistributionFacts)` computes the quota window
+states, bounded allowed actions, candidate refusals and a deterministic default
+plan. Callers supply account-specific outlooks, card fit, published equivalent
+routes with resolved tier and thinking ranks, fresh host acceptance, review
+steps, active moves, explicit move and cost limits, and the evaluation time.
+The policy implements QD-D2 B, QD-D3 A and QD-D4 B from the
+[quota distribution Dossier](../../quota-aware-distribution/index.html).
+Actions identify their account window and expire at its reset at the latest.
+The 98 percent weekly allowance is available only in the final six hours,
+with at least three projected points remaining and a fresh open five-hour
+window. The bounded plan reserves headroom and the move count for active
+actions. Metered targets also require an explicit Owner cost budget and an
+estimated cost within the remaining budget. Applying and restoring actions
+belongs to the subsequent applier slices.
+
+### Quota distribution rounds (AGT-5246)
+
+`QuotaDistributionRoundPolicy` holds the round rules of QD-D1 C and QD-D8 B.
+`Plan(mode, decision)` returns whether a round records, whether it applies and
+the chosen moves. `off` (also an unknown stored mode) records nothing.
+A decision that refuses the round with `single-provider` skips it without a
+record. `shadow` records the default plan without applying it. `rules` applies
+the default plan with chooser `rules`. `team` returns the default plan with
+chooser `rules-default` and `AwaitMember` when there are allowed moves, so the
+round waits `MemberWait` (10 minutes) for the Quota steward (AGT-5247).
+`MoveId` names allowed move `m<n>` by its position. `CheckMemberPlan` accepts a
+member plan only for the round it names, with every id in the allowed set,
+each once, and a one-line reason of at most 300 characters. Otherwise it
+refuses with `round-mismatch`, `move-not-allowed` (with the rejected ids),
+`move-duplicate` or `reason-invalid`. `MemberTimedOut` ends the wait with
+`member-timeout`; leaving `team` mode during the wait ends the round with
+`mode-changed`. `Due` runs a round 15 minutes after the previous one or at
+once when a signal was raised, but not while a team round waits for its
+member. `Signals` turns window states into
+`quota.reset-headroom` (state `use-before-reset`) and `quota.near-limit`
+(states `near-limit` and `blocked`). An occurrence stays current while its
+state holds and for at least one hour after it was raised. A provider window
+therefore raises at most one event per hour. Its key carries the hour it was
+raised in, so a restart within that hour reproduces the published key.
+`DispatchTerms` turns the order and hold actions of the latest recorded round
+into `QuotaOrderHint` and `QuotaHold` terms. Only an applied round that was not
+undone contributes, while the mode is `rules` or `team`. A later shadow round,
+an undo, the mode `off` or `shadow`, and the action's expiry or window reset
+end them. The rule revision `quota-distribution-rules.2026.12.1` is recorded
+with each round. Hosts call these rules through `MonolithTransitionAdapter`.

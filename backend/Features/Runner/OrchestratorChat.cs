@@ -6,7 +6,9 @@ using AgentStudio.Git;
 using AgentStudio.Orchestrator;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.StudioData;
 using AgentStudio.Tasks;
+using AgentStudio.TeamMembers;
 using AgentStudio.AdHoc;
 using AgentStudio.Prompts;
 using AgentStudio.Tokens;
@@ -241,11 +243,11 @@ public class OrchestratorChat
     }
 
     /// <summary>
-    /// Persist a chat-composer image under
+    /// Persist a chat-composer attachment under
     /// <c>&lt;watchPath&gt;/.orchestrator/chat-attachments/&lt;id&gt;.&lt;ext&gt;</c>.
-    /// Mirrors the per-job <c>attachments/</c> conventions (10 MB cap,
-    /// PNG / JPG / GIF / WEBP only) so the user's chat drafts and task
-    /// drafts behave the same way.
+    /// <see cref="OrchestratorChatAttachmentPolicy"/> decides what is accepted
+    /// (CH-11): PNG, JPEG and WebP images up to 5 MB, and UTF-8 text files up to
+    /// 200 KB, which the composer then sends as explicit context sources.
     /// </summary>
     public (string? FileName, string? RelativePath, string? Error) SaveAttachment(
         string watchPath,
@@ -255,10 +257,12 @@ public class OrchestratorChat
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return (null, null, "Missing watch path");
         if (content.Length == 0) return (null, null, "Empty file");
-        if (content.Length > 10 * 1024 * 1024) return (null, null, "File too large (max 10 MB)");
 
-        var ext = ResolveImageExtension(originalFileName, contentType);
-        if (ext == null) return (null, null, "Unsupported file type - only png, jpg, gif, webp allowed");
+        var classified = OrchestratorChatAttachmentPolicy.Classify(originalFileName, contentType, content.Length);
+        if (!classified.Accepted) return (null, null, classified.Error);
+        if (classified.Kind == OrchestratorChatAttachmentKind.Text
+            && OrchestratorChatAttachmentPolicy.ValidateText(originalFileName ?? "The file", content) is { } textError)
+            return (null, null, textError);
 
         var dir = Path.Combine(watchPath, ".orchestrator", "chat-attachments");
         Directory.CreateDirectory(dir);
@@ -267,7 +271,10 @@ public class OrchestratorChat
         string fullPath;
         do
         {
-            fileName = $"{Guid.NewGuid():N}"[..8] + ext;
+            var id = $"{Guid.NewGuid():N}"[..8];
+            fileName = classified.Kind == OrchestratorChatAttachmentKind.Text
+                ? OrchestratorChatAttachmentPolicy.StoredTextName(id, originalFileName, classified.Extension!)
+                : id + classified.Extension;
             fullPath = Path.Combine(dir, fileName);
         } while (File.Exists(fullPath));
 
@@ -297,29 +304,18 @@ public class OrchestratorChat
             ".jpg" or ".jpeg" => "image/jpeg",
             ".gif" => "image/gif",
             ".webp" => "image/webp",
+            var ext when OrchestratorChatAttachmentPolicy.TextExtensions.Contains(ext) => "text/plain; charset=utf-8",
             _ => "application/octet-stream"
         };
         return (full, ct);
     }
-
-    private static string? ResolveImageExtension(string? originalFileName, string? contentType)
-    {
-        var ext = string.IsNullOrWhiteSpace(originalFileName)
-            ? null
-            : Path.GetExtension(originalFileName).ToLowerInvariant();
-
-        if (ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp") return ext == ".jpeg" ? ".jpg" : ext;
-
-        return contentType?.ToLowerInvariant() switch
-        {
-            "image/png" => ".png",
-            "image/jpeg" or "image/jpg" => ".jpg",
-            "image/gif" => ".gif",
-            "image/webp" => ".webp",
-            _ => null
-        };
-    }
 }
+
+/// <summary>
+/// One accepted steering message within a session turn (AGT-5106). Replies stored before
+/// TM-12 may carry them; TM-12 stores a delivered follow-up as its own user turn instead.
+/// </summary>
+public sealed record OrchestratorChatSteeringMessage(string Id, DateTime At, string Text);
 
 /// <summary>
 /// One turn in the per-project orchestrator chat. <see cref="Role"/> is
@@ -345,6 +341,8 @@ public record OrchestratorChatTurn
     public DateTime? FirstEventAt { get; init; }
     public DateTime? FirstTextAt { get; init; }
     public string? ErrorMessage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<OrchestratorChatSteeringMessage>? SteeringMessages { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MemberInstanceId { get; init; }
@@ -392,6 +390,13 @@ public record OrchestratorChatTurn
     public IReadOnlyList<ChatDecisionResponse>? Decisions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ChatNotesReceiptResponse? Noted { get; init; }
+
+    /// <summary>
+    /// AGT-5165: the artifacts the reply's turn wrote, each a stored version or the reason it
+    /// was not stored. Null on turns without artifacts and on legacy entries.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChatArtifactOutcome>? Artifacts { get; init; }
 
     /// <summary>
     /// The structured question the reply asked in a fenced
@@ -476,7 +481,8 @@ public sealed record SendOrchestratorChatRequest(
     string? SelectionSource = null,
     OrchestratorContextEnvelope? ContextEnvelope = null,
     ChatQuestionAnswer? Answer = null,
-    string? CliType = null);
+    string? CliType = null,
+    ChatRecipientChoice? Recipient = null);
 
 /// <summary>
 /// Structured navigation context the frontend ships with every project-chat
@@ -527,7 +533,7 @@ public class OrchestratorChatService
     private readonly ITokenPricing _pricing;
     private readonly OrchestratorChat _chat;
     private readonly OrchestratorRunner _runner;
-    private readonly CodexAppServerChatRuntime? _chatSessions;
+    private readonly ChatSessionRuntime? _chatSessions;
     private readonly GlobalOrchestratorBootstrap _bootstrap;
     private readonly TaskScannerService _scanner;
     private readonly ILogger<OrchestratorChatService> _logger;
@@ -565,6 +571,9 @@ public class OrchestratorChatService
     private readonly ChatRecipientResolver? _recipients;
     private readonly ChatMemberGrounds? _memberGrounds;
     private readonly ChatMemberProposals? _memberProposals;
+    private readonly ChatArtifactStore? _artifacts;
+    /// <summary>Holds each conversation's model switch (AGT-5166).</summary>
+    private readonly OrchestratorSessionRegistry? _sessions;
 
     public OrchestratorChatService(ITokenPricing pricing,
         OrchestratorChat chat,
@@ -596,10 +605,14 @@ public class OrchestratorChatService
         ChatActionService? actions = null,
         ChatRecipientResolver? recipients = null,
         ChatMemberGrounds? memberGrounds = null,
-        CodexAppServerChatRuntime? chatSessions = null,
-        ChatMemberProposals? memberProposals = null)
+        ChatSessionRuntime? chatSessions = null,
+        ChatMemberProposals? memberProposals = null,
+        ChatArtifactStore? artifacts = null,
+        OrchestratorSessionRegistry? sessions = null)
     {
         _pricing = pricing;
+        _sessions = sessions;
+        _artifacts = artifacts;
         _actions = actions;
         _recipients = recipients;
         _memberGrounds = memberGrounds;
@@ -639,11 +652,61 @@ public class OrchestratorChatService
     /// <summary>The chat model allow-list, read on every call so a configuration reload applies (CH-10).</summary>
     public ChatModelAllowList ChatModels() => ChatModelAllowList.FromConfiguration(_config);
 
-    private ChatModelRoute ResolveChatModel(SendOrchestratorChatRequest req)
+    /// <summary>Refuse a send whose own CLI, model or effort the allow-list does not include.</summary>
+    private void ValidateRequestedChatModel(SendOrchestratorChatRequest req)
     {
-        var decision = ChatModelPolicy.Resolve(ChatModels(), req.CliType, req.Model, req.ThinkingLevel);
-        return decision.Route
-            ?? throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", decision.Refusal!);
+        var requested = new ChatModelChoice(req.CliType, req.Model, req.ThinkingLevel);
+        if (!requested.IsEmpty && ChatModelPolicy.Resolve(ChatModels(), req.CliType, req.Model, req.ThinkingLevel)
+                .Refusal is { } refusal)
+            throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", refusal);
+    }
+
+    /// <summary>
+    /// The route of a turn (AGT-5166): the model in the send body or the
+    /// conversation's stored switch, then the addressed member's chat model,
+    /// then the allow-list default.
+    /// </summary>
+    private ChatModelResolution ResolveChatModel(SendOrchestratorChatRequest req, OrchestratorContextKey? context,
+        ChatRecipientContext? recipientContext, TeamMemberActivationV1? member)
+    {
+        var list = ChatModels();
+        var conversation = new ChatModelChoice(req.CliType, req.Model, req.ThinkingLevel);
+        if (conversation.IsEmpty && context is not null && _sessions?.ReadChatModelOverride(context.Value) is { } stored)
+        {
+            // Only the person's own send is refused. A stored switch the list no longer
+            // allows is passed over, as the composer does, so the conversation keeps working.
+            if (ChatModelPolicy.Resolve(list, stored.CliType, stored.Model, stored.ThinkingLevel).Refusal is { } staleSwitch)
+                _logger.LogWarning("[orchestrator-chat] stored model switch of {Context} not allowed, passed over: {Refusal}",
+                    context.Value, staleSwitch);
+            else
+                conversation = new(stored.CliType, stored.Model, stored.ThinkingLevel);
+        }
+        var memberModel = member is null || recipientContext is null ? null
+            : _recipients?.MemberChatModel(recipientContext, member.InstanceId ?? member.TeamMemberId);
+        var resolution = ChatModelPolicy.ResolveConversation(list, conversation, memberModel);
+        if (resolution.MemberRefusal is { } memberRefusal)
+            _logger.LogWarning("[orchestrator-chat] member chat model of {Member} not allowed, default applies: {Refusal}",
+                member!.Handle, memberRefusal);
+        return resolution.Route is not null ? resolution
+            : throw new OrchestratorContextEnvelopeException("chat-model-not-allowed", resolution.Refusal!);
+    }
+
+    /// <summary>Each member of the preview with the route a chat with it runs on unless switched.</summary>
+    private ChatRecipientResponse WithChatModels(ChatRecipientResponse response, ChatRecipientContext? context)
+    {
+        if (context is null || _recipients is null) return response;
+        var list = ChatModels();
+        ChatRecipient? Decorate(ChatRecipient? member) => member is null ? null : member with
+        {
+            ChatModel = ChatModelPolicy.ResolveConversation(list, null,
+                _recipients.MemberChatModel(context, member.InstanceId)).Route,
+        };
+        return response with
+        {
+            Recipient = Decorate(response.Recipient),
+            Candidates = response.Candidates.Select(member => Decorate(member)!).ToArray(),
+            Successor = Decorate(response.Successor),
+        };
     }
 
     /// <summary>Read the transcript for a specific navigation context (MC-2).</summary>
@@ -718,11 +781,25 @@ public class OrchestratorChatService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Chat);
         if (ChatQuestionParser.NormalizeAnswer(req.Answer).Error is { } answerError)
             throw new OrchestratorContextEnvelopeException("chat-question-answer-invalid", answerError);
-        _ = ResolveChatModel(req);
+        ValidateRequestedChatModel(req);
         // The full resolver repeats this snapshot under the execution gate and
         // also validates repository paths before the user turn is persisted.
         _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
     }
+
+    /// <summary>
+    /// Store a follow-up the running turn's CLI read (TM-12) as a user turn, so
+    /// the transcript and the next turn's continuity show what the answer covers.
+    /// </summary>
+    internal Task AppendDeliveredFollowUpAsync(string projectName, string watchPath, OrchestratorContextKey? context,
+        SendOrchestratorChatRequest req, CancellationToken ct)
+        => AppendTurnAsync(projectName, watchPath, context, new OrchestratorChatTurn
+        {
+            Role = OrchestratorChatRoles.User,
+            Text = req.Text,
+            Attachments = req.Attachments,
+            Answer = ChatQuestionParser.NormalizeAnswer(req.Answer).Answer,
+        }, ct);
 
     internal async Task<ChatRecipientResponse> PreviewRecipientAsync(
         string projectName, string watchPath, OrchestratorContextKey context, string text, CancellationToken ct)
@@ -730,15 +807,15 @@ public class OrchestratorChatService
         ValidateSend(projectName, new SendOrchestratorChatRequest(text, Attachments: null), context, DateTime.UtcNow);
         var priorTurns = await ReadAsync(projectName, watchPath, context, 12, ct).ConfigureAwait(false);
         var facts = _recipients?.ReadContext(projectName, watchPath, context);
-        return ResolveRecipient(text, facts, priorTurns).Response;
+        return WithChatModels(ResolveRecipient(text, facts, priorTurns).Response, facts);
     }
 
     private ChatRecipientSelection ResolveRecipient(string text, ChatRecipientContext? context,
-        IReadOnlyList<OrchestratorChatTurn> priorTurns)
+        IReadOnlyList<OrchestratorChatTurn> priorTurns, ChatRecipientChoice? choice = null)
     {
         var previousAnswer = priorTurns.LastOrDefault(turn =>
             turn.Role == OrchestratorChatRoles.Orchestrator && !string.IsNullOrWhiteSpace(turn.Text));
-        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId) ?? ChatRecipientSelection.Studio;
+        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId, choice) ?? ChatRecipientSelection.Studio;
     }
 
     /// <summary>
@@ -778,6 +855,7 @@ public class OrchestratorChatService
         var queuedAt = DateTime.UtcNow;
         var localStarted = false;
         OrchestratorChatTurn? localOutcome = null;
+        string? localArtifactScratch = null;
         using var turnLease = remoteRoute is null && !_networked
             ? await EnterTurnGateAsync(gateKey, queuedAt, ct).ConfigureAwait(false)
             : null;
@@ -785,11 +863,11 @@ public class OrchestratorChatService
         {
             var priorTurns = await ReadAsync(projectName, watchPath, context, 12, ct).ConfigureAwait(false);
             var recipientContext = _recipients?.ReadContext(projectName, watchPath, context);
-            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns);
+            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns, req.Recipient);
             if (recipient.Refusal is { } refusal)
                 throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
 
-            var route = ResolveChatModel(req);
+            var route = ResolveChatModel(req, context, recipientContext, recipient.Member).Route!;
             var requestedCli = route.CliType;
             var requestedModel = route.Model;
             var thinkingLevel = route.ThinkingLevel;
@@ -825,6 +903,8 @@ public class OrchestratorChatService
             }
 
             var workingDirectory = ResolveWorkingDirectory(projectName, watchPath);
+            // AGT-5165: a project chat turn may write artifacts into a fresh scratch folder.
+            var artifactProject = ArtifactProject(projectName);
             var startedAt = DateTime.UtcNow;
             if (remoteRoute is null && !_networked)
             {
@@ -897,9 +977,11 @@ public class OrchestratorChatService
                                 requestedCli,
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
-                                invocation with { SelectionId = quotaPlan?.SelectionEventId }).ConfigureAwait(false);
+                                invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing,
+                                RemoteSessionTurn(stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd()),
+                                artifacts: artifactProject is not null).ConfigureAwait(false);
                             remoteResult = remote;
-                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt);
+                            timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(
                                 remote.Success,
                                 remote.ReplyText,
@@ -957,6 +1039,7 @@ public class OrchestratorChatService
                     }
                     else
                     {
+                        localArtifactScratch = artifactProject is null ? null : CreateLocalArtifactScratch(timing.TurnId);
                         result = await RunLocalSelectedRouteAsync(_runner, _quotaAdmission?.Selection,
                             requestedCli, requestedModel, thinkingLevel, fullPrompt, workingDirectory,
                             projectName, watchPath, ct,
@@ -967,7 +1050,7 @@ public class OrchestratorChatService
                                 projectName, watchPath, contextReceipt.ContextKey, fullPrompt,
                                 promptComposition.Preamble, promptComposition.Grounds, promptComposition.Continuity,
                                 req.Text.TrimEnd(), req.Attachments, stream, promptComposition.Member),
-                            _chatSessions, sender);
+                            _chatSessions, sender, localArtifactScratch);
                     }
                 }
             }
@@ -1091,10 +1174,20 @@ public class OrchestratorChatService
             // CH-9: a valid studio-question block becomes the turn's question;
             // a malformed one stays in the text.
             var parsedQuestion = ChatQuestionParser.Parse(parsedReply.Text);
+            var artifactOutcomes = artifactProject is null ? null
+                : StoreArtifacts(artifactProject, remoteResult is null ? CollectLocalArtifacts(localArtifactScratch)
+                    : remoteResult.Artifacts, recipient.Response.Recipient?.Handle, timing, persistCt);
+            var replyText = executionNote is null ? parsedQuestion.Text : $"{executionNote}\n\n{parsedQuestion.Text}";
+            // Every outcome also reaches the reply text, so each transcript store keeps it and a
+            // rejected artifact reaches the person: "Wrote pomodoro/v2." or why it was not saved.
+            if (artifactOutcomes is { Count: > 0 })
+                replyText = (replyText.TrimEnd() + "\n\n" + string.Join("\n", artifactOutcomes.Select(outcome =>
+                    outcome.Version is { } version ? $"Wrote {outcome.Name}/v{version}." : outcome.Label))).TrimStart();
             var reply = new OrchestratorChatTurn
             {
                 Role = OrchestratorChatRoles.Orchestrator,
-                Text = executionNote is null ? parsedQuestion.Text : $"{executionNote}\n\n{parsedQuestion.Text}",
+                Text = replyText,
+                Artifacts = artifactOutcomes,
                 Question = parsedQuestion.Question,
                 Model = result.Model,
                 CliType = result.CliType,
@@ -1151,7 +1244,62 @@ public class OrchestratorChatService
             if (localStarted)
                 _localChatUsage?.Complete(userTurn.Id, localOutcome?.TokenUsage,
                     localOutcome?.Model, localOutcome?.FinishedAt ?? DateTime.UtcNow);
+            if (localArtifactScratch is not null)
+            {
+                try { ChatArtifactRules.DeleteScratch(localArtifactScratch); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogWarning(ex, "Chat artifact scratch folder {Path} could not be removed.", localArtifactScratch);
+                }
+            }
         }
+    }
+
+    /// <summary>Local chat turns write artifacts below this folder, outside every project checkout.</summary>
+    internal static string LocalArtifactScratchRoot =>
+        Path.Combine(Path.GetTempPath(), "agent-studio-chat-artifacts");
+
+    /// <summary>A fresh scratch folder for a local turn; without one the turn runs without artifacts.</summary>
+    private string? CreateLocalArtifactScratch(string turnId)
+    {
+        try { return ChatArtifactRules.CreateScratch(LocalArtifactScratchRoot, turnId); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _logger.LogWarning(ex, "Chat turn {TurnId} runs without artifacts: its scratch folder could not be created.", turnId);
+            return null;
+        }
+    }
+
+    /// <summary>The project a chat turn may write artifacts for, or null when the turn may not.</summary>
+    private ProjectRecord? ArtifactProject(string projectName) =>
+        _artifacts is null || string.IsNullOrWhiteSpace(projectName) ? null
+            : _artifacts.FindProject(projectName) is { WorkspaceId.Length: > 0 } project ? project : null;
+
+    private IReadOnlyList<ChatArtifactUpload>? CollectLocalArtifacts(string? scratch)
+    {
+        if (scratch is null) return null;
+        try { return ChatArtifactRules.Collect(scratch); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Chat artifact scratch folder {Path} could not be read.", scratch);
+            return [new("artifacts", Rejection: "The artifacts of this turn could not be read.")];
+        }
+    }
+
+    /// <summary>
+    /// Commits a successful turn's artifacts as the next versions and reports each stored version
+    /// on the turn stream. A version is announced only after its data commit succeeded.
+    /// </summary>
+    private IReadOnlyList<ChatArtifactOutcome>? StoreArtifacts(ProjectRecord project,
+        IReadOnlyList<ChatArtifactUpload>? uploads, string? ownerMember, OrchestratorChatTurnStream timing,
+        CancellationToken ct)
+    {
+        if (uploads is not { Count: > 0 } || _artifacts is null) return null;
+        ct.ThrowIfCancellationRequested();
+        var outcomes = _artifacts.Commit(project, uploads, ownerMember, timing.TurnId, DateTime.UtcNow);
+        foreach (var outcome in outcomes)
+            if (outcome.Version is { } version) timing.RecordArtifactVersion(outcome.Name, version);
+        return outcomes;
     }
 
     /// <summary>
@@ -1225,6 +1373,23 @@ public class OrchestratorChatService
         _ => cli,
     };
 
+    /// <summary>
+    /// The session form of a streamed remote turn (E1): the Runner keeps one CLI
+    /// session per conversation, that is per context and team member. Synchronous
+    /// sends and an installation with the session runtime off stay one-shot.
+    /// </summary>
+    private RemoteChatSessionTurn? RemoteSessionTurn(OrchestratorChatTurnStream? stream, string contextKey,
+        OrchestratorChatPromptComposition composition, string userText)
+    {
+        if (stream is null || !ChatSessionPolicy.Enabled(_config["Orchestrator:ChatSessionRuntime"])) return null;
+        var member = composition.Member;
+        return new RemoteChatSessionTurn(
+            member is null ? contextKey : $"{contextKey}#{member.InstanceId}",
+            ChatSessionPrompts.ContextHash(composition.Grounds, member?.Instructions),
+            ChatSessionPrompts.Refresh(composition.Grounds, member?.Instructions, userText),
+            userText);
+    }
+
     internal const string RemoteAgyUnsupportedMessage =
         "The project's Runner cannot run agy chat turns yet. Choose a Claude or Codex model for this chat.";
 
@@ -1235,7 +1400,8 @@ public class OrchestratorChatService
         string workingDirectory, string projectName, string watchPath,
         CancellationToken ct, Action<QuotaAdmissionPlan>? recordDecision = null,
         Action<string, string, string?>? recordSelectedModel = null,
-        ChatRuntimeTurn? chatTurn = null, CodexAppServerChatRuntime? sessions = null, ChatSessionSender? sender = null)
+        ChatRuntimeTurn? chatTurn = null, ChatSessionRuntime? sessions = null, ChatSessionSender? sender = null,
+        string? artifactScratch = null)
     {
         var plan = selection?.Select(ModelSelectionCall.FromAdmission(
             new QuotaAdmissionRequest(requestedCli, requestedModel, thinkingLevel,
@@ -1261,7 +1427,15 @@ public class OrchestratorChatService
         var turn = chatTurn ?? new ChatRuntimeTurn(cli, model, effort, workingDirectory,
             projectName, watchPath, "", prompt, "", "", "", "");
         var oneShot = new OneShotChatTurnRuntime(runner);
-        var runtime = sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
+        // AGT-5165: only a one-shot Claude or Codex turn may write artifacts, because Studio can
+        // narrow its posture to the scratch folder; a session keeps the read-only posture it was
+        // opened with. A turn offered a scratch folder therefore runs one-shot, like on a Runner.
+        // Other CLIs stay read-only and are not told about the folder.
+        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli);
+        var runtime = writable ? oneShot : sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
+        if (writable)
+            turn = turn with { Prompt = turn.Prompt + "\n\n" + ChatArtifactRules.Instructions(artifactScratch!, turn.WorkingDirectory) };
+        using var artifactScope = writable ? ChatArtifactScope.Enter(artifactScratch!) : null;
         var outcome = await runtime.RunAsync(turn with { CliType = cli, Model = model, ThinkingLevel = effort }, ct);
         return outcome with
         {
@@ -1820,8 +1994,47 @@ public class OrchestratorChatService
                 case OrchestratorContextReferenceKinds.Commit:
                     blocks.Add(ResolveCommit(projectName, reference.Reference));
                     break;
+                case OrchestratorContextReferenceKinds.ChatAttachment:
+                    blocks.Add(ResolveChatAttachmentText(projectName, watchPath, reference.Reference));
+                    break;
             }
         }
+    }
+
+    /// <summary>
+    /// A text file the composer uploaded (CH-11). The reference names a file
+    /// directly under <c>.orchestrator/chat-attachments/</c>; any other shape
+    /// is refused like a path that escapes the checkout.
+    /// </summary>
+    private static ResolvedContextBlock ResolveChatAttachmentText(string projectName, string watchPath, string reference)
+    {
+        const string prefix = "chat-attachments/";
+        var fileName = reference.StartsWith(prefix, StringComparison.Ordinal) ? reference[prefix.Length..] : "";
+        if (fileName.Length == 0 || fileName.Contains("..") || fileName.Contains('/') || fileName.Contains('\\'))
+            throw new OrchestratorContextEnvelopeException(
+                "context-path-traversal",
+                $"Context reference '{reference}' is not a chat attachment.");
+        var sourceId = $"chat-attachment:{projectName}/{fileName}";
+        var (path, contentType) = OrchestratorChat.ResolveAttachmentPath(watchPath, fileName);
+        if (path is null)
+            return ResolvedContextBlock.Unavailable(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+                "unresolved", "The attached text file no longer exists.", isExplicit: true);
+        if (contentType?.StartsWith("text/", StringComparison.Ordinal) != true
+            || new FileInfo(path).Length > OrchestratorChatAttachmentPolicy.MaxTextBytes)
+            return ResolvedContextBlock.Unavailable(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+                "blocked", "Only text attachments up to 200 KB are eligible for text context.", isExplicit: true);
+        string content;
+        try
+        {
+            content = File.ReadAllText(path, new UTF8Encoding(false, true));
+        }
+        catch (DecoderFallbackException)
+        {
+            return ResolvedContextBlock.Unavailable(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+                "blocked", "The attached file is not UTF-8 text.", isExplicit: true);
+        }
+        return ResolvedContextBlock.Included(sourceId, OrchestratorContextReferenceKinds.ChatAttachment,
+            content, revision: null, freshness: "submitted", isExplicit: true);
     }
 
     private ResolvedContextBlock ResolveCommit(string projectName, string reference)
@@ -2182,6 +2395,8 @@ public class OrchestratorChatService
         var builder = new StringBuilder();
         foreach (var turn in turns)
         {
+            foreach (var message in turn.SteeringMessages ?? [])
+                builder.Append("Operator [").Append(message.Id).Append("]: ").AppendLf(message.Text.Trim());
             if (string.IsNullOrWhiteSpace(turn.Text)) continue;
             builder.Append(turn.Role == OrchestratorChatRoles.User ? "Operator" : turn.MemberHandle ?? "Orchestrator")
                 .Append(" [").Append(turn.Id).Append("]: ")
@@ -2543,6 +2758,39 @@ public class OrchestratorChatService
             projectName,
             repository.RepositoryUrl,
             repository.DefaultBranch);
+    }
+
+    /// <summary>
+    /// The turn's images for a CLI that takes image files (CH-11): inline bytes
+    /// as sent, and stored composer uploads read from
+    /// <c>.orchestrator/chat-attachments/</c>. Text attachments and files that
+    /// are gone are skipped; they reach the prompt as context instead.
+    /// </summary>
+    internal static IReadOnlyList<CliOneShotImage>? LoadAttachmentImages(
+        string watchPath, IEnumerable<OrchestratorChatAttachment>? attachments)
+    {
+        const string prefix = "chat-attachments/";
+        var images = new List<CliOneShotImage>();
+        foreach (var attachment in attachments ?? [])
+        {
+            if (ExtractInlineImages([attachment]) is [var inline])
+            {
+                images.Add(inline);
+                continue;
+            }
+            if (!attachment.RelativePath.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var (path, mime) = OrchestratorChat.ResolveAttachmentPath(watchPath, attachment.RelativePath[prefix.Length..]);
+            if (path is null || mime?.StartsWith("image/", StringComparison.Ordinal) != true) continue;
+            try
+            {
+                images.Add(new CliOneShotImage(Convert.ToBase64String(File.ReadAllBytes(path)), mime));
+            }
+            catch (IOException exception)
+            {
+                SilentCatch.Note(exception, "OrchestratorChat: chat attachment image vanished before the turn");
+            }
+        }
+        return images.Count == 0 ? null : images;
     }
 
     /// <summary>

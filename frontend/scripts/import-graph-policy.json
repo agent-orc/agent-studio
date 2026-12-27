@@ -14,6 +14,10 @@
     "access": [
       "features/access/index.ts"
     ],
+    "goals": [
+      "features/goals/index.ts",
+      "features/goals/lazy.ts"
+    ],
     "board": [
       "features/board/index.ts"
     ],
@@ -97,6 +101,9 @@
     ],
     "server-checkout": [
       "features/server-checkout/index.ts"
+    ],
+    "host-recovery": [
+      "features/host-recovery/index.ts"
     ],
     "server-readiness": [
       "features/server-readiness/index.ts"

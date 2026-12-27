@@ -17,6 +17,8 @@ export interface ChatSendSnapshot {
   model: string | null;
   thinkingLevel: FollowUpSendBody['thinkingLevel'];
   selectionSource: FollowUpSendBody['selectionSource'];
+  /** TM-5: the recipient chosen in the composer for this message; absent lets the backend resolve it. */
+  recipient?: FollowUpSendBody['recipient'];
 }
 
 /**
@@ -37,5 +39,6 @@ export function buildChatSendBody(snapshot: ChatSendSnapshot): FollowUpSendBody 
     thinkingLevel: snapshot.thinkingLevel,
     selectionSource: snapshot.selectionSource,
     ...(snapshot.answer ? { answer: snapshot.answer } : {}),
+    ...(snapshot.recipient ? { recipient: snapshot.recipient } : {}),
   };
 }

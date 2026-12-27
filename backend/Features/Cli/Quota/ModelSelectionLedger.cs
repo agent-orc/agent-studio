@@ -40,6 +40,7 @@ public sealed record ModelSelectionEvent
     public ModelSelectionEquivalence? Equivalence { get; init; }
     public DateTimeOffset? ReturnToPrimaryAt { get; init; }
     public string? ClosesId { get; init; }
+    public string? DistributionMoveId { get; init; }
     public string? ExecutionId { get; init; }
     public string? ExecutionProvider { get; init; }
     public bool ProviderFailure { get; init; }
@@ -108,6 +109,7 @@ public sealed class ModelSelectionLedger
                     && e.AttemptId == sanitized.AttemptId && e.Round == sanitized.Round
                     && e.Quota?.SubscriptionKey == sanitized.Quota?.SubscriptionKey
                     && e.AccountQuota == sanitized.AccountQuota
+                    && e.DistributionMoveId == sanitized.DistributionMoveId
                     && e.AdmissionOutcome == sanitized.AdmissionOutcome
                     && e.From == sanitized.From && e.To == sanitized.To && e.At.UtcDateTime.Date == sanitized.At.UtcDateTime.Date);
                 if (prior is not null && !string.IsNullOrWhiteSpace(prior.TaskKey))

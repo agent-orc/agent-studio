@@ -78,6 +78,14 @@ internal static class ProjectsRegistration
             registrationOrder.Add(440, () => registrations.AddHostedService<EnvironmentHealthWorker>());
         registrations.AddSingleton<ProjectDeploymentCompiler>();
         registrations.AddSingleton<ProjectSettingsService>();
+        registrations.AddSingleton(sp => new StepRouteWriter(sp.GetRequiredService<ProjectSettingsService>(), project =>
+        {
+            if (AgentStudio.Host.TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())) return;
+            ProjectSettingsEndpoints.ReplanQueuedReviewAttempts(project, sp.GetRequiredService<ProjectSettingsService>(),
+                sp.GetRequiredService<AgentStudio.Registry.ProjectRegistry>(), sp.GetRequiredService<AgentStudio.Git.GitService>(),
+                sp.GetRequiredService<AgentStudio.Review.RemoteReviewPlanBuilder>(),
+                sp.GetRequiredService<AgentStudio.Runner.ReviewAttemptTaskLifecycleService>());
+        }));
         registrations.AddSingleton<HostedGit.HostedGitRepository>();
         registrations.AddSingleton<ProjectRepositoryVisibility>();
         registrations.AddSingleton<ProjectRepositoryVisibilitySync>();

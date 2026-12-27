@@ -23,7 +23,7 @@
         <section class="skills" aria-labelledby="skill-list-heading">
           <h2 id="skill-list-heading" class="list-heading">
             {{ entries.length }} {{ entries.length === 1 ? 'skill package' : 'skill packages' }}
-            @if (errorCount()) { <span class="list-heading__errors">· {{ errorCount() }} with an invalid sidecar</span> }
+            @if (errorCount()) { <span class="list-heading__errors">· {{ errorCount() }} with errors</span> }
           </h2>
           <div class="skill-columns studio-label" aria-hidden="true">
             <span>Skill</span><span>Kind</span><span>Owner role</span><span>Loaded by</span><span>Triggers</span>
@@ -36,10 +36,13 @@
                   (click)="select(entry, true)" (keydown)="onListKey($event, index)">
                   {{ entry.id ?? entry.package }}
                   @if (entry.version) { <span class="skill-version">v{{ entry.version }}</span> }
+                  @if (releases().get(entry.package); as status) {
+                    <app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" />
+                  }
                 </button>
                 @if (entry.error) {
                   <span class="skill-error">
-                    <app-status-indicator tone="danger" label="Invalid sidecar" [compact]="true" />
+                    <app-status-indicator tone="danger" label="Package error" [compact]="true" />
                     <span>{{ entry.error }}</span>
                   </span>
                 } @else {
@@ -58,12 +61,15 @@
           <section class="skill-detail" aria-labelledby="skill-detail-heading" data-testid="skill-detail">
             <h2 id="skill-detail-heading" tabindex="-1" #detailHeading>{{ entry.id ?? entry.package }}</h2>
             @if (entry.error) {
-              <app-status-indicator tone="danger" label="Invalid sidecar" />
+              <app-status-indicator tone="danger" label="Package error" />
               <p class="detail-error">{{ entry.error }}</p>
-              <p class="muted">Package <code>{{ entry.package }}</code> ships a <code>skill.json</code> the validator rejects, so no run can select it until the sidecar is fixed.</p>
+              <p class="muted">Package <code>{{ entry.package }}</code> cannot be selected by a run until its error is resolved.</p>
             } @else {
               <dl class="facts">
                 <div><dt>Version</dt><dd>{{ entry.version }}</dd></div>
+                @if (releases().get(entry.package); as status) {
+                  <div><dt>Release status</dt><dd><app-status-indicator [tone]="status.tone" [label]="status.label" [compact]="true" /></dd></div>
+                }
                 <div><dt>Kind</dt><dd>{{ kindLabel(entry.kind) }}</dd></div>
                 <div><dt>Owner role</dt><dd>{{ entry.ownerRoleId }}</dd></div>
                 <div><dt>Loaded by</dt><dd>{{ entry.roles.join(', ') }}</dd></div>
@@ -87,7 +93,11 @@
                     <ul class="usage" data-testid="skill-usage">
                       @for (card of data.usage; track card.projectId + card.cardKey) {
                         <li>
-                          <div class="usage-card"><strong>{{ card.cardKey }}</strong><span>{{ card.title ?? 'Card no longer on the board' }}</span></div>
+                          @if (cardHref(card); as href) {
+                            <a class="usage-card usage-card--link" [href]="href" [attr.data-testid]="'skill-usage-card-' + card.cardKey"><strong>{{ card.cardKey }}</strong><span>{{ card.title }}</span></a>
+                          } @else {
+                            <div class="usage-card"><strong>{{ card.cardKey }}</strong><span>Card no longer on the board</span></div>
+                          }
                           <div class="usage-meta muted">
                             <span>{{ card.projectName }}</span>
                             @if (card.state) { <span>{{ laneName(card.state) }}</span> }
@@ -102,8 +112,93 @@
                   }
                 }
               </div>
+              @if (detail(); as data) {
+                <div class="detail-section">
+                  <h3>Project pins</h3>
+                  @if (data.pins.length) {
+                    <ul class="usage" data-testid="skill-pins">
+                      @for (pin of data.pins; track pin.projectId) {
+                        <li [attr.data-testid]="'skill-pin-' + pin.projectId">
+                          <div class="usage-card"><strong>{{ pin.projectName }}</strong><span>v{{ pin.version }} · <code [title]="pin.digest">{{ pin.digest.slice(0, 12) }}</code></span></div>
+                          <div class="usage-meta muted">
+                            <span>Set by {{ pin.setBy }}</span>
+                            <time [attr.datetime]="pin.setAtUtc">{{ pin.setAtUtc | date: 'dd.MM. HH:mm' }}</time>
+                          </div>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="muted" data-testid="skill-unpinned">No project pins this skill. Runs follow the workspace release status.</p>
+                  }
+                </div>
+                <div class="detail-section" data-testid="skill-findings">
+                  <h3>Review findings</h3>
+                  @for (group of data.findings; track group.version) {
+                    <div class="finding-version" [attr.data-testid]="'skill-findings-' + (group.version ?? 'unknown')">
+                      <div class="finding-version__head">
+                        <h4>{{ group.version ? 'v' + group.version : 'Unknown version' }} · {{ group.findings.length }} {{ group.findings.length === 1 ? 'finding' : 'findings' }}</h4>
+                        <button type="button" class="btn btn--ghost" [disabled]="proposalBusy()" (click)="proposeRevision(group)"
+                          [attr.data-testid]="'skill-propose-revision-' + (group.version ?? 'unknown')">Propose revision</button>
+                      </div>
+                      <ul class="findings">
+                        @for (finding of group.findings; track finding.projectId + finding.cardKey + finding.aspect + finding.subject + finding.violation + finding.atUtc) {
+                          <li>
+                            <div class="finding-text"><strong>{{ finding.section ?? 'No section named' }}</strong><span>{{ finding.violation }}</span></div>
+                            <div class="usage-meta muted">
+                              <span>{{ finding.cardKey }}</span>
+                              <span>{{ finding.projectName }}</span>
+                              <span>{{ finding.aspect }}</span>
+                              <code>{{ finding.evidence }}</code>
+                              <time [attr.datetime]="finding.atUtc">{{ finding.atUtc | date: 'dd.MM. HH:mm' }}</time>
+                            </div>
+                          </li>
+                        }
+                      </ul>
+                    </div>
+                  } @empty {
+                    <p class="muted" data-testid="skill-no-findings">No review finding names this skill yet.</p>
+                  }
+                  @if (proposalError()) {
+                    <p class="request-error" role="alert">{{ proposalError() }}</p>
+                  }
+                  @if (createdCard(); as card) {
+                    <p role="status" data-testid="skill-revision-created">Revision card created in Backlog.
+                      @if (card.href) { <a [href]="card.href">Open card</a> }
+                    </p>
+                  }
+                  @if (proposal(); as draft) {
+                    <section class="proposal" aria-labelledby="skill-proposal-heading" data-testid="skill-revision-preview">
+                      <h4 id="skill-proposal-heading" tabindex="-1" #proposalHeading>Revision card preview</h4>
+                      <dl class="facts">
+                        <div><dt>Skill</dt><dd>{{ draft.skillId }}</dd></div>
+                        <div><dt>Version</dt><dd>{{ draft.version ?? 'Unknown' }}</dd></div>
+                        <div><dt>Owner role</dt><dd>{{ draft.ownerRoleId }}</dd></div>
+                        <div><dt>Findings</dt><dd>{{ draft.findings }}</dd></div>
+                      </dl>
+                      <label class="proposal-project">Project
+                        <select [value]="proposalProject()" (change)="proposalProject.set($any($event.target).value)" data-testid="skill-revision-project">
+                          @for (target of draft.projects; track target.id) {
+                            <option [value]="target.id">{{ target.name }} · {{ target.findings }} {{ target.findings === 1 ? 'finding' : 'findings' }}</option>
+                          }
+                        </select>
+                      </label>
+                      <p><strong>{{ draft.title }}</strong></p>
+                      <pre class="proposal-brief">{{ draft.promptMarkdown }}</pre>
+                      <p class="muted">The card lands in Backlog. The skill package stays unchanged; the revision publishes a new version.</p>
+                      <div class="proposal-actions">
+                        <button type="button" class="btn btn--primary" [disabled]="proposalBusy() || !proposalProject()" (click)="confirmRevision()"
+                          data-testid="skill-revision-confirm">{{ proposalBusy() ? 'Creating…' : 'Create card' }}</button>
+                        <button type="button" class="btn btn--ghost" [disabled]="proposalBusy()" (click)="cancelRevision()">Cancel</button>
+                      </div>
+                    </section>
+                  }
+                </div>
+              }
             }
           </section>
+          @if (entry.id && !entry.error) {
+            <app-skill-outcomes class="library-outcomes" [workspaceId]="workspaceId()" [skillId]="entry.id" />
+          }
         }
       </div>
     } @else {

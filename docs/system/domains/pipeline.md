@@ -218,13 +218,31 @@ A per-task gate whose targeted repeat confirms named test failures compares
 only those tests on the integration merge base, with the necessary preparation
 and builds. Each test that passes or is absent on the base counts against the
 card. If every confirmed test also fails on the base, the gate records
-`baseline=red` and triage assigns the integration branch as the cause. Mixed
+`baseline=red` and `baseline-same-failure=true` and triage assigns the integration branch as the cause. Mixed
 results record `baseline=green` and only the card's failures in the diagnosis.
 An unavailable base records `baseline=unavailable` with the cause and charges
 the card. The narrow comparison bypasses the whole-baseline verdict cache
 and does not start a clean repeat. For other parsed failures, a green baseline
 and a clean repeat of the failed tests establish the card finding even when
 fingerprint history is unavailable.
+
+A completed merge-gate command that fails again on the same candidate in a
+fresh checkout is a deterministic product failure. The gate runs or reuses
+the integration baseline for that command, using the pre-merge tip supplied
+with the delivery diff in preference to a moving integration ref. A red
+comparison with the same failing fingerprint assigns `integration-branch`, a green comparison assigns `product`
+to the delivery, and an unavailable comparison assigns `undecidable` with the
+missing baseline evidence, unless a compiler error points to a file changed by
+the delivery, which is product evidence. These verdicts enter the product failure path and
+spend no gate host repair attempt, even if the command reports no named tests
+or compiler errors. A baseline cache hit must prove the same command ran
+successfully. Crash evidence takes precedence over a reproduced failure,
+including compiler exit 139, `System.ExecutionEngineException`, the CAC-18
+toolchain startup signatures, memory kills and stage stalls. Those retain the
+applicable environment kind and existing retry policy. When a command reports
+failed tests, crash text in test names or assertion messages alone does not
+establish a toolchain fault. Recorded process termination and a crash found by
+the clean diagnostic repeat retain precedence.
 
 ### Shared affected-suite selection (AGT-4031)
 
@@ -478,7 +496,10 @@ connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
 On the coding host a suite starts only while at most half of its coding slots
-are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). Above that share
+are in use (`PostMergeCodingShare.MaximumBusyShare`, AGT-4234). The share counts
+only the coding slots of that runner, the slots a reservation can hold; slots of
+other runners, reviews and gates on the same machine are left to the load and
+memory checks (AGT-5344). Above that share
 the run waits also when its window is due, logs
 `post-merge waiting: coding slots 6/8 in use, above the post-merge share of 50%`,
 and reports that sentence as the window's admission reason. Its test commands
@@ -1307,9 +1328,15 @@ and never extends its expiry.
 
 A refusal names the quarantine id, test, folder and repair. Remote publication
 keeps `blocked-failing-area` and its existing retry-budget exemption. The local
-merge records a pending `BlockedFailingArea` result. Its delivery coordinator
-requeues it after thirty seconds without completing the delivery or starting a
-repair round, so unrelated deliveries and repairs can pass. The runner state
+delivery coordinator checks the same hold scope before dequeue,
+train planning and speculative integration. Held deliveries remain pending outside
+the runnable lane, with the blocking test and repair card shown in their queue
+position. When only held deliveries wait, the lane has no runnable delivery and
+rechecks admission on queue changes or the thirty-second hold interval. A repair
+named by an active held quarantine receives the repair tier regardless of develop
+state. Conflict-recovery ordering is unchanged. The local merge retains its
+`BlockedFailingArea` check as a final admission check and requeues a delivery
+if a hold was introduced after admission. The runner state
 route exposes typed `holds` with paths, expiry and exemptions. DS-6 has not landed
 in this checkout, so dispatcher admission is unchanged; those facts are its
 future pick-gate input.
@@ -1697,6 +1724,10 @@ concurrent requests for the same key cannot both execute. `GateVerdictSource`
 marks `Executed` and `CacheHit` separately in the result and pipeline step;
 `gate_verdict_cache_hit` carries the original run ID, time, SHA, digest and
 evidence path in the task timeline. A cached step records zero execution time.
+For a cached red command, diagnosis compares its original process evidence
+against the current integration baseline and a fresh candidate repeat. The
+receipt carries the current attribution, including when a previously available
+baseline is unavailable.
 
 Operators can read `GET /api/projects/{projectName}/gate-result-cache` for the
 same-SHA re-test rate: repeated SHA executions divided by executions in the
@@ -2658,6 +2689,39 @@ after gate and source-repository cleanup; otherwise the directory is retained
 with a cancellation marker for diagnosis. The remote machine lock continues
 to serialize gates, including a worker still completing bounded cleanup.
 
+### One run deadline (AGT-5317)
+
+A gate run has one deadline: the run limit, starting when the run holds its
+machine slot. Checkout, project preparation, verification, the diagnosis
+baseline run and the diagnosis clean repeat all spend it; a stage never gets
+more than the deadline has left. The one measured contention extension of
+verification moves the deadline with it; a diagnosis side never extends it.
+A diagnosis side that cannot start or finish before the deadline is skipped
+or cut, its processes end, and the run's own verdict stands with the reason
+suffix `diagnosis <baseline|clean-repeat> <skipped: run deadline reached|cut
+at run deadline>` and no diagnosis. Thirty seconds after the deadline a
+backstop cancels whatever no stage budget bounds and returns a `Timeout`
+failure with budget `gate-run-deadline`. A run that used up its deadline
+carries `runDeadline` in its result: limit, elapsed time, the phase and stage
+that were running, and the finished stages with their times and outcomes.
+
+Each stage process carries `AGENTSTUDIO_GATE_STAGE_MARK`. When a stage is
+killed, or its output pipes stay open ten seconds after it ended, the runner
+also ends marked processes that left the process tree (on Linux, found
+through `/proc`). A reparented child can therefore no longer hold a run past
+its deadline.
+
+The worker writes `REMOTE_GATE_PHASE <runId> <phase> <workerElapsedMs>` on
+each phase change (`source`, `queue`, `checkout`, `preparation`,
+`verification`, `diagnosis-baseline`, `diagnosis-clean-repeat`, `finishing`,
+`cleanup`, `result-written`); the transport logs it as
+`remote_gate_worker_phase`. The worker ends itself at its own deadline
+(`overallTimeoutSeconds`: source budget, queue wait and run limit) and writes
+`response.json`. The outer `timeout --signal=TERM --kill-after=20s` is that
+deadline plus two minutes, so it never races the worker's own end. If the
+outer limit or SSH still ends the worker after it wrote `response.json`, the
+transport reads that result (`remote_gate_worker_exit_after_result`).
+
 ## Full gate parallel phases (AGT-5192)
 
 An explicitly declared `parallelGroup` allows adjacent independent commands
@@ -3223,6 +3287,29 @@ comparison before Quality Studio's verdict contract can decide a review.
   subject, card attribution, or local task branch, including local deliveries
   with no review subject. A contained delivery stays Completed and a lane-scoped
   operator feed warning replaces the per-card fallback.
+  Before integration, Studio checks Git object connectivity in the server
+  checkout, including unpublished refs. A damaged object store raises the
+  project-scoped `server-checkout-damaged` alarm. Empty loose objects are
+  quarantined under the Git common directory's `studio-damaged-objects/` folder.
+  Studio fetches the advertised origin refs without moving local refs and resumes
+  integration only after `git fsck --connectivity-only` succeeds. Unrecoverable
+  damage leaves accepted cards in Completed. The acceptance backstop checks
+  registered checkouts at startup and on its periodic sweep, including after an
+  unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
+  lane-change reason, incident interval and current delivery containment to
+  restore earlier acceptances with a recovery history entry.
+  For the 2026-12-22 incident, deploy the updated Studio backend and allow
+  the acceptance backstop to run (at startup and every
+  `Integration:BackstopIntervalMinutes`, 15 minutes by default). It checks
+  Human Review cards in Coding Agent Runner whose last lane change was a
+  system acceptance-integration failure between 12:15Z and 12:36Z, naming
+  the divergence and `a645c0e`. It requires an earlier Completed lane entry
+  and verifies that the current delivery is contained in the published
+  integration branch. It restores Completed with the earlier acceptance
+  actor and time and appends the lane-change qualifier
+  `server-checkout-damage-repair-2026-12-22`. Verify those fields in the card
+  history after the sweep. Cards with a later delivery, later lane change,
+  or unavailable containment remain in Human Review for inspection.
   Repository identity (default
   line, delivery attribution) is still read from the registered checkout,
   because a detached worktree cannot answer it. See
@@ -3586,7 +3673,10 @@ comparison before Quality Studio's verdict contract can decide a review.
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
   process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and defaults the child environment to
+  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
+  V8 default of a quarter of the limit is too small for the type-check worker
+  of the whole application. It defaults the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
   At 12 GiB or above, or when no limit is detected, it uses the standard
   Angular invocation and inherited environment. The startup line records the
@@ -4697,8 +4787,12 @@ operator changes cause the step to fail before its writer runs.
   also report missing facts or no delivered work remain `NeedsInput`. Sight-review
   acceptance completes the source card; `POST /api/tasks/{id}/promote-concept`
   additionally creates selected coding cards from the published document. Each
-  promoted prompt lists the Dossier's recommended options as working assumptions;
-  choices recorded in its `decision.responses` block override those defaults.
+  coding slice with `## Goal`, `## Do` and `## Acceptance` headings keeps its
+  own brief. Recorded operator choices are added under `## Why` only for
+  decision ids named in that brief. Older briefs without those headings retain
+  the Dossier-wide working-assumption preamble. After creation, the prompt and
+  summary of each new coding card reference promoted siblings by card key
+  followed by the slice id in parentheses; unpromoted ids remain as written.
 - A `Deferred` step is fully implemented but is not executed by the ordinary
   local post-bracket. It is distinct from a `Stub`: a stub has no implementation
   and renders "planned", while a deferred step renders "pending" until a named
@@ -4768,7 +4862,7 @@ operator changes cause the step to fail before its writer runs.
   renders `summary-protocol.md` with typed slots. CLI, model and thinking level
   resolve like any model-backed step: step override, then the project
   orchestrator model, then the catalogue default `claude` /
-  `claude-opus-5-5` / `low`. The Haiku fallback and the shared
+  `claude-opus-5-6` / `low` (Opus 5.5 until 21 December 2026). The Haiku fallback and the shared
   `ClaudeCli:SummaryModel` key no longer apply to it. An inherited model the
   chosen CLI cannot run falls back to the catalogue default.
   The prompt receives the run evidence and an evidence bundle

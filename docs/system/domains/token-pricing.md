@@ -6,7 +6,9 @@
 > Sonnet 4.6 family. 0.3.9 is the latest public NuGet release (checked
 > 2026-12-01); Token Economy TE-82 (Fable 5.2, GPT-6.2 Sol and Astra) is merged
 > in source but not released. Dated Fable 5.2 and GPT-6.2 seeds supplement the
-> pin until a published release carries those entries.
+> pin until a published release carries those entries. Dated Claude Opus 5.6
+> and Sonnet 5.6 seeds (2026-12-21) do the same until the catalogue entry of
+> TE-124 is published.
 > Haiku 5.5 aliases resolve through the
 > shared model registry; the catalog owns its historical prices and
 > prompt-size tiers.
@@ -27,8 +29,28 @@ and retains `NoPriceForDate` before release. The provider publishes fast mode
 at USD 16 input / 80 output per million tokens; Studio's existing ledger is a
 Standard API list-price estimate and does not infer fast mode from a model ID.
 Fable 5.2 has a 1M context window and 128K maximum output. See the
-[Claude effort defaults](model-routing-policy.md#claude-55-defaults-since-29-november-2026).
+[Claude effort defaults](model-routing-policy.md#claude-55-defaults-from-29-november-to-21-december-2026).
 [Provider pricing](https://platform.claude.com/docs/en/about-claude/pricing).
+
+Claude Opus 5.6 (`claude-opus-5-6`) and Claude Sonnet 5.6 (`claude-sonnet-5-6`)
+have local listings of the same kind, because TokenEconomy 0.3.9 has no
+listing for them. Anthropic kept the Opus 5.5 and Sonnet 5.5 API prices. Both
+are effective 2026-12-21, the release date, and were verified on 2026-12-21
+against the [pricing page](https://platform.claude.com/docs/en/about-claude/pricing)
+and the [release notes](https://platform.claude.com/docs/en/release-notes/overview).
+The dotted ids `claude-opus-5.6` and `claude-sonnet-5.6` resolve to them.
+Calls before 2026-12-21 stay `NoPriceForDate`. Prices in USD per million
+tokens:
+
+| Model | Input | Cache read | Cache write (5 min) | Cache write (1 hour) | Output |
+|---|---:|---:|---:|---:|---:|
+| `claude-opus-5-6` | 4.00 | 0.20 | 5.00 | 8.00 | 20.00 |
+| `claude-sonnet-5-6` | 2.00 | 0.10 | 2.50 | 4.00 | 10.00 |
+
+Aggregate estimates price cache writes at the 5-minute tariff, as for every
+Claude model. Call-level pricing with `1h` cache-write evidence uses the
+1-hour tariff stored on the listing. Both
+models have a 1M context window and 128K maximum output.
 
 The Studio owner selected GPT-6.2 Sol at medium as the standard Codex route
 on 28 November 2026 (AGT-4379). Hard cards use high. GPT-6.2 Astra is the
@@ -324,7 +346,7 @@ number 1.
 
 ## Updating the exact package pin
 
-1. Verify that the intended published TokenEconomy release contains prices and `ValidFrom` history for every newly active model family, including the aliases and historical effective dates of every local seed it replaces (Fable 5.2 from 2026-11-09, GPT-6.2 Sol and Astra from 2026-11-17). Until then the dated seeds stay.
+1. Verify that the intended published TokenEconomy release contains prices and `ValidFrom` history for every newly active model family, including the aliases and historical effective dates of every local seed it replaces (Fable 5.2 from 2026-11-09, GPT-6.2 Sol and Astra from 2026-11-17, Claude Opus 5.6 and Sonnet 5.6 from 2026-12-21). Until then the dated seeds stay.
 2. Update the exact `TokenEconomy` `PackageReference` in both `backend/OrchestratorApi.csproj` and `task-server/TaskServer.csproj`. `scripts/check-public-docs.mjs --verify-registry` reads the pin from those projects and confirms it is published on NuGet.
 3. Remove only the seeds whose published entry now exists. A published entry already wins at runtime, so a redundant seed is dead code, not a behavior switch.
 4. Restore and build the backend so any `ITokenPriceProvider` or `TokenEconomyPriceProvider` API change fails at the adapter boundary.

@@ -203,8 +203,7 @@ public static class RunnerEndpoints
             {
                 // The project can be registered (it has a WatchPaths entry and shows
                 // up everywhere else in the UI) while still having no ProjectRunner,
-                // because TaskRunnerService only creates one at startup for entries
-                // whose RootPath is non-empty and exists on disk. Without this check
+                // when it has no configured local working directory. Without this check
                 // that case reports "Unknown project", which reads as "this project
                 // doesn't exist" and sends the operator looking in the wrong place
                 // (observed against the "Agent Studio" WatchPaths entry, which had
@@ -216,7 +215,7 @@ public static class RunnerEndpoints
                     return Results.Conflict(new
                     {
                         error = $"Project '{projectName}' has no RootPath configured, so its runner was never started.",
-                        hint = "Set RootPath (and RepositoryPath) on this project's WatchPaths entry in appsettings.Local.json, then restart the backend."
+                        hint = "Save a local checkout and working directory in Project Settings."
                     });
                 }
                 return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
@@ -675,6 +674,8 @@ public static class RunnerEndpoints
         // or `turn.stopped` the queue goes out as one next turn. Send now
         // stops the running turn and starts one turn with its partial answer,
         // its finished steps, the other queued messages and the chosen one.
+        // When the running turn's CLI session steers (TM-12), steer and Send
+        // now hand the message into the running turn without a stop.
         foreach (var contextRoute in new[]
                  { "/project:{projectId}", "/workbench:{projectId}/{workbenchKey}", "/task:{projectId}/{taskKey}" })
         {
@@ -685,6 +686,10 @@ public static class RunnerEndpoints
             runnerGroup.MapPost(followUps,
                 (SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
                     QueueFollowUp(req, ctx, scanner, turns))
+                .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+            runnerGroup.MapPost(followUps + "/steer",
+                (SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns,
+                    CancellationToken ct) => SteerFollowUp(req, ctx, scanner, turns, ct))
                 .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
             runnerGroup.MapPut(followUps + "/{followUpId}",
                 (string followUpId, EditOrchestratorChatFollowUpRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
@@ -730,7 +735,31 @@ public static class RunnerEndpoints
         {
             if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
             return Results.Ok(new OrchestratorChatFollowUpList(key.Value, turns.FollowUps(watchPath, key),
-                turns.RunningTurnId(key)));
+                turns.RunningTurnId(key), turns.CanSteer(key)));
+        }
+
+        // TM-12: Enter while a turn runs. The running turn's CLI session takes
+        // the message when it can steer; otherwise it waits in the queue.
+        static async Task<IResult> SteerFollowUp(
+            SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns,
+            CancellationToken ct)
+        {
+            if (req == null || string.IsNullOrWhiteSpace(req.Text))
+                return Results.BadRequest(new { error = "text is required" });
+            if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
+            try
+            {
+                return Results.Ok(await turns.SteerFollowUpAsync(key.ProjectId!, watchPath, req,
+                    ctx.Items["ClientId"] as string, key, ct, ChatSender(ctx)));
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+            catch (OrchestratorChatFollowUpQueueFullException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
         }
 
         static IResult QueueFollowUp(
@@ -741,7 +770,8 @@ public static class RunnerEndpoints
             if (ResolveFollowUpContext(ctx, scanner, out var key, out var watchPath) is { } refused) return refused;
             try
             {
-                return Results.Ok(turns.QueueFollowUp(key.ProjectId!, watchPath, req, ctx.Items["ClientId"] as string, key));
+                return Results.Ok(turns.QueueFollowUp(key.ProjectId!, watchPath, req, ctx.Items["ClientId"] as string, key,
+                    ChatSender(ctx)));
             }
             catch (OrchestratorContextEnvelopeException exception)
             {
@@ -778,7 +808,7 @@ public static class RunnerEndpoints
             try
             {
                 var accepted = await turns.SendFollowUpNowAsync(key.ProjectId!, watchPath,
-                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5));
+                    ctx.Items["ClientId"] as string, key, followUpId, TimeSpan.FromSeconds(5), ChatSender(ctx));
                 return accepted is null ? FollowUpGone() : Results.Accepted(value: accepted);
             }
             catch (OrchestratorContextEnvelopeException exception)
@@ -794,11 +824,13 @@ public static class RunnerEndpoints
         // reject and undo one proposal, and the composer's /bug directive.
         runnerGroup.MapOrchestratorChatActionEndpoints();
 
-        // Image upload + serving for the orchestrator chat composer.
+        // Attachment upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.
         // The frontend uploads each pasted/dropped image first, then sends
         // the chat message with the relative paths so the orchestrator
         // sees them as proper file references rather than placeholders.
+        // Text files (CH-11) are uploaded when attached and travel as
+        // `chat-attachment` references in the context envelope.
         runnerGroup.MapPost("/{projectName}/orchestrator-chat/attachments",
             async (string projectName, HttpRequest request, TaskScannerService scanner, OrchestratorChat chat) =>
             {

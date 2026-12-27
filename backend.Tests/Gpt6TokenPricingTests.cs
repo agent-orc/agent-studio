@@ -31,6 +31,34 @@ public sealed class Gpt6TokenPricingTests
     }
 
     [Theory]
+    // model, input, cache read, 5-minute write, 1-hour write, output per MTok (verified 2026-12-21)
+    [InlineData("claude-opus-5-6", 4.0, 0.20, 5.0, 8.0, 20.0)]
+    [InlineData("claude-opus-5.6", 4.0, 0.20, 5.0, 8.0, 20.0)]
+    [InlineData("claude-sonnet-5-6", 2.0, 0.10, 2.50, 4.0, 10.0)]
+    [InlineData("claude-sonnet-5.6", 2.0, 0.10, 2.50, 4.0, 10.0)]
+    public void Claude56_UsesTheDatedSeedFromItsRelease(
+        string model, double input, double cached, double write, double writeOneHour, double output)
+    {
+        var released = new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
+        var estimate = TokenTestServices.Pricing().Estimate(model, 1_000_000, 1_000_000, 1_000_000, 1_000_000, released);
+
+        Assert.True(estimate.ModelKnown);
+        Assert.Equal(model.Replace("5.6", "5-6"), estimate.ModelId);
+        Assert.Equal((decimal)input, estimate.PriceBasis!.InputPerMillion);
+        Assert.Equal((decimal)cached, estimate.PriceBasis.CacheReadPerMillion);
+        Assert.Equal((decimal)write, estimate.PriceBasis.CacheWritePerMillion);
+        Assert.Equal((decimal)output, estimate.PriceBasis.OutputPerMillion);
+        Assert.Equal((decimal)(input + cached + write + output), estimate.Total);
+        Assert.Equal("https://platform.claude.com/docs/en/about-claude/pricing", estimate.PriceBasis.Source);
+        Assert.Equal(released, estimate.PriceBasis.ValidFrom);
+        Assert.Equal((decimal)writeOneHour,
+            TokenEconomyPriceProvider.Catalog[model.Replace("5.6", "5-6")].History.Single().CacheWriteOneHourPerMTok);
+
+        var beforeRelease = TokenTestServices.Pricing().Estimate(model, 1, 1, 0, 0, released.AddTicks(-1));
+        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, beforeRelease.Status);
+    }
+
+    [Theory]
     // model, input, cached, output per MTok (operator facts, 2026-09-25)
     [InlineData("gpt-6-sol", 2.0, 0.20, 10.0)]
     [InlineData("gpt-6-luna", 0.10, 0.01, 0.50)]

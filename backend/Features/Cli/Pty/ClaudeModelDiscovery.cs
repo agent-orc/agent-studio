@@ -27,10 +27,6 @@ public sealed class ClaudeModelDiscovery
         @"[\u25CF\u2022]?\s*(?:Low|Medium|High|Xhigh|Max)\s*effort",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private static readonly Regex TrustPromptRegex = new(
-        @"\btrust(?:ed)?\b|do you want to proceed",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
     private readonly ILogger<ClaudeModelDiscovery> _logger;
     private readonly IConfiguration _config;
     private readonly CliVersionTracker? _versionTracker;
@@ -176,7 +172,7 @@ public sealed class ClaudeModelDiscovery
             networked: !SecurityProfiles.IsLocal(_config));
 
         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
-        await DismissTrustPromptIfPresentAsync(pty, ct);
+        await pty.AcceptClaudeFolderTrustAsync(ct);
         await pty.SendKeysAsync("/model<Enter>", ct);
 
         var appeared = await pty.WaitForPatternAsync(
@@ -356,15 +352,6 @@ public sealed class ClaudeModelDiscovery
         }
         var id = Regex.Replace(normalized.ToLowerInvariant(), @"\s+", "-");
         return Regex.Replace(id, @"(?<=\d)\.(?=\d)", "-");
-    }
-
-    private static async Task DismissTrustPromptIfPresentAsync(PtySession pty, CancellationToken ct)
-    {
-        var snapshot = pty.SnapshotStripped();
-        if (!TrustPromptRegex.IsMatch(snapshot)) return;
-
-        await pty.SendKeysAsync("1<Enter>", ct);
-        await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
     }
 
     private static (string App, string[] Args, bool VerbatimCommandLine) BuildInteractiveCommand(string cliPath)

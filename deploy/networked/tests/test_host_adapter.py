@@ -1158,7 +1158,7 @@ class HostAdapterTests(unittest.TestCase):
         self.assertIn(f"RUNNER_RELEASE_COMMIT={commit}", dockerfile)
         self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", dockerfile)
         self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", dockerfile)
-        self.assertIn("npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.332", dockerfile)
+        self.assertIn("npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.354", dockerfile)
         self.assertIn(f"ARG AGY_CLI_VERSION={pin['version']}\n", dockerfile)
         self.assertIn("ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\n", dockerfile)
         self.assertIn(f"\n{json.dumps(pin)}\nAGY_RELEASE_PIN\n", dockerfile)

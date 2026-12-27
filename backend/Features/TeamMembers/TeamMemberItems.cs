@@ -272,7 +272,7 @@ public sealed class TeamMemberItemStore
                         with { Model = model, ThinkingLevel = thinkingLevel }]);
                 var operation = StudioDecisionWriter.Source("occurrence", occurrenceKey);
                 if (item.DecisionId is { } existingId)
-                    _decisions.Append(existingId, operation, step, Link);
+                    _decisions.Append(existingId, operation, step, Link, goalKeys: draft.GoalKeys);
                 else
                     _decisions.Create(StudioDecisionWriter.Source("team-member-item", workspaceId, instanceId,
                             occurrenceKey, draft.Kind, fingerprint),
@@ -280,6 +280,7 @@ public sealed class TeamMemberItemStore
                         new StudioDecisionPlaces
                         {
                             TeamMemberIds = [instanceId],
+                            GoalKeys = draft.GoalKeys ?? [],
                             CardKeys = draft.Evidence.Where(e => e.Ref.StartsWith("card:", StringComparison.Ordinal))
                                 .Select(e => e.Ref[5..]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                         }, step, Link, operation: operation);

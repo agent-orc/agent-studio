@@ -63,6 +63,7 @@ import { decisionBlockReason, decisionBlockers } from '../../models/decision-car
 import { TaskHeaderComponent, type TaskRunControl } from './components/task-header/task-header.component';
 import { TaskSummaryTilesComponent } from './components/task-summary-tiles/task-summary-tiles.component';
 import { RelationsPaneComponent } from './components/relations-pane/relations-pane.component';
+import { SkillReceiptsPanelComponent } from './components/skill-receipts-panel/skill-receipts-panel.component';
 import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import type { MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { isTaskDetailPane, subTabsOfPane, type TaskDetailPane } from '../../core/navigation/task-detail-pane';
@@ -104,7 +105,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
     ParkedBlockerComponent,
     DecisionCardPanelComponent,
     DecisionBlockedNoticeComponent, CauseBreakerRecheckComponent,
-    TaskHeaderComponent, TaskSummaryTilesComponent, RelationsPaneComponent, PaneTabsComponent,
+    TaskHeaderComponent, TaskSummaryTilesComponent, RelationsPaneComponent, SkillReceiptsPanelComponent, PaneTabsComponent,
     TaskLiveStatusComponent,
     ReviewCapabilityBlockersComponent,
     TaskPreviewComponent,

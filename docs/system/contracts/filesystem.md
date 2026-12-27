@@ -31,6 +31,11 @@ canonical layout:
       historical-integration-verification-v2.json
     test-runs/
       PROJ-023.json
+    workspace-skills/
+      <workspaceId>/<namespace>/<name>/<version>/
+    move-follow-ups/
+      <sequence>-<id>.json
+      failed/
   projects/
     PROJ-023/
       tasks/
@@ -135,6 +140,12 @@ that reduces the project count, the current file is copied byte-for-byte to
 `project-registry-shrink-quarantined` classification records both counts and
 paths.
 
+Workspace skill packages (AGT-5259) live under
+`<TaskRepository>/.metadata/workspace-skills/<workspaceId>/<namespace>/<name>/<version>/`
+with `package/`, `manifest.json` and an optional `retired.json`. A version is
+immutable and written only through the workspace skill routes; see
+[workspace skill packages](workspace-skill-packages.md).
+
 Per-project task counters move out of the sidecar `.task-counter.json` and onto the project record (`NextTaskKeySeq`). Display-keys like `ATP-130` are formatted as `<ShortCode>-<seq>` (e.g. `ATP` for the historic "Agent Task Processor" / `ASS` for the historic "Agent Software Studio" short code + sequence `130`; existing short codes are not auto-renamed by the agent-orchestrator rebrand because they are persisted on every existing card).
 
 Projects created through `POST /api/projects` use `<TaskRepository>/projects/PROJ-NNN/tasks/` as their watched task-store root. The product repository remains a separate `RepositoryPath` and never receives a new `.orchestrator/jobs` store. Legacy projects can retain their existing storage location until a controlled migration.
@@ -148,6 +159,18 @@ derive their best run, commit distance, direction, and diff containment from
 Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
+
+`<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
+after the move answers (AGT-5318): the provenance anchor of the move and the
+branch reclaim of an archive move. The move request writes one JSON file per
+follow-up, named by a 19-digit sequence, by an atomic rename without a disk
+flush. `TaskMoveFollowUpWorker` runs the files in name order, so the
+follow-ups of one card keep the order of its moves, and deletes a file only
+after its work succeeded; a process restart runs what is left. A follow-up
+that fails eight times, or a file that is unreadable or names an unknown kind,
+moves to `failed/` for diagnosis. The files are runtime
+state: workspace commits exclude the directory. Without a configured
+`TaskRepository` the move runs this work in the request, as before.
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round

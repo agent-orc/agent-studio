@@ -1,5 +1,10 @@
 # Deploy Studio on Docker
 
+After the first green AGT-DEV to AGT-PROD promotion, use the
+[DEV-to-PROD cutover procedure](../agt-prod/cutover.md) for normal AGT-PROD
+releases. Direct develop deployment is an exception under the Owner-approved
+recovery or maintenance path.
+
 Run the chain on the Studio host after the owner's approval for this K3 deployment. The Release manager owns the release and the Deployment and hosting team member operates the installation. The installed Docker stack, gate release directories and review Compose project supply the configuration. The deploy uses the existing [deployment history API](../deploy-records.md) for a closed attempt. The run-reporting hooks also report the open attempt and its completed steps to Studio.
 
 ## Configure the installation

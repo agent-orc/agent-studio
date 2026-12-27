@@ -867,6 +867,73 @@ function writeProjectRegistry(root) {
   });
 }
 
+// AGT-5099 (TM-5): one Active team member covers Demo App, so the chat side
+// sheet can show "To @quinn-demo", complete the handle after @ and answer as
+// the member. The activation embeds the catalogue descriptor it was created
+// from, as every activation does; DemoSeedTeamMemberTests checks that the
+// backend loads it and that the digest matches the snapshot.
+const DEMO_TEAM_MEMBER_DESCRIPTOR = {
+  schemaVersion: 1,
+  id: 'quality-lead',
+  revision: '2026.12.5',
+  title: 'Quality lead',
+  aspect: 'quality',
+  kind: 'team-member',
+  charter: 'Watch the quality of delivered work. Read project bug counts and report open bugs, new bug cards in seven days, and the three signals: live app incidents, revokes after acceptance and gate regressions. Use test gaps and flaky tests to explain changes. Compare these figures with history and goals. Keep the three signals separate from the bug card counts. Name affected goals and refer hard-limit conflicts to the Owner.',
+  scope: { projects: ['*'], areas: ['quality.bugs', 'tests.gaps', 'tests.flaky'] },
+  attributes: { focus: { bugs: 65, tests: 35 }, autonomy: 'A1', riskAppetite: 'medium', thoroughness: 3, signalThreshold: 40 },
+  operations: ['observe', 'team-member.item.publish', 'team-member.report.publish', 'goal.draft',
+    'team-member.proposal.draft', 'team-member.decision.request'],
+  model: { thinking: 'medium' },
+  cadence: { report: 'P7D', dueAtLocal: '07:00', window: 'P7D' },
+  triggers: ['batch.red', 'batch.isolating'],
+  budget: { tokensPerWeek: 120000, sessionsPerWeek: 7, proposalsPerWeek: 3, draftCardsPerWeek: 2, minutesPerSession: 5 },
+  report: { template: 'department-v1', maxItems: 6, maxWords: 350 },
+  floors: [],
+  places: ['installation', 'workspace', 'project'],
+};
+const DEMO_TEAM_MEMBER_DIGEST = 'sha256:0ca0c9b14792a9c3c064220657bbe65b17d169f80cd958143fc6f3005321b4c3';
+
+function writeTeamMembers(root) {
+  const descriptor = DEMO_TEAM_MEMBER_DESCRIPTOR;
+  const activatedAt = iso(0);
+  writeJson(join(root, '.metadata', 'team-members', 'ws-default.json'), {
+    schemaVersion: 1,
+    workspaceId: 'ws-default',
+    activations: [{
+      teamMemberId: descriptor.id,
+      source: 'catalogue',
+      state: 'active',
+      activationRevision: 1,
+      descriptorRevision: descriptor.revision,
+      descriptorDigest: DEMO_TEAM_MEMBER_DIGEST,
+      descriptor,
+      settings: { attributes: null, allowance: null, scope: null },
+      attributes: descriptor.attributes,
+      allowance: descriptor.budget,
+      // Demo App is PROJ-001 in writeProjectRegistry.
+      scope: { projects: ['PROJ-001'], areas: descriptor.scope.areas },
+      operations: descriptor.operations,
+      activatedAt,
+      activatedBy: 'owner',
+      shadowUntil: activatedAt,
+      pausedAt: null,
+      deactivatedAt: null,
+      history: [{
+        at: activatedAt, actor: 'owner', action: 'activate', state: 'active', activationRevision: 1,
+        descriptorRevision: descriptor.revision, descriptorDigest: DEMO_TEAM_MEMBER_DIGEST, reason: 'Demo team member.',
+      }],
+      instanceId: 'quality-lead-demo-app',
+      roleId: descriptor.id,
+      place: { kind: 'project', id: 'PROJ-001' },
+      displayName: 'Quinn',
+      name: 'Quinn',
+      handle: '@quinn-demo',
+    }],
+    forks: [],
+  });
+}
+
 function commitProjectContents(root) {
   for (const project of PROJECTS) {
     const projectRoot = join(root, 'projects', project.key);
@@ -1439,6 +1506,7 @@ function main() {
   writeDecisionJournal(root);
   stampTree(root);
   writeProjectRegistry(root);
+  writeTeamMembers(root);
   commitProjectContents(root);
   if (ARGS.ownerDay && ARGS.stateRoot) writeOwnerDayBatchState(root, ARGS.stateRoot);
 

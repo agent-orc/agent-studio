@@ -68,8 +68,7 @@ public sealed partial class OperatorSignInTests
         for (var i = 0; i < 2; i++)
             Assert.Equal(AccessSecurityStore.ElevationRateExceeded,
                 _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Reason);
-        var blockedWrite = Path.Combine(_store.SecurityFolder, "access-state.json.tmp");
-        Directory.CreateDirectory(blockedWrite);
+        _store.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
         try
         {
             var failure = Record.Exception(() => _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict"));
@@ -77,7 +76,7 @@ public sealed partial class OperatorSignInTests
             Assert.DoesNotContain("operator-elevation.rate-ended", AuditOperations());
             Assert.NotNull(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation);
         }
-        finally { Directory.Delete(blockedWrite); }
+        finally { _store.StateWriteFailureForTests = null; }
         Assert.Equal(AccessSecurityStore.ElevationRateExceeded,
             _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Reason);
         Assert.Single(AuditOperations(), operation => operation == "operator-elevation.rate-ended");
@@ -139,17 +138,13 @@ public sealed partial class OperatorSignInTests
 
         var cutoffAt = _clock.GetUtcNow().UtcDateTime;
         _clock.Advance(TimeSpan.FromMinutes(1));
-        var blockedAck = Path.Combine(_store.SecurityFolder, "access-state.json.tmp");
-        Directory.CreateDirectory(blockedAck);
-        try
-        {
-            var restarted = OpenStore(_clock);
-            var session = restarted.ListOperatorAgents().Single().Sessions!.Single();
-            Assert.Null(session.Elevation);
-            Assert.Equal(cutoffAt, session.ElevationRateEndedAt);
-            Assert.Single(RateAudits(restarted));
-        }
-        finally { Directory.Delete(blockedAck); }
+        var restarted = OpenStore(_clock);
+        // The restarted store cannot save the acknowledgement of the pending rate audit.
+        restarted.StateWriteFailureForTests = () => new IOException("state write blocked by the test");
+        var restartedSession = restarted.ListOperatorAgents().Single().Sessions!.Single();
+        Assert.Null(restartedSession.Elevation);
+        Assert.Equal(cutoffAt, restartedSession.ElevationRateEndedAt);
+        Assert.Single(RateAudits(restarted));
 
         var recovered = OpenStore(_clock);
         Assert.Null(recovered.ListOperatorAgents().Single().Sessions!.Single().Elevation);

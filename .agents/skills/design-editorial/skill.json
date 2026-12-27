@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "design/editorial",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "kind": "area-best-practice",
   "ownerRoleId": "design-lead",
   "roles": [
@@ -25,5 +25,8 @@
   },
   "deliveryFiles": [
     "references/check.html"
+  ],
+  "conflictsWith": [
+    "design/playful"
   ]
 }

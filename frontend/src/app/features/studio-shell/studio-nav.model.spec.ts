@@ -4,8 +4,8 @@ import { STUDIO_NAV_GROUPS, resolveStudioNav, studioNavItem, visibleNavGroups } 
 describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('lists the four groups and their items in prototype order', () => {
     expect(STUDIO_NAV_GROUPS.map(group => [group.label, group.items.map(item => item.label)])).toEqual([
-      ['Work', ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
-      ['Context', ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions']],
+      ['Work', ['Overview', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
+      ['Context', ['Documents', 'Wiki', 'Team', 'Instructions']],
       ['Run', ['Development', 'Delivery', 'Operations', 'Insights']],
       ['Administration', ['Users', 'Installation', 'Workspace settings', 'Style system']],
     ]);
@@ -14,9 +14,16 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('shows product and approver sessions only the Work and Context items they could reach before', () => {
     expect(visibleNavGroups(true)).toBe(STUDIO_NAV_GROUPS);
     expect(visibleNavGroups(false).map(group => [group.label, group.items.map(item => item.label)])).toEqual([
-      ['Work', ['Overview', 'Taskboard', 'Projects', 'Chat']],
-      ['Context', ['Documents', 'Wiki', 'Goals', 'Team']],
+      ['Work', ['Overview', 'Taskboard', 'Projects', 'Goals', 'Chat']],
+      ['Context', ['Documents', 'Wiki', 'Team']],
     ]);
+  });
+
+  it('puts Goals in the Work group for every session (AGT-5288, U9)', () => {
+    const groupOf = (groups: typeof STUDIO_NAV_GROUPS) => groups.find(group => group.items.some(entry => entry.id === 'goals'))?.id;
+    expect(groupOf(STUDIO_NAV_GROUPS)).toBe('work');
+    expect(groupOf(visibleNavGroups(false))).toBe('work');
+    expect(studioNavItem('goals').operatorOnly).toBeUndefined();
   });
 
   it('puts Progress & Story after Decisions for owner and operator sessions (AGT-5026)', () => {
@@ -65,10 +72,10 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     const views = (id: Parameters<typeof studioNavItem>[0]) => studioNavItem(id).views.map(view => view.label);
     expect(views('development')).toEqual(['Overview', 'Completed', 'Hosts & slots', 'Usage', 'Security', 'Integration', 'Git', 'Project URLs']);
     expect(views('delivery')).toEqual(['Environments', 'Deploy flow', 'Deploy history', 'Runbooks', 'Releases', 'Deployment matrix', 'Project deploy']);
-    expect(views('operations')).toEqual(['Overview', 'Topology', 'Infrastructure', 'Monitoring', 'Security', 'Incidents', 'Recovery', 'Remote hosts', 'Project operations', 'Environment']);
+    expect(views('operations')).toEqual(['Overview', 'Topology', 'Infrastructure', 'Monitoring', 'Security', 'Incidents', 'Recovery', 'Distribution', 'Remote hosts', 'Project operations', 'Environment']);
     expect(resolveStudioNav({ kind: 'welcome', page: 'operations', view: 'backups' }, 'overview')).toEqual({ item: 'operations', view: 'recovery' });
     expect(studioNavItem('operations').views[1].target).toEqual({ kind: 'structure' });
-    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'recovery']] as const) {
+    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'recovery'], ['operations', 'distribution']] as const) {
       expect(resolveStudioNav({ kind: 'welcome', page, view } as never, 'overview')).toEqual({ item: page, view });
     }
   });
@@ -105,6 +112,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['other project section', { kind: 'hub', projectName: 'A', section: 'security' }, 'overview', 'security', { item: 'projects', view: null }],
     ['goals', { kind: 'team', teamMemberId: 'goals:PROJ-1' }, 'overview', null, { item: 'goals', view: 'goals' }],
     ['workspace goals', { kind: 'team', teamMemberId: 'goals' }, 'overview', null, { item: 'goals', view: 'goals' }],
+    ['goal page', { kind: 'goal', projectName: 'PROJ-1', goalKey: 'AGT-G1' }, 'overview', null, { item: 'goals', view: 'goals' }],
     ['workspace insights', { kind: 'welcome', page: 'insights' }, 'overview', null, { item: 'insights', view: 'cycle-time' }],
     ['workspace wiki', { kind: 'welcome', page: 'wiki' }, 'overview', null, { item: 'wiki', view: 'wiki' }],
     ['team member', { kind: 'team', teamMemberId: 'ada' }, 'overview', null, { item: 'team', view: 'team' }],

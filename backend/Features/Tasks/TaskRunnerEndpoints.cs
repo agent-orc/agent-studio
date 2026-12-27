@@ -636,10 +636,13 @@ public static class TaskRunnerEndpoints
                 ?? "local-default";
             // Claims and completion must see the saved intent and Ready move together.
             var queue = prior is not null && runner.QueuesFollowUp(prior);
-            if (queue) await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            if (queue)
+                using (TaskSwitchTrace.Span("lock.claim-gate"))
+                    await LeaseEndpoints.ClaimGate.WaitAsync(ct);
             ContinueJobResponse resp;
             try
             {
+                using var write = TaskSwitchTrace.Span("continue.write");
                 resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
                     req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,
                     reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef, decisionId: decisionId);
@@ -648,9 +651,10 @@ public static class TaskRunnerEndpoints
             {
                 if (queue) LeaseEndpoints.ClaimGate.Release();
             }
-            if (prior is not null && scanner.FindJob(jobId, watchPath) is { } current)
-                await orchestration.SupersedeRunsAsync(prior.ProjectName, prior.Id,
-                    openDecisions, current.State, "operator-continue", ct);
+            using (TaskSwitchTrace.Span("continue.supersede"))
+                if (prior is not null && scanner.FindJob(jobId, watchPath) is { } current)
+                    await orchestration.SupersedeRunsAsync(prior.ProjectName, prior.Id,
+                        openDecisions, current.State, "operator-continue", ct);
             return resp.Status is "queued" or "saved"
                 ? Results.Accepted(value: resp)
                 : Results.Ok(resp);

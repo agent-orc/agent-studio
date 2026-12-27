@@ -172,6 +172,22 @@ describe('orchestrator-side-sheet.util', () => {
       expect(plain).toMatchObject({ model: 'gpt-6.2-sol', metadata: { model: 'gpt-6.2-sol' } });
     });
 
+    it('puts the answering team member on its reply and leaves Studio chat replies without an author (TM-5)', () => {
+      const member: OrchestratorChatTurn = {
+        id: 'member', ts: '2026-12-20T10:00:00Z', role: 'orchestrator', text: 'Looks good.',
+        memberInstanceId: 'quality-demo', memberHandle: '@quinn-demo', memberName: 'Quinn Berg', memberRole: 'Quality lead',
+      };
+      const studio: OrchestratorChatTurn = { id: 'studio', ts: '2026-12-20T10:01:00Z', role: 'orchestrator', text: 'Hi.' };
+      const [memberEvent, studioEvent] = buildOrchestratorConversationEvents([member, studio], [], [], 'demo', 'project:demo');
+
+      expect(memberEvent).toMatchObject({
+        kind: 'message.orchestrator',
+        author: { id: 'quality-demo', name: 'Quinn Berg', handle: 'quinn-demo', role: 'Quality lead', avatar: { initials: 'QB' } },
+      });
+      expect(studioEvent).not.toHaveProperty('author');
+      expect(sameOrchestratorChatTurns([member], [{ ...member, memberName: 'Quinn' }])).toBe(false);
+    });
+
     it('dedupes optimistic turns, resolves attachments, maps actors, and sorts the transcript', () => {
       const server: OrchestratorChatTurn[] = [
         {
@@ -384,6 +400,18 @@ describe('orchestrator-side-sheet.util', () => {
         'u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'reply-1', 'live:turn-1:stopped',
       ]);
       expect(events.at(-1)).toEqual(expect.objectContaining({ kind: 'system.status', label: 'Stopped' }));
+    });
+
+    it('preserves steering identity and placement as the stored reply arrives before the terminal event', () => {
+      const steering = { id: 'follow-up-1', at: '2026-12-14T08:00:04Z', text: 'Focus on the migration.' };
+      const running = live({ steeringMessages: [steering] });
+      const stored = { ...reply, steeringMessages: [steering] };
+      const expected = ['u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'steering:follow-up-1'];
+      expect(build([user], [running]).map(event => event.id)).toEqual([...expected, 'live:turn-1:reply']);
+      expect(build([user, stored], [running]).map(event => event.id)).toEqual([...expected, 'reply-1']);
+      expect(build([user, stored], [live({ status: 'completed', replyTurnId: reply.id, steeringMessages: [steering] })])
+        .map(event => event.id)).toEqual([...expected, 'reply-1']);
+      expect(build([user, stored], []).map(event => event.id)).toEqual(['u1', 'steering:follow-up-1', 'reply-1']);
     });
 
     it('drops local turns after the turn, but keeps a question whose turn failed without a reply', () => {

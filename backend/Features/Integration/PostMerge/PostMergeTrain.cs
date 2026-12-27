@@ -75,6 +75,29 @@ public static class PostMergeTrainSearch
     public delegate Task<(bool Green, string Reason, bool EnvironmentFailure)> CompileStep(
         string sha, IReadOnlyList<string> jobIds);
 
+    /// <summary>
+    /// AGT-5337: reads one train compile. Only a failure on the code itself
+    /// (<see cref="IntegrationVerificationPolicy.IsTreeVerdict"/>) is red; a
+    /// queue overrun, a timeout, a cancellation or an environment fault proved
+    /// nothing about the tree, so the train stops without blaming a card. A
+    /// full queue is named as such.
+    /// </summary>
+    public static (bool Green, string Reason, bool EnvironmentFailure) CompileOutcome(
+        bool green, BuildTestGateResult gate)
+    {
+        if (green) return (true, gate.Reason, false);
+        if (IntegrationVerificationPolicy.IsTreeVerdict(gate)) return (false, gate.Reason, false);
+        var reason = AgentStudio.Runner.MonolithTransitionAdapter.IsGateQueueOverrun(
+                gate.ViolatedBudget?.Name, gate.ViolatedBudget?.Phase)
+            && !gate.Reason.StartsWith(NoFreeSlot, StringComparison.Ordinal)
+            ? $"{NoFreeSlot}: {gate.Reason}"
+            : gate.Reason;
+        return (false, reason, true);
+    }
+
+    /// <summary>How a train compile that never reached a gate slot is reported.</summary>
+    public const string NoFreeSlot = "No free gate slot";
+
     public static async Task<PostMergeTrainPlan> RunAsync(
         string trainId,
         string baseSha,

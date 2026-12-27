@@ -240,6 +240,11 @@
             <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
+        @if (tab.kind === 'goal') {
+          @defer (on immediate) {
+            <app-goal-page [projectId]="tab.projectName" [goalKey]="tab.goalKey" />
+          }
+        }
         @if (tab.kind === 'decision-record') {
           @defer (on immediate) {
             <app-decision-record-view [id]="tab.id" />

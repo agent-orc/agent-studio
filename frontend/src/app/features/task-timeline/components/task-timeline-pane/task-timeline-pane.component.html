@@ -72,6 +72,9 @@
               <a [href]="selectionViewHref(event)" data-testid="timeline-selection-link"
                  [attr.aria-label]="'View model selection event ' + selectionEventId">View model selection</a>
             }
+            @if (decisionRecordLink(event); as record) {
+              <a [href]="record.href" data-testid="timeline-decision-record-link">Decision record {{ record.id }}</a>
+            }
             @if (isSteeringEvent(event.kind)) {
               @if (steeringInfo(event); as steer) {
                 <!-- Structured steering block (ASS-776): the toned row

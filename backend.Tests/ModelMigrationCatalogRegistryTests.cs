@@ -24,14 +24,16 @@ public sealed class ModelMigrationCatalogRegistryTests
     }
 
     [Theory]
-    [InlineData(ModelIds.ClaudeOpus45, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
-    [InlineData(ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
-    [InlineData(ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
-    [InlineData(ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
-    [InlineData(ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
-    [InlineData(ModelIds.ClaudeSonnet45, ModelIds.ClaudeSonnet55, ModelFamilies.ClaudeSonnet, "medium")]
-    [InlineData(ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet55, ModelFamilies.ClaudeSonnet, "medium")]
-    [InlineData(ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet55, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData(ModelIds.ClaudeOpus45, ModelIds.ClaudeOpus56, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus56, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus56, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus56, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus56, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet45, ModelIds.ClaudeSonnet56, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet56, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet56, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData(ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus56, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet56, ModelFamilies.ClaudeSonnet, "medium")]
     [InlineData("claude-haiku-4-5-20251001", ModelIds.ClaudeHaiku55, ModelFamilies.ClaudeHaiku, "low")]
     public void Claude_migrations_offer_a_direct_family_upgrade_with_effort(
         string from, string to, string family, string effort)

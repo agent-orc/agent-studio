@@ -56,12 +56,13 @@ public sealed partial class RemoteRunnerEndToEndTests
     {
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
         const string baseSha = "4136f00d4136f00d4136f00d4136f00d4136f00d";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote blocked", "Try the requested operation.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote blocked", "Try the requested operation.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"),
             CancellationToken.None);
@@ -662,13 +663,14 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Remote_done_without_fenced_result_sha_fails_closed_before_review()
     {
-        SeedTask(TaskStates.Progress, TaskKey, "Remote done", "Make a trivial change.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote done", "Make a trivial change.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);

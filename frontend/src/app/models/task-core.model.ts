@@ -1,4 +1,4 @@
-import type { TaskInfo, TaskRunActivity, ContextUsageSnapshot, TaskSummaryState, SummaryAssessment,
+import type { TaskGoalLink, TaskInfo, TaskRunActivity, ContextUsageSnapshot, TaskSummaryState, SummaryAssessment,
   TaskPromptHistoryEntry, TaskTitleHistoryEntry, TaskLogEntry, ReviewEvidenceEntry } from './task.model';
 
 /**
@@ -20,6 +20,8 @@ export interface TaskCore {
   key?: string | null;
   title: string;
   summary?: string | null;
+  /** AGT-5274: the card's direct goal link; absent when the card has none. */
+  goal?: TaskGoalLink | null;
   kind: string;
   taskType: string;
   lane: string;
@@ -151,6 +153,20 @@ export interface TaskHistoryData {
   titleHistory: TaskTitleHistoryEntry[];
   log: TaskLogEntry[];
 }
+/** One candidate of a Developer skill receipt (docs/system/contracts/role-skills.md). */
+export interface TaskSkillCandidate {
+  skillId: string; version: string | null; contentDigest: string | null;
+  tokenCount: number | null; reason: string;
+}
+/** One `results/skill-selection-*-r*.json` receipt; `attempt` numbers the card's attempts from 1 (AGT-5262). */
+export interface TaskSkillReceipt {
+  attempt: number; file: string; writtenUtc: string;
+  receipt: {
+    attemptId: string; mode: string; roleId: string; revision: number;
+    candidates: TaskSkillCandidate[];
+  };
+}
+export interface TaskSkillsData { receipts: TaskSkillReceipt[]; unreadable: string[] }
 export interface TaskGitData {
   mergeSignal: TaskInfo['mergeSignal']; integration: TaskInfo['integration'];
   publishSignal: TaskInfo['publishSignal']; testEvidence: TaskInfo['testEvidence'];

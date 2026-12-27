@@ -478,7 +478,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         => _hostAcceptedWork.ContainsKey(taskKey);
     internal string? PostMergeEnvelopeRefusal { get; set; }
     internal string? PostMergeAdmissionRefusal { get; set; }
-    internal volatile bool PostMergeCapacityReserved;
+    /// <summary>
+    /// What a due post-merge window that reserved coding capacity waits for, with
+    /// value and limit; null while no reservation holds (AGT-5344).
+    /// </summary>
+    internal volatile string? PostMergeReservation;
 
     internal string RunnerInstanceId => _runnerInstanceIdOverride
                                         ?? $"{_options?.Hostname ?? Environment.MachineName}:{Environment.ProcessId}";
@@ -1704,21 +1708,28 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             $"/api/v1/runners/{Uri.EscapeDataString(_deviceLoginRunnerId)}/device-login/{Uri.EscapeDataString(handle)}/completion",
             completion, ct);
 
-    public async Task<bool> RenewProjectChatWorkAsync(
+    /// <summary>
+    /// Renew a chat claim. The answer can ask to stop the turn and carry messages
+    /// to steer into it; an older backend answers only <c>renewed</c>. Null when
+    /// the claim is stale.
+    /// </summary>
+    public async Task<RemoteChatWorkRenewResponse?> RenewProjectChatWorkAsync(
         RemoteChatWorkRenewRequest request,
         CancellationToken ct)
     {
         try
         {
-            _ = await PostJsonAsync<RemoteChatWorkRenewRequest, object>(
-                "/api/runner/project-chat/renew", request, ct);
-            return true;
+            return await PostJsonAsync<RemoteChatWorkRenewRequest, RemoteChatWorkRenewResponse>(
+                "/api/runner/project-chat/renew", request, ct) ?? new RemoteChatWorkRenewResponse(true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.Conflict)
         {
-            return false;
+            return null;
         }
     }
+
+    public Task ReportProjectChatProgressAsync(RemoteChatWorkProgressRequest request, CancellationToken ct)
+        => PostJsonWithoutResponseAsync("/api/runner/project-chat/progress", request, ct);
 
     public async Task<bool> CompleteProjectChatWorkAsync(
         RemoteChatWorkCompletionRequest request,
@@ -2160,27 +2171,43 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return new RunLeaseResponse("Released", false, null, "Run already completed and closed by Task Server.");
         }
         var authority = cached;
-        var response = await PostJsonAsync<Contract.LeaseReleaseRequest, Contract.LeaseResponse>(
-            $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/lease/release",
-            new Contract.LeaseReleaseRequest(
-                req.RunnerId,
-                authority.InstanceId,
-                req.LeaseId,
-                req.FencingToken,
-                req.Outcome ?? "runner-process-missing",
-                string.IsNullOrWhiteSpace(req.SalvageBranch)
-                || string.IsNullOrWhiteSpace(req.SalvageCommitSha)
-                    ? null
-                    : new Contract.LeaseReleaseSalvage(
-                        req.SalvageBranch,
-                        req.SalvageCommitSha,
-                        req.Detail),
-                req.Detail),
-            ct);
-        _v1Leases.TryRemove(req.TaskKey, out _);
-        _v1TaskBodies.TryRemove(req.TaskKey, out _);
-        _hostAcceptedWork.TryRemove(req.TaskKey, out _);
+        Contract.LeaseResponse? response;
+        try
+        {
+            response = await PostJsonAsync<Contract.LeaseReleaseRequest, Contract.LeaseResponse>(
+                $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/lease/release",
+                new Contract.LeaseReleaseRequest(
+                    req.RunnerId,
+                    authority.InstanceId,
+                    req.LeaseId,
+                    req.FencingToken,
+                    req.Outcome ?? "runner-process-missing",
+                    string.IsNullOrWhiteSpace(req.SalvageBranch)
+                    || string.IsNullOrWhiteSpace(req.SalvageCommitSha)
+                        ? null
+                        : new Contract.LeaseReleaseSalvage(
+                            req.SalvageBranch,
+                            req.SalvageCommitSha,
+                            req.Detail),
+                    req.Detail),
+                ct);
+        }
+        catch (TaskServerException ex) when (RemoteTaskRunner.IsSettledReleaseRefusal(ex))
+        {
+            // The server holds no lease for this runner any more; drop the cached
+            // authority as a settled release would, and let the caller settle.
+            ForgetReleasedLease(req.TaskKey);
+            throw;
+        }
+        ForgetReleasedLease(req.TaskKey);
         return new RunLeaseResponse(response?.Status ?? "Released", false, authority.Lease, response?.Message);
+    }
+
+    private void ForgetReleasedLease(string taskKey)
+    {
+        _v1Leases.TryRemove(taskKey, out _);
+        _v1TaskBodies.TryRemove(taskKey, out _);
+        _hostAcceptedWork.TryRemove(taskKey, out _);
     }
 
     internal void ForgetCompletedLease(string taskKey, string leaseId)

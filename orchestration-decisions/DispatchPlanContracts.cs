@@ -1,3 +1,5 @@
+using AgentStudio.Cli;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 // DS-3 (AGT-3974 Dossier docs/dispatcher-team-members): typed facts, strategy data
@@ -119,7 +121,16 @@ public sealed record DispatchFacts(
     string? TeamMember = null,
     IReadOnlyList<string>? PickupCandidates = null,
     IReadOnlyList<DispatchDependencyEdge>? ActiveDependencies = null,
-    IReadOnlyList<string>? SatisfiedDependencies = null);
+    IReadOnlyList<string>? SatisfiedDependencies = null,
+    IReadOnlyList<QuotaOrderHint>? QuotaOrderHints = null,
+    IReadOnlyList<QuotaHold>? QuotaHolds = null);
+
+/// <summary>An applied distribution order action, valid until the provider window resets.</summary>
+public sealed record QuotaOrderHint(string CardKey, QuotaOutlookWindow Window, string Reason, DateTimeOffset Until);
+
+/// <summary>An applied distribution hold action for an exact provider window and round.</summary>
+public sealed record QuotaHold(string CardKey, QuotaOutlookWindow Window, DateTimeOffset WaitsFor,
+    string RoundId, string ReasonCode = DispatchReasonCodes.QuotaNearLimit);
 
 /// <summary>
 /// A strategy as data (<c>dispatch-strategy.v1</c>): id, revision and string
@@ -231,6 +242,8 @@ public static class DispatchReasonCodes
     public const string FileOverlap = "file-overlap";
     public const string HotModule = "hot-module";
     public const string CollidedPair = "collided-pair";
+
+    public const string QuotaNearLimit = "quota-near-limit";
 
     // Releases.
     public const string BlockerCleared = "blocker-cleared";

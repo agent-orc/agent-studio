@@ -406,7 +406,8 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
         var next = RemoteQueueStarvationPolicy.Evaluate(
             now,
             TimeSpan.FromMinutes(thresholdMinutes),
-            snapshot.Live,
+            // AGT-5281: a card its paused goal holds waits by the owner's choice, not for a runner.
+            snapshot.Live.Where(task => _runner?.GoalPickup(task)?.Admit != false),
             _settings.Get,
             snapshot.References,
             _clients.ListAll(),

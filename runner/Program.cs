@@ -77,6 +77,24 @@ if (args is ["deploy-loop", ..])
     return 0;
 }
 
+// AGT-5350: the Studio outage watch on a second host, and the service report of the Studio host.
+if (args is ["studio-watch", ..])
+{
+    using var watchStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; watchStop.Cancel(); };
+    using var watchSigterm = OperatingSystem.IsWindows() ? null
+        : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; watchStop.Cancel(); });
+    return await StudioWatchCommand.RunAsync(args[1..], Console.Error, watchStop.Token);
+}
+
+if (args is ["host-services-report"])
+{
+    using var reportStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; reportStop.Cancel(); };
+    try { return await HostServiceReportCommand.RunAsync(Console.Error, reportStop.Token); }
+    catch (OperationCanceledException) when (reportStop.IsCancellationRequested) { return 130; }
+}
+
 // AGT-3005: every process this host starts, daemon or detached worker, inherits
 // the build-server fence, so no dotnet invocation it spawns can leave a reusable
 // MSBuild node or MSBuild server behind after its run.
@@ -450,9 +468,11 @@ try
 {
     // A host supervisor can restart after a crash while its prior child is
     // still alive. The role-local lock keeps the replacement from registering
-    // or reattaching until that exact executor process has exited.
+    // or reattaching until that exact executor process has exited; the
+    // replacement waits for it instead of exiting into a restart loop (AGT-5333).
     using var hostAdapterLock = options.HostAdapter && daemonMode && options.Role is "coding" or "review" or "post" or "gate"
-        ? AcquireHostAdapterLock(options)
+        ? await HostAdapterStartup.AcquireAdapterLockAsync(
+            Path.Combine(options.StateDir, $"host-{options.Role}-adapter.lock"), Log, shutdown.Token)
         : null;
     // IP-1: a run target talks to Studio's deploy routes only, never to Task
     // Server work queues, and opens no listener.
@@ -490,7 +510,13 @@ try
     }
     else
     {
-        await client.EnsureCompatibleAsync(shutdown.Token);
+        // A daemon outlives a short Task Server outage at start instead of
+        // exiting; a real release or protocol mismatch still refuses at once.
+        if (daemonMode)
+            await HostAdapterStartup.EnsureCompatibleWithRetryAsync(
+                client.EnsureCompatibleAsync, options.PollSeconds, Log, shutdown.Token);
+        else
+            await client.EnsureCompatibleAsync(shutdown.Token);
     }
     options.EnrolledRepositoryIdentity = client.UsesEnrolledRepositoryIdentity;
     RepositoryCredentialRouting.Configure(options.StateDir, options.Role, options.EnrolledRepositoryIdentity);
@@ -603,10 +629,15 @@ catch (OperationCanceledException)
     Log("cancelled");
     return 130; // 128 + SIGINT
 }
+catch (TaskServerException ex) when (HostAdapterExitCodes.IsCompatibilityRefusal(ex))
+{
+    Log($"task server refused this release or protocol: {ex.Message}");
+    return HostAdapterExitCodes.CompatibilityHeld;
+}
 catch (TaskServerException ex)
 {
     Log($"task server error: {ex.Message}");
-    return 4;
+    return HostAdapterExitCodes.TaskServerUnavailable;
 }
 catch (RepositoryCredentialCollisionException ex)
 {
@@ -616,7 +647,7 @@ catch (RepositoryCredentialCollisionException ex)
 catch (HttpRequestException ex)
 {
     Log($"could not reach the task server at {options.ServerUrl}: {ex.Message}");
-    return 4;
+    return HostAdapterExitCodes.TaskServerUnavailable;
 }
 catch (Exception ex)
 {
@@ -630,20 +661,13 @@ void LogCodingDaemonStopped()
     Log(started == 0 ? "daemon stopped" : $"coding daemon shutdown complete elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
 }
 
-static FileStream AcquireHostAdapterLock(RunnerOptions options)
-{
-    Directory.CreateDirectory(options.StateDir);
-    return new FileStream(Path.Combine(options.StateDir, $"host-{options.Role}-adapter.lock"),
-        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-}
-
 static void PrintUsage()
 {
     Console.Error.WriteLine("""
         agent-host - standalone remote task host (RM-5)
 
         Usage:
-          agent-host <TASK-KEY> [options]
+          agent-host <TASK-KEY> [options]   (one-shot run of a card already in Progress)
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
           agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...

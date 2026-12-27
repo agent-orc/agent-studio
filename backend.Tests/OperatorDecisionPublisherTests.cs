@@ -113,7 +113,8 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         // This fixture registers a subset of sources. Acceptance candidates
         // are published by the acceptance observer and covered in the
         // acceptance integration round trips.
-        // IntegrationConflictRecoveryTests covers the conflict-hold source.
+        // IntegrationConflictRecoveryTests covers the conflict-hold source and
+        // DistributionRoundTests the quota distribution signals.
         var seededTypes = OperatorDecisionTypes.All
             .Where(type => type != OperatorDecisionTypes.DeployCompleted
                 && type != OperatorDecisionTypes.AcceptanceCandidateChanged
@@ -125,13 +126,16 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.WardenHandoff
                 && type != OperatorDecisionTypes.ReviewHostDrift
                 && type != OperatorDecisionTypes.ServerCheckoutBehind
+                && type != OperatorDecisionTypes.ServerCheckoutDamaged
                 && type != OperatorDecisionTypes.PostMergeRunsMissing
                 && type != OperatorDecisionTypes.PostMergeRedIncident
                 && type != OperatorDecisionTypes.IntegrationConflictHold
                 && type != OperatorDecisionTypes.CapacityUnderused
                 && type != OperatorDecisionTypes.ChainHeadHolding
                 && type != OperatorDecisionTypes.OverlapStarved
-                && type != OperatorDecisionTypes.BatchRunningWithoutGate)
+                && type != OperatorDecisionTypes.BatchRunningWithoutGate
+                && type != OperatorDecisionTypes.QuotaResetHeadroom
+                && type != OperatorDecisionTypes.QuotaNearLimit)
             .ToArray();
         foreach (var type in seededTypes) expected[type] = factTime;
         expected[OperatorDecisionTypes.PushPendingOverdue] = factTime.AddSeconds(2);

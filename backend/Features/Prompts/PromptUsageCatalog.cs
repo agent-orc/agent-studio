@@ -32,6 +32,10 @@ internal static class PromptUsageCatalog
     private static readonly Dictionary<string, IReadOnlyList<PromptUsageRef>> Map =
         new(StringComparer.OrdinalIgnoreCase)
     {
+        ["prod-promotion-verdict.md"] = new[]
+        {
+            new PromptUsageRef("ProdPromotionVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+        },
         ["runner-fresh-start.md"] = new[]
         {
             new PromptUsageRef("RunPlanner", "PickTemplate", "Selected when a task starts from scratch."),

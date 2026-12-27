@@ -57,6 +57,9 @@ public static class OperatorOperationIds
     /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
     public const string StepRouteSet = "project.step-route.set";
     /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
+    public const string DistributionApply = "routing.distribution.apply";
+    /// <summary>AGT-5247: the Quota steward refers a distribution move outside the round's allowed set to the Owner.</summary>
+    public const string DistributionEscalate = "routing.distribution.escalate";
     public const string ProviderPreferenceSet = "routing.provider-preference";
     /// <summary>
     /// AGT-4768: create a goal, set its fields, move its state, continue an
@@ -64,6 +67,7 @@ public static class OperatorOperationIds
     /// and threshold confirmation stay with the Owner.
     /// </summary>
     public const string GoalChange = "goal.change";
+    public const string GoalPursue = "goal.pursue";
     public const string GoalDraft = "goal.draft";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
@@ -213,8 +217,9 @@ public static class OperatorOperationCatalog
 
     /// <summary>Scoped team member operations with no generic operator route.</summary>
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
-        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.CardPlan,
-            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance];
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.GoalPursue, OperatorOperationIds.CardPlan,
+            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance,
+            OperatorOperationIds.DistributionEscalate];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
@@ -246,10 +251,16 @@ public static class OperatorOperationCatalog
             "Append a section to the prompt of a card that is not running"),
         new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
             "Set or undo the model of review steps"),
+        new(OperatorOperationIds.DistributionApply, OperatorTier.T1, OperatorScopeKinds.Workspace,
+            "Apply or undo a temporary card distribution move or a whole distribution round"),
+        new(OperatorOperationIds.DistributionEscalate, OperatorTier.T2, OperatorScopeKinds.Workspace,
+            "Refer a distribution move outside the round's allowed set to the Owner"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
         new(OperatorOperationIds.CardPlan, OperatorTier.T1, OperatorScopeKinds.Project,
             "Plan cards from a project brief in a team member occurrence"),
+        new(OperatorOperationIds.GoalPursue, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Pursue one goal as its team lead"),
         new(OperatorOperationIds.GoalDraft, OperatorTier.T1, OperatorScopeKinds.Project,
             "Propose a Draft goal in a team member occurrence"),
         new(OperatorOperationIds.DesignRuleChange, OperatorTier.T1, OperatorScopeKinds.Project,
@@ -371,9 +382,18 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
         new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
+        new("POST", "/api/quota-distribution/moves", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/moves/{}/undo", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/rounds/{}/undo", OperatorOperationIds.DistributionApply),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
         new("POST", "/api/projects/{}/goals/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones", OperatorOperationIds.GoalChange),
+        new("PUT", "/api/projects/{}/goals/{}/milestones/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/reach", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/miss", OperatorOperationIds.GoalChange),
         new("PUT", "/api/projects/{}/workbenches/{}/goals", OperatorOperationIds.GoalChange),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),
@@ -387,6 +407,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.TeamMemberReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
+        // AGT-5285: an operator entry in a goal journal is an operator note on the goal.
+        new("POST", "/api/projects/{}/goals/{}/journal", OperatorOperationIds.OperatorLogAppend),
         // AGT-4761: Dossier authoring from the terminal.
         new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
         // CH-8: deleting a Draft Dossier is a delete like DELETE /api/tasks/{}; the route refuses a published one.

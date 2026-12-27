@@ -149,6 +149,7 @@
       "reason": "Wiki tree and navigation controls select pages or independent options.",
       "controls": [
         "testid:project-wiki-overview-node:pressed",
+        "testid:project-wiki-artifacts-node:pressed",
         "testid:project-wiki-star-toggle:pressed",
         "testid:project-wiki-tab-doc:class",
         "testid:project-wiki-tab-report:class",

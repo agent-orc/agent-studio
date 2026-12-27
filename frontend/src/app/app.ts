@@ -1378,7 +1378,7 @@ export class App implements OnInit, OnDestroy {
   readonly studioProjectedContentHidden = computed(() => {
     const tab = this.studioTabState.activeTab();
     const kind = tab?.kind;
-    return kind === 'structure' || kind === 'magazine' || kind === 'team' || kind === 'graph'
+    return kind === 'structure' || kind === 'magazine' || kind === 'team' || kind === 'goal' || kind === 'graph'
       || (kind === 'welcome' && !!tab?.page);
   });
 
@@ -2048,6 +2048,7 @@ export class App implements OnInit, OnDestroy {
         }
         break;
       case 'team':
+      case 'goal':
         this.studioTabState.open(route);
         break;
       case 'deployment-dashboard':

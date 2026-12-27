@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "studio/dotnet",
+  "version": "1.0.0",
+  "kind": "area-best-practice",
+  "ownerRoleId": "quality-lead",
+  "roles": [
+    "developer"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "backend/**",
+          "**/*.cs",
+          "**/*.csproj"
+        ]
+      }
+    ],
+    "modes": [
+      "coding"
+    ]
+  },
+  "deliveryFiles": []
+}

@@ -56,6 +56,14 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var record = await client.GetFromJsonAsync<StudioDecisionRecord>($"/api/decision-records/{id}");
         Assert.Equal(id, record!.Id);
         Assert.Equal("Choose the release target", record.Question);
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(_root, ".metadata", "decision-records.sqlite")}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE decisions SET places = json_remove(places, '$.goalKeys')";
+            command.ExecuteNonQuery();
+        }
+        Assert.Empty(store.Read(id!)!.Places.GoalKeys);
         foreach (var query in new[] { "card&key=AGT-100", "team-member&key=prs_one", "document&key=docs%2Fplan.md" })
         {
             var rows = await client.GetFromJsonAsync<StudioDecisionRecord[]>("/api/decision-records?place=" + query);
@@ -82,6 +90,12 @@ public sealed class StudioDecisionStoreTests : IDisposable
             new DecisionOverrideRequest(1, "other", "A request without an Owner session."));
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         Assert.Single(store.Read(id!)!.Timeline);
+        Assert.False(store.Append(id!, "goal-link", Step(), _ => false, goalKeys: ["AGT-G1"]));
+        Assert.Empty(store.Read(id!)!.Places.GoalKeys);
+        Assert.True(store.Append(id!, "goal-link", Step(), goalKeys: ["AGT-G1"]));
+        Assert.True(store.Append(id!, "goal-link", Step(), goalKeys: ["AGT-G1"]));
+        Assert.Equal(["AGT-G1"], store.Read(id!)!.Places.GoalKeys);
+        Assert.Equal(2, store.Read(id!)!.Timeline.Count);
     }
 
     [Fact]
@@ -107,6 +121,7 @@ public sealed class StudioDecisionStoreTests : IDisposable
             "Recommend phased delivery.", "AGT", [new(reference)], 3, 3, 0.7, "release-plan",
             Options: ["phased", "all"], RecommendedOption: "phased")
         {
+            GoalKeys = ["AGT-G1"],
             Citations = [new(reference, "decisive", "Release plan"), new("note::N-1", "cited", "Keep history."),
                 new("document:missing", "decisive", "Missing excerpt")],
         };
@@ -115,6 +130,7 @@ public sealed class StudioDecisionStoreTests : IDisposable
         Assert.NotNull(item.DecisionId);
         Assert.Equal(item.Id, items.Upsert("workspace", "member", "role", "run-1", draft, 0, at, evidence, replaySafe: true).Id);
         var decision = store.Read(item.DecisionId)!;
+        Assert.Equal(["AGT-G1"], decision.Places.GoalKeys);
         var decider = Assert.Single(decision.Deciders);
         Assert.Equal("team-member", decider.Kind);
         Assert.StartsWith("sha256:", Assert.Single(decider.ReadSources!, source => source.Ref == reference).Revision);

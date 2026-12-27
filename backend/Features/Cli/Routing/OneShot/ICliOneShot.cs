@@ -157,6 +157,13 @@ public sealed record CliOneShotRequest(
     /// stream ignore it. The callback must not block or throw.
     /// </summary>
     public Action<string>? OutputLineObserver { get; init; }
+
+    /// <summary>
+    /// AGT-5165: the absolute scratch folder of a chat turn that may write artifacts. Claude and
+    /// Codex then may write only there (<see cref="AgentStudio.TaskServer.Contracts.ChatArtifactSandbox"/>);
+    /// a Codex call must use it as <see cref="WorkingDirectory"/>. Null keeps the usual posture.
+    /// </summary>
+    public string? ArtifactScratch { get; init; }
 }
 
 /// <summary>

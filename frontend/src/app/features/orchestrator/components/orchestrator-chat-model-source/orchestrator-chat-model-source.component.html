@@ -1,0 +1,9 @@
+@if (hint(); as text) {
+  <div class="model-source" data-testid="orch-chat-model-source">
+    <span>{{ text }}</span>
+    @if (model.source() === 'conversation') {
+      <button type="button" class="btn btn--ghost" data-testid="orch-chat-model-reset"
+              (click)="model.resetToMember()">{{ resetLabel() }}</button>
+    }
+  </div>
+}

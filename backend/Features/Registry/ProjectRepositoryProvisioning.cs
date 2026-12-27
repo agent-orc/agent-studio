@@ -42,7 +42,7 @@ public interface IProjectRepositoryCheckout
 
 public static partial class ProjectRepositoryTemplates
 {
-    public static readonly string[] Ids = ["static-web", "container-service"];
+    public static readonly string[] Ids = ["static-web", "container-service", "web-app"];
 
     [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")]
     private static partial Regex OwnerPattern();

@@ -47,6 +47,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     [Theory]
     [InlineData("static-web")]
     [InlineData("container-service")]
+    [InlineData("web-app")]
     public async Task Template_builds_and_tests(string template)
     {
         var source = ProjectRepositoryTemplates.ReadFiles(template, TemplateRoot);
@@ -67,7 +68,9 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             // npm ci is the templates' prepare step. Allow the same budget as
             // a coding checkout, including registry downloads on a cold cache.
             await RunNpm(path, ProjectPreparationTimeout.For(definition.Definition), "ci");
-            await RunNpm(path, TimeSpan.FromMinutes(1), "test");
+            // The web app starts a real disposable database and runs pg_dump/pg_restore.
+            var testBudget = TimeSpan.FromMinutes(template == "web-app" ? 5 : 1);
+            await RunNpm(path, testBudget, "test");
             await RunNpm(path, TimeSpan.FromMinutes(1), "run", "build");
         }
         finally

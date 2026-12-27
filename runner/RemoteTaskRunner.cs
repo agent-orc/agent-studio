@@ -108,6 +108,9 @@ public sealed partial class RemoteTaskRunner
 
         var lease = acquire.Lease;
         _log($"lease {lease.LeaseId} granted, fencing token {lease.FencingToken}, expires {lease.ExpiresAt:o}");
+        // AGT-5331: the server files the run under the card's authority key,
+        // which can differ from the name given on the command line.
+        if (!string.IsNullOrWhiteSpace(lease.TaskKey)) taskKey = lease.TaskKey;
 
         RunSpecDto? runSpec = null;
         if (ProviderAuthEnvironment.FederationProvider(_options.CliType) is { } provider
@@ -318,7 +321,7 @@ public sealed partial class RemoteTaskRunner
         }
         catch (TaskServerException ex) when (IsDisplacedCompletion(ex.ErrorCode))
         {
-            DiscardDisplacedFinalization(slot, ex.Message);
+            DiscardDisplacedFinalization(slot, ex.ErrorCode!, ex.Message);
             return 3;
         }
         catch (Exception ex) when (!shutdown.IsCancellationRequested)
@@ -340,15 +343,60 @@ public sealed partial class RemoteTaskRunner
         return _state.Save(slot with { CompletionAcknowledged = true });
     }
 
-    private void DiscardDisplacedFinalization(PersistedRunnerSlot slot, string reason)
+    private void DiscardDisplacedFinalization(PersistedRunnerSlot slot, string outcome, string reason)
     {
-        _log($"coding-finalization-displaced task={slot.TaskKey} attempt={slot.AttemptId} fence={slot.Lease.FencingToken} reason={reason}");
+        _log($"coding-finalization-displaced task={slot.TaskKey} attempt={slot.AttemptId} fence={slot.Lease.FencingToken} outcome={outcome} reason={OneLine(reason)}");
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
-        _state.Delete(slot);
+        // The server moved the authority on; the host permit of this attempt is settled too.
+        DeleteSettledSlot(slot);
     }
 
-    private static bool IsDisplacedCompletion(string? classification)
-        => classification is "Superseded" or "StaleFence" or "AuthorityEpochMismatch" or "SubjectMismatch";
+    /// <summary>
+    /// A completion or finalization custody the Task Server refused because the
+    /// attempt is no longer the current authority. <c>StaleToken</c> is the lease
+    /// endpoint's name for a stale fence, an authority epoch mismatch, or a
+    /// superseded (for example operator-revoked) attempt (AGT-5306).
+    /// </summary>
+    internal static bool IsDisplacedCompletion(string? classification)
+        => classification is "Superseded" or "StaleFence" or "AuthorityEpochMismatch" or "SubjectMismatch"
+            or StaleTokenOutcome;
+
+    /// <summary>
+    /// The lease endpoint maps <c>StaleFence</c>, <c>AuthorityEpochMismatch</c>
+    /// and <c>Superseded</c> to this outcome. The runner holds nothing left to
+    /// release or finalize for such an attempt.
+    /// </summary>
+    internal const string StaleTokenOutcome = "StaleToken";
+
+    /// <summary>
+    /// Lease release outcomes that leave this runner holding nothing for the
+    /// attempt. A transport failure, a 5xx answer or a timeout never reaches
+    /// this check: it throws and keeps the durable slot fail-closed.
+    /// </summary>
+    internal static bool IsSettledRelease(string? outcome)
+        => outcome is not null
+           && (string.Equals(outcome, "Released", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "NotHeld", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "Expired", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "NotFound", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(outcome, "AlreadyReleased", StringComparison.OrdinalIgnoreCase)
+               || outcome is "Superseded" or "StaleFence" or StaleTokenOutcome);
+
+    /// <summary>
+    /// A release the Task Server refuses because the lease is no longer active,
+    /// the fence moved on, or the run lease does not exist leaves this runner
+    /// holding nothing, the same as a settled outcome body (AGT-5333 D5). The
+    /// release of an earlier attempt may have committed while its answer timed
+    /// out. <c>completion-pending</c> stays unsettled: the fenced result handoff
+    /// still owns the run.
+    /// </summary>
+    internal static bool IsSettledReleaseRefusal(TaskServerException exception)
+        => exception.StatusCode switch
+        {
+            409 => exception.ErrorCode is "lease-not-active" or "stale-fence",
+            404 => exception.ErrorCode is "not-found",
+            _ => false,
+        };
 
     private void DeferFinalization(PersistedRunnerSlot slot, WorktreeTeardownResult? teardown, Exception ex)
     {
@@ -1267,7 +1315,7 @@ public sealed partial class RemoteTaskRunner
         catch (TaskServerException ex) when (outbox is null && IsDisplacedCompletion(ex.ErrorCode))
         {
             finalizationDeferred = true;
-            DiscardDisplacedFinalization(slot, ex.Message);
+            DiscardDisplacedFinalization(slot, ex.ErrorCode!, ex.Message);
             return 3;
         }
         catch (Exception ex) when (
@@ -1973,7 +2021,8 @@ public sealed partial class RemoteTaskRunner
         {
             var launchLease = await _client.RenewLeaseAsync(new RunLeaseHeartbeatRequest(
                 taskKey, lease.LeaseId, lease.FencingToken, lease.RunnerId, _options.TtlSeconds,
-                lease.AttemptId, lease.AuthorityEpoch, $"worker-launch:{slot.AttemptId}"), stopRun.Token);
+                lease.AttemptId, lease.AuthorityEpoch, $"worker-launch:{slot.AttemptId}",
+                CodingBaseCommit: slot.BaseSha), stopRun.Token);
             if (!launchLease.Granted || launchLease.StopRequest is not null)
                 throw new PrelaunchAuthorityException($"worker launch authority refused: {launchLease.Outcome} {launchLease.Message}");
         }
@@ -2203,6 +2252,7 @@ public sealed partial class RemoteTaskRunner
         Func<bool>? operatorStopRequested = null)
     {
         var process = DurableAgentProcess.Attach(slot);
+        slot.RunSpec?.SkillSelection?.WriteDeliveryEvidence(ResultsDir(slot.TaskKey), "delivered");
         var activeInvocation = CliSelection.Describe(_options, slot.RunSpec);
         var federatedAuth = slot.RunSpec?.FederatedProviderAuth == true;
         var modelGeneration = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(activeInvocation.CliType);
@@ -3668,12 +3718,12 @@ public sealed partial class RemoteTaskRunner
                 handoff?.SalvageCommitSha,
                 detail ?? handoff?.Detail), ct);
             _log($"lease released: {resp.Outcome}");
-            return string.Equals(resp.Outcome, "Released", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "NotHeld", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "Expired", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "NotFound", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(resp.Outcome, "AlreadyReleased", StringComparison.OrdinalIgnoreCase)
-                   || resp.Outcome is "Superseded" or "StaleFence";
+            return IsSettledRelease(resp.Outcome);
+        }
+        catch (TaskServerException ex) when (IsSettledReleaseRefusal(ex))
+        {
+            _log($"lease release settled: the Task Server no longer holds this lease for the runner ({ex.ErrorCode}): {ex.Message}");
+            return true;
         }
         catch (Exception ex)
         {

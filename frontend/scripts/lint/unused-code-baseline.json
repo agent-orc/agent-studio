@@ -279,7 +279,6 @@
     "src/app/features/orchestrator/lazy.ts#OrchestratorSideSheetComponent",
     "src/app/features/orchestrator/models/orchestrator-context-source.model.ts#OrchestratorContextSourceCategory",
     "src/app/features/orchestrator/models/orchestrator.model.ts#OrchestratorActiveSurface",
-    "src/app/features/orchestrator/models/orchestrator.model.ts#OrchestratorChatAttachment",
     "src/app/features/orchestrator/models/orchestrator.model.ts#OrchestratorContextBudget",
     "src/app/features/orchestrator/models/orchestrator.model.ts#OrchestratorContextBudgetReceipt",
     "src/app/features/orchestrator/models/orchestrator.model.ts#OrchestratorContextDigestSource",

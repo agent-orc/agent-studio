@@ -11,6 +11,7 @@ namespace AgentStudio.Runner;
 /// <param name="CrashBackoffUntilUtc">Armed rapid-crash cooldown deadline, when any.</param>
 /// <param name="Rejection">Latest runner refusal for the current lane stay, when any.</param>
 /// <param name="NowUtc">Read-time clock, for the age.</param>
+/// <param name="GoalPickup">AGT-5281: the decision library's answer for the card's goal, when the host read one.</param>
 public readonly record struct PickupHoldFacts(
     TaskInfo Task,
     WaitsOnStatus? WaitsOn,
@@ -21,7 +22,8 @@ public readonly record struct PickupHoldFacts(
     string? ExecutionLocation = null,
     bool AllowsLocalCoding = false,
     string? SuggestedRemoteRunnerId = null,
-    bool DenyAllLocalRuns = false);
+    bool DenyAllLocalRuns = false,
+    AgentStudio.OrchestrationDecisions.GoalPickupDecision? GoalPickup = null);
 
 /// <summary>
 /// Pure policy: is this card held in its pickup lane, and by what.
@@ -82,6 +84,17 @@ public static class PickupHoldPolicy
                 PickupHoldMechanisms.OperatorPark,
                 $"Parked by {Describe(park.ParkedBy)}: {park.Reason}. No runner takes the card until it is unparked.",
                 park.ParkedAt == default ? laneEntry : park.ParkedAt, facts.NowUtc, unsatisfiable: false);
+
+        // AGT-5281: the decision library decided the hold; dated from the pause, or
+        // from the lane entry when the card reached Ready after the pause.
+        if (facts.GoalPickup is { Admit: false, Goal: { } goal })
+            return Hold(
+                PickupHoldMechanisms.GoalPaused,
+                $"Outcome {goal.GoalKey} is paused, so its Ready cards wait; running cards finish."
+                    + (goal.PausedUntil is { } resumeOn ? $" The owner plans to resume it on {resumeOn:yyyy-MM-dd}." : "")
+                    + " The card is picked up when the goal is active again.",
+                goal.PausedAt is { } pausedAt && pausedAt.UtcDateTime > laneEntry ? pausedAt.UtcDateTime : laneEntry,
+                facts.NowUtc, unsatisfiable: false);
 
         if (TaskSlugs.IsHumanDecisionNeeded(task.Id))
             return Hold(

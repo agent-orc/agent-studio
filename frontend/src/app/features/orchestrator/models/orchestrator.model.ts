@@ -198,7 +198,14 @@ export interface OrchestratorContextDigest {
  * failed orchestrator turn so the UI can surface what went wrong without
  * losing the user's text.
  */
+export interface OrchestratorChatSteeringMessage {
+  id: string;
+  at: string;
+  text: string;
+}
+
 export interface OrchestratorChatTurn {
+  steeringMessages?: OrchestratorChatSteeringMessage[];
   id: string;
   ts: string;
   role: 'user' | 'orchestrator';
@@ -222,6 +229,47 @@ export interface OrchestratorChatTurn {
   question?: ChatQuestion | null;
   /** The structured answer this user turn gave to an earlier question (CH-9). */
   answer?: ChatQuestionAnswer | null;
+  /** The team member that answered (AGT-5098); absent on user turns and Studio chat replies. */
+  memberInstanceId?: string | null;
+  /** The member's handle with its leading `@`. */
+  memberHandle?: string | null;
+  memberName?: string | null;
+  memberRole?: string | null;
+  /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
+  recipientReason?: string | null;
+}
+
+/** A team member in the recipient preview (backend `ChatRecipient`). `handle` keeps its leading `@`. */
+export interface ChatRecipientMember {
+  instanceId: string;
+  handle: string;
+  name: string;
+  role: string;
+  /** AGT-5166: the route a chat with this member runs on unless the conversation is switched. */
+  chatModel?: ChatModelRoute | null;
+}
+
+/**
+ * Answer of `POST /api/runner/{contextKey}/orchestrator-chat/recipient`
+ * (AGT-5098): who would answer the draft and why. `recipient` is null for
+ * the Studio chat. `candidates` are the members covering the context;
+ * `unavailable` are the project's other members with the reason they
+ * cannot answer here.
+ */
+export interface ChatRecipientResponse {
+  recipient: ChatRecipientMember | null;
+  /**
+   * `handle`, `alias`, `conversation`, `coverage`, `multiple`, `studio`,
+   * `chosen`, `retired`, `retired-successor`, `paused`, `inactive` or `out-of-scope`.
+   */
+  reason: string;
+  candidates: ChatRecipientMember[];
+  retired?: ChatRecipientMember | null;
+  successor?: ChatRecipientMember | null;
+  /** The member's current handle when the draft named a former one. */
+  aliasOf?: string | null;
+  /** Reason is `paused`, `retired`, `inactive`, `out-of-scope` or `not-covering`. */
+  unavailable?: { member: ChatRecipientMember; reason: string }[] | null;
 }
 
 /** A question with 2 to 6 option buttons (CH-9, backend `ChatQuestion`). */
@@ -310,6 +358,14 @@ export interface OrchestratorChatTurnAccepted {
 }
 
 /**
+ * Server delivery state of a follow-up (TM-12): `queued` waits for the next
+ * turn, `in-turn` was handed to the running turn's CLI session, and
+ * `not-delivered` could not reach it. A delivered message leaves the list
+ * and appears in the transcript.
+ */
+type OrchestratorChatFollowUpDelivery = 'queued' | 'in-turn' | 'not-delivered';
+
+/**
  * One message queued while a turn of its context runs (CH-6). `request` is
  * the send body as the composer posted it.
  */
@@ -317,6 +373,9 @@ export interface OrchestratorChatFollowUp {
   id: string;
   queuedAt: string;
   request: { text: string };
+  /** Absent in records written before steering; counts as `queued`. */
+  delivery?: OrchestratorChatFollowUpDelivery | null;
+  deliveryReason?: string | null;
 }
 
 /** Answer of `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups`. */
@@ -325,6 +384,8 @@ export interface OrchestratorChatFollowUpList {
   items: OrchestratorChatFollowUp[];
   /** The context's running turn, so a reloaded browser can follow it. */
   runningTurnId?: string | null;
+  /** True while that turn runs in a CLI session that takes steered messages (TM-12). */
+  steer?: boolean;
 }
 
 /** Answer of `POST .../follow-ups`; `startedTurnId` is set when no turn ran and the queue went out at once. */
@@ -340,6 +401,7 @@ export interface OrchestratorChatSendNowAccepted {
   turnId: string;
   status: OrchestratorChatTurnStatus;
   stoppedTurnId: string | null;
+  sessionSend?: boolean;
 }
 
 /**
@@ -349,7 +411,13 @@ export interface OrchestratorChatSendNowAccepted {
  */
 export interface OrchestratorChatTurnStreamEvent {
   type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
-    | 'turn.finished' | 'turn.stopped' | 'turn.failed';
+    | 'turn.finished' | 'turn.stopped' | 'turn.failed'
+    /** The turn runs in a CLI session; `status` is `steer` or `queue` (TM-12). */
+    | 'turn.session'
+    /** A follow-up handed to the turn changed state; `stepId` is its id, `status` the state. */
+    | 'follow-up.updated'
+    /** AGT-5165: the turn stored an artifact version; the label reads "wrote <name>/v<N>". */
+    | 'artifact.version' | 'steering.message';
   contextKey: string;
   turnId: string;
   seq: number;
@@ -382,10 +450,27 @@ export interface ChatModelAllowListEntry {
   thinkingLevels: string[];
 }
 
+/** A chat CLI, model and effort (backend `ChatModelRoute`). */
+export interface ChatModelRoute {
+  cliType: string;
+  model: string;
+  thinkingLevel: string | null;
+}
+
 /** Answer of `GET /api/runner/orchestrator-chat/model-allow-list` (backend `ChatModelAllowList`). */
 export interface ChatModelAllowList {
   entries: ChatModelAllowListEntry[];
-  default: { cliType: string; model: string; thinkingLevel: string | null };
+  default: ChatModelRoute;
+}
+
+/**
+ * Answer of `GET` and `POST /api/orchestrator/sessions/chat-model` (AGT-5166):
+ * the model the person switched one conversation to, or null when the
+ * conversation follows the member's chat model.
+ */
+export interface OrchestratorChatModelOverride {
+  contextKey: string;
+  override?: ChatModelRoute | null;
 }
 
 export interface StudioChatTurnMetadata {
@@ -396,6 +481,10 @@ export interface StudioChatTurnMetadata {
   queuedAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** First output of any kind of the run (backend `ChatTurnMetadata.FirstEventAt`). */
+  firstEventAt?: string | null;
+  /** First visible answer text of the run (backend `ChatTurnMetadata.FirstTextAt`). */
+  firstTextAt?: string | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   outputTokens?: number | null;
@@ -455,7 +544,7 @@ export interface OrchestratorActiveSurface {
 }
 
 export interface OrchestratorContextReference {
-  kind: 'task' | 'page' | 'repository-file' | 'commit';
+  kind: 'task' | 'page' | 'repository-file' | 'commit' | 'chat-attachment';
   reference: string;
   projectId?: string | null;
   revision?: string | null;

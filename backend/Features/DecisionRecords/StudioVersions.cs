@@ -125,3 +125,11 @@ public static class StudioVersionIdentity
         return result;
     }
 }
+
+/// <summary>References to the launch inputs of one coding attempt. Paths are relative to its card folder.</summary>
+public sealed record StudioCodingInput(string BriefPath, string BriefVersion, string Mode, string? BaseCommit,
+    string? SkillSelectionId, IReadOnlyList<StudioDecisionVersion> SkillDigests, string? PlatformRulesVersion,
+    string? Cli, string? Model, string? ThinkingLevel);
+
+public sealed record StudioRunVersionsResponse(string Run, IReadOnlyList<StudioDecisionVersion> Versions,
+    StudioCodingInput? CodingInput);

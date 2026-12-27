@@ -747,11 +747,38 @@ public sealed partial class TaskIntegrationStatusService
                 lastMerge);
         }
 
+        // AGT-5338: a gate that stopped without a verdict (timeout, host,
+        // budget) on the current tip spends that tip's one run. Retrying it
+        // took the lane every sweep without end. The projection keeps the
+        // lane's record only while the tip is unchanged, so a new tip reads
+        // as unverified without gate evidence and gets one new run.
+        if (IsUnresolvedGateOnCurrentTip(verification))
+        {
+            return new AcceptedIntegrationRecoveryDecision(
+                AcceptedIntegrationRecoveryAction.AwaitBranchChange,
+                $"The integration gate already ran once on the current branch tip {verification!.Sha} and stopped "
+                + $"without a verdict ({verification.GateVerdict}). It runs again only when the branch advances; "
+                + "an operator can verify the tip or override the integration. "
+                + (verification.Reason ?? string.Empty),
+                lastMerge);
+        }
+
         return new AcceptedIntegrationRecoveryDecision(
             AcceptedIntegrationRecoveryAction.Retry,
             "The delivery is contained but integrated-unverified; the merge runner verifies the exact tree once.",
             lastMerge);
     }
+
+    /// <summary>
+    /// AGT-5338: the lane's own record of a gate run on the exact tip the
+    /// card is projected against, with a verdict that says nothing about the
+    /// tree. A record about another tip never reaches here as gate-run evidence.
+    /// </summary>
+    internal static bool IsUnresolvedGateOnCurrentTip(TaskIntegrationVerification? verification)
+        => verification is { State: IntegrationVerificationStates.Unverified, GateFailed: false }
+           && string.Equals(verification.Evidence, IntegrationVerificationEvidence.GateRun, StringComparison.Ordinal)
+           && !string.IsNullOrWhiteSpace(verification.GateVerdict)
+           && ReviewSubjectStore.IsValidResultSha(verification.Sha);
 
     /// <summary>
     /// AGT-3002 - the card's gate evidence for its merged delivery: the lane's
@@ -1662,6 +1689,11 @@ public sealed partial class TaskIntegrationStatusService
             var visibleReason = VisibleFailureReason(job, branchName, failure);
             var failedStep = failure.Code == AcceptedIntegrationFailureCodes.IntegrationPushBlocked
                 ? ReadLatestPushStep(job) : ReadLatestMergeStep(job);
+            var hostWait = failure.Code == AcceptedIntegrationFailureCodes.GateEnvironmentFailure
+                && job.State == TaskStates.AutoReview
+                ? GateFailureRouter.ReadHostWait(job, failedStep) : null;
+            if (hostWait?.ParkReason is { } waitingReason)
+                visibleReason = $"{waitingReason} {visibleReason}";
             var evidenceExcerpt = ReadFailureEvidence(job.FolderPath, failedStep);
             // CAC-18: a gate environment failure (toolchain/bundler crash before
             // test discovery) is never a product failure. It must not read as a
@@ -1695,12 +1727,12 @@ public sealed partial class TaskIntegrationStatusService
                     Status = IntegrationStatuses.Pending,
                     DeliveryRef = deliveryRef,
                     IntegrationBranch = branchName,
-                    Detail = $"{prefix}: {visibleReason}",
+                    Detail = hostWait is null ? $"{prefix}: {visibleReason}" : visibleReason,
                     Repositories = repositories ?? [],
                     Failure = new TaskIntegrationFailure
                     {
                         Code = failure.Code,
-                        Label = failure.Label,
+                        Label = hostWait is null ? failure.Label : "Waiting for the gate host",
                         Reason = visibleReason,
                         Stage = failedStep?.StepId,
                         EvidenceExcerpt = evidenceExcerpt,
@@ -1896,7 +1928,7 @@ public sealed partial class TaskIntegrationStatusService
             {
                 // Older parks predate the replayable failure code.
                 var triage = GateFailureRouter.Classify(mergeFailure.Code,
-                    GateFailureRouter.NewestGateLog(job.FolderPath), step);
+                    GateFailureRouter.DeliverySha(job) is { } sha ? GateFailureRouter.NewestGateLog(job.FolderPath, sha) : null, step);
                 var previous = GateFailureRouter.ReadReceipt(job.FolderPath);
                 var repeatsRetryablePark = previous is { Triage.CanReplayEvidence: true,
                     Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
@@ -2290,6 +2322,12 @@ internal enum AcceptedIntegrationRecoveryAction
     /// record it once instead of replaying the merge.
     /// </summary>
     RecordAcceptanceWithoutRunAttempt,
+    /// <summary>
+    /// AGT-5338: the lane's one gate run on the current tip stopped without a
+    /// verdict. Nothing runs until the branch advances; the card says so once
+    /// per tip and the accepted-integration alert lists it.
+    /// </summary>
+    AwaitBranchChange,
 }
 
 internal sealed record AcceptedIntegrationRecoveryDecision(

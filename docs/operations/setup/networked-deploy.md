@@ -1,5 +1,12 @@
 # Networked installation deploy
 
+After the first green promotion, the normal procedure for AGT-PROD is the
+[DEV-to-PROD promotion path](../agt-prod/cutover.md). Promote the exact
+qualified release through the Release manager gate. A direct develop deploy
+is the exception path, requiring an explicit Owner recovery or maintenance
+decision and the applicable target, evidence and serving-authority checks.
+The cutover runbook records the first staffed window and its readiness.
+
 `deploy/networked/deploy.sh` drives one server-first release window. It uses
 the approved API and web image digests and builds engine, agent-host, and gate-worker
 artifacts from the same full Git commit in parallel. It prepares the image digests
@@ -248,7 +255,7 @@ pinned `ORCHESTRATOR_ENGINE_IMAGE_REF`. The review Compose file must read
 curl with CA certificates, tar, core utilities including `sha512sum`, the
 review tools, and an `agent` runtime user. The repository-owned
 `review_dockerfile()` in `deploy/networked/remote_host.py` installs Codex
-0.177.4, Claude 2.1.332 and the [pinned agy release](../../../deploy/agy/agy-release.json)
+0.177.4, Claude 2.1.354 and the [pinned agy release](../../../deploy/agy/agy-release.json)
 as root, verifies their versions, then returns to `agent`. The adapter reads
 the agy pin and installer from the candidate commit. The generated recipe
 includes both in the build-plan digest. The installer verifies the archive's

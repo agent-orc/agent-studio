@@ -33,10 +33,22 @@ Developer runs capture the selected skill bundle, with the semantic version in
 each skill entry's optional `number` field, and the pinned Developer role
 revision. The selected bundle content and run version set commit together.
 A repeated remote claim retains the first capture for that attempt.
+Model-backed team member sessions capture their delivered role skills the same
+way in the team member run's set (AGT-5256, see
+[role skills](role-skills.md#team-member-sessions)).
 When the design skill is delivered, the run also records the source
 revision of the Studio design rules. Visual review captures the rule source
 it reads. The version API retains the exact delivered skill text and its
 existing sequential history number.
+
+Review aspects use the latest Developer skill receipt revision for the delivered
+run. Code-quality receives included and extension skills, while visual-review
+receives the included or extension `studio/design` skill. The review resolves
+each text from its retained `sha256:` version and records the delivered entries
+under `review:<project>:<job>:<attempt>:<aspect>`. Extension candidate content
+is retained with the coding run capture so a later extension can resolve its
+original digest. A missing retained text or an over-budget block is omitted
+in full and recorded in the local aspect document or frozen remote command.
 
 A decider entry with `runId` contributes that run's complete set to the
 record's `versions`. The writer never looks up the team version again, so a
@@ -58,7 +70,7 @@ gets the next revision number. Earlier revisions stay readable.
 
 ## Version API
 
-Both routes declare `project.read`, like the other decision record routes.
+All routes declare `project.read`, like the other decision record routes.
 The handler checks the object's project for `team` with a project and for
 `goal`, and workspace-wide read for workspace teams, team members and owner
 preferences.
@@ -75,6 +87,21 @@ preferences.
   `then` and `today` (`version`, `number`, `atUtc`), `changed`, `between`
   (versions in between when both numbers are known) and `retained`. `today` is
   null when an object has no tracked current version.
+
+- `GET /api/versions/runs/{run}` returns `run`, `versions` and
+  `codingInput` for a coding run in a project the caller can read. An unknown
+  run or inaccessible project returns 404. Older runs return a null input.
+  The input stores `briefPath` relative to the card folder, `briefVersion`
+  (authored brief hash), `mode`, `baseCommit`, `skillSelectionId`,
+  `skillDigests` (the delivered skill version entries), `platformRulesVersion`
+  (the rendered rules hash or platform commit), `cli`, `model` and
+  `thinkingLevel`. These references commit with the first version capture
+  and occupy less than 16 KB per attempt. New captures retain the hash-verified
+  brief and rendered platform rules separately as version content for
+  [coding replay](change-comparisons.md#coding-skill-comparisons).
+  A remote claim initially has a null
+  base; the fenced legacy runner launch renewal supplies `codingBaseCommit`
+  from the prepared checkout. The first supplied base is retained.
 
 A read request never starts Git. Captures keep content, numbers from the
 file's commit history and commit dates. A background fact producer keeps the

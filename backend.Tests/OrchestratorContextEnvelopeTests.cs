@@ -278,6 +278,50 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
     }
 
     [Fact]
+    public async Task SendAsync_IncludesAnAttachedTextFileAsAnExplicitSource()
+    {
+        var persistence = new MemoryPersistence([]);
+        var runner = new CapturingRunner();
+        var service = BuildService(runner, persistence);
+        var (fileName, relativePath, _) = new OrchestratorChat(NullLogger<OrchestratorChat>.Instance)
+            .SaveAttachment(_watchPath, "ATTACHED_TEXT_BODY"u8.ToArray(), "notes.md", "text/markdown");
+        Assert.True(OrchestratorContextKey.TryParse("project:project-a", out var context));
+        var envelope = Envelope(context.Value, "project-a", null, new DateTime(2026, 12, 21, 9, 0, 0, DateTimeKind.Utc),
+            [new OrchestratorContextReference("chat-attachment", relativePath!, "project-a")]);
+
+        var reply = await service.SendAsync("project-a", _watchPath,
+            new SendOrchestratorChatRequest("Question", null, Model: "gpt-5.4-mini", ContextEnvelope: envelope),
+            clientId: null, context, CancellationToken.None);
+
+        var source = Assert.Single(Assert.IsType<OrchestratorContextReceipt>(reply.ContextReceipt).Sources!,
+            item => item.SourceId == $"chat-attachment:project-a/{fileName}");
+        Assert.Equal("included", source.Status);
+        Assert.Contains("ATTACHED_TEXT_BODY", runner.Prompt);
+    }
+
+    [Theory]
+    [InlineData("chat-attachments/../secret.md")]
+    [InlineData("docs/proof.md")]
+    public async Task SendAsync_RefusesAChatAttachmentReferenceOutsideTheAttachmentFolder(string reference)
+    {
+        var persistence = new MemoryPersistence([]);
+        var runner = new CapturingRunner();
+        var service = BuildService(runner, persistence);
+        Assert.True(OrchestratorContextKey.TryParse("project:project-a", out var context));
+        var envelope = Envelope(context.Value, "project-a", null, new DateTime(2026, 12, 21, 9, 0, 0, DateTimeKind.Utc),
+            [new OrchestratorContextReference("chat-attachment", reference, "project-a")]);
+
+        var error = await Assert.ThrowsAsync<OrchestratorContextEnvelopeException>(() =>
+            service.SendAsync("project-a", _watchPath,
+                new SendOrchestratorChatRequest("Question", null, Model: "gpt-5.4-mini", ContextEnvelope: envelope),
+                clientId: null, context, CancellationToken.None));
+
+        Assert.Equal("context-path-traversal", error.Code);
+        Assert.Empty(persistence.Turns);
+        Assert.Null(runner.Prompt);
+    }
+
+    [Fact]
     public async Task SendAsync_PrioritizesExplicitEvidenceAndReceiptsMissingFilesWithoutModelClaims()
     {
         var persistence = new MemoryPersistence([]);

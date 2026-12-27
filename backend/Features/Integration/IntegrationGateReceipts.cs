@@ -267,7 +267,23 @@ public static class IntegrationGateReceipts
         }
     }
 
-    private sealed record ResourceEvidenceEntry(string? Command, string? Phase, GateStageEvidence? Stage);
+    internal static bool LastProcessObservedFailedTests(string body)
+    {
+        try
+        {
+            var entries = ReadBlock<List<ResourceEvidenceEntry>>(
+                body.Replace("\r\n", "\n", StringComparison.Ordinal), "resource-evidence.json");
+            return entries?.LastOrDefault()?.FailedTestsObserved == true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Legacy or incomplete evidence can still be classified from its output.
+            return false;
+        }
+    }
+
+    private sealed record ResourceEvidenceEntry(
+        string? Command, string? Phase, GateStageEvidence? Stage, bool FailedTestsObserved = false);
 
     private static T? ReadBlock<T>(string body, string name) where T : class
     {
@@ -383,7 +399,7 @@ public static class IntegrationGateReceipts
         TimelineLog? timeline = null,
         IntegrationGateReuseDecision? reuse = null,
         long? mergeLockWaitMs = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, string? deliverySha = null)
     {
         DeliveryFailureEvidence.RecordGate(jobFolderPath, result);
         var dir = Path.Combine(jobFolderPath, "post-steps");
@@ -419,9 +435,10 @@ public static class IntegrationGateReceipts
         var reuseLine = reuse is null
             ? "reviewReuse=not-evaluated"
             : $"reviewReuse={reuse.Token} attempt={reuse.ReviewAttemptId ?? "none"} reason={reuse.Reason}";
+        deliverySha ??= IntegrationGateJournal.Read(jobFolderPath)?.DeliverySha;
         var body =
             $"verdict={result.Verdict} exit={result.ExitCode?.ToString() ?? "n/a"} durationMs={result.DurationMs} failureKind={result.FailureKind}\n" +
-            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"}\n" +
+            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"} deliverySha={deliverySha ?? "n/a"}\n" +
             $"reason={result.Reason}\n" +
             $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}" +
             (result.Executor is { } executor ? $" executor={executor}" : "") +

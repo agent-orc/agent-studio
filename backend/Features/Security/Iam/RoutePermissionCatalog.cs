@@ -251,7 +251,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.RunnerService,
             "/api/runner/claim", "/api/runner/completion", "/api/runner/events", "/api/runner/logs",
             "/api/runner/orchestrator-decisions/**", "/api/runner/team-members/**", "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
-            "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
+            "/api/runner/project-chat/progress", "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
             "/api/runner/post-merge/projects/{}/runs",
             "/api/clients/{}/runner-git-capability", "/api/deploy/jobs/**", "/api/deploy/gate-releases");
         Add("GET", IamPermissions.RunnerService, "/api/runner/post-merge/projects", "/api/runner/post-merge/projects/{}");
@@ -450,7 +450,17 @@ public static class RoutePermissionCatalog
         // AGT-4746: preferring one provider for new and waiting cards is fleet operation, not an
         // installation setting; the operator sets and ends it, running cards are never re-routed.
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/provider-preference");
+        // AGT-5248: everyone who reads the workspace sees the distribution mode; switching it is a setting.
+        Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/quota-distribution");
         Add("W", IamPermissions.WorkspaceOperate, "/api/model-selection/policy/provider-preference");
+        Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo",
+            "/api/quota-distribution/rounds/{}/undo");
+        Add("R", IamPermissions.WorkspaceOperate, "/api/quota-distribution/active",
+            "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds",
+            "/api/quota-distribution/fit-outcomes");
+        // AGT-5249: only the Owner answers a fit table proposal; the handler checks the Owner.
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/quota-distribution/fit-proposals/{}/accept",
+            "/api/quota-distribution/fit-proposals/{}/decline");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
@@ -459,6 +469,7 @@ public static class RoutePermissionCatalog
             "/api/cli/quota/wait-policy", "/api/cli/maintenance-model", "/api/cli/model-routing/**",
             "/api/model-selection/policy/consumers/{}",
             "/api/model-selection/policy/reserve", "/api/model-selection/policy/pace/{}/{}",
+            "/api/model-selection/policy/quota-distribution",
             "/api/clients/{}/defaults", "/api/clients/{}/runner-capacity", "/api/git/branch-sweep/settings",
             "/api/orchestration/rollout/**");
         Add("POST", IamPermissions.WorkspaceRead, "/api/token-pricing/calculate", "/api/token-pricing/what-if", "/api/component-routing/resolve");
@@ -492,7 +503,7 @@ public static class RoutePermissionCatalog
             "/api/watcher/**", "/api/crash-recovery/**", "/api/cause-breakers/**",
             "/api/workspace/summary", "/api/workspaces/{}/quota/**",
             "/api/workspaces/{}/projects/{}/quota", "/api/auto-review/status",
-            "/api/system/execution-infrastructure", "/api/system/gate-capacity", "/api/system/gate-slots", "/api/system/readiness", "/api/agent-rules", "/api/adhoc-usage/**");
+            "/api/system/execution-infrastructure", "/api/system/gate-capacity", "/api/system/gate-slots", "/api/system/readiness", "/api/system/host-recovery", "/api/agent-rules", "/api/adhoc-usage/**");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/system/readiness/refresh");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/system/gate-capacity");
         Add("W", IamPermissions.WorkspaceOperate,

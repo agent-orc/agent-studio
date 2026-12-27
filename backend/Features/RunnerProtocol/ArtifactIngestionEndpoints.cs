@@ -198,6 +198,7 @@ public static class ArtifactIngestionEndpoints
             // acknowledgement: it runs behind a bounded budget and, when it is
             // refused or still running, leaves a queued retry instead of a lost
             // run (AGT-2850).
+            context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>()?.TryImportSkillReceipts(task);
             var resultDocument = ResultAcknowledgementPlan.NotRequested;
             if (req.FinalizeResult)
             {

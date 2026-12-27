@@ -308,7 +308,8 @@ public static class ReviewMeasurementPolicy
     {
         // Measurements from a stopped attempt cannot replace the host failure
         // that keeps its bounded retry off the same host.
-        if (Contract.ReviewCheckoutReadPolicy.IsFailure(request))
+        if (Contract.ReviewCheckoutReadPolicy.IsFailure(request)
+            || request is { Outcome: "ReviewInfra", FailureClassification: "ProjectPreparationFailed" })
             return request;
 
         var incomplete = plan?.Commands.Where(command => command.RequiredTests is not null)

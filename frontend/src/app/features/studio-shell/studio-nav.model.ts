@@ -9,7 +9,8 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
  * the Projects list and one Decisions area with a tab per hash route.
  * AGT-5026 added Progress & Story after Decisions (owner decision E7),
- * AGT-5182 the Benchmark board after it.
+ * AGT-5182 the Benchmark board after it. AGT-5288 (U9) moved Goals from
+ * Context to Work, after Projects.
  * AGT-5023 replaced the first views of Development, Delivery and Operations
  * with the Increment 3 Run pages; the views they opened before follow as
  * further tabs. An area with more than one
@@ -92,6 +93,8 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('magazine', 'Magazine', { kind: 'magazine' })),
       item('taskboard', 'Taskboard', view('board', 'Board', { kind: 'board' })),
       item('projects', 'Projects', view('projects', 'Projects', { kind: 'projects' })),
+      // AGT-5288 (U9): Goals moved here from Context; goal steering is work, not reference.
+      item('goals', 'Goals', view('goals', 'Goals', { kind: 'goals' })),
       operatorItem('decisions', 'Decisions',
         view('needs', 'Needs decision', { kind: 'decisions', view: 'needs' }),
         view('log', 'Decision log', { kind: 'decisions', view: 'log' }),
@@ -106,7 +109,6 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
     id: 'context', label: 'Context', items: [
       item('documents', 'Documents', view('documents', 'Documents', { kind: 'documents' })),
       item('wiki', 'Wiki', view('wiki', 'Wiki', { kind: 'wiki' })),
-      item('goals', 'Goals', view('goals', 'Goals', { kind: 'goals' })),
       item('team', 'Team', view('team', 'Team', { kind: 'team' })),
       operatorItem('instructions', 'Instructions', view('prompts', 'Instructions', { kind: 'instructions' })),
     ],
@@ -138,6 +140,8 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('security', 'Security', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'security' } }),
         view('incidents', 'Incidents', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'incidents' } }),
         view('recovery', 'Recovery', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'recovery' } }),
+        // AGT-5248: quota distribution windows, moves and rounds with undo.
+        view('distribution', 'Distribution', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'distribution' } }),
         view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
         view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
         view('environment', 'Environment', { kind: 'environment' })),
@@ -243,6 +247,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       return tab.teamMemberId === 'goals' || tab.teamMemberId?.startsWith('goals:')
         ? { item: 'goals', view: 'goals' }
         : { item: 'team', view: 'team' };
+    case 'goal': return { item: 'goals', view: 'goals' };
     case 'url-preview': return { item: 'development', view: 'urls' };
     case 'diff': return { item: 'development', view: null };
     case 'deployment-dashboard': return { item: 'delivery', view: 'deployments' };

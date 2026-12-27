@@ -1208,13 +1208,16 @@ public static partial class TaskCrudEndpoints
         // interleaves projects by queue rank. Read only: nothing is planned or
         // recorded. Positions are 1-based, overall and within the project.
         group.MapGet("/ready-queue", (string? project, HttpContext ctx, TaskScannerService scanner,
-            ProjectSettingsService settings, AgentStudio.Registry.ProjectRegistry projects) =>
+            ProjectSettingsService settings, AgentStudio.Registry.ProjectRegistry projects,
+            AgentStudio.Cli.DistributionRoundService distribution, TimeProvider clock) =>
         {
             var ready = ProjectAccessAuthorization.FilterTasks(ctx,
                     scanner.GetLiveSnapshotWithReferenceIndex().Live.Where(t => !t.Fixture && t.State == TaskStates.Ready), projects)
                 .Where(t => string.IsNullOrWhiteSpace(project)
                     || string.Equals(t.ProjectName, project, StringComparison.OrdinalIgnoreCase));
-            var queue = LaneSortApplier.ReadyQueue(ready, settings.Get);
+            var now = clock.GetUtcNow();
+            var quota = distribution.DispatchTerms(null, now);
+            var queue = LaneSortApplier.ReadyQueue(ready, settings.Get, quota.Hints, quota.Holds, now);
             var projectPositions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             return Results.Ok(new
             {

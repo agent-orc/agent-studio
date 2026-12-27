@@ -20,7 +20,7 @@ import zipfile
 
 
 CODEX_CLI_VERSION = "0.177.4"
-CLAUDE_CLI_VERSION = "2.1.332"
+CLAUDE_CLI_VERSION = "2.1.354"
 SERVER_OWNER = "STUDIO_NETWORKED_SWITCH_OWNER"
 IMAGE_REVISION = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 REVIEW_PLAN_LABEL = '{{index .Config.Labels "org.agent-studio.review-plan"}}'

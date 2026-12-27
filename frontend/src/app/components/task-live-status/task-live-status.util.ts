@@ -41,6 +41,7 @@ export function holdHeadline(mechanism: string, reason = ''): string {
     case 'crash-backoff': return 'Crash cooldown before the next attempt';
     case 'brief-check': return 'Brief check before the run';
     case 'operator-park': return 'Parked by an operator, out of dispatch';
+    case 'goal-paused': return 'Held while its goal is paused';
     default: return 'Queued, but not pickable';
   }
 }

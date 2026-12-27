@@ -404,6 +404,20 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5385-post-merge-memory">
+          <td>2026-12-26</td>
+          <td><code>AGT-5385</code><br><span class="small">post-merge-memory</span></td>
+          <td>In post-merge run 61722ec3, the backend suite reported ten failures while the host had 36 GB available.</td>
+          <td>The test leaf reached the coding worker's 7.2 GiB reclaim threshold. Full memory pressure reached 31 percent over five minutes.</td>
+          <td>Terminal: inconclusive when a failed command crosses the memory stall threshold. Full suites now use measured peaks and available memory.</td>
+        </tr>
+        <tr id="case-agt-5312-claude-quota-trust">
+          <td>2026-12-21</td>
+          <td><code>AGT-5312</code><br><span class="small">claude-quota-trust</span></td>
+          <td>After agent-runner-01 upgraded Claude Code to 2.1.354, its quota probe exited before /usage and Claude admission waited for current quota evidence.</td>
+          <td>The unnumbered trust dialog selected No, exit by default. The probe sent the numbered dialog answer.</td>
+          <td>Terminal: failed quota probes until the operator reverted to 2.1.327. The shared trust handler now waits for positive selection and reports early exits with their exit code.</td>
+        </tr>
         <tr id="case-agt-5220-post-merge-checkpoint-pipe">
           <td>2026-12-20</td>
           <td><code>AGT-5220</code><br><span class="small">post-merge-checkpoint-pipe</span></td>
@@ -4620,6 +4634,20 @@
           <td>Three attempts from 15 December remained charged despite later successful gates on the same host. The repair card could not reach the gate host from its coding host.</td>
           <td>A fresh executed gate pass releases every spent or quarantined entry for its executor host, advances the repair generation, and wakes each current held delivery once with retained review. The system archives the open repair card with the proving delivery and time. The next fault starts at rung one.</td>
         </tr>
+        <tr id="case-agt-5251-reproduced-gate-command-failure">
+          <td>2026-12-21</td>
+          <td><code>AGT-5130</code> (fix <code>AGT-5251</code>)</td>
+          <td>Repository lint exited 1 on kori-gate and in its clean repeat. Develop contained a stale documentation-index entry.</td>
+          <td>The unavailable baseline caused an environment verdict, and triage used the toolchain fallback. Retry integration reached <code>gate-host-quarantined</code>, requiring a new delivery.</td>
+          <td>A reproduced command failure without crash evidence enters product triage. The develop comparison assigns the cause or records an undecidable product failure. Crash signatures retain their environment kind.</td>
+        </tr>
+        <tr id="case-agt-5300-merge-gate-host-wait">
+          <td>2026-12-21</td>
+          <td><code>AGT-5300</code><br><span class="small">merge-gate-host-wait</span></td>
+          <td>No CLI crashed. KORI was unreachable from 07:31Z to 07:38Z and its reverse tunnel port remained held until 07:43Z. AGT-5164, AGT-5011, AGT-5037, AGT-5238 and AGT-5232 reached <code>5e-escalated</code> and required manual Retry integration.</td>
+          <td>Per-card gate triage exhausted its transport retries and escalated even while the gate host outage monitor was open.</td>
+          <td>The per-card delivery chain holds current transport failures in Auto Review with a durable outage start and automatic host-reachable condition. When the host answers, the gate retry sweep replays each current wait with its retained review. A wait beyond the configured outage bound escalates once as <code>gate-environment-exhausted</code>.</td>
+        </tr>
       </tbody>
     </table>
 
@@ -4662,8 +4690,10 @@
 
     <h3>Developer skill extension</h3>
     <p>Studio checks the delivery diff before releasing the run for review. A missed Developer
-       skill opens one turn on the existing session and lease. An unavailable session, a required
-       skill over budget, or a new missing skill after that turn blocks delivery with a reason.
+       skill that fits the allowance opens one turn on the existing session and lease. An unavailable
+       session, a required skill over budget, or a new skill requiring another turn blocks delivery
+       with a reason. Optional skills that exceed the size limit or remaining allowance are recorded
+       as omissions and delivery can proceed.
        The <a href="../system/contracts/role-skills.md#run-selection-and-receipts">role skills contract</a>
        defines the receipt and budget.</p>
 

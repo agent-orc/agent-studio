@@ -726,7 +726,9 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
         var servedContents = _fixture.Service(_clock, null).ReadContents(record.Id)!;
         Assert.Equal(contents.Files.Count, servedContents.Files.Count);
         Assert.Equal(contents.CredentialFiles!["totp-seeds-sealed"], servedContents.CredentialFiles!["totp-seeds-sealed"]);
-        Assert.Equal(1, contents.CredentialFiles!["totp-seeds-sealed"]);
+        // The live access state and its last good copy (AGT-5348).
+        Assert.Equal(2, contents.CredentialFiles!["totp-seeds-sealed"]);
+        Assert.Single(files.Keys, key => key.StartsWith("workspace/.security/access-state.good-", StringComparison.Ordinal));
         Assert.Equal(1, contents.CredentialFiles["secret-store-values-sealed"]);
         Assert.Contains("sealed:v1:", Encoding.UTF8.GetString(files["workspace/.security/access-state.json"]));
 

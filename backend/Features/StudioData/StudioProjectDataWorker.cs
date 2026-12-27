@@ -3,9 +3,13 @@ using AgentStudio.Registry;
 
 namespace AgentStudio.StudioData;
 
-/// <summary>Migrates project goals and rules into the data repository and removes the copied legacy files.</summary>
+/// <summary>
+/// Migrates project goals and rules into the data repository and removes the copied legacy files.
+/// It also fills the chat artifact read cache for versions committed elsewhere (AGT-5165).
+/// </summary>
 internal sealed class StudioProjectDataWorker(ProjectRegistry projects, StudioProjectData data,
-    BackupWritePause backupPause, TimeProvider time, ILogger<StudioProjectDataWorker> logger) : BackgroundService
+    BackupWritePause backupPause, TimeProvider time, ILogger<StudioProjectDataWorker> logger,
+    ChatArtifactStore? artifacts = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -18,6 +22,11 @@ internal sealed class StudioProjectDataWorker(ProjectRegistry projects, StudioPr
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 logger.LogWarning(error, "Could not migrate project goals and rules into the Studio data repository.");
+            }
+            try { artifacts?.Materialize(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(error, "Could not prepare chat artifact versions for reading.");
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
