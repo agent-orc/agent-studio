@@ -3417,7 +3417,11 @@ unreported claim expires with its lease and is queued again.
   before attempting the immutable result ref and before removing the worktree.
   Clean runs publish the fence as well, so an envelope failure can always name a
   durable recovery ref. If the fence cannot be published and verified, teardown
-  stops and retains the checkout.
+  stops and retains the checkout. After the result is verified, removing the
+  worktree no longer affects the run outcome: a slow or failed removal is left
+  to the card's next preparation or to `RunnerWorktreeRetention` through a
+  `secured` cleanup marker. See
+  [Runner Git deadlines and recovery](../../operations/setup/linux-runner-host.md#runner-git-deadlines-and-recovery).
   The canonical protocol 2 Task Server continues to reject completion until the
   matching envelope handoff is acknowledged.
 - The Task Server stores one result envelope per RunAttempt with repository ID
