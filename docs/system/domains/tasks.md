@@ -2456,6 +2456,48 @@ blocking card. `studio-op watch --decisions` gets it from the decision stream as
 an `other` event. Studio does not act on the head itself. Follow-up rounds after
 a blocker clears belong to AGT-5160.
 
+#### Pending releases (AGT-5389)
+
+A dependency with `releaseGate: true` stays closed until a person releases the
+finished card. Needs you shows one `release.pending` item for each card that is
+in Completed or Archive, is not released, and holds back at least one open card.
+Completion still releases nothing, and who may release has not changed.
+
+A waiting card counts when every dependency it still waits for is a finished
+card without its release. It does not count while it also waits for unfinished
+work or sits on a dependency cycle. A card behind two missing releases appears
+on both items, and neither release alone frees it. The check uses the same
+waits-on evaluation as pickup (`WaitingForRelease`), read from the published
+board by `PendingReleaseFactSource`.
+
+`GET /api/operator/attention` returns the finished card as `cardKey` and `title`,
+the start of the longest wait as `observedAt`, and `pendingRelease` with:
+
+- `jobId` and `watchPath`: the address for `PUT /api/tasks/{jobId}/release`.
+- `summary`: the summary of the finished card, or `null`.
+- `waitingCards[]`: `key`, `title`, `project`, `state`, `waitingSince`, and
+  `freed`, which is true when this release is the last thing the card waits for.
+  Cards of projects the reader cannot see are left out.
+- `waitingCount`, `freedCount` and `readyCount`: all waiting cards, those the
+  release frees directly, and those in Ready. They include left-out cards.
+- `canRelease`: whether the reader may release. It is always false for tokens.
+  The release route checks the right again.
+
+A wait starts at the later of two times: when the waiting card entered its lane,
+or when the finished card was completed. For an archived card the completion
+comes from its timeline. If the timeline has none, the archive time is used.
+
+Pending releases form the first panel of Needs you and count in its total. They
+sort by `readyCount`, highest first. `Release` calls the existing release route.
+On success the item disappears and the board refreshes; a failed call keeps the
+item and shows the reason. A person without the production approval right sees
+the reason in place of the button. The item also disappears when the card is
+reopened or when no open card waits for the release any more.
+
+A waiting card in Ready names the finished card, and **Show release of KEY**
+opens the item. If the session has no such item, the finished card opens
+instead. The release controls in the Relations tab are unchanged.
+
 #### Acceptance candidates (AGT-4290)
 
 Send `includeCandidates: true` to the same readiness POST for a scoped
@@ -3242,7 +3284,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   feed by design) needs no navigation. The board filter panel carries a
   **Waiting for release** facet, shareable as the `release:waiting` segment of
   the `filters=` URL hash, that keeps the blocked dependents plus the targets
-  they are waiting for.
+  they are waiting for. Needs you lists every pending release with its waiting
+  cards; see [Pending releases](#pending-releases-agt-5389).
 - Every release decision appends one `task_released` timeline event carrying the
   deciding actor, the new flag value, and the release-gated dependents it moves.
   Withdrawing a release writes its own row rather than rewriting the grant.
