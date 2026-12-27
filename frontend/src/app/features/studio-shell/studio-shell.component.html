@@ -40,10 +40,9 @@
       }
     </ng-template>
     <ng-template #taskDefaults>
-      @defer (on immediate) {
-        <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
-                                   (modelChange)="defaultModelChange.emit($event)" />
-      }
+      <button type="button" class="studio-button studio-button--ghost" data-testid="studio-titlebar-defaults"
+              (click)="headerMoreOpen.set(false); openWorkspaceSettingsSection('overview')"
+              cacTooltip="Edit default coding agent in Workspace settings">Task defaults</button>
     </ng-template>
     <ng-template #elevation><app-elevation-control /></ng-template>
     <header class="studio-topbar" data-testid="studio-titlebar">
@@ -255,7 +254,7 @@
         }
         @if (tab.kind === 'team') {
           @if (teamComponent(); as component) {
-            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
+            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'people', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
         @if (tab.kind === 'goal') {

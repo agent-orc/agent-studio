@@ -189,8 +189,9 @@ public sealed partial class ModelCallLiveEndpointTests : ModelCallEndpointTestBa
         var codexHome = Path.Combine(directory.Path, "codex");
         Directory.CreateDirectory(work);
         Directory.CreateDirectory(codexHome);
-        var seed = Environment.GetEnvironmentVariable("CODEX_HOME")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        // CODEX_HOME holds stand-in sign-ins in a test host, so the operator names the real folder.
+        var seed = Environment.GetEnvironmentVariable("STUDIO_CODEX_LEDGER_HOME");
+        Assert.False(string.IsNullOrWhiteSpace(seed), "Set STUDIO_CODEX_LEDGER_HOME to a signed-in Codex folder.");
         File.CreateSymbolicLink(Path.Combine(codexHome, "auth.json"), Path.Combine(seed, "auth.json"));
 
         const string promptMarker = "LEDGER_PRIVATE_PROMPT_FIXTURE";

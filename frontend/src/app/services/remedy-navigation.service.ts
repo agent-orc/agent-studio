@@ -61,7 +61,7 @@ export class RemedyNavigationService {
   /** Open the project's Settings rail focused on the field marked `data-setting-key`. */
   openProjectSetting(projectName: string, settingKey: string): void {
     this.overlays.close();
-    this.tabs.open({ kind: 'hub', projectName, section: 'settings', settingKey });
+    this.tabs.open({ kind: 'hub', projectName, section: settingKey === 'execution-runner' ? 'settings/execution' : 'settings/repository', settingKey });
   }
 
   private openWorkspaceSection(section: 'remote-hosts' | 'github'): void {

@@ -2,7 +2,7 @@
   "description": "Exact existing frontend import exceptions (AGT-4998, slice F01 of docs/frontend-layering). Remove entries as the layering cards land; never add new ones.",
   "graph": {
     "features": 63,
-    "featureEdges": 200,
+    "featureEdges": 202,
     "directSccs": [
       {
         "size": 26,
@@ -308,7 +308,6 @@
     {"source":"features/project-detail/components/project-pipeline-panel/project-pipeline-panel.component.ts","target":"features/quota/index.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/project-detail/components/project-settings-panel/project-settings-panel.component.ts","target":"features/batch-gate/batch-settings/batch-settings.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/project-detail/components/project-settings-panel/project-settings-panel.component.ts","target":"features/batch-gate/batch-settings/batch-settings.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
-    {"source":"features/project-detail/components/project-settings-panel/project-settings-panel.component.ts","target":"features/cli/index.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/project-detail/components/project-settings-panel/project-settings-panel.component.ts","target":"features/quota/components/workspace-quota/workspace-quota.component.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/project-detail/components/project-settings-panel/project-settings-panel.component.ts","target":"features/quota/components/workspace-quota/workspace-quota.component.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
     {"source":"features/project-detail/components/project-settings-panel/project-settings-panel.component.ts","target":"features/quota/index.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},

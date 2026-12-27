@@ -151,8 +151,7 @@ for (const [device, viewport] of [
     page.on('pageerror', error => pageErrors.push(error.message));
     await mockStudio(page, goalRequests);
 
-    await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: `${project.displayName} · Goals` }).click();
+    await page.goto('/#/workspace/team/goals%3APROJ-002', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/#\/workspace\/team\/goals%3APROJ-002/);
     const goals = page.getByTestId('goals-page');
     await expect(page.getByRole('heading', { level: 1, name: 'Goals', exact: true })).toBeVisible();

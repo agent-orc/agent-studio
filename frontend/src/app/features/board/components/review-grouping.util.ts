@@ -1,3 +1,4 @@
+import type { IconName } from '../../../models/icon-name';
 import { TaskInfo } from '../../../models/task.model';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskState } from '../../../models/task.model';
@@ -7,7 +8,7 @@ export interface LaneCardGroup {
   readonly key: string;
   readonly kind: string;
   readonly label: string;
-  readonly icon: string;
+  readonly icon: IconName | null;
   readonly testid: string;
   readonly jobs: TaskInfo[];
   /** AGT-3585: set on an escalation burst; the shared cause and when the burst began. */
@@ -39,7 +40,7 @@ export function groupReviewJobs(jobs: readonly TaskInfo[]): readonly ReviewSubSe
     // The human half is named by the lane it represents (AGT-2715); the
     // orchestrator half is a sub-section of the legacy combined lane, not a
     // lane of its own, so it keeps its descriptive heading.
-    { key: 'orchestrator', kind: 'orchestrator', label: 'Orchestrator review', icon: '🤖', testid: 'review-subsection-orchestrator', jobs: orchestrator },
-    { key: 'human', kind: 'human', label: laneName(TaskState.HumanReview), icon: '👤', testid: 'review-subsection-human', jobs: human }
+    { key: 'orchestrator', kind: 'orchestrator', label: 'Orchestrator review', icon: 'bot', testid: 'review-subsection-orchestrator', jobs: orchestrator },
+    { key: 'human', kind: 'human', label: laneName(TaskState.HumanReview), icon: 'user', testid: 'review-subsection-human', jobs: human }
   ];
 }

@@ -784,6 +784,11 @@ select option:hover {
 .column__header[data-lane-tone] .column__title {
   color: var(--lane-tone-fg);
 }
+.column-rail__icon[data-lane-tone] {
+  @include lane-tone.vars;
+
+  color: var(--lane-tone-fg);
+}
 /* Shared action-feedback contract. The directive owns state semantics while
    this global primitive lets every native button inherit one visual pattern. */
 .app-pending-button--pending {

@@ -355,8 +355,8 @@ text only when that text equals the package text of the build.
 ## Skill library
 
 The Skill library (AGT-5076) shows the skill packages runs in a workspace can
-receive and the cards that used them. It opens from the Team page next to the
-Team catalog. Its read routes declare `workspace.read` and answer
+receive and the cards that used them. It opens from **Skills** in the
+Manage tab of the Team page. Its read routes declare `workspace.read` and answer
 404 with `unknown-workspace` for a workspace that does not exist.
 
 `GET /api/workspaces/{workspaceId}/skills` returns one row per package of the

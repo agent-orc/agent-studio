@@ -13,7 +13,7 @@ import { setTheme } from '../helpers/theme';
  * reach the real endpoint. Screenshots with a mocked product state carry
  * `--mocked-state` in their file name.
  *
- * The isolated stack serves the Wiki from a worktree of HEAD. When that
+ * The isolated stack serves the Wiki from a private copy of HEAD. When that
  * checkout lacks this change's rules file, the spec copies it in, then creates
  * a page through `POST /wiki/pages`, which refreshes the Wiki cache and proves
  * that a new page is born with the kind of its folder rule.

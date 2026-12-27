@@ -171,6 +171,8 @@ public sealed record TeamMemberListResponse(string WorkspaceId, IReadOnlyList<Te
     public IReadOnlyList<TeamMemberActivationV1> Instances { get; init; } = [];
     /// <summary>The model categories a team member's settings can choose (AGT-4977).</summary>
     public IReadOnlyList<string> ModelCategories { get; init; } = AgentStudio.Cli.TeamMemberModelCategory.Categories;
+    /// <summary>When the first standing grant of a serving member ends (AGT-5417); null without one.</summary>
+    public DateTime? PermissionEndsAtUtc { get; init; }
 }
 
 /// <summary>

@@ -316,9 +316,10 @@ test.describe('one-line header', () => {
     await expect(page.getByTestId('studio-attention-notice-count')).toHaveText(/^\d+$/);
     await page.keyboard.press('Escape');
 
-    // Default model keeps its picker.
+    // The header opens the shared default agent picker in Workspace settings.
     await page.getByTestId('studio-titlebar-defaults').click();
-    await expect(page.locator('[data-testid^="studio-titlebar-defaults-picker"]').first()).toBeVisible();
+    await page.getByTestId('workspace-default-agent').click();
+    await expect(page.getByTestId('workspace-default-agent-picker')).toBeVisible();
     await page.keyboard.press('Escape');
 
     // Account: the theme (light, dark, system) is a menu entry, reachable by keyboard.

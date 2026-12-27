@@ -69,13 +69,15 @@
 
 .repository-card__branch input,
 .repository-card__co-author input {
+  @include m.form-control;
+
   flex: 1 1 auto;
   min-width: 0;
 }
 
 .repository-card__branch input,
 .repository-card__co-author input[type='email'] {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
 }
 
 .repository-card__error {

@@ -743,7 +743,9 @@ idle, the same host claims immediately.
 
 **Idle means it can start soon (AGT-4803).** In the monolith a host counts as
 an idle alternative only when its heartbeat is fresh, its admission is open,
-its active review leases are below its parallelism, *and* no fresh telemetry
+its active review leases are below its parallelism, the
+[start memory rule](pipeline.md#host-capacity-memory-for-run-starts-agt-5431)
+admits another run on it, *and* no fresh telemetry
 reading (at most three minutes old) of any identity on that host says it is
 loaded. A host is loaded when its claim load gate is `closed`, or when its CPU
 is above the target load that `HostCapacityPolicy` applies to coding on that
@@ -2437,6 +2439,18 @@ can resume a persisted wait. Once `RemoteGate:HostOutageEscalateMinutes`
 card with `gate-environment-exhausted` and the outage start. The existing
 transport escalation recovery continues to apply to those cards and to
 failures routed when no outage was open.
+
+AGT-5438: after the host answers, the sweep can refuse the replay of a waiting
+card. `GateEnvironmentRetryPolicy.RefusalKind` splits the refusal codes.
+`acceptance-integration-in-flight`, `gate-host-quarantined` and
+`review-admission-pending` can change: the route stays `WaitForGateHost`, and
+the detail reads "Waiting for the gate host to answer. Last retry refused: ...".
+Every other code, an unknown one included, is final. The sweep then replaces
+the receipt once by route `ParkExhausted` with reason
+`transport-gate-retry-spent` and the detail "The integration check cannot be
+repeated: ...", and the delivery chain escalates the card with that reason.
+With `GateEnvironmentRetry:Enabled = false` the sweep still runs to end these
+waits (code `gate-environment-retry-disabled`), but it replays nothing.
 
 A transport failure is a gate environment failure on every gate path
 (AGT-3792 follow-up). `RemoteBuildTestGateRunner` types an exhausted transport

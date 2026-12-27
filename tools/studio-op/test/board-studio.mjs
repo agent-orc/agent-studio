@@ -114,6 +114,9 @@ export async function boardStudio(t) {
         { attemptId: 'review-9', taskKey: 'DEMO-9', executorId: 'kori-review', observedAt: '2026-12-07T09:52:00Z',
           placement: { decision: 'admit', reason: 'review-host-no-other-host', codingHostId: 'kori', detail: 'Other card.' } },
       ] : [],
+      lastEmptyReviewClaims: state.startMemoryHold ? ['kori-review', 'kori-review-2'].map(executorId => ({
+        executorId, instanceId: `${executorId}:1`, reason: 'host-start-memory', admissionReason: null,
+        observedAt: '2026-12-27T04:05:00Z', detail: state.startMemoryHold })) : [],
     });
     if (route === '/api/operator/coding-capacity') return send(200, {
       fleet: {}, projects: [{ project: 'Demo', totalSlots: 1, usedSlots: state.blocked ? 1 : 0, freeSlots: state.blocked ? 0 : 1,

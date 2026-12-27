@@ -1,9 +1,9 @@
 <article class="pbc" data-testid="project-basics-card">
   <header class="pbc__head">
     <div>
-      <p class="pbc__eyebrow">Project configuration</p>
-      <h3 class="pbc__title">Project basics</h3>
-      <p class="pbc__desc">The same identity, code-location, and agent defaults used during onboarding.</p>
+      <p class="pbc__eyebrow">Project</p>
+      <h3 class="pbc__title">{{ topic() === 'repository' ? 'Repository location' : topic() === 'agents' ? 'Default coding agent' : 'Project basics' }}</h3>
+
     </div>
     @if (project(); as current) {
       <span class="pbc__id" data-testid="project-basics-id">{{ current.id }}</span>
@@ -17,9 +17,10 @@
   } @else {
     <app-project-basics-form
       mode="edit"
+      [topic]="topic()"
       testidPrefix="project-basics"
       [allowAgentInheritance]="true"
-      [disabled]="saving()"
+      [disabled]="pageSaving()"
       [workspaces]="workspaces()"
       [projects]="allProjects()"
       [currentProjectId]="project()?.id ?? null"
@@ -35,7 +36,8 @@
       [(cliDefault)]="cliDefault"
       [(modelDefault)]="modelDefault" />
 
-    <app-server-checkout-notice class="pbc__server-checkout" [projectId]="project()?.id ?? null" [loadOnOpen]="true" />
+    @if (topic() === 'all' || topic() === 'repository') {
+    <app-server-checkout-notice class="pbc__server-checkout" data-setting-key="server-checkout" [projectId]="project()?.id ?? null" [loadOnOpen]="true" />
 
     @if (remoteRepositoryWarning()) {
       <div class="pbc__remote-warning"
@@ -74,7 +76,11 @@
       }
     }
 
-    <footer class="pbc__actions">
+    }
+    @if (topic() === 'repository') {
+      <app-project-repository-card [projectName]="projectName()" [pageSave]="true" [disabled]="saving()" />
+    }
+    <footer class="pbc__actions" [class.pbc__actions--dirty]="pageChanges().length > 0">
       <div class="pbc__feedback" aria-live="polite">
         @if (saveError(); as error) {
           <span class="pbc__error" role="alert" data-testid="project-basics-save-error">{{ error }}</span>
@@ -82,19 +88,27 @@
           <span class="pbc__saved" data-testid="project-basics-save-success">{{ message }}</span>
         } @else if (!saving() && dirty() && !validationValid()) {
           <span>Resolve the highlighted fields before saving.</span>
+        } @else if (!dirty() && !repositoryDirty()) {
+          <span>No unsaved changes.</span>
         }
       </div>
+      @if (pageChanges().length) { <span>Changed: {{ pageChanges().join(', ') }}</span> }
+      @if (dirty() || repositoryDirty()) {
+        <button type="button" class="studio-button studio-button--secondary" [disabled]="pageSaving()" (click)="discard()">Discard changes</button>
+      }
       <button type="button"
               class="pbc__save"
               data-testid="project-basics-save"
-              [appPendingButton]="saving()"
+              [appPendingButton]="pageSaving()"
               pendingLabel="Saving project basics..."
               [disabled]="!canSave()"
               (click)="save()">
-        Save project basics
+        {{ topic() === 'repository' ? 'Save repository settings' : 'Save project basics' }}
       </button>
     </footer>
   }
 </article>
 <!-- AGT-3580: the repository values readiness remedies open; a sibling card, not a nested panel. -->
-<app-project-repository-card class="pbc__repository" [projectName]="projectName()" />
+@if (topic() === 'all') {
+  <app-project-repository-card class="pbc__repository" [projectName]="projectName()" />
+}

@@ -61,10 +61,11 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
         try
         {
             var (sha, team, workspaceTeam) = ReadTeam(scope, refreshRemote: false);
+            var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
             if (decisionKind == OperatorOperationIds.CardAcceptance
                 && TeamDefinitionValidator.CheckStructure(scope, team).FirstOrDefault(TeamDefinitionValidator.IsError) is { } error)
-                throw new SecurityOperationException(409, "team-definition-invalid", error.Message);
-            var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
+                throw new SecurityOperationException(409, "team-definition-invalid", TeamDefinitionValidator.Named(error, members).Message);
+            var checks = Check(team, members, workspaceTeam);
             var holders = team.Rights.Where(right => right.DecisionKind == decisionKind)
                 .Select(right => checks.Holders.GetValueOrDefault(right.Holder))
                 .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
@@ -147,6 +148,7 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
         IReadOnlyDictionary<string, TeamMemberActivationV1> members, TeamDefinition? workspace)
     {
         var checks = TeamDefinitionValidator.CheckMembers(team, members, workspace);
+        checks = checks with { Issues = checks.Issues.Select(issue => TeamDefinitionValidator.Named(issue, members)).ToArray() };
         if (checks.Issues.FirstOrDefault(TeamDefinitionValidator.IsError) is { } error)
             throw new SecurityOperationException(409, "team-definition-invalid", error.Message);
         return checks;
