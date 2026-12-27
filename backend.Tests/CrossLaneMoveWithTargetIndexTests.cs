@@ -277,6 +277,8 @@ public class CrossLaneMoveWithTargetIndexTests : IDisposable
     {
         WriteJob(TaskStates.Ready, "alpha", order: 1);
         WriteJob(TaskStates.Ready, "delta", order: 2);
+        // A first scan stamps the owner into task.json; a preview revision comes after it.
+        ReadOrders(TaskStates.Ready);
         var revision = AgentStudio.Operator.OperatorCoordinationStore.Revision(
             Path.Combine(_watchPath, TaskStates.Ready, "delta"));
 
