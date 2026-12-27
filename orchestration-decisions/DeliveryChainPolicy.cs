@@ -9,7 +9,7 @@ namespace AgentStudio.OrchestrationDecisions;
 /// <param name="Integrated">Git reports the current delivery as integrated.</param>
 /// <param name="RequiresEscalation">The integration failed in a way a person must resolve (conflict, no branch, typed failure).</param>
 /// <param name="AcceptedDeliveryStale">The acceptance of a Delivered card no longer matches its current delivery.</param>
-/// <param name="GateHostWaitExpired">Null for other failures, false for a current transport wait, true when its outage bound passes.</param>
+/// <param name="GateHostWaitExpired">Null for other failures, false for a current transport wait, true when its outage bound passes or its replay was refused for good.</param>
 /// <param name="CompletedReopenLimitReached">More Delivered cards would reopen in this pass than the per-pass bound allows.</param>
 public sealed record DeliveryChainOperatorFacts(
     string State,

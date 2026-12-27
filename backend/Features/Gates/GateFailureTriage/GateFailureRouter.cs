@@ -524,11 +524,27 @@ public sealed class GateFailureRouter
         => ReadHostOutageRoute(card, step) is { Route.Action: GateFailureRouteAction.WaitForGateHost } wait
             ? wait : null;
 
+    /// <summary>
+    /// Records on a waiting card why its replay was refused (AGT-5438). A final
+    /// refusal replaces the wait by the parked route the delivery chain
+    /// escalates; any other refusal keeps the wait and only names its reason.
+    /// A repeated refusal with the same reason writes nothing.
+    /// </summary>
+    internal static void RecordReplayRefusal(string folder, GateFailureTriageReceipt wait, bool final,
+        string refusal, DateTime now)
+    {
+        var route = final ? GateFailureRoutingPolicy.EndHostWait(wait.Route!) : wait.Route!;
+        var reason = GateFailureRoutingPolicy.ParkReason(wait.Triage!, route, replayRefusal: refusal);
+        if (route == wait.Route && reason == wait.ParkReason) return;
+        // RoutedAt orders the waits and names their replay, so a kept wait keeps it.
+        WriteReceipt(folder, wait with { Route = route, ParkReason = reason, RoutedAt = final ? now : wait.RoutedAt });
+    }
+
     private static GateFailureTriageReceipt? ReadHostOutageRoute(TaskInfo card, PipelineStepExecution? step)
     {
         if (step?.Status != PipelineStepStatus.Failed) return null;
         var receipt = ReadReceipt(card.FolderPath);
-        return receipt is { Route.GateHostOutageSinceUtc: not null, DeliverySha: not null }
+        return receipt is { Triage: not null, Route.GateHostOutageSinceUtc: not null, DeliverySha: not null }
             && receipt.MergeCompletedAt == step.CompletedAt
             && string.Equals(receipt.DeliverySha, DeliverySha(card), StringComparison.OrdinalIgnoreCase)
             && receipt.LogName == Path.GetFileName(NewestGateLog(card.FolderPath, receipt.DeliverySha))
