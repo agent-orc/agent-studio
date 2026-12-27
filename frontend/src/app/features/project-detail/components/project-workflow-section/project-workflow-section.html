@@ -11,7 +11,7 @@
   <div class="wf__lanes" data-testid="project-detail-lane-sort">
     @for (lane of lanes; track lane.state) {
       <div class="wf__lane-row" [attr.data-testid]="'workflow-lane-' + lane.state">
-        <span class="wf__lane-icon" aria-hidden="true">{{ lane.icon }}</span>
+        <app-icon class="wf__lane-icon" [name]="lane.icon" />
         <div class="wf__lane-main">
           <span class="wf__lane-label">{{ lane.label }}</span>
           <span class="wf__lane-role">{{ lane.role }}</span>

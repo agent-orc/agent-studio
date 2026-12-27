@@ -1513,7 +1513,6 @@ describe('buildEffectiveModelChip', () => {
     expect(chip.source).toBe('default');
     expect(chip.isDefault).toBe(true);
     expect(chip.label).toBe('opus 4.7');
-    expect(chip.icon).toBe('✴️');
     expect(chip.cliLabel).toBe('Claude Code');
   });
 
@@ -1561,7 +1560,6 @@ describe('buildEffectiveModelChip', () => {
     const chip = buildEffectiveModelChip(job, owner);
     expect(chip.source).toBe('human');
     expect(chip.label).toBe('human');
-    expect(chip.icon).toBe('\u{1F464}');
   });
 
   it('shows "unknown" when no defaults and owner is not human', () => {
@@ -1735,7 +1733,7 @@ describe('buildModeBadge', () => {
     const badge = buildModeBadge('planning');
     expect(badge?.mode).toBe('planning');
     expect(badge?.label).toBe('Planning');
-    expect(badge?.icon).toBe('🗺️');
+    expect(badge?.icon).toBe('clipboard-list');
     expect(badge?.tooltip).toContain('Planning mode');
     expect(badge?.tooltip).toContain('read-only');
   });
@@ -1744,7 +1742,7 @@ describe('buildModeBadge', () => {
     const badge = buildModeBadge('research');
     expect(badge?.mode).toBe('research');
     expect(badge?.label).toBe('Research');
-    expect(badge?.icon).toBe('🔍');
+    expect(badge?.icon).toBe('search');
     expect(badge?.tooltip).toContain('Research mode');
     expect(badge?.tooltip).toContain('web access');
   });

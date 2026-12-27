@@ -11,6 +11,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Header-mounted board search affordance. Collapses into a 24px icon when
@@ -31,7 +32,7 @@ import {
 @Component({
   selector: 'app-board-search-icon',
   standalone: true,
-  imports: [TooltipDirective],
+  imports: [IconComponent, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './board-search-icon.component.html',
   styleUrls: ['./board-search-icon.component.scss'],

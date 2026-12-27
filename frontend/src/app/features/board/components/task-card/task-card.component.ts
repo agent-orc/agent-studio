@@ -105,6 +105,7 @@ import { ServerCheckoutNoticeComponent } from '../../../server-checkout';
 import { holdsReturnedFocus } from '@studio/ui/directives/modal-focus.directive';
 import { ReleaseWaitLinkComponent } from '../release-wait-link/release-wait-link';
 import { TaskCardLaneFactsComponent } from '../task-card-lane-facts/task-card-lane-facts';
+import { IconComponent } from '../../../../components/icon/icon.component';
 // Shared clock keeps relative timestamps in lockstep without NG0100 changes.
 const nowTick = signal(Date.now());
 if (typeof window !== 'undefined') {
@@ -113,7 +114,7 @@ if (typeof window !== 'undefined') {
 @Component({
   selector: 'app-task-card, app-job-card',
   standalone: true,
-  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, HoverInspectorDirective, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, ReleaseWaitLinkComponent, TaskCardLaneFactsComponent],
+  imports: [IconComponent, BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, HoverInspectorDirective, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, ReleaseWaitLinkComponent, TaskCardLaneFactsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-card.component.html',
   styleUrl: './task-card.component.scss',
@@ -364,7 +365,6 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     // operator could not decode "BR" (AGT-2046). The card now shows a branch /
     // archive icon plus the branch name and a plain-text tooltip instead.
     const label = displayLive || sharedCheckout ? 'WT' : displayGitState?.kind === 'tagged' ? 'TAG' : 'BR';
-    const refIcon = kind === 'archive' ? '🏷' : '⎇';
     const value = displayLive?.branch || displayGitState?.label || '';
     const refTooltip = kind === 'archive'
       ? `Archived${value ? `: ${value}` : ''} — out of the active git flow.`
@@ -384,7 +384,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
       empty?.tooltip ?? null,
     ].filter((part): part is string => !!part).join('\n\n');
 
-    return { kind, label, refIcon, refTooltip, value, summary, stat, tooltip };
+    return { kind, label, refTooltip, value, summary, stat, tooltip };
   });
 
   readonly mergeSignal = computed(() => buildMergeSignal(this.job()));
