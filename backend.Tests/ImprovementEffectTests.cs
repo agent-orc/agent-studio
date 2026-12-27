@@ -181,6 +181,26 @@ public sealed class ImprovementEffectTests : IDisposable
         Assert.Equal("earlier", Assert.Single(Events(folder)).Summary);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    public async Task A_locked_list_keeps_the_check_open_until_it_can_be_read(int lockedDay)
+    {
+        Store(FourWeeks);
+        SeedCard("AGT-1");
+        await Put("AGT-1", Loss, 20);
+        _live["AGT-1"] = LiveAt;
+        Store((8, 18.1));
+        var path = Path.Combine(_factory.Services.GetRequiredService<ImprovementLossStore>().Root, Project.Id, $"{L.AddDays(lockedDay):yyyy-MM-dd}.json");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.False(Service.Run(Project));
+        Assert.Equal("measuring", Text(Assert.Single(await Cards()), "state"));
+
+        Assert.True(Service.Run(Project));
+        Assert.Equal("better", Text(Assert.Single(await Cards()), "outcome"));
+    }
+
     [Fact]
     public async Task A_run_whose_event_cannot_be_written_confirms_nothing_and_is_repeated()
     {

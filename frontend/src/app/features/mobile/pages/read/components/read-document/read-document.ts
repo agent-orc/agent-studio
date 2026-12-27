@@ -5,9 +5,10 @@ import {
 import { toObservable } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { filter, map, switchMap, take, type Observable, type Subscription } from 'rxjs';
+import { Subscription, filter, finalize, firstValueFrom, map, of, switchMap, take, type Observable } from 'rxjs';
 import type { WorkbenchDecisionResult } from '../../../../../../models/project-docs.model';
 import { AuthSessionState } from '../../../../../../services/auth.service';
+import { connectionLost } from '../../../../../../services/server-connection.service';
 import { ProjectDocsService } from '../../../../../../services/project-docs.service';
 import type { DocumentHeading } from '../../../../../../services/sandboxed-html-reading';
 import {
@@ -16,11 +17,16 @@ import {
 import { ReleasePagesService } from '../../../../../release-pages';
 import { MobileSheetComponent } from '../../../../kit/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../../kit/mobile-state/mobile-state';
+import { OFFLINE_REASON, type MobilePageState } from '../../../../models/state-line';
+import { DeviceCopyStore } from '../../../../services/device-copy.store';
+import { MobileConnectionService } from '../../../../services/mobile-connection.service';
+import { MobileUpdateService } from '../../../../services/mobile-update.service';
 import { MobileRouteService } from '../../../../services/mobile-route.service';
+import { MobileScrollService } from '../../../../services/mobile-scroll.service';
 import { documentContent, releaseContent, reportContent, type ReadingContent } from '../../models/reading-content';
-import { READ_TO_END, RELEASE_PATH, REPORT_PATH, count, minutesLeft, versionOf } from '../../models/reading-item';
+import { READ_TO_END, RELEASE_PATH, REPORT_PATH, count, minutesLeft, versionOf, type ReadingItem } from '../../models/reading-item';
 import { readingQuestions } from '../../models/reading-questions';
-import { ReadingListStore, isOffline } from '../../state/reading-list.store';
+import { ReadingListStore } from '../../state/reading-list.store';
 import { ReadingMemoryStore, type ReadingSegment, type ReadingTextSize } from '../../state/reading-memory.store';
 import { ReadQuestionsComponent } from '../read-questions/read-questions';
 
@@ -53,7 +59,6 @@ const SIZE_TOKENS: Readonly<Record<ReadingTextSize, string>> = {
   styleUrl: './read-document.scss',
   host: {
     '[class.read-fills]': "content() !== null && segment() === 'full'",
-    '(window:online)': "state() === 'offline' && load()",
   },
 })
 export class ReadDocumentComponent {
@@ -66,6 +71,10 @@ export class ReadDocumentComponent {
   private readonly releasePages = inject(ReleasePagesService);
   private readonly decisions = inject(DossierDecisionStateStore);
   private readonly session = inject(AuthSessionState);
+  private readonly copy = inject(DeviceCopyStore);
+  private readonly connection = inject(MobileConnectionService);
+  private readonly updates = inject(MobileUpdateService);
+  private readonly scroll = inject(MobileScrollService);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly questionCards = viewChild('questionCards', { read: ElementRef<HTMLElement> });
@@ -82,6 +91,16 @@ export class ReadDocumentComponent {
   protected readonly busy = signal(false);
   protected readonly sent = signal<string | null>(null);
   protected readonly sendError = signal<string | null>(null);
+  /** The same answers can be sent again as they are. */
+  protected readonly notSent = signal(false);
+  protected readonly offline = this.connection.offline;
+  protected readonly offlineReason = OFFLINE_REASON;
+  private readonly readAt = signal<number | null>(null);
+  private readonly fromCopy = signal(false);
+  private readonly refreshFailed = signal(false);
+  private readonly pageState = computed<MobilePageState>(() => ({
+    at: this.readAt(), fromCopy: this.fromCopy(), failed: this.refreshFailed(),
+  }));
 
   private readonly key = signal('');
   private readonly mark = computed(() => this.memory.marks()[this.key()]);
@@ -120,6 +139,11 @@ export class ReadDocumentComponent {
   private request: Subscription | null = null;
 
   constructor() {
+    this.connection.describe(this.pageState);
+    this.connection.onReturn(() => {
+      if (this.content() && !this.busy()) this.reload();
+      else if (['offline', 'error'].includes(this.state())) this.load();
+    });
     effect(() => {
       this.path();
       untracked(() => this.load());
@@ -136,21 +160,69 @@ export class ReadDocumentComponent {
     this.sendError.set(null);
     this.busy.set(false);
     this.heading.set(null);
+    this.notSent.set(false);
+    this.readAt.set(null);
+    this.fromCopy.set(false);
+    this.refreshFailed.set(false);
+    const copied = this.showCopy();
     let answered = false;
-    this.request = this.read().subscribe({
+    // The copy must not appear after the failure.
+    const fail = (state: ReaderState) => void copied.then(() => {
+      if (this.request !== request) return;
+      if (state === 'gone' || state === 'denied') this.lose(state);
+      else {
+        this.state.set(state);
+        this.refreshFailed.set(true);
+      }
+    });
+    const request = new Subscription();
+    this.request = request;
+    request.add(this.read().subscribe({
       next: content => {
         answered = true;
         if (!content) {
-          this.state.set('gone');
+          this.lose('gone');
           return;
         }
-        this.memory.open(this.key());
-        this.content.set(content);
-        this.state.set('ready');
+        if (!this.content()) this.memory.open(this.key());
+        this.showFresh(content);
       },
-      error: error => this.state.set(isOffline(error) ? 'offline' : failureState(error)),
-      complete: () => { if (!answered) this.state.set('denied'); },
-    });
+      error: error => fail(connectionLost(error) ? 'offline' : failureState(error)),
+      complete: () => { if (!answered) fail('denied'); },
+    }));
+  }
+
+  /** The document as this device keeps it, until the server answers. */
+  private async showCopy(): Promise<void> {
+    const path = this.path();
+    await firstValueFrom(this.itemOf(path), { defaultValue: null });
+    const key = this.key();
+    if (path !== this.path() || this.content()) return;
+    const copy = await this.copy.readDocument<ReadingContent>(key);
+    if (!copy || path !== this.path() || this.content() || this.state() !== 'loading') return;
+    this.memory.open(key);
+    this.content.set(copy.value);
+    this.readAt.set(copy.at);
+    this.fromCopy.set(true);
+    this.state.set('ready');
+  }
+
+  private showFresh(content: ReadingContent): void {
+    // The same text again would only start the frame anew and lose the place in it.
+    if (JSON.stringify(content) !== JSON.stringify(this.content())) this.scroll.keep(() => this.content.set(content));
+    this.state.set('ready');
+    this.readAt.set(Date.now());
+    this.fromCopy.set(false);
+    this.refreshFailed.set(false);
+    void this.copy.writeDocument(this.key(), content);
+  }
+
+  /** The person may not read the document any more, or it is gone; then this device does not keep it either. */
+  private lose(state: 'gone' | 'denied'): void {
+    this.content.set(null);
+    this.readAt.set(null);
+    this.state.set(state);
+    void this.copy.removeDocument(this.key());
   }
 
   protected back(): void {
@@ -212,13 +284,16 @@ export class ReadDocumentComponent {
   protected send(): void {
     const content = this.content();
     const questionIds = this.toSend();
-    if (!content?.projectName || this.busy() || questionIds.length === 0) return;
+    if (!content?.projectName || this.busy() || this.offline() || questionIds.length === 0) return;
     this.busy.set(true);
+    const release = this.updates.holdForAnswer();
     this.sent.set(null);
     this.sendError.set(null);
+    this.notSent.set(false);
     const user = this.session.status()?.user;
     this.request?.unsubscribe();
-    this.request = this.decisions.confirm(content.projectName, content.document, questionIds, user?.displayName || DECISION_OWNER).subscribe({
+    this.request = this.decisions.confirm(content.projectName, content.document, questionIds, user?.displayName || DECISION_OWNER)
+      .pipe(finalize(release)).subscribe({
       next: result => {
         this.content.set(withResult(content, result));
         this.memory.update(this.key(), { answered: [...this.answered()].filter(id => !questionIds.includes(id)) });
@@ -231,7 +306,8 @@ export class ReadDocumentComponent {
       error: error => {
         this.sendError.set(sendFailure(error));
         // The document changed or its state is unknown: read it again, so the next try starts from what is stored.
-        if (isOffline(error)) this.busy.set(false);
+        this.notSent.set(repeatable(error));
+        if (connectionLost(error)) this.busy.set(false);
         else this.reload();
       },
     });
@@ -239,14 +315,20 @@ export class ReadDocumentComponent {
 
   /** Reads the document again without leaving the page; the shown one stays when that fails. */
   private reload(): void {
+    this.request?.unsubscribe();
     this.request = this.read().subscribe({
       next: content => {
         if (!content) return;
         // An own answer changes the date of the document, not whether the person has read it.
         if (this.mark()?.readVersion) this.memory.update(this.key(), { readVersion: versionOf(content.version) });
-        this.content.set(content);
+        this.showFresh(content);
       },
-      error: () => this.busy.set(false),
+      error: error => {
+        this.busy.set(false);
+        const state = connectionLost(error) ? 'offline' : failureState(error);
+        if (state === 'gone' || state === 'denied') this.lose(state);
+        else this.refreshFailed.set(true);
+      },
       complete: () => this.busy.set(false),
     });
   }
@@ -255,6 +337,7 @@ export class ReadDocumentComponent {
     const answered = [...this.answered()].filter(id => id !== questionId);
     this.sent.set(null);
     this.sendError.set(null);
+    this.notSent.set(false);
     this.memory.update(this.key(), { answered: chosen ? [...answered, questionId] : answered });
   }
 
@@ -272,14 +355,23 @@ export class ReadDocumentComponent {
       return this.releasePages.page(path[1], path[2]).pipe(map(page => releaseContent(page, path[1])));
     if (path.length === 3 && path[0] === REPORT_PATH)
       return this.list.report(path[1], path[2]).pipe(map(found => found && reportContent(path[1], found.report, found.member)));
-    // The list knows the project's name, the reading time and the change date; without it the address alone must do.
-    this.list.ensureLoaded();
-    return this.listState.pipe(filter(state => state !== 'loading'), take(1), switchMap(() => {
-      const item = this.list.find(path[0], path[1]);
-      if (item) this.key.set(item.path.join('/'));
+    return this.itemOf(path).pipe(switchMap(item => {
       const project = item?.project?.name ?? path[0];
       return this.docs.getWorkbench(project, item?.document?.id ?? path[1]).pipe(
         map(document => documentContent(document, item, project)));
+    }));
+  }
+
+  /** The entry of the list for an address; it also names the document in the memory and on this device. */
+  private itemOf(path: readonly string[]): Observable<ReadingItem | null> {
+    this.key.set(path.join('/'));
+    if (path.length === 3 && [RELEASE_PATH, REPORT_PATH].includes(path[0])) return of(null);
+    // The list knows the project's name, the reading time and the change date; without it the address alone must do.
+    this.list.ensureLoaded();
+    return this.listState.pipe(filter(state => state !== 'loading'), take(1), map(() => {
+      const item = this.list.find(path[0], path[1]);
+      if (item) this.key.set(item.path.join('/'));
+      return item;
     }));
   }
 }
@@ -297,12 +389,17 @@ function failureState(error: unknown): ReaderState {
   return status === 404 ? 'gone' : status === 403 ? 'denied' : 'error';
 }
 
+/** False when the person has to look at the answer, or may not give it. */
+function repeatable(error: unknown): boolean {
+  return !(error instanceof HttpErrorResponse && [403, 409].includes(error.status));
+}
+
 function sendFailure(error: unknown): string {
   const status = error instanceof HttpErrorResponse ? error.status : null;
-  if (status === 0) return 'There is no connection. Your answer stays on this phone. Send it again later.';
+  if (connectionLost(error)) return 'There is no connection. Your answer stays on this phone.';
   if (status === 403) return 'Your account may not answer questions here. Your answer stays on this phone.';
   if (status === 409) return 'The document has changed. Check your answer and send it again.';
-  return 'Your answer could not be sent. It stays on this phone. Try again.';
+  return 'Your answer could not be sent. It stays on this phone.';
 }
 
 function tokenValue(token: string): string {

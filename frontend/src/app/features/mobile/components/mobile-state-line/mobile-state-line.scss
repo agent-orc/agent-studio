@@ -1,0 +1,21 @@
+// As high as the page's top padding, so the line covers no text and no text moves when it comes or goes.
+.m-state-line {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 20;
+  box-sizing: content-box;
+  height: var(--studio-spacing-5);
+  margin: 0;
+  padding: env(safe-area-inset-top) var(--studio-spacing-4) 0;
+  overflow: hidden;
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg);
+  font-size: var(--studio-mobile-micro);
+  line-height: var(--studio-spacing-5);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-state-line--empty { visibility: hidden; }

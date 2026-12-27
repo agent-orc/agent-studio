@@ -149,6 +149,34 @@ that is already allowed to edit that project's checkout.
   down browser polling and SignalR before returning to the login gate.
   Bootstrap, invitation acceptance, and login record the resolved client address
   and a bounded browser device label on every new session.
+- Browser storage never holds a password, a session cookie, or a CSRF value.
+  The phone view keeps a copy of what the person last saw in IndexedDB
+  (`atp.studio.mobile.copy`): the open questions, the document list, the Now
+  page, the last ten opened documents, and answers that were not sent. It
+  exists so the phone app opens at once and can be read without a connection.
+  The copy belongs to one person:
+  - It carries the person's ID, the last access status, and a SHA-256 digest of
+    the CSRF cookie, which recognizes the session without storing its proof.
+    The app opens the copy before the server answers only if the browser still
+    holds the same session and the server confirmed the person in the last seven
+    days, the default absolute session limit. The standalone Task Server's CSRF
+    cookie ends with the browser, so there a missing cookie is accepted.
+  - Signing out, a refused or expired session, and another person's sign-in
+    delete the whole copy. The reason: a phone is shared, lost, or signed out
+    from the desktop, and the next person must not read the first person's
+    questions and documents. Every read and write checks the owner in the same
+    transaction, so an answer that arrives after the sign-out is not stored.
+  - A device without a connection cannot learn that its session was revoked. It
+    shows the copy until it reaches the server or the seven days are over. The
+    copy is not encrypted beyond what the device does, so use a screen lock.
+  - The service worker stores only the program files. It must not cache `/api`
+    answers: its cache is keyed by address, not by person, and a sign-out
+    does not empty it.
+  - In local storage, `atp.studio.person` names the owner of the reading marks
+    (`atp.studio.mobile.reading.v1`) and of unsent Dossier answers
+    (`atp.workbench-decision-drafts.v1`). Signing out and another person's
+    sign-in delete all three; an expired session keeps them for the same person.
+    Theme, view choice, and visit count describe the device and stay.
 - Owner, Admin, Developer, Approver, and Viewer must enroll an authenticator or a
   WebAuthn passkey. Their permissions include run operation, deployment or
   approval, secrets, or access; Viewer holds `secrets.read` for metadata. An
@@ -1416,6 +1444,13 @@ with step-up; an optional push notification only links there).
   path, query, body, and target, never from the agent's reason or another
   free text. A value that is no clear name (markup, a second sentence, a
   field named twice) is left out, and a cut body lends no value at all.
+  For some operations the text depends on a body value, such as `exclusive`
+  or `dryRun`. When Studio cannot read that value (no stored body, a body that
+  is cut, not shown, or not JSON, a field named twice, a hidden value), it
+  never shows the text of another case (AGT-5508): `sentence` is "The server
+  cannot read from this request what it will do.", `effect` "Read the full
+  request at the agent before you decide.", and `undo` "Can be undone: not
+  known." A readable body without the field keeps the text of the default case.
   `contentNotice` says when content is cut, hidden, or left out; the pages
   show it next to the approve button, and it is `null` when everything is
   shown. The agent's reason stands apart as its own words. The request

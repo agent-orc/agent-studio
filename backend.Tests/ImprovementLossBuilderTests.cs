@@ -12,6 +12,22 @@ public sealed class ImprovementLossBuilderTests
     private static readonly DateTime Since = Until.AddDays(-7);
 
     [Fact]
+    public void The_documented_table_of_losses_is_the_fixed_table()
+    {
+        var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
+        var section = page.Split("\n## Table of losses")[1].Split("\n## ")[0];
+        var documented = section.Split('\n')
+            .Where(line => line.StartsWith('|'))
+            .Skip(2) // header and separator
+            .Select(line => line.Split('|').Select(cell => cell.Trim()).ToArray())
+            .Select(cells => (Key: cells[1], Label: cells[2], Group: cells[3]));
+
+        Assert.Equal(
+            ImprovementLossBuilder.Table.Select(loss => (Key: $"`{loss.Key}`", loss.Label, loss.Group)).OrderBy(row => row.Key, StringComparer.Ordinal),
+            documented.OrderBy(row => row.Key, StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void The_list_is_sorted_by_hours_with_minutes_per_finished_card()
     {
         var list = Build(Week());

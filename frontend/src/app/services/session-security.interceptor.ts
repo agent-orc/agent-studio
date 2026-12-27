@@ -3,6 +3,7 @@ import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { catchError, throwError } from 'rxjs';
 import { stepUpErrorCode } from './step-up-error';
 import { AuthSessionState } from './auth.service';
+import { readCsrfCookie } from './csrf-cookie';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -10,19 +11,12 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthSessionState);
   if (!req.url.startsWith('/api/')) return next(req);
-  // Ueber HTTPS heisst der Cookie __Host-agentstudio-csrf, ueber HTTP (lokaler
-  // Dev-Betrieb) agentstudio-csrf - __Host- ist dort browserseitig unmoeglich.
-  const csrf = typeof document === 'undefined'
-    ? null
-    : document.cookie.split('; ')
-      .find((item) => item.startsWith('__Host-agentstudio-csrf=')
-        || item.startsWith('agentstudio-csrf=') || item.startsWith('ts-studio-csrf='))
-      ?.split('=', 2)[1];
+  const csrf = readCsrfCookie();
   const secured = SAFE_METHODS.has(req.method.toUpperCase())
     ? req.clone({ withCredentials: true })
     : req.clone({
       withCredentials: true,
-      setHeaders: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
+      setHeaders: csrf ? { 'X-CSRF-Token': csrf } : {},
     });
   return next(secured).pipe(catchError((error: unknown) => {
     const code = stepUpErrorCode(error);
