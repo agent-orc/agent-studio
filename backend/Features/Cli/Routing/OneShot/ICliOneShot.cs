@@ -385,7 +385,7 @@ public sealed class CliOneShotRegistry
         {
             var result = await implementation.RunAsync(effective, ct).ConfigureAwait(false);
             if (!result.QuotaDeferred && !result.HostWaiting)
-                _selection.RecordExecution(plan.SelectionEventId, effective.CliType, !result.Ok && result.ExitCode != 0);
+                _selection.RecordExecution(plan.SelectionEventId, HealthProvider(effective), !result.Ok && result.ExitCode != 0);
             return result with
             {
                 QuotaAdmission = plan,
@@ -404,6 +404,13 @@ public sealed class CliOneShotRegistry
                 QuotaFallbackMarker.Clear(task.FolderPath);
         }
     }
+
+    /// <summary>
+    /// The provider whose health this result describes. Short card versions are optional
+    /// background text: they reach the ledger, but never open or lift the provider circuit.
+    /// </summary>
+    private static string? HealthProvider(CliOneShotRequest request)
+        => request.TemplateRef == RuntimePromptService.CardShortVersion ? null : request.CliType;
 
     /// <summary>
     /// The selection question of one one-shot. Review aspects and the grade

@@ -14,11 +14,11 @@ public static class ImprovementLossBuilder
 {
     private const int MaxExamples = 3;
 
-    private sealed record Loss(string Key, string Label, string Group,
+    internal sealed record Loss(string Key, string Label, string Group,
         Func<ImprovementLossInput, double> Seconds,
         Func<ImprovementLossInput, IEnumerable<(string Card, double Seconds)>>? Cards = null);
 
-    private static readonly IReadOnlyList<Loss> Table =
+    internal static readonly IReadOnlyList<Loss> Table =
     [
         Run("coding.build", "Builds in coding runs", RunTimeAttemptKinds.Coding, c => c == RunTimeCategories.Build),
         Run("coding.tests", "Tests in coding runs", RunTimeAttemptKinds.Coding, c => c == RunTimeCategories.Tests),

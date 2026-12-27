@@ -124,6 +124,10 @@
       "features/mobile/index.ts",
       "features/mobile/lazy.ts"
     ],
+    "sub-apps": [
+      "features/sub-apps/index.ts",
+      "features/sub-apps/lazy.ts"
+    ],
     "studio-shell": [
       "features/studio-shell/index.ts"
     ],

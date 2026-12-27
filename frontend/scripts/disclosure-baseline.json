@@ -87,6 +87,10 @@
       "kind": "popup-trigger",
       "reason": "The account control opens a text-only overlay menu for theme, Sessions and sign-out; it does not expand content in the titlebar."
     },
+    "src/app/features/sub-apps/components/sub-app-root/sub-app-root.html": {
+      "kind": "popup-trigger",
+      "reason": "The start options button opens the shared text-only overlay menu beside Studio; nothing expands in the frame bar."
+    },
     "src/app/features/studio-shell/components/live-state-control/live-state-control.html": {
       "kind": "popup-trigger",
       "reason": "The live state button opens an anchored panel below the header with version, commit and develop; nothing expands in the titlebar."

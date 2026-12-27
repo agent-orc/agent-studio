@@ -236,12 +236,15 @@ and `revision` with its ETag. Task detail, core and board reads include
 migration. With no short version, the client shows the first sentence of `summary`.
 
 In task.json, authored text is a string. Generated text is an object containing
-`text` and `hash`. A background reader checks open cards every two minutes.
+`text` and `hash`. A background reader checks open cards two minutes after its last round.
+A failed call ends the round. The next round starts after 4 minutes, then 8, 16, 32
+and at most 60; a successful call restores two minutes. A call deferred for quota or
+a missing host also ends the round and keeps the current pause.
 The digest covers the brief, result, waiting reason, title, summary and installation
 setting `Cards:ReaderLanguage` (English by default). A new input uses one
 low-thinking call through the existing summary service. When the model cannot
 answer, stale generated text clears so readers see the first sentence of the
-planning summary. Unavailable calls retry on later scans. If the model answers
+planning summary. Unavailable calls retry in later rounds. If the model answers
 with blank or invalid text, Studio stores the input hash with null text and
 leaves the generated flag false. It calls again only when the input changes.
 A manual write takes precedence, including during a call.

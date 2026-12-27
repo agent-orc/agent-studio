@@ -27,6 +27,23 @@ export async function load(page: Page, address: string): Promise<void> {
   await page.reload();
 }
 
+/** The database of the copy that the phone pages show first (AGT-5399). */
+export const PHONE_COPY = 'atp.studio.mobile.copy';
+
+/** Deletes the stored copy, so the next load shows what a person sees who opens the page for the first time. */
+export async function emptyCopy(page: Page): Promise<void> {
+  await page.evaluate(name => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const transaction = request.result.transaction('entries', 'readwrite');
+      transaction.objectStore('entries').clear();
+      transaction.oncomplete = () => { request.result.close(); resolve(); };
+      transaction.onabort = () => reject(transaction.error);
+    };
+  }), PHONE_COPY);
+}
+
 /** Mock the backend as a signed-in local session and record every request. */
 export async function mockBackend(page: Page, options: { networked?: boolean } = {}): Promise<Boot> {
   const boot: Boot = { requests: [], errors: [] };

@@ -1095,7 +1095,8 @@ Selection happens before dispatch. Capped windows, unhealthy probes, host
 model/authentication refusal and the bounded provider-error circuit can trigger
 a switch. The circuit observes CLI failures from coding completions, review commands and one-shots, opens after at least five
 samples with at least half failing in fifteen minutes, and allows a recovery
-attempt after two minutes. Host capacity/authentication marks remain authoritative
+attempt after two minutes. Calls for short card versions reach the selection ledger but
+not the circuit, neither as failures nor as successes. Host capacity/authentication marks remain authoritative
 for remote work. Running processes are never interrupted. A healthy same-session
 continuation keeps its provider/model/reasoning, ignores conservation preferences
 and projections, and can use the short-step reserve. It switches only when its

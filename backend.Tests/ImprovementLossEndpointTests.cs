@@ -21,6 +21,7 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class ImprovementLossEndpointTests : IDisposable
 {
+    private const string Route = "/api/projects/Project/improvements/losses";
     private static readonly DateTime Until = new(2026, 12, 27, 0, 0, 0, DateTimeKind.Utc);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _root = Path.Combine(Path.GetTempPath(), "improvement-endpoint-" + Guid.NewGuid().ToString("N"));
@@ -47,54 +48,95 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         });
         using var client = factory.CreateClient();
         var project = Project(factory);
-        const string route = "/api/projects/Project/improvements/losses";
 
-        var none = await Get(client, route);
+        var none = await Get(client, Route);
         Assert.Equal(JsonValueKind.Null, none.GetProperty("day").ValueKind);
         Assert.Equal(JsonValueKind.Null, none.GetProperty("finishedCards").ValueKind);
         Assert.Equal(0, none.GetProperty("losses").GetArrayLength());
         Assert.Equal(["human", "dependency"], Names(none.GetProperty("excludedHours")));
         Assert.All(none.GetProperty("excludedHours").EnumerateObject(), p => Assert.Equal(JsonValueKind.Null, p.Value.ValueKind));
 
-        var store = factory.Services.GetRequiredService<ImprovementLossStore>();
         foreach (var day in new[] { 26, 27 })
-            store.Write(project.Id, new ImprovementLossList(new DateOnly(2026, 12, day),
-                [new("coding.build", "Builds in coding runs", "run", day, 60, 120, -50, [])], new(2, 1), 10));
+            Store(factory).Write(project.Id, List(day));
 
-        var newest = await Get(client, route);
+        var newest = await Get(client, Route);
         Assert.Equal("2026-12-27", newest.GetProperty("day").GetString());
         Assert.Equal("Extra rounds are part of the coding hours above.", newest.GetProperty("overlapNote").GetString());
         Assert.Equal(1, newest.GetProperty("excludedHours").GetProperty("dependency").GetDouble());
         var loss = Assert.Single(newest.GetProperty("losses").EnumerateArray());
-        // Exactly the published fields, in the published example and in the answer.
-        var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
-        var example = JsonSerializer.Deserialize<JsonElement>(page.Split("```json")[1].Split("```")[0]);
         Assert.Equal(["day", "excludedHours", "finishedCards", "losses", "overlapNote"], Names(newest).Order(StringComparer.Ordinal));
-        Assert.Equal(Names(newest).Order(StringComparer.Ordinal), Names(example).Order(StringComparer.Ordinal));
         Assert.Equal(["key", "label", "group", "hours", "minutesPerCard", "minutesPerCardBefore", "changePercent", "examples"], Names(loss));
-        Assert.Equal(Names(loss), Names(example.GetProperty("losses")[0]));
         Assert.Equal((120.0, -50.0), (loss.GetProperty("minutesPerCardBefore").GetDouble(), loss.GetProperty("changePercent").GetDouble()));
 
         Assert.Equal(10, newest.GetProperty("finishedCards").GetInt32());
 
         // A list stored before AGT-5423 has no count of finished cards and still loads.
-        File.WriteAllText(Path.Combine(store.Root, project.Id, "2026-12-24.json"),
+        File.WriteAllText(Path.Combine(Store(factory).Root, project.Id, "2026-12-24.json"),
             """{"day":"2026-12-24","losses":[],"excludedHours":{"human":0,"dependency":0}}""");
-        var older = await Get(client, route + "?day=2026-12-24");
+        var older = await Get(client, Route + "?day=2026-12-24");
         Assert.Equal(("2026-12-24", JsonValueKind.Null),
             (older.GetProperty("day").GetString(), older.GetProperty("finishedCards").ValueKind));
 
         var selected = await Get(client, $"/api/projects/{project.Id}/improvements/losses?day=2026-12-26");
         Assert.Equal("2026-12-26", selected.GetProperty("day").GetString());
-        var missing = await Get(client, route + "?day=2026-12-25");
+        var missing = await Get(client, Route + "?day=2026-12-25");
         Assert.Equal(JsonValueKind.Null, missing.GetProperty("day").ValueKind);
 
         using var unknown = await client.GetAsync("/api/projects/Nowhere/improvements/losses");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-        using var invalid = await client.GetAsync(route + "?day=2026-13-40");
+        using var invalid = await client.GetAsync(Route + "?day=2026-13-40");
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.Equal("Invalid day '2026-13-40'. Use YYYY-MM-DD.",
             (await invalid.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task The_documented_example_has_exactly_the_fields_of_the_answer()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        Store(factory).Write(Project(factory).Id, List(27));
+        var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
+        var example = JsonSerializer.Deserialize<JsonElement>(page.Split("```json")[1].Split("```")[0]);
+
+        var answer = await Get(client, Route);
+
+        AssertSameFields(answer, example);
+        AssertSameFields(answer.GetProperty("excludedHours"), example.GetProperty("excludedHours"));
+        AssertSameFields(Assert.Single(answer.GetProperty("losses").EnumerateArray()),
+            Assert.Single(example.GetProperty("losses").EnumerateArray()));
+
+        static void AssertSameFields(JsonElement expected, JsonElement actual)
+            => Assert.Equal(Names(expected).Order(StringComparer.Ordinal), Names(actual).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_locked_newest_file_gives_the_older_list()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        Store(factory).Write(project.Id, List(26));
+        Store(factory).Write(project.Id, List(27));
+        using var locked = Lock(factory, project, "2026-12-27");
+
+        Assert.Equal("2026-12-26", (await Get(client, Route)).GetProperty("day").GetString());
+        Assert.Equal(JsonValueKind.Null, (await Get(client, Route + "?day=2026-12-27")).GetProperty("day").ValueKind);
+    }
+
+    [Fact]
+    public async Task Only_an_unreadable_file_gives_the_empty_answer()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        Store(factory).Write(project.Id, List(27));
+        using var locked = Lock(factory, project, "2026-12-27");
+
+        var answer = await Get(client, Route);
+
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("day").ValueKind);
+        Assert.Equal(0, answer.GetProperty("losses").GetArrayLength());
     }
 
     [Fact]
@@ -131,6 +173,15 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         Assert.Equal(["AGT-2", "AGT-1"], page.Tasks.Select(t => t.TaskKey));
         Assert.Equal(3, page.Coverage.TasksTerminal);
     }
+
+    private static ImprovementLossStore Store(WebApplicationFactory<Program> factory)
+        => factory.Services.GetRequiredService<ImprovementLossStore>();
+
+    private static ImprovementLossList List(int day) => new(new DateOnly(2026, 12, day),
+        [new("coding.build", "Builds in coding runs", "run", day, 60, 120, -50, [])], new(2, 1), 10);
+
+    private static FileStream Lock(WebApplicationFactory<Program> factory, ProjectRecord project, string day)
+        => new(Path.Combine(Store(factory).Root, project.Id, day + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
     private static IEnumerable<string> Names(JsonElement value) => value.EnumerateObject().Select(p => p.Name);
 

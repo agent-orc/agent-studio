@@ -1,7 +1,6 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { WorkbenchDecisionResponse } from '../../../models/project-docs.model';
-
-const STORAGE_KEY = 'atp.workbench-decision-drafts.v1';
+import { AuthSessionState, DECISION_DRAFTS_STORAGE_KEY as STORAGE_KEY } from '../../../services/auth.service';
 
 export interface WorkbenchDecisionDraftCard {
   id?: string;
@@ -35,9 +34,22 @@ export interface WorkbenchDecisionDraft {
   updatedAt: string;
 }
 
-@Injectable({ providedIn: 'root' })
+@Injectable({
+  providedIn: 'root',
+  useFactory: () => {
+    const store = new WorkbenchDecisionDraftStore();
+    // The drafts belong to the person who wrote them (AGT-5399).
+    inject(AuthSessionState).signedOut.subscribe(() => store.forget());
+    return store;
+  },
+})
 export class WorkbenchDecisionDraftStore {
   private readonly entries = signal<Record<string, WorkbenchDecisionDraft>>(readEntries());
+
+  /** Drops the drafts of this page; `deletePersonalStorage` has deleted the stored ones. */
+  forget(): void {
+    this.entries.set({});
+  }
 
   draft(projectName: string, workbenchId: string): WorkbenchDecisionDraft | null {
     return this.entries()[entryKey(projectName, workbenchId)] ?? null;
