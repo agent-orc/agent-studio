@@ -1457,13 +1457,19 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     test.setTimeout(150_000);
     await page.setViewportSize(viewport);
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
     await setup(page, { owner: true });
     await mockAssignmentFlow(page);
     const members = ['Quinn', 'Morgan', 'Mara', 'Rowan', 'Sam', 'Avery', 'Noa', 'Jules']
-      .map(name => makeEntry(name.toLowerCase(), name, name.toLowerCase(), 61_875));
-    let permissionEndsAtUtc = new Date(2027, 0, 3, 10, 40).toISOString();
+      .map(name => makeEntry(name.toLowerCase(), name, name.toLowerCase(), 61_875))
+      .map(entry => ({ ...entry, activation: { ...entry.activation, instanceId: entry.id } }));
+    let permissionEndsAtUtc: string | null = new Date(2027, 0, 3, 10, 40).toISOString();
+    let permissionDuration = '7-days';
+    let pausedPermissions: { instanceId: string; pausedAtUtc: string }[] = [];
     await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
-      json: { workspaceId: 'ws-demo', permissionEndsAtUtc, modelCategories: ['Balanced'], teamMembers: members } }));
+      json: { workspaceId: 'ws-demo', permissionEndsAtUtc, permissionDuration,
+        permissionUntilEnded: permissionDuration === 'until-ended', pausedPermissions, modelCategories: ['Balanced'], teamMembers: members } }));
     await page.route('**/api/workspaces/ws-demo/team-members/budget', route => route.fulfill({ json: {
       poolTokens: 1_200_000, usedTokens: 29_135, startUtc: '2026-12-21T00:00:00Z', endUtc: '2026-12-28T00:00:00Z',
       teamMembers: Object.fromEntries(members.map((member, i) => [member.id, { allowanceTokens: 61_875, usedTokens: i ? 0 : 29_135 }])) } }));
@@ -1479,7 +1485,14 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await page.route('**/team-members/renew-grants', route => {
       if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
       renewals++;
-      permissionEndsAtUtc = new Date(2027, 0, 5, 9, 15).toISOString();
+      if (permissionDuration === '7-days') permissionEndsAtUtc = new Date(2027, 0, 5, 9, 15).toISOString();
+      pausedPermissions = [];
+      return route.fulfill({ json: {} });
+    });
+    await page.route('**/team-members/grant-duration', route => {
+      if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+      permissionDuration = route.request().postDataJSON().duration;
+      permissionEndsAtUtc = null;
       return route.fulfill({ json: {} });
     });
     await page.route('**/team-members/stop-all', route => { stops++; return route.fulfill({ json: {} }); });
@@ -1496,6 +1509,8 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await expect(page.getByRole('heading', { name: 'Goals by project' })).toHaveCount(0);
     await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
     const view = page.getByTestId('team-page');
+    const rights = page.getByTestId('team-rights');
+    await expect(rights).toHaveText('Rights last until 3 January 2027, 10:40');
     expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     mkdirSync(resultDir, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {
@@ -1514,6 +1529,42 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await expect(permission).toContainText('Ends on 5 January, 09:15.');
     await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
     expect(renewals).toBe(1);
+
+    verified = false;
+    const duration = permission.getByLabel('How long the team permission lasts');
+    await duration.selectOption('until-ended');
+    await permission.getByLabel('Authenticator or recovery code').fill('123456');
+    await expect(duration).toHaveValue('until-ended');
+    pausedPermissions = [{ instanceId: members[0].id, pausedAtUtc: '2026-12-27T09:00:00Z' }];
+    const headerShots = async (state: string) => {
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await rights.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(resultDir, `team-rights-${state}-${size}-${theme}--mocked.png`) });
+      }
+    };
+    await permission.getByRole('button', { name: 'Verify and save' }).click();
+    await expect(rights).toContainText('Rights paused for Quinn: no completed run for 30 days');
+    await expect(permission).toContainText('Paused for Quinn: no completed run for 30 days.');
+    expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    // Manage continues in its own row; the header offers it on People only.
+    await expect(rights.getByRole('button')).toHaveCount(0);
+    await expect(permission.getByRole('button', { name: 'Continue' })).toBeVisible();
+    await headerShots('paused-manage');
+    await page.getByRole('group', { name: 'Team page' }).getByRole('button', { name: 'People' }).click();
+    const proceed = rights.getByRole('button', { name: 'Continue' });
+    await expect(proceed).toBeVisible();
+    if (viewport.width < 700) expect((await proceed.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await headerShots('paused-people');
+    await proceed.click();
+    await expect(rights).toHaveText('Rights last until you end them');
+    await expect(permission).toContainText('Lasts until you end it. A member without a completed run for 30 days pauses.');
+    await headerShots('until-ended');
+    expect(pageErrors).toEqual([]);
+    expect(renewals).toBe(2);
     await page.getByRole('button', { name: 'Stop all members' }).click();
     await expect.poll(() => stops).toBe(1);
 

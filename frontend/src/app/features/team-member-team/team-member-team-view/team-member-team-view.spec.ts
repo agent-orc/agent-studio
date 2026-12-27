@@ -79,17 +79,44 @@ describe('TeamMemberTeamViewComponent', () => {
     view.workspaceId.set('team');
     const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
 
-    const refused = view.manage('renew');
-    expect([view.managePending(), view.manageVerifying()]).toEqual(['renew', null]);
+    const refused = view.management.run('renew');
+    expect([view.management.pending(), view.management.verifying()]).toEqual(['renew', null]);
     http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
     await refused;
-    expect([view.managePending(), view.manageVerifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect([view.management.pending(), view.management.verifying(), view.error()]).toEqual([null, 'renew', '']);
     expect(load).not.toHaveBeenCalled();
 
-    const renewed = view.manage('renew');
+    const renewed = view.management.run('renew');
     http.expectOne(url).flush({});
     await renewed;
-    expect(view.manageVerifying()).toBeNull();
+    expect(view.management.verifying()).toBeNull();
+    expect(load).toHaveBeenCalledOnce();
+    http.verify();
+  });
+
+  it('keeps a chosen duration visible until its second factor is verified and saves it once', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/workspaces/team/team-members/grant-duration';
+    view.workspaceId.set('team');
+    const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
+
+    const refused = view.management.saveDuration('until-ended');
+    http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await refused;
+    expect([view.management.pending(), view.management.verifying(), view.management.chosenDuration(), view.error()]).toEqual([null, 'duration', 'until-ended', '']);
+
+    const saved = view.management.saveDuration('until-ended');
+    const request = http.expectOne(url);
+    expect([request.request.method, request.request.body]).toEqual(['PUT', { duration: 'until-ended' }]);
+    request.flush({});
+    await saved;
+    expect([view.management.verifying(), view.management.chosenDuration()]).toEqual([null, null]);
     expect(load).toHaveBeenCalledOnce();
     http.verify();
   });

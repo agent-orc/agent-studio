@@ -1223,8 +1223,8 @@ Team member principals (PT-2, PT-D10 option B) use the same identity store and
 operator policy step. Each activated team member has an `opa_teamMember_*` service
 account of origin `teamMember`, linked to its role descriptor and workspace.
 Activation issues one T1 standing grant for its descriptor operations and
-project scope for seven days; deactivation revokes the grant and every
-occurrence session.
+project scope for the team duration of the workspace (seven days by default);
+deactivation revokes the grant and every occurrence session.
 The platform mints an `oas.*` session for one occurrence id, valid for at most
 30 minutes. Calls must carry the matching `X-TeamMember-Occurrence-Id`; the actor
 is `team member:<id>/session:<sid>` and `delegatedBy` names the activating Owner.
@@ -1239,9 +1239,22 @@ step-up. It disables every team member principal in that workspace, revokes all
 their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
 `team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
-Owner step-up and renews the live grants of every active team member for seven
-days; an expired grant is replaced. The SM-2 End all operator access action
+Owner step-up and renews the live grants of every active team member for the
+team duration; an expired grant is replaced and a paused grant continues. The SM-2 End all operator access action
 also disables team member principals and revokes their sessions and grants.
+
+The Owner sets the team duration with one fresh step-up:
+`PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,
+and renews every active team member in the same save (AGT-5466). The 30-day
+maximum of operator agent grants does not change. A grant with `until-ended`
+has the state `paused` once its member completed no run for 30 days. The
+deadline is in the grant's `expiresAt`, so admission stops there even while no
+sweep runs. The IAM audit records the choice as
+`team-member.grants.set-duration` (actor, `duration`, `previous`, `grantIds`),
+a pause as `standing-grant.pause` (actor `system`, `lastRunAt`) and the
+continuation as `standing-grant.continue`. Stop all, deactivation and the kill
+switch end such a grant at once. See
+[Duration of team rights](../../system/contracts/team-definition.md#duration-of-team-rights).
 
 ### Operator kill switch (security model SM-2)
 

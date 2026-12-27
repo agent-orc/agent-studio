@@ -53,7 +53,7 @@ export interface OperatorAttentionResponse {
 export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
-    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending',
+    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending', 'team-rights.ending',
   ].includes(item.type));
 }
 
@@ -63,10 +63,10 @@ export type AttentionClass =
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
   | 'release' | 'chain-head' | 'capacity' | 'quota'
-  | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
+  | 'team-rights' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
 
 /** Where a row's primary action leads. */
-export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release';
+export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release' | 'team';
 
 export interface AttentionClassSpec {
   readonly key: AttentionClass;
@@ -79,6 +79,8 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'host-enrollment', label: 'Host enrollment', action: 'Review enrollment', target: 'access' },
   { key: 'approval', label: 'Operator approvals', action: 'Review approval', target: 'access' },
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
+  // AGT-5466: the dated rights of a team end within three days.
+  { key: 'team-rights', label: 'Team rights', action: 'Open team page', target: 'team' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
   { key: 'decision', label: 'Decision cards', action: 'Decide', target: 'card' },
   // AGT-5018 (owner decision E3): a finished concept card waits here, never in Escalated.
@@ -116,6 +118,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'operator-approval.pending': 'approval',
   'host-onboarding.requested': 'host',
   'elevation.rate-ended': 'elevation',
+  'team-rights.ending': 'team-rights',
   'integration.conflict-hold': 'integration-hold',
   'dispatch.overlap-starved': 'overlap',
   'environment.incident-open': 'incident',

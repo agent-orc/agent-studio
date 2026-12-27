@@ -231,9 +231,11 @@ public static class TeamMemberEndpoints
             AccessSecurityEndpoints.Execute(() =>
             {
                 var team = store.List(id);
+                var grants = security.TeamGrants(team.WorkspaceId, TeamGrantReview.ServingMembers(team.Instances));
                 return Results.Ok(team with
                 {
-                    PermissionEndsAtUtc = security.TeamMemberPermissionEnd(team.WorkspaceId, ServingMembers(team)),
+                    PermissionEndsAtUtc = grants.EndsAtUtc, PermissionDuration = grants.Duration,
+                    PermissionUntilEnded = grants.UntilEnded, PausedPermissions = grants.Paused,
                 });
             }));
 
@@ -409,15 +411,21 @@ public static class TeamMemberEndpoints
         {
             var owner = AccessSecurityEndpoints.RequireHuman(context, security);
             var workspace = store.List(id);
-            var grants = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, ServingMembers(workspace), owner);
+            var grants = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, TeamGrantReview.ServingMembers(workspace.Instances), owner);
             return Results.Ok(new { grants = grants.Select(security.ToStandingGrantResponse).ToList() });
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
-    }
 
-    /// <summary>The members whose standing grants a team renewal covers.</summary>
-    private static List<string> ServingMembers(TeamMemberListResponse team) => team.Instances
-        .Where(instance => instance.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired))
-        .Select(instance => instance.InstanceId!).ToList();
+        // AGT-5466: the Owner's duration of the team grants; a change renews every serving member at once.
+        teamMembers.MapPut("/grant-duration", (string id, TeamGrantDurationRequest request, HttpContext context,
+            AccessSecurityStore security, TeamMemberActivationStore store) => AccessSecurityEndpoints.Execute(() =>
+        {
+            var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+            var workspace = store.List(id);
+            var grants = security.SetTeamGrantDuration(workspace.WorkspaceId, request.Duration,
+                TeamGrantReview.ServingMembers(workspace.Instances), owner);
+            return Results.Ok(new { request.Duration, grants = grants.Select(security.ToStandingGrantResponse).ToList() });
+        })).RequirePermission(IamPermissions.WorkspaceAdminister);
+    }
 
     private static void MapInstances(RouteGroupBuilder group, bool installation)
     {

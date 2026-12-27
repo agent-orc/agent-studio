@@ -10,9 +10,10 @@ import { TeamTemplateApi } from '../../../services/team-template-api';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { skillLibraryPath } from '../skill-library/skill-library.model';
+import { memberNames, NO_TEAM_RIGHTS, TEAM_RIGHTS_DURATIONS, type TeamRights, type TeamRightsDuration } from '../team-rights.model';
 import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
-export type TeamManageAction = 'renew' | 'stop';
+export type TeamManageAction = 'renew' | 'stop' | 'duration';
 export interface TeamManageTarget { page: string; issueId?: string }
 interface TeamManageTotals { used: number; allocated: number; pool: number }
 interface IssueLine { id: string; kind: string; masthead: string; publishedAtUtc?: string | null; periodStart: string }
@@ -36,7 +37,9 @@ export class TeamManageComponent {
   readonly ready = input(false);
   readonly memberCount = input.required<number>();
   readonly roleCount = input.required<number>();
-  readonly permissionEndsAt = input<string | null>(null);
+  readonly rights = input<TeamRights>(NO_TEAM_RIGHTS);
+  /** The duration being saved, until the server confirms or refuses it. */
+  readonly chosenDuration = input<TeamRightsDuration | null>(null);
   readonly totals = input.required<TeamManageTotals>();
   readonly members = input<readonly ReviewMember[]>([]);
   readonly verification = input<TemplateRef<unknown>>();
@@ -48,7 +51,9 @@ export class TeamManageComponent {
   readonly refresh = input(0);
   readonly openView = output<TeamManageTarget>();
   /** Runs the action; emitted again once the second factor it asked for is verified. */
-  readonly run = output<TeamManageAction>();
+  readonly run = output<Exclude<TeamManageAction, 'duration'>>();
+  /** Saves a duration; emitted again once the second factor it asked for is verified. */
+  readonly durationChosen = output<TeamRightsDuration>();
   readonly changed = output<void>();
 
   protected readonly dispatchRoute = dispatchRoute;
@@ -59,9 +64,14 @@ export class TeamManageComponent {
   protected readonly project = computed(() =>
     this.projects().find(project => project.id === this.chosenProject()) ?? this.projects()[0]);
   protected readonly permissionEnded = computed(() => {
-    const end = this.permissionEndsAt();
+    const end = this.rights().endsAt;
     return !!end && Date.parse(end) <= this.now();
   });
+  protected readonly durations = TEAM_RIGHTS_DURATIONS;
+  protected readonly shownDuration = computed(() => this.chosenDuration() ?? this.rights().duration);
+  protected readonly pausedNames = computed(() => memberNames(this.rights().paused));
+  protected readonly renewLabel = computed(() => this.rights().paused.length ? 'Continue'
+    : TEAM_RIGHTS_DURATIONS.find(option => option.value === this.rights().duration)?.renew ?? 'Renew now');
   private readonly teamChangedAt = signal<string | null>(null);
   protected readonly membersSummary = computed(() => {
     const changed = this.teamChangedAt();

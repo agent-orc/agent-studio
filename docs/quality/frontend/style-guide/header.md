@@ -221,3 +221,14 @@ profile figures and session details next, and name history immediately below
 them. The section switcher comes after the header. The profile uses one flat
 Deck-Panel surface with tabular figures and wraps its sections as the header
 narrows. Workspace and installation views share `app-team-member-profile`.
+
+## Team page
+
+The header of the team page (`app-team-overview`) holds the title, one quiet
+line on the team rights beside it, and the page switcher with the workspace
+picker. The line says until when the rights last, that they last until the Owner
+ends them, or which members paused. Only the paused line carries a button,
+**Continue**, and only for the Owner on People; on Manage the permission row
+owns that action. The line is absent while the team loads
+and after dated rights ended; Manage names that state. The line wraps below the
+title on a narrow screen.

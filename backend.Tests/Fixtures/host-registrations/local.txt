@@ -373,6 +373,7 @@ AgentStudio.Operator.DeployPreflightService | Singleton | AgentStudio.Operator.D
 AgentStudio.Operator.FailureRecoveryHandoff | Singleton | AgentStudio.Operator.FailureRecoveryHandoff
 AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.FailureRecoveryJournal
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamGrantEndFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
@@ -924,6 +925,7 @@ AgentStudio.TeamMembers.TeamDecisionCoordinator | Singleton | factory -> AgentSt
 AgentStudio.TeamMembers.TeamDefinitionEditor | Singleton | AgentStudio.TeamMembers.TeamDefinitionEditor
 AgentStudio.TeamMembers.TeamDefinitionReader | Singleton | AgentStudio.TeamMembers.TeamDefinitionReader
 AgentStudio.TeamMembers.TeamEvaluationService | Singleton | AgentStudio.TeamMembers.TeamEvaluationService
+AgentStudio.TeamMembers.TeamGrantReview | Singleton | factory -> AgentStudio.TeamMembers.TeamGrantReview
 AgentStudio.TeamMembers.TeamHandover | Singleton | AgentStudio.TeamMembers.TeamHandover
 AgentStudio.TeamMembers.TeamHiring | Singleton | AgentStudio.TeamMembers.TeamHiring
 AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore

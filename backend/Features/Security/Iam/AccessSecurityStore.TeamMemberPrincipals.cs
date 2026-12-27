@@ -154,7 +154,7 @@ public sealed partial class AccessSecurityStore
                 && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(id)).ToList();
             var grant = operations.Count == 0 ? null : NewTeamMemberGrant(account.Id,
                 ValidateGrantOperations(operations), activation.Scope.Projects, ownerId, now,
-                probation ? MaxStandingGrantDays : DefaultStandingGrantDays);
+                TeamGrantDurationLocked(next, workspaceId), probation ? MaxStandingGrantDays : 0);
             if (grant is not null) next.StandingGrants.Add(grant);
             SaveLocked(next);
             foreach (var oldGrant in oldGrants) AuditTeamMemberGrant(ownerId, "standing-grant.revoke", oldGrant);
@@ -268,62 +268,6 @@ public sealed partial class AccessSecurityStore
         }
     }
 
-    public IReadOnlyList<StandingGrant> RenewTeamMemberTeamGrants(string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds,
-        HumanPrincipal owner)
-    {
-        lock (_gate)
-        {
-            var next = Copy(StateLocked());
-            RequireActiveOwnerLocked(next, owner.User.Id);
-            var accounts = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
-                .Select(id => ActiveTeamMemberLocked(next, workspaceId, id)).ToList();
-            ConsumeStepUpLocked(next, owner);
-            var now = Now;
-            var renewed = new List<StandingGrant>();
-            foreach (var account in accounts)
-            {
-                var grant = CurrentGrantLocked(next, account.Id);
-                if (grant is null) continue;
-                if (OperatorPolicy.IsLive(grant, now))
-                {
-                    var updated = grant with { ExpiresAt = now.AddDays(DefaultStandingGrantDays), RenewedAt = now,
-                        RenewedBy = owner.User.Id };
-                    next.StandingGrants[next.StandingGrants.IndexOf(grant)] = updated;
-                    renewed.Add(updated);
-                }
-                else
-                {
-                    var replacement = NewTeamMemberGrant(account.Id, grant.Operations,
-                        grant.Scope.Projects ?? account.TeamMemberProjects ?? ["*"], owner.User.Id, now);
-                    next.StandingGrants.Add(replacement);
-                    renewed.Add(replacement);
-                }
-            }
-            SaveLocked(next);
-            foreach (var grant in renewed) AuditTeamMemberGrant(owner.User.Id,
-                grant.RenewedAt == now ? "standing-grant.renew" : "standing-grant.create", grant);
-            AppendIamAudit(owner.User.Id, "team-member.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
-                new { grantIds = renewed.Select(grant => grant.Id).ToList() });
-            return renewed;
-        }
-    }
-
-    /// <summary>
-    /// When the first current grant of the given members ends, over the grants a team renewal extends. A past
-    /// time means that a member already lost its permission. Null when no member holds a grant.
-    /// </summary>
-    public DateTime? TeamMemberPermissionEnd(string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds)
-    {
-        lock (_gate)
-        {
-            var state = StateLocked();
-            return state.ServiceAccounts.Where(account => account.Origin == ServiceAccountOrigins.TeamMember
-                    && account.TeamMemberWorkspaceId == workspaceId && account.DisabledAt is null
-                    && activeTeamMemberIds.Any(id => MatchesTeamMember(account, id)))
-                .Min(account => CurrentGrantLocked(state, account.Id)?.ExpiresAt);
-        }
-    }
-
     private static StandingGrant? CurrentGrantLocked(SecurityState state, string principalId)
         => state.StandingGrants.Where(grant => grant.PrincipalId == principalId && grant.RevokedAt is null)
             .OrderByDescending(grant => grant.IssuedAt).FirstOrDefault();
@@ -351,17 +295,16 @@ public sealed partial class AccessSecurityStore
            ?? throw new SecurityOperationException(404, "team-member-principal-not-found", "Active team member principal not found.");
 
     private static StandingGrant NewTeamMemberGrant(string principalId, IReadOnlyList<string> operations,
-        IReadOnlyList<string> projects, string ownerId, DateTime now, int days = DefaultStandingGrantDays)
-        => new()
+        IReadOnlyList<string> projects, string ownerId, DateTime now, string duration, int minimumDays = 0)
+        => TeamGrantPolicy.WithDuration(new()
         {
             Id = "sgr_" + Guid.NewGuid().ToString("N"), PrincipalId = principalId, Operations = [.. operations],
             Scope = new StandingGrantScope(OperatorScopeKinds.Workspace, Projects: [.. projects]),
             RatePerHour = DefaultStandingGrantRatePerHour,
-            IssuedBy = ownerId, IssuedAt = now, ExpiresAt = now.AddDays(days),
-            Reason = "Team member role activation",
-        };
+            IssuedBy = ownerId, IssuedAt = now, Reason = "Team member role activation",
+        }, duration, now, minimumDays);
 
     private void AuditTeamMemberGrant(string actor, string action, StandingGrant grant)
         => AppendIamAudit(actor, action, "standing-grant", grant.Id,
-            new { grant.PrincipalId, grant.Operations, grant.Scope, grant.ExpiresAt, grant.RevokeReason });
+            new { grant.PrincipalId, grant.Operations, grant.Scope, grant.ExpiresAt, grant.UntilEnded, grant.PausedAt, grant.RevokeReason });
 }
