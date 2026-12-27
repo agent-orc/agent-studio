@@ -230,6 +230,12 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
+dated team rights end within three days. It is installation-wide, suggests
+`owner.decide` and links to the team page. A renewal or a longer duration clears
+it. See
+[Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
 is installation-wide, suggests `owner.decide`, and names the machines, the time

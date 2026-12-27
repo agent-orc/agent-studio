@@ -43,6 +43,7 @@ describe('operator attention model', () => {
     expect(attentionClassOf('push.blocked')).toBe('push-blocked');
     expect(attentionClassOf('chain-head.holding-ready')).toBe('chain-head');
     expect(attentionClassOf('release.pending')).toBe('release');
+    expect(attentionClassOf('team-rights.ending')).toBe('team-rights');
     expect(attentionClassOf('capacity.underused')).toBe('capacity');
     expect(attentionClassOf('quota.exhausted')).toBe('quota');
     expect(attentionClassOf('quota.fallback-active')).toBe('quota');

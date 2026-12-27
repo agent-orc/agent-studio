@@ -28,6 +28,10 @@ public sealed record StandingGrant
     public required string IssuedBy { get; init; }
     public DateTime IssuedAt { get; init; }
     public DateTime ExpiresAt { get; init; }
+    /// <summary>A team grant that lasts until the Owner ends it; <see cref="ExpiresAt"/> is then its idle deadline.</summary>
+    public bool UntilEnded { get; init; }
+    /// <summary>When a grant without an end date paused because its member completed no run for 30 days.</summary>
+    public DateTime? PausedAt { get; init; }
     public DateTime? RenewedAt { get; init; }
     public string? RenewedBy { get; init; }
     public DateTime? RevokedAt { get; init; }
@@ -42,6 +46,7 @@ public static class StandingGrantStates
 {
     public const string Active = "active";
     public const string Expired = "expired";
+    public const string Paused = "paused";
     public const string Revoked = "revoked";
 }
 
@@ -57,7 +62,12 @@ public sealed record StandingGrantResponse(
     string Id, string PrincipalId, string? PrincipalName, OperatorTier Tier, IReadOnlyList<string> Operations,
     StandingGrantScope Scope, int RatePerHour, StandingGrantWindow? Window, string IssuedBy, DateTime IssuedAt,
     DateTime ExpiresAt, DateTime? RenewedAt, string? RenewedBy, DateTime? RevokedAt, string? RevokedBy, string Reason,
-    string? RevokeReason, string State, int UsesLastHour);
+    string? RevokeReason, string State, int UsesLastHour)
+{
+    /// <summary>The team grant has no end date; <see cref="ExpiresAt"/> is the day it pauses without a completed run.</summary>
+    public bool UntilEnded { get; init; }
+    public DateTime? PausedAt { get; init; }
+}
 
 public sealed record OperatorCatalogueResponse(
     IReadOnlyList<OperatorOperation> Operations, int DefaultGrantDays, int MaxGrantDays, int DefaultRatePerHour,
