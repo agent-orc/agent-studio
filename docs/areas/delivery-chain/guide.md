@@ -89,7 +89,7 @@ Acceptance and integration are separate facts: a card counts as integrated only 
 | Deploy | `/projects/:p/deploy` (tabs Overview, Releases, Pipeline, Flow health, History, Operations) | Environments, releases, deploy runs, rollback offer |
 | Releases | `/projects/:p/releases` | Release pages with notes and changelog |
 | Studio releases | `/projects/:p/studio-releases` | Running build, pending deliveries, card live state |
-| Develop indicator | Studio header | "Develop green", "Develop running" or "Develop stopped" with quarantine count |
+| Develop indicator | Studio header | "Develop green", "Develop running", "Develop not verified" or "Develop stopped"; green and not verified carry the quarantine count |
 | Batch panel | From Needs you items and the board lane indicator | Batches, flights, isolation, eject, infrastructure retry |
 | Needs you | Header attention entry | Develop-stop items, including "Lift develop stop: environment fault" |
 
