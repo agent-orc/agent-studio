@@ -21,7 +21,7 @@ import {
 } from '../../../../utils/visible-interval';
 import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, findWindow, formatUsedPct } from '../../../usage-cockpit';
 import type { UsageCli } from '../../../usage-cockpit';
-import { usageCliKey, usageCliName } from '../../../usage-cockpit/usage-detail.util';
+import { expiredSubscription, usageCliKey, usageCliName } from '../../../usage-cockpit/usage-detail.util';
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
 import {
   claimLoadGateLabel,
@@ -34,7 +34,7 @@ import {
 
 import { StatusbarItemComponent } from '../statusbar-item/statusbar-item.component';
 import { CrashRecoveryPromptComponent } from '../crash-recovery-prompt/crash-recovery-prompt.component';
-import { summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
+import { formatRunningLabel, summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
 import { describeStatusBarReviewLane, summarizeStatusBarReviewLane } from './status-bar-review-lane';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { browserTimeZone, formatZonedTime } from '../../../../services/usage-time.util';
@@ -42,27 +42,6 @@ import { injectUsageClock } from '../../../usage-cockpit/usage-clock';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 const HOST_LOAD_REFRESH_MS = 30_000;
-const STALE_SUBSCRIPTION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-function expiredSubscription(cli: UsageCli, now: number): boolean {
-  if (!(now - Date.parse(cli.fetchedAt ?? '') > STALE_SUBSCRIPTION_AGE_MS)) return false;
-  const resets = cli.windows.map(window => Date.parse(window.resetAtUtc ?? '')).filter(Number.isFinite);
-  return resets.length > 0 && resets.every(reset => reset < now);
-}
-
-export function formatRunningLabel(
-  local: number,
-  remote: number,
-  codingSlotCeiling: number | null = null,
-  connectedRemoteHosts = 0,
-): string {
-  const hasRemotePlane = remote > 0 || connectedRemoteHosts > 0;
-  const remoteLabel = remote > 0
-    ? `remote ${remote}${codingSlotCeiling !== null ? `/${codingSlotCeiling}` : ''}`
-    : 'remote idle';
-  if (local > 0) return hasRemotePlane ? `${local} local · ${remoteLabel}` : `${local} local`;
-  return hasRemotePlane ? remoteLabel : 'local idle';
-}
 
 @Component({
   selector: 'app-status-bar',
@@ -185,6 +164,13 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   }
 
   readonly projectNames = input<string[]>([]);
+
+  /** AGT-5403: the counters appear together, once each of their sources answered or failed. */
+  protected readonly boardKnown = computed(() => this.jobService.boardRead.loadedAt() !== null);
+  protected readonly runnerKnown = computed(() => this.jobService.runnerRead.loadedAt() !== null);
+  protected readonly planesSettled = computed(() =>
+    [this.jobService.boardRead, this.jobService.runnerRead, this.remoteHosts.slotsRead, this.reviewQueue.read]
+      .every(read => read.state() !== 'not-loaded'));
 
   readonly openUsageDetail = output<{ section: 'cli' | 'cost'; cliId: string | null }>();
 

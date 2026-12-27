@@ -573,3 +573,12 @@ export function buildUsageDetailView(snapshot: UsageCockpitResponse, now: number
 export function detailSectionId(prefix: string, focus: UsageDetailFocus): string {
   return focus.kind === 'cli' ? `${prefix}-cli-${usageCliKey(focus)}` : `${prefix}-${focus.kind}`;
 }
+
+const STALE_SUBSCRIPTION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A subscription whose last reading is over a week old and whose windows have all reset. */
+export function expiredSubscription(cli: UsageCli, now: number): boolean {
+  if (!(now - Date.parse(cli.fetchedAt ?? '') > STALE_SUBSCRIPTION_AGE_MS)) return false;
+  const resets = cli.windows.map(window => Date.parse(window.resetAtUtc ?? '')).filter(Number.isFinite);
+  return resets.length > 0 && resets.every(reset => reset < now);
+}

@@ -76,6 +76,24 @@ describe('PaneTabsComponent (smoke)', () => {
     expect(evidenceBadge?.classList.contains('count-badge--active')).toBe(true);
   });
 
+  it('keeps the room of a badge whose number is not known yet (AGT-5403)', () => {
+    TestBed.configureTestingModule({ imports: [PaneTabsComponent], providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(PaneTabsComponent);
+    const show = (badge: number | null) => {
+      fixture.componentRef.setInput('tabs', [{ id: 'team', label: 'Team', badge, badgeSlot: true, testid: 'tab-team' }, { id: 'log', label: 'Log' }]);
+      fixture.detectChanges();
+    };
+    fixture.componentRef.setInput('activeTabId', 'log');
+    fixture.componentRef.setInput('panelId', 'test-panel');
+    show(null);
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="tab-team"] .pane-tab__badge-slot')).not.toBeNull();
+    expect(root.querySelector('.count-badge')).toBeNull();
+    show(4);
+    expect(root.querySelector('.pane-tab__badge-slot')).toBeNull();
+    expect(root.querySelector('.pane-tab--badge-slot .count-badge')?.textContent?.trim()).toBe('4');
+  });
+
   it('keeps the active tab inline and moves the remaining tabs into one overflow model', async () => {
     await TestBed.configureTestingModule({
       imports: [PaneTabsComponent],

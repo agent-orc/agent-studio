@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, input, type TemplateRef } from '@angular/core';
 import type { RunPageTab } from '../../../core/navigation/studio-tab';
+import type { FirstLoadRead } from '../../../utils/first-load';
 import type { RunUsageSnapshot } from '../models/run-sources';
 import { RunDeliveryComponent } from '../components/run-delivery/run-delivery';
 import { RunDevelopmentComponent } from '../components/run-development/run-development';
@@ -27,7 +28,7 @@ export class RunAreaComponent {
   readonly allowed = input(false);
   /** The usage snapshot the shell's footer reads (`GET /api/usage/cockpit`); the Run pages do not poll it again. */
   readonly usage = input<RunUsageSnapshot | null>(null);
-  readonly usageFailed = input(false);
+  readonly usageRead = input.required<FirstLoadRead>();
   readonly securityContent = input<TemplateRef<unknown> | null>(null);
   readonly infrastructureContent = input<TemplateRef<unknown> | null>(null);
 }

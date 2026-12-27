@@ -282,3 +282,8 @@
     animation: none;
   }
 }
+
+// A tab with a badge slot has one width before and after its number arrives.
+.pane-tab__badge-slot,
+.pane-tab--badge-slot .count-badge--pane-tab { box-sizing: border-box; min-width: 26px; }
+.pane-tab__badge-slot { display: inline-block; }

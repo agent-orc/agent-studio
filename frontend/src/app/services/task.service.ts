@@ -4,6 +4,7 @@ import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
+import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
@@ -575,7 +576,11 @@ export class TaskService {
   readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Whether `grouped` and `jobs` come from an answer (AGT-5403); an empty board before that says nothing. */
+  readonly boardRead = new ReadStatus(() => this.refresh(true));
   readonly runnerStatus = signal<RunnerStatus>({ projects: {} });
+  /** The same for `runnerStatus`. */
+  readonly runnerRead = new ReadStatus(() => this.refreshRunnerStatus(true));
 
   /**
    * F35: resolved per-lane sort strategy for every project, keyed
@@ -710,6 +715,7 @@ export class TaskService {
           this.gitStateAt.set(body.gitStateAt ?? null);
           this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
+          this.boardRead.succeed();
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
           // The optimistic guards discarded this snapshot, so the rendered board
@@ -728,6 +734,7 @@ export class TaskService {
         if (err instanceof HttpErrorResponse && err.status === 304) {
           if (rejectRacedSnapshot()) return;
           if (this.groupedETag) this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
+          this.boardRead.succeed();
           if (silent) this.error.set(null);
           return;
         }
@@ -738,6 +745,7 @@ export class TaskService {
             : err.error?.error || err.message || 'Failed to load jobs';
 
         this.groupedETag = null;
+        this.boardRead.fail();
         this.error.set(message);
         if (!silent) {
           this.errorDialog.show(err, {
@@ -3602,8 +3610,12 @@ export class TaskService {
     this.getRunnerStatus().pipe(
       finalize(() => this.finishRunnerRefresh()),
     ).subscribe({
-      next: (status) => this.runnerStatus.set(status),
+      next: (status) => {
+        this.runnerStatus.set(status);
+        this.runnerRead.succeed();
+      },
       error: (err) => {
+        this.runnerRead.fail();
         if (!silent && !(err instanceof HttpErrorResponse && err.status === 403)) {
           this.errorDialog.show(err, {
             title: 'Failed to load runner status',

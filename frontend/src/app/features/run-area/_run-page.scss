@@ -25,7 +25,8 @@
   .run-head__meta { @include work.panel-sub; }
 
   .run-panel { @include work.panel; }
-  .run-panel--flush { gap: 0; padding: 0; overflow: hidden; }
+  // The rows bring their own inset; a list that waits or failed takes this one.
+  .run-panel--flush { --first-load-inset: 0 var(--studio-spacing-4) var(--studio-spacing-4); gap: 0; padding: 0; overflow: hidden; }
   .run-panel__head { @include work.panel-head; flex-wrap: wrap; }
   .run-panel--flush .run-panel__head { padding: var(--studio-spacing-3) var(--studio-spacing-4); }
   .run-panel__title { @include work.panel-title; }

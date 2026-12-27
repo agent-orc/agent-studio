@@ -158,3 +158,23 @@ export function poolTotals(cards: TeamMemberCard[], pool: number) {
   const used = cards.reduce((sum, card) => sum + card.used, 0);
   return { used, allocated, unallocated: Math.max(0, pool - allocated), pool };
 }
+
+/** One entry per installed member; a role without a member keeps its own entry. */
+export function instanceEntries(roles: TeamMemberEntry[], instances?: TeamMemberInstance[]): TeamMemberEntry[] {
+  if (!instances) return roles;
+  const byRole = new Map(roles.map(role => [role.id, role]));
+  return [...roles.filter(role => !role.activation), ...instances.flatMap(instance => {
+    const role = byRole.get(instance.roleId ?? instance.teamMemberId);
+    if (!role) return [];
+    const primary = role.activation?.instanceId === instance.instanceId;
+    return [{
+      ...role,
+      id: primary ? role.id : instance.instanceId ?? instance.teamMemberId,
+      title: instance.displayName ?? role.title,
+      descriptor: instance.descriptor ?? role.descriptor,
+      adoptableRevision: primary ? role.adoptableRevision
+        : instance.descriptorRevision !== role.revision ? role.revision : null,
+      activation: instance,
+    }];
+  })];
+}

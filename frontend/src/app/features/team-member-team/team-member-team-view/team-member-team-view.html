@@ -52,7 +52,7 @@
     <app-change-preview class="team-change-preview" [request]="pending.request" [confirmLabel]="pending.label"
       [busy]="!!busy()" (confirmed)="pending.save($event)" (cancelled)="pendingChange.set(null)" />
   }
-  @if (!departments() && teamMemberId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (!departments() && teamMemberId() !== 'magazine' && teamMemberId() && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
   @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (departments()) {
     <app-departments-view [workspaces]="workspaces()" />
@@ -81,6 +81,7 @@
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
       (workspaceChanged)="changeWorkspace($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event, 'Model settings could not be saved.')" />
+    @if (teamRead().state() === 'not-loaded') { <app-loading-surface kind="rows" label="Loading team…" /> }
     <section class="team-administration" aria-labelledby="team-administration">
       <h2 id="team-administration">Team administration</h2>
       <div class="team-actions">
@@ -103,12 +104,9 @@
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
     <app-team-scope-navigation [projects]="guardianProjects()" [editAllowed]="installationOwner() && !!workspaceId()"
       (openView)="open($event)" />
-    <section class="team-pool" aria-label="Weekly team member pool">
-      <div><span>Used</span><strong data-testid="team-used">{{ totals().used | number }}</strong></div>
-      <div><span>Allocated</span><strong data-testid="team-allocated">{{ totals().allocated | number }}</strong></div>
-      <div><span>Unallocated</span><strong data-testid="team-unallocated">{{ totals().unallocated | number }}</strong></div>
-      <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
-    </section>
+    @if (workspaceId() || teamRead().state() !== 'loaded') {
+      <app-team-pool [read]="teamRead()" [figures]="poolFigures()" />
+    }
     @if (installationOwner() && workspaceId()) {
       <app-team-monthly-reviews class="team-group" [workspaceId]="workspaceId()" [members]="reviewMembers()"
         [verification]="verification" (changed)="load()" />
@@ -186,7 +184,7 @@
           </div>
           } @else if (item.promotedTaskKey) { <small>Promoted to {{ item.promotedTaskKey }}</small> }</article>
       } @empty { <p class="team-message">No proposals yet.</p> }</div> }
-      @case ('budget') { <section class="team-pool"><div><span>Used this week</span><strong>{{ currentCard()?.used ?? 0 | number }}</strong></div><div><span>Allowance</span><strong>{{ currentCard()?.allowance ?? 0 | number }}</strong></div><div><span>Team pool</span><strong>{{ totals().pool | number }}</strong></div></section> }
+      @case ('budget') { <app-team-pool [read]="teamRead()" [figures]="memberFigures()" /> }
       @case ('sheet') {
         @if (person.kind === 'dispatcher') {
           <app-dispatch-review [workspaces]="selectedWorkspaces()" [teamMember]="person" />

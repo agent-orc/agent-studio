@@ -8,6 +8,8 @@ import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
 import type { TeamDecisionEntry } from '../../decision-records/decision-record';
 import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
 import { ChangeDecisionListComponent } from './change-decision-list/change-decision-list';
@@ -92,7 +94,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -124,6 +126,8 @@ export class DecisionDeskComponent {
   readonly view = input.required<DeskView>();
   readonly queue = input.required<readonly DecisionQueueRow[]>();
   readonly panels = input.required<ReturnType<typeof decisionWaitingGroups>>();
+  /** Whether the panels come from an answer (AGT-5403). */
+  readonly panelsRead = input.required<FirstLoadRead>();
   protected readonly visibleDecisions = computed(() => this.panels().flatMap(panel =>
     panel.groups.flatMap(group => group.rows.flatMap(row => row.decision ? [row.decision] : []))));
   protected readonly round = signal<WaitingRow | null>(null);
@@ -135,7 +139,7 @@ export class DecisionDeskComponent {
   protected readonly teamOpen = signal(false);
   protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
   protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));
-  protected readonly teamEntriesError = signal(false);
+  protected readonly teamRead = new ReadStatus(() => this.retry.update(version => version + 1));
   readonly choiceEffect = decisionChoiceEffect;
   readonly actionKey = computed(() => {
     const detail = this.detail();
@@ -216,9 +220,9 @@ export class DecisionDeskComponent {
       const request = this.http.get<TeamDecisionEntry[]>('/api/decision-records/team-changes').subscribe({
         next: entries => {
           this.teamEntries.set(Array.isArray(entries) ? entries : []);
-          this.teamEntriesError.set(false);
+          this.teamRead.succeed();
         },
-        error: () => this.teamEntriesError.set(true),
+        error: () => this.teamRead.fail(),
       });
       onCleanup(() => request.unsubscribe());
     });

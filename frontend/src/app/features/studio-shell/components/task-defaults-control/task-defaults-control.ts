@@ -21,11 +21,14 @@ export class TaskDefaultsControlComponent implements OnInit {
   readonly cli = signal<CliType>(this.readCli());
   readonly model = signal(this.readModel(this.cli()));
   readonly thinking = signal(this.readThinking(this.cli()));
+  /** "No model" is a fact only once the server has answered; null keeps the selector's own label. */
+  readonly emptyModelLabel = signal<string | null>('Loading model');
   readonly cliChange = output<CliType>();
   readonly modelChange = output<{ cliType: CliType; model: string; thinkingLevel: string | null }>();
 
   ngOnInit(): void {
-    void this.defaults.hydrate().then(() => {
+    void this.defaults.hydrate().then(answered => {
+      this.emptyModelLabel.set(answered ? null : 'Model not available');
       const cli = this.readCli();
       this.cli.set(cli); this.model.set(this.readModel(cli)); this.thinking.set(this.readThinking(cli));
     });

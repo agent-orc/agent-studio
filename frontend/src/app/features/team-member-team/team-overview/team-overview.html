@@ -41,7 +41,9 @@
   <section class="history" aria-label="Team version history">
     <h2>Team version history</h2>
     @if (historyError()) {
-      <p role="status">Team changes could not be loaded. <button type="button" class="btn" (click)="reload()">Retry</button></p>
+      <p role="status">Team changes are not available. <button type="button" class="btn" (click)="reload()">Try again</button></p>
+    } @else if (!history()) {
+      <p role="status">Loading team changes…</p>
     } @else {
       <ul>
         @for (change of changes(); track change.decisionId) {

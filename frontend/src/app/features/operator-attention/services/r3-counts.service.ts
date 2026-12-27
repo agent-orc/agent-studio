@@ -3,6 +3,7 @@ import { ShellAccessService } from '../../../services/shell-access.service';
 import { documentColumn } from '../../../models/dossier-presentation';
 import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
+import { settledBy } from '../../../utils/first-load';
 import { decisionQueue } from '../decision-desk/decision-queue';
 import { decisionWaitingGroups } from '../decision-desk/decision-waiting';
 import { OperatorAttentionService } from './operator-attention.service';
@@ -22,6 +23,12 @@ export class R3CountsService {
   readonly panels = computed(() => this.access.operator()
     ? decisionWaitingGroups(this.queue(), this.scope.grouped())
     : []);
+
+  /**
+   * Whether the decision counts come from an answer (AGT-5403). The board has
+   * the cards; the attention facts can add rows, so the count waits for them.
+   */
+  readonly decisionsRead = settledBy(this.scope.boardRead, this.attention.factsRead);
 
   readonly counts = computed(() => {
     const [escalated, review, other] = this.panels();

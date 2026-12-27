@@ -5,11 +5,7 @@
       <p class="capacity__sub">Subscription quota per provider and run slots</p>
     </div>
   </header>
-  @if (snapshot() === null) {
-    <p class="capacity__sub" role="status">Loading usage…</p>
-  } @else if (snapshot()?.failed) {
-    <p class="capacity__sub" role="alert">Usage could not be loaded.</p>
-  } @else {
+  <app-first-load [read]="snapshot" kind="list" label="usage">
     @for (row of clis(); track row.cliId) {
       <div class="capacity__cli" data-testid="work-capacity-cli">
         <div class="capacity__line">
@@ -33,7 +29,7 @@
         @for (slot of slots(); track slot.name) { {{ slot.name }} {{ slot.occupied ?? '—' }} of {{ slot.capacity }}{{ $last ? '' : ' · ' }} }
       </p>
     }
-  }
+  </app-first-load>
   @if (queue(); as queue) {
     <p class="capacity__sub" data-testid="work-capacity-queue">
       @if (queue.total === 0) { Every Ready card runs its configured route. }

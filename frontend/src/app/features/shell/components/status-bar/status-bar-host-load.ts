@@ -75,3 +75,18 @@ export function summarizeStatusBarHostLoad(
 // (the project flow-health page) read the same occupancy without a shell import.
 export { summarizeStatusBarSlotsByRole } from '../../../remote-hosts';
 export type { StatusBarPlaneHostSlots, StatusBarPlaneSlots, StatusBarSlotsByRole } from '../../../remote-hosts';
+
+/** "2 local · remote 3/16": the runs of each plane, with the coding slots when a host reports them. */
+export function formatRunningLabel(
+  local: number,
+  remote: number,
+  codingSlotCeiling: number | null = null,
+  connectedRemoteHosts = 0,
+): string {
+  const hasRemotePlane = remote > 0 || connectedRemoteHosts > 0;
+  const remoteLabel = remote > 0
+    ? `remote ${remote}${codingSlotCeiling !== null ? `/${codingSlotCeiling}` : ''}`
+    : 'remote idle';
+  if (local > 0) return hasRemotePlane ? `${local} local · ${remoteLabel}` : `${local} local`;
+  return hasRemotePlane ? remoteLabel : 'local idle';
+}

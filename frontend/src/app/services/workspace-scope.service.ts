@@ -1,5 +1,6 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { TaskState, type GroupedJobs, type RegistryProjectSummary, type RegistryWorkspaceListItem, type TaskInfo } from '../models/task.model';
+import { combineReads, settledBy } from '../utils/first-load';
 import { ProjectLookupService } from './project-lookup.service';
 import { TaskService } from './task.service';
 
@@ -68,6 +69,14 @@ export class WorkspaceScopeService {
       .filter(workspace => !id || workspace.id === id)
       .flatMap(workspace => workspace.projects.filter(project => !project.archived));
   });
+  /**
+   * Whether `grouped` and `jobs` come from an answer (AGT-5403). They wait for
+   * the registry too, so a count does not change when the scope arrives.
+   */
+  readonly boardRead = settledBy(this.tasks.boardRead, this.lookup.registryRead);
+  readonly projectsRead = this.lookup.registryRead;
+  /** The same for a figure of cards per registry project. */
+  readonly projectBoardRead = combineReads(this.boardRead, this.projectsRead);
   /** The board feed limited to the cards of the chosen workspace. */
   readonly grouped = computed<GroupedJobs>(() => scopeGrouped(this.tasks.grouped(), this.projectNames()));
   readonly jobs = computed<TaskInfo[]>(() => {

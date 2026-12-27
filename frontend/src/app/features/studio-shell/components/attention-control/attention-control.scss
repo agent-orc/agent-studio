@@ -38,6 +38,8 @@
 }
 
 .attention-control__notices { color: var(--studio-fg-dim); }
+// The badge's room, so the header does not move when the number arrives.
+.attention-control__badge { display: inline-block; min-width: 18px; }
 
 .attention-control__drift {
   color: var(--studio-status-warning);

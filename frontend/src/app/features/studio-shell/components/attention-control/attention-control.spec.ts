@@ -10,6 +10,7 @@ import { StudioTabStateService } from '../../../../core/navigation/studio-tab-st
 import type { OperatorAttentionItem } from '../../../operator-attention';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { TaskService } from '../../../../services/task.service';
 import { AttentionControlComponent } from './attention-control';
 import { CredentialInventoryService } from '../../../credentials/credential-inventory.service';
 
@@ -42,8 +43,14 @@ describe('AttentionControlComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     const tabs = TestBed.inject(StudioTabStateService);
     const openTab = vi.spyOn(tabs, 'open').mockImplementation(() => undefined);
+    TestBed.inject(TaskService).boardRead.succeed();
+    TestBed.inject(ProjectLookupService).setWorkspaces([]);
     const fixture = TestBed.createComponent(AttentionControlComponent);
     fixture.detectChanges();
+    const counters = () => ['studio-attention-count', 'studio-attention-notice-count'].map(id =>
+      (fixture.nativeElement as HTMLElement).querySelector(`[data-testid="${id}"]`)?.textContent?.trim());
+    // AGT-5403: no counter says 0 before its sources answered.
+    expect(counters()).toEqual(['', '']);
     http.expectOne('/api/workbenches').flush({ items: dossierCount ? [{ projectName: 'alpha', workbench: {
       id: 'dossier-1', key: 'DOC-1', title: 'Concept Dossier', status: 'decision-pending',
       openDecisionCount: dossierCount, updatedAtUtc: '2026-11-09T09:00:00Z',

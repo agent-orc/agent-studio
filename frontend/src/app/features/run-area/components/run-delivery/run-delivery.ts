@@ -4,12 +4,13 @@ import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { EMPTY, catchError, of, startWith, switchMap } from 'rxjs';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
+import { FirstLoadComponent } from '../../../../components/first-load/first-load';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
   buildToHostSeconds, deployNumber, environmentRows, formatSeconds, formatUtc, installationEnvironments,
   liveDeploy, median, recordSeconds, shortSha, studioInstallation, type EnvironmentRow,
 } from '../../models/run-figures';
-import { readValue, runRead } from '../../models/run-read';
+import { combineReads, firstLoad, settledBy } from '../../../../utils/first-load';
 import type { RunDeployRecord, RunMatrix } from '../../models/run-sources';
 import { RunDeployFlowComponent } from '../run-deploy-flow/run-deploy-flow';
 import { deployRecordsInWindow, recentDeployRecords } from '../../models/run-deploy-records';
@@ -34,7 +35,7 @@ interface DeliveryRunbook {
  */
 @Component({
   selector: 'app-run-delivery',
-  imports: [RunDeployFlowComponent, StatusIndicatorComponent],
+  imports: [FirstLoadComponent, RunDeployFlowComponent, StatusIndicatorComponent],
   templateUrl: './run-delivery.html',
   styleUrl: './run-delivery.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,20 +46,23 @@ export class RunDeliveryComponent {
   private readonly http = inject(HttpClient);
   /** AGT-5115: project environments and runbooks of the header's workspace; deploy history spans the installation. */
   private readonly scope = inject(WorkspaceScopeService);
-  protected readonly matrix = runRead(this.http.get<RunMatrix>('/api/deploy/matrix'));
-  protected readonly recordPage = runRead(recentDeployRecords(this.http));
+  protected readonly matrix = firstLoad(this.http.get<RunMatrix>('/api/deploy/matrix'));
+  protected readonly recordPage = firstLoad(recentDeployRecords(this.http));
+  /** The deploy number comes from the records; without them the tile names the version. */
+  protected readonly productionRead = settledBy(this.matrix, this.recordPage);
 
-  protected readonly production = computed(() => studioInstallation(readValue(this.matrix())));
-  protected readonly environments = computed(() => environmentRows(readValue(this.matrix()))
+  protected readonly production = computed(() => studioInstallation(this.matrix.value()));
+  protected readonly environments = computed(() => environmentRows(this.matrix.value())
     .filter(row => this.scope.includes(row.project)));
   protected readonly installationRows = computed(() => installationEnvironments(this.production()?.installation));
   protected readonly productionNumber = computed(() => deployNumber(liveDeploy(this.production()?.installation, this.records())));
-  private readonly windowPage = computed(() => this.view() === 'environments' ? readValue(this.recordPage()) : null);
-  protected readonly windowCount = runRead(toObservable(this.windowPage).pipe(
+  private readonly windowPage = computed(() => this.view() === 'environments' ? this.recordPage.value() : null);
+  protected readonly windowCount = firstLoad(toObservable(this.windowPage).pipe(
     switchMap(page => page ? deployRecordsInWindow(this.http, page) : EMPTY),
   ));
+  protected readonly windowRead = combineReads(this.recordPage, this.windowCount);
 
-  protected readonly projects = computed(() => (readValue(this.matrix())?.projects ?? [])
+  protected readonly projects = computed(() => (this.matrix.value()?.projects ?? [])
     .filter(row => this.scope.includes(row.projectId)));
   protected readonly selectedProject = signal('');
   protected readonly runbookProject = computed(() => this.view() === 'runbooks'
@@ -73,10 +77,10 @@ export class RunDeliveryComponent {
       : of(null)),
   ), { initialValue: null });
   protected readonly projectSlug = studioProjectSlug;
-  protected readonly records = computed<readonly RunDeployRecord[]>(() => (readValue(this.recordPage())?.items ?? []).slice()
+  protected readonly records = computed<readonly RunDeployRecord[]>(() => (this.recordPage.value()?.items ?? []).slice()
     .sort((a, b) => Date.parse(b.startedAtUtc) - Date.parse(a.startedAtUtc)));
   protected readonly installationRecords = computed(() => this.records().filter(record => !record.project));
-  protected readonly recordTotal = computed(() => readValue(this.recordPage())?.total ?? 0);
+  protected readonly recordTotal = computed(() => this.recordPage.value()?.total ?? 0);
   protected readonly outages = computed(() => this.records().filter(record => !record.project && typeof record.outageSeconds === 'number'));
   protected readonly medianOutage = computed(() => median(this.outages().map(record => record.outageSeconds)));
   protected readonly installDurations = computed(() => this.records().filter(record => !record.project).map(buildToHostSeconds).filter((value): value is number => value !== null));

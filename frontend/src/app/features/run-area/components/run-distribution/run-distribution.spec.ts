@@ -140,4 +140,35 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     expect(root.querySelector('[data-testid="distribution-mode-rules"]')).toBeNull();
     expect(text(root, 'distribution-mode-value')).toBe('Team');
   });
+
+  it('states counts and empty lists only from an answer, and reads again after a failure (AGT-5403)', async () => {
+    TestBed.configureTestingModule({
+      imports: [RunDistributionComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(RunDistributionComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const http = TestBed.inject(HttpTestingController);
+    const paths = ['/api/cli/quota/outlook', '/api/quota-distribution/active', '/api/quota-distribution/rounds?limit=20',
+      '/api/model-selection/policy/quota-distribution'];
+    const nothingClaimed = () => {
+      expect(root.querySelectorAll('.run-count')).toHaveLength(0);
+      expect(root.textContent).not.toMatch(/No card is moved|No round recorded|No provider reports/);
+    };
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="first-load-skeleton"]')).toHaveLength(4);
+    nothingClaimed();
+
+    paths.forEach(path => http.expectOne(path).flush('down', { status: 500, statusText: 'Error' }));
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="first-load-failed"]')).toHaveLength(4);
+    nothingClaimed();
+
+    root.querySelectorAll<HTMLButtonElement>('[data-testid="first-load-retry"]').forEach(button => button.click());
+    paths.slice(0, 3).forEach(path => http.expectOne(path).flush([]));
+    http.expectOne(paths[3]).flush({ mode: 'rules', canChange: false });
+    fixture.detectChanges();
+    expect(text(root, 'distribution-moves-count')).toBe('0');
+    expect(text(root, 'distribution-moves-empty')).toBe('No card is moved.');
+  });
 });

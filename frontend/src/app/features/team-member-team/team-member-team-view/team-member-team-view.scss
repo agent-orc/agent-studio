@@ -14,11 +14,7 @@
 .team-actions button:disabled { cursor: default; opacity: .5; }
 .team-actions label, .team-filters label { @include team.action-label; }
 .team-actions .team-primary { background: var(--studio-accent); color: var(--studio-on-accent); border-color: transparent; }
-.team-pool { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: var(--studio-compat-space-15) 0 var(--studio-compat-space-16); border: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); border-radius: var(--studio-compat-radius-7); background: var(--studio-card-muted-bg, var(--studio-compat-surface-24)); }
-.team-pool > div { display: grid; gap: var(--studio-compat-space-1); padding: var(--studio-compat-space-17) var(--studio-compat-space-8); border-right: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); }
-.team-pool > div:last-child { border-right: 0; }
-.team-pool span, .team-row small, .team-item small { color: var(--studio-text-muted, var(--studio-compat-ink-22)); font-size: var(--studio-font-size-sm); }
-.team-pool strong { font-size: var(--studio-compat-type-51); font-variant-numeric: tabular-nums; }
+.team-row small, .team-item small { color: var(--studio-text-muted, var(--studio-compat-ink-22)); font-size: var(--studio-font-size-sm); }
 .team-group { margin: var(--studio-compat-space-18) 0; }
 .team-group h2, .team-charter h2 { @include team.section-heading; }
 .team-row, .team-item, .team-charter { @include team.panel; }
@@ -38,7 +34,6 @@
 .team-charter h2:not(:first-child) { margin-top: var(--studio-compat-space-9); }
 .team-message, .team-error { padding: var(--studio-spacing-4); color: var(--studio-text-muted, var(--studio-compat-ink-22)); }
 .team-error { background: color-mix(in srgb, var(--studio-error, var(--studio-compat-surface-26)) 10%, var(--studio-card-muted-bg, var(--studio-compat-surface-24))); }
-@media (max-width: 700px) { .team-pool { grid-template-columns: repeat(2, 1fr); } .team-pool > div:nth-child(2) { border-right: 0; } .team-pool > div:nth-child(-n+2) { border-bottom: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); } }
 .team-actions input { min-width: 0; min-height: 34px; border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-13); padding: var(--studio-compat-space-7) var(--studio-spacing-2); background: var(--studio-bg-editor); color: var(--studio-text-primary); }
 .team-item > button { align-self: start; min-height: 30px; border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-13); background: var(--studio-card-muted-bg); color: var(--studio-text-primary); cursor: pointer; }
 .team-sheet { display: grid; gap: var(--studio-compat-space-8); margin-top: var(--studio-compat-space-8); }
