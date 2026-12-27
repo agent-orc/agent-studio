@@ -1,0 +1,10 @@
+<article class="m-card m-card--warning" role="alert" data-testid="mobile-not-sent">
+  <p class="m-meta">Not sent</p>
+  <ng-content />
+  <p>{{ message() }}</p>
+  @if (repeatable()) {
+    <button type="button" class="btn" data-testid="mobile-not-sent-retry" [disabled]="busy() || offline()"
+            [attr.aria-describedby]="offline() ? reasonId() : null" (click)="retry.emit()">Try again</button>
+    @if (offline() && !reasonId()) { <p class="m-meta" data-testid="mobile-not-sent-reason">{{ reason }}</p> }
+  }
+</article>
