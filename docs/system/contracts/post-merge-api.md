@@ -98,6 +98,16 @@ project read access. It returns `200` with newest-first summaries
 run when present. Older receipts can have null `executionHost`. An
 unavailable, archived or inaccessible project returns `404`.
 
+### Evidence of several red suites
+
+`POST /{project}/runs` accepts an optional `suiteId` in `failure` and an
+optional `furtherFailures` array of at most 64 entries with the same shape and
+bounds as `failure`. A nightly run sends one entry for each red suite after
+the first. `furtherFailures` without `failure`, or an entry outside the
+bounds, returns `400`. Studio attributes and repairs each test with the entry
+of its suite, and with `failure` when no entry matches. Receipts of older
+runners omit both fields.
+
 ### Command memory evidence
 
 `POST /{project}/runs` accepts optional `commandMemory` in launch order. Each
