@@ -379,6 +379,7 @@ AgentStudio.Operator.FailureRecoveryHandoff | Singleton | AgentStudio.Operator.F
 AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.FailureRecoveryJournal
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamGrantEndFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamStandstillFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
@@ -951,6 +952,8 @@ AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMemb
 AgentStudio.TeamMembers.TeamMemberSchedulingService | Singleton | AgentStudio.TeamMembers.TeamMemberSchedulingService
 AgentStudio.TeamMembers.TeamMemberSweepCoordinator | Singleton | AgentStudio.TeamMembers.TeamMemberSweepCoordinator
 AgentStudio.TeamMembers.TeamRetirements | Singleton | AgentStudio.TeamMembers.TeamRetirements
+AgentStudio.TeamMembers.TeamStandingReader | Singleton | AgentStudio.TeamMembers.TeamStandingReader
+AgentStudio.TeamMembers.TeamStandstillReader | Singleton | AgentStudio.TeamMembers.TeamStandstillReader
 AgentStudio.TeamMembers.TeamTemplateCatalog | Singleton | AgentStudio.TeamMembers.TeamTemplateCatalog
 AgentStudio.TeamMembers.WorkspaceSkillStore | Singleton | AgentStudio.TeamMembers.WorkspaceSkillStore
 AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials

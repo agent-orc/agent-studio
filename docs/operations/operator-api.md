@@ -233,8 +233,16 @@ item to a person with the production approval right. See
 Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
 dated team rights end within three days. It is installation-wide, suggests
 `owner.decide` and links to the team page. A renewal or a longer duration clears
-it. See
+it. In the last 24 hours `team-standstill` takes its place. See
 [Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
+Teams publish `team-standstill` (AGT-5391), at most one per workspace whose
+members stand still: their permission ended or ends within 24 hours, or their
+last three started sessions failed. It is installation-wide, suggests
+`owner.decide` and links to the team page. `GET /api/operator/attention` adds
+`teamStandstill` with the sentences and `canRenew`. An operator or runner token
+cannot renew; hand the item to the Owner. See
+[Team stands still](../system/domains/tasks.md#team-stands-still-agt-5391).
 
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event

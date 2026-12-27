@@ -70,7 +70,7 @@
     <app-team-overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
       [page]="pageTab()" [owner]="installationOwner()" [cards]="cards()"
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
-      [rights]="rights()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
+      [rights]="rights()" [standstill]="standstill()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event, 'Model settings could not be saved.')">
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"

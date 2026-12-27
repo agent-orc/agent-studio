@@ -5,11 +5,17 @@ namespace AgentStudio.TeamMembers;
 /// <summary>The permission a member runs on: its standing grant.</summary>
 internal sealed record TeamMemberPermission(DateTime IssuedAtUtc, DateTime ExpiresAtUtc, DateTime? RevokedAtUtc, bool Live)
 {
+    /// <summary>The grant has no end date; <see cref="ExpiresAtUtc"/> is its idle deadline, which moves with every completed session.</summary>
+    internal bool UntilEnded { get; init; }
+
     /// <summary>Prefer the latest live grant. If none is live, explain the most recent grant already issued.</summary>
     internal static TeamMemberPermission? FromGrants(IEnumerable<StandingGrant> grants, DateTime now)
     {
         var current = grants.Where(grant => grant.IssuedAt <= now)
-            .Select(grant => new TeamMemberPermission(grant.IssuedAt, grant.ExpiresAt, grant.RevokedAt, OperatorPolicy.IsLive(grant, now)));
+            .Select(grant => new TeamMemberPermission(grant.IssuedAt, grant.ExpiresAt, grant.RevokedAt, OperatorPolicy.IsLive(grant, now))
+            {
+                UntilEnded = grant.UntilEnded,
+            });
         return current.OrderByDescending(permission => permission.Live).ThenByDescending(permission => permission.IssuedAtUtc)
             .FirstOrDefault();
     }

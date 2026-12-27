@@ -2247,6 +2247,14 @@ templates and skills lead back to Manage, all others to People. When the
 server asks for a second factor on Renew or Stop, the code field opens in that
 row and the action runs after the verification.
 
+When members stand still, **People** shows the sentences of the Needs you item
+above the chart, with the same button or link (`app-team-standstill`, AGT-5391).
+A tile and a list row then say "Permission ended" or "Sessions fail" instead of
+"Active" or "Shadow"; an ended permission wins when both apply. The rules are in
+[Team stands still](tasks.md#team-stands-still-agt-5391). In the session list of
+a member, waiting sessions in a row with the same reason are one line: "No
+session since 23 December: The permission of this member has ended.".
+
 A member is overdue when its latest report is older than its report period;
 before the first report the period starts with `activatedAt`. Paused, inactive
 and retired members are never overdue. A member that never ran shows

@@ -8,7 +8,8 @@ namespace AgentStudio.Operator;
 
 internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
     TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
-    DecisionDeskPersonSteps personSteps, AccessSecurityStore access, OperatorDecisionLog? decisionLog = null)
+    DecisionDeskPersonSteps personSteps, AccessSecurityStore access,
+    AgentStudio.TeamMembers.TeamStandstillReader standstills, OperatorDecisionLog? decisionLog = null)
 {
     public Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
         => Read(context, installation: false, ct);
@@ -20,7 +21,9 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
     {
         if (personSteps.UsesStandalone)
             return WithEnrollments(context, personSteps.StandaloneAttention(context).Items, installation);
-        var facts = await publisher.CurrentFactsAsync(ct);
+        // The facts are cached for one sweep; a renewed team must leave the list at once.
+        var facts = (await publisher.CurrentFactsAsync(ct)).Select(fact => fact.TeamStandstill is { } team
+            ? standstills.Fact(team.WorkspaceId) : fact).OfType<OperatorDecisionFact>();
         var registry = projects.List();
         var archived = registry.Where(project => project.Archived)
             .SelectMany(project => new[] { project.Id, project.DisplayName, project.ShortCode })
@@ -31,14 +34,20 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
                 card => starts.Value.TryGetValue(OperatorDecisionFacts.CardKey(card), out var started) ? started : null,
                 card => BatchGateOwnershipStore.Read(card.FolderPath) is { ContainedInSha: null, FallbackIntegrated: false } ownership
                     ? ownership.BatchId : null, registry, scanner.GetCoreReferenceIndex().Resolve) : null;
-        var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(context, projects),
-            project => !archived.Contains(project), board);
+        var reader = OperatorEndpoints.ReaderFor(context, projects);
+        // A team belongs to its workspace: who may read the team in one of its projects sees that it stands still.
+        var rights = context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess;
+        var open = OperatorAttention.Project(facts, reader, project => !archived.Contains(project), board,
+            workspace => registry.Any(project => project.WorkspaceId == workspace && !project.Archived && reader.AllowsProject(project.DisplayName)
+                && rights?.HoldsInProject(IamPermissions.WorkspaceRead, project.DisplayName) != false));
         var hidden = dismissals.Hidden();
         var visible = open.Items.Where(item => !hidden.Contains(item.Id))
             .Select(item => item with
             {
                 CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project),
                 DecisionId = decisionLog?.FindDecisionId(item.Id),
+                TeamStandstill = item.TeamStandstill is { } team
+                    ? team with { CanRenew = !installation && standstills.CanRenew(context) } : null,
                 PendingRelease = item.PendingRelease is { } release
                     ? release with { CanRelease = !installation && CanRelease(context, item.Project) } : null,
             });

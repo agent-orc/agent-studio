@@ -100,6 +100,9 @@
             <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
           } @else if (row.item.pendingRelease; as release) {
             <app-pending-release [item]="row.item" [release]="release" (released)="refresh()" />
+          } @else if (row.item.teamStandstill) {
+            <p class="question-context question-context--lines">{{ row.item.reason }}</p>
+            <div class="sheet-actions"><button type="button" class="btn" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button></div>
           } @else if (data) {
             @if (!approvalId()) { <p class="question-context">{{ data.whyNow }}</p> }
             @if (approvalId(); as approval) {
