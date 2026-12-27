@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TeamMemberEntry, TeamMemberItem, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
+import { TeamMemberEntry, TeamMemberItem, goalBudgetLine, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
 const entry = (id: string, role: string): TeamMemberEntry => ({
   id, title: id, aspect: role, kind: 'team-member', revision: '1', adoptableRevision: null,
   descriptor: { charter: '', cadence: { report: 'P1D' }, budget: { tokensPerWeek: 100 },
@@ -21,6 +21,15 @@ describe('team member team projection', () => {
     const cards = teamMemberCards(entries, budget, [], [], new Date('2026-11-13'));
     expect(cards).toHaveLength(2);
     expect(poolTotals(cards, budget.poolTokens)).toEqual({ used: 80, allocated: 250, unallocated: 150, pool: 400 });
+  });
+  it('assigns goal sessions to their team lead only and keeps them out of the member figures', () => {
+    const goal = { instanceId: 'ws:A', teamMemberId: 'A', project: 'PROJ-002', key: 'AGT-G9', sessions: 5, tokens: 71_000 };
+    const budget = { poolTokens: 400, usedTokens: 71_030, startUtc: '', endUtc: '', goals: [goal],
+      teamMembers: { A: { allowanceTokens: 100, usedTokens: 30 }, B: { allowanceTokens: 150, usedTokens: 0 } } };
+    const [lead, other] = teamMemberCards([entry('A', 'security'), entry('B', 'security')], budget, [], [], new Date('2026-11-13'));
+    expect([lead.goals, lead.used, other.goals]).toEqual([[goal], 30, []]);
+    expect(goalBudgetLine(goal)).toBe('Goal AGT-G9: 5 sessions, 71,000 tokens this week');
+    expect(goalBudgetLine({ ...goal, sessions: 1, tokens: 900 })).toBe('Goal AGT-G9: 1 session, 900 tokens this week');
   });
   it('ignores resolved Critical items when selecting the open acute signal', () => {
     const cards = teamMemberCards([entry('A', 'security')], null,
