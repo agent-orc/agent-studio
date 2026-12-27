@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace AgentRunner;
 
@@ -9,6 +10,8 @@ internal static class HostSourceObjectCache
 {
     private const long MaximumBytes = 4L * 1024 * 1024 * 1024;
     private const int MaximumEntries = 8;
+    private const int MaximumLoads = 3;
+    private const string ProofFolder = "source-verified";
 
     internal static string Root
     {
@@ -47,11 +50,11 @@ internal static class HostSourceObjectCache
         string repositoryUrl, string resultRef, string expectedSha, string destination,
         Func<string, IReadOnlyList<string>, bool, CancellationToken, Task<ProcessResult>> git,
         Func<DateTime> utcNow, CancellationToken ct, IReadOnlyList<string>? sparsePaths = null,
-        string? cacheRoot = null)
+        string? cacheRoot = null, HostSourceCacheMaintenance.GitRunner? maintenanceGit = null)
     {
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(repositoryUrl)));
         return MaterializeAsync(key, repositoryUrl, expectedSha, destination, Fetch, git,
-            utcNow, ct, sparsePaths, cacheRoot);
+            utcNow, ct, sparsePaths, cacheRoot, maintenanceGit);
 
         async Task<long> Fetch(string root, string cache)
         {
@@ -60,8 +63,9 @@ internal static class HostSourceObjectCache
                     expectedSha.Length == 64 ? "--object-format=sha256" : "--object-format=sha1", cache], false, ct);
             // Only this fetch process receives scoped credentials.
             var before = ObjectBytes(cache);
-            await Required(git, cache, ["fetch", "--no-tags", "--no-recurse-submodules",
-                "--no-auto-maintenance", repositoryUrl, resultRef], true, ct);
+            // Always store a pack: maintenance counts packs, not loose objects.
+            await Required(git, cache, ["-c", "fetch.unpackLimit=1", "fetch", "--no-tags", "--no-recurse-submodules",
+                "--no-auto-maintenance", repositoryUrl, resultRef], true, ct, "fetch");
             var fetched = await git(cache, ["rev-parse", "--verify", "FETCH_HEAD"], false, ct);
             if (!fetched.Success || !string.Equals(fetched.StdOut.Trim(), expectedSha,
                     StringComparison.OrdinalIgnoreCase))
@@ -104,7 +108,8 @@ internal static class HostSourceObjectCache
         string key, string? repositoryUrl, string expectedSha, string destination,
         Func<string, string, Task<long>> load,
         Func<string, IReadOnlyList<string>, bool, CancellationToken, Task<ProcessResult>> git,
-        Func<DateTime> utcNow, CancellationToken ct, IReadOnlyList<string>? sparsePaths, string? cacheRoot)
+        Func<DateTime> utcNow, CancellationToken ct, IReadOnlyList<string>? sparsePaths, string? cacheRoot,
+        HostSourceCacheMaintenance.GitRunner? maintenanceGit = null)
     {
         if (expectedSha.Length is not (40 or 64) || !expectedSha.All(Uri.IsHexDigit))
             throw new ReviewInfrastructureException("SnapshotUnavailable", "Host source requires an exact commit SHA.");
@@ -114,49 +119,44 @@ internal static class HostSourceObjectCache
         var checkout = new Stopwatch();
         var root = EnsureRoot(cacheRoot);
         var cache = Path.Combine(root, key);
-        var proof = Path.Combine(cache, "source-verified", expectedSha.ToLowerInvariant());
-        var wait = Stopwatch.StartNew();
+        var proof = Path.Combine(cache, ProofFolder, expectedSha.ToLowerInvariant());
+        var branch = "source-cache/" + expectedSha;
+        var wait = new Stopwatch();
         var bytes = 0L;
-        // The lease lives outside the entry so recovery and eviction can replace it.
-        await using (await LockAsync(cache + ".lock", ct))
+        var enumerateMs = -1L;
+        (int Packs, bool Bitmap) state = default;
+        var loaded = false;
+        string? corrupt = null;
+        for (var loads = 0; ; loads++)
         {
-            wait.Stop();
-            validation.Start();
-            var warm = false;
-            if (Directory.Exists(cache))
+            await using (await WaitForLeaseAsync(exclusive: false))
             {
-                var complete = File.Exists(Path.Combine(cache, "HEAD"))
-                    && Directory.Exists(Path.Combine(cache, "objects")) && HasIndependentObjectStore(cache);
-                warm = complete && await HasCommitAsync(cache, expectedSha, git, ct);
-                if (!warm && (!complete || repositoryUrl is null || File.Exists(proof)))
-                    Discard(cache);
-            }
-            validation.Stop();
-            if (warm)
-            {
-                try { await CopyAsync(); }
-                catch (ReviewInfrastructureException) when (!ct.IsCancellationRequested)
+                if (await IsReadyAsync())
                 {
-                    // Clone failure alone says nothing about the shared source.
-                    // Diagnose the cache without writing to the failed destination.
-                    validation.Start();
-                    var diagnostic = await git(cache, ["--no-replace-objects", "fsck", "--full",
-                        "--no-reflogs", "--no-dangling", "--no-progress"], false, ct);
-                    validation.Stop();
-                    if (diagnostic.ExitCode is not (> 0 and < 128))
-                        throw;
-                    Discard(cache);
-                    warm = false;
+                    try
+                    {
+                        await CopyAsync();
+                        Directory.SetLastWriteTimeUtc(cache, utcNow());
+                        break;
+                    }
+                    catch (ReviewInfrastructureException) when (!loaded && !ct.IsCancellationRequested)
+                    {
+                        // Clone failure alone says nothing about the shared source.
+                        // Diagnose the cache without writing to the failed destination.
+                        validation.Start();
+                        var diagnostic = await git(cache, ["--no-replace-objects", "fsck", "--full",
+                            "--no-reflogs", "--no-dangling", "--no-progress"], false, ct);
+                        validation.Stop();
+                        if (diagnostic.ExitCode is not (> 0 and < 128))
+                            throw;
+                        corrupt = ObjectGeneration(cache);
+                    }
                 }
             }
-            if (!warm)
-            {
-                copy.Start();
-                bytes = await load(root, cache);
-                copy.Stop();
-                await CopyAsync();
-            }
-            Directory.SetLastWriteTimeUtc(cache, utcNow());
+            if (loads == MaximumLoads)
+                throw new ReviewInfrastructureException("SnapshotUnavailable",
+                    $"Host source cache entry was replaced {MaximumLoads} times before it could be copied.");
+            await using (await WaitForLeaseAsync(exclusive: true)) await LoadAsync();
         }
         if (repositoryUrl is not null)
         {
@@ -176,26 +176,67 @@ internal static class HostSourceObjectCache
         checkout.Stop();
         started.Stop();
         Console.Error.WriteLine(FormattableString.Invariant(
-            $"host_source_cache_ready bytes={bytes} ready_ms={started.ElapsedMilliseconds} cache_wait_ms={wait.ElapsedMilliseconds} validation_ms={validation.ElapsedMilliseconds} copy_import_ms={copy.ElapsedMilliseconds} checkout_ms={checkout.ElapsedMilliseconds}"));
+            $"host_source_cache_ready bytes={bytes} ready_ms={started.ElapsedMilliseconds} cache_wait_ms={wait.ElapsedMilliseconds} validation_ms={validation.ElapsedMilliseconds} copy_import_ms={copy.ElapsedMilliseconds} checkout_ms={checkout.ElapsedMilliseconds} enumerate_ms={enumerateMs} packs={state.Packs} bitmap={(state.Bitmap ? "true" : "false")}"));
         TryEvict(root, cache);
+        if (HostSourceCacheMaintenance.IsDue(state)) HostSourceCacheMaintenance.Schedule(cache, maintenanceGit);
         return (bytes, started.Elapsed);
+
+        async Task<FileStream> WaitForLeaseAsync(bool exclusive)
+        {
+            wait.Start();
+            try { return await LeaseAsync(cache, exclusive, ct); }
+            finally { wait.Stop(); }
+        }
+
+        async Task<bool> IsReadyAsync()
+        {
+            validation.Start();
+            try { return IsComplete(cache) && await HasCommitAsync(cache, "refs/heads/" + branch, expectedSha, git, ct); }
+            finally { validation.Stop(); }
+        }
+
+        // Runs under the exclusive lease and checks the entry again, because
+        // another slot may have loaded or replaced it since the shared lease ended.
+        async Task LoadAsync()
+        {
+            validation.Start();
+            var present = false;
+            if (Directory.Exists(cache))
+            {
+                var complete = IsComplete(cache);
+                var damaged = complete && corrupt is not null && ObjectGeneration(cache) == corrupt;
+                present = complete && !damaged && await HasCommitAsync(cache, expectedSha, expectedSha, git, ct);
+                if (!present && (!complete || damaged || repositoryUrl is null || File.Exists(proof)))
+                    Discard(cache);
+            }
+            corrupt = null;
+            validation.Stop();
+            if (!present)
+            {
+                copy.Start();
+                bytes += await load(root, cache);
+                copy.Stop();
+                loaded = true;
+            }
+            validation.Start();
+            if (!await HasCommitAsync(cache, expectedSha, expectedSha, git, ct))
+                throw new ReviewInfrastructureException("SnapshotUnavailable",
+                    "Host source cache does not contain the requested commit.");
+            // Copies hold only a shared lease, so the ref they clone is written here.
+            await Required(git, cache, ["update-ref", "refs/heads/" + branch, expectedSha], false, ct);
+            validation.Stop();
+            Directory.SetLastWriteTimeUtc(cache, utcNow());
+        }
 
         async Task CopyAsync()
         {
             validation.Start();
-            string generation;
-            bool verified;
-            var branch = "source-cache/" + expectedSha;
-            try
-            {
-                if (!await HasCommitAsync(cache, expectedSha, git, ct))
-                    throw new ReviewInfrastructureException("SnapshotUnavailable",
-                        "Host source cache does not contain the requested commit.");
-                await Required(git, cache, ["update-ref", "refs/heads/" + branch, expectedSha], false, ct);
-                generation = ObjectGeneration(cache);
-                verified = File.Exists(proof) && File.ReadAllText(proof) == generation;
-            }
-            finally { validation.Stop(); }
+            var generation = ObjectGeneration(cache);
+            var verified = File.Exists(proof) && File.ReadAllText(proof) == generation;
+            state = HostSourceCacheMaintenance.Inspect(cache);
+            validation.Stop();
+            // Beside the checkout, so the attempt cleanup removes it after a crash.
+            var trace = destination + ".trace";
             copy.Start();
             try
             {
@@ -204,25 +245,74 @@ internal static class HostSourceObjectCache
                 await Required(git, root, ["--no-replace-objects", "-c", "fetch.unpackLimit=1", "-c",
                     verified ? "fetch.fsckObjects=false" : "fetch.fsckObjects=true",
                     "clone", "--no-local", "--no-checkout", "--no-tags", "--single-branch",
-                    "--branch", branch, cache, destination], false, ct);
+                    "--upload-pack", $"GIT_TRACE2_EVENT={ShellQuote(trace)} git-upload-pack",
+                    "--branch", branch, cache, destination], false, ct, "clone");
             }
-            finally { copy.Stop(); }
-            if (!verified)
+            finally
             {
-                validation.Start();
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(proof)!);
-                    File.WriteAllText(proof, generation);
-                }
-                catch (IOException exception)
-                {
-                    Trace.TraceWarning("Host source cache proof could not be saved: {0}", exception.Message);
-                }
-                finally { validation.Stop(); }
+                copy.Stop();
+                enumerateMs = TakeEnumerateMs(trace);
             }
+            if (!verified) WriteProof(proof, generation);
         }
     }
+
+    private static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
+    /// <summary>
+    /// Reads and removes the Git trace of one copy. The time is a diagnostic, so
+    /// a missing or unreadable trace reports -1 and never fails the copy.
+    /// </summary>
+    private static long TakeEnumerateMs(string trace)
+    {
+        try
+        {
+            if (!File.Exists(trace)) return -1;
+            var line = File.ReadLines(trace).FirstOrDefault(line =>
+                line.Contains("\"region_leave\"", StringComparison.Ordinal)
+                && line.Contains("\"label\":\"enumerate-objects\"", StringComparison.Ordinal));
+            File.Delete(trace);
+            if (line is null) return -1;
+            using var json = JsonDocument.Parse(line);
+            return (long)(json.RootElement.GetProperty("t_rel").GetDouble() * 1000);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            Trace.TraceWarning("Host source cache copy trace could not be read: {0}", exception.Message);
+            return -1;
+        }
+    }
+
+    /// <summary>Paths of the proofs that were written for exactly this object generation.</summary>
+    internal static IReadOnlyList<string> ProofsOf(string cache, string generation)
+    {
+        var folder = Path.Combine(cache, ProofFolder);
+        return Directory.Exists(folder)
+            ? Directory.GetFiles(folder).Where(path => Path.GetFileName(path).Length is 40 or 64
+                && File.ReadAllText(path) == generation).ToList()
+            : [];
+    }
+
+    /// <summary>Replaces a proof in one step, because parallel copies of the entry may read it.</summary>
+    internal static void WriteProof(string proof, string generation)
+    {
+        var temporary = proof + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(proof)!);
+            File.WriteAllText(temporary, generation);
+            File.Move(temporary, proof, overwrite: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Host source cache proof could not be saved: {0}", exception.Message);
+        }
+    }
+
+    private static bool IsComplete(string cache)
+        => File.Exists(Path.Combine(cache, "HEAD"))
+            && Directory.Exists(Path.Combine(cache, "objects")) && HasIndependentObjectStore(cache);
 
     private static void Discard(string cache)
     {
@@ -231,12 +321,13 @@ internal static class HostSourceObjectCache
         ResilientDirectory.Delete(bad);
     }
 
-    private static bool HasIndependentObjectStore(string cache)
+    internal static bool HasIndependentObjectStore(string cache)
         => !File.Exists(Path.Combine(cache, "shallow"))
             && !File.Exists(Path.Combine(cache, "info", "grafts"))
             && !File.Exists(Path.Combine(cache, "objects", "info", "alternates"));
 
-    private static string ObjectGeneration(string cache)
+    /// <summary>Identity of the stored objects. Leftovers of a stopped Git process are not objects.</summary>
+    internal static string ObjectGeneration(string cache)
     {
         if (!HasIndependentObjectStore(cache))
             throw new ReviewInfrastructureException("SnapshotUnavailable",
@@ -244,17 +335,18 @@ internal static class HostSourceObjectCache
         var objects = new DirectoryInfo(Path.Combine(cache, "objects"));
         var inventory = new StringBuilder();
         foreach (var file in objects.EnumerateFiles("*", SearchOption.AllDirectories)
+            .Where(file => !HostSourceCacheMaintenance.IsTemporary(file.Name))
             .OrderBy(file => file.FullName, StringComparer.Ordinal))
             inventory.Append(Path.GetRelativePath(objects.FullName, file.FullName)).Append('|')
                 .Append(file.Length).Append('|').Append(file.LastWriteTimeUtc.Ticks).Append('\n');
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(inventory.ToString())));
     }
 
-    private static async Task<bool> HasCommitAsync(string cache, string sha,
+    private static async Task<bool> HasCommitAsync(string cache, string revision, string sha,
         Func<string, IReadOnlyList<string>, bool, CancellationToken, Task<ProcessResult>> git,
         CancellationToken ct)
     {
-        var result = await git(cache, ["--no-replace-objects", "rev-parse", "--verify", sha + "^{commit}"], false, ct);
+        var result = await git(cache, ["--no-replace-objects", "rev-parse", "--verify", revision + "^{commit}"], false, ct);
         return result.Success && string.Equals(sha, result.StdOut.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
@@ -269,20 +361,29 @@ internal static class HostSourceObjectCache
 
     private static async Task Required(
         Func<string, IReadOnlyList<string>, bool, CancellationToken, Task<ProcessResult>> git,
-        string cwd, IReadOnlyList<string> args, bool credentialed, CancellationToken ct)
+        string cwd, IReadOnlyList<string> args, bool credentialed, CancellationToken ct, string? command = null)
     {
         var result = await git(cwd, args, credentialed, ct);
         if (!result.Success)
             throw new ReviewInfrastructureException("SnapshotUnavailable",
-                $"Source cache git {args[0]} failed: {result.StdErr.Trim()}");
+                $"Source cache git {command ?? args[0]} failed: {result.StdErr.Trim()}");
     }
 
-    private static async Task<FileStream> LockAsync(string path, CancellationToken ct)
+    /// <summary>
+    /// Copies share an entry; load, repack and eviction hold it alone. The lease
+    /// file lives outside the entry so recovery and eviction can replace it.
+    /// </summary>
+    internal static async Task<FileStream> LeaseAsync(string cache, bool exclusive, CancellationToken ct)
     {
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            try
+            {
+                return exclusive
+                    ? new FileStream(cache + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+                    : new FileStream(cache + ".lock", FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read);
+            }
             catch (IOException) { await Task.Delay(100, ct); }
         }
     }

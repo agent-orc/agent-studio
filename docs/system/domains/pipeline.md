@@ -1549,6 +1549,8 @@ attempt checkout, so cache eviction cannot change an active review. A frozen
 gate plan can provide project `SourcePaths` for a cone sparse checkout; without
 an explicit safe path set the full tree is materialized. Per-run receipts log
 source bytes and checkout-ready seconds for the gate economics baseline.
+[Host source cache maintenance](review.md#host-source-cache-maintenance)
+describes the background repack, the leases and the `host_source_cache_*` log lines.
 - **Board read** is a response-level list for the board, card list and board
   status handlers. It covers all projects over the git telemetry window and
   reads `GitProcessTelemetry`, the source of `/api/admin/git-telemetry`.
