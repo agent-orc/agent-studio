@@ -1,7 +1,8 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
 import type { DecisionRecord } from '../decision-record';
 import { DecisionRecordViewComponent } from './decision-record-view.component';
 
@@ -75,10 +76,10 @@ describe('DecisionRecordViewComponent', () => {
     http.verify();
   });
 
-  it('shows a revert proposal and lets the Owner revert or keep the change', () => {
+  it('shows a revert proposal and lets the Owner revert or keep the change', async () => {
     TestBed.configureTestingModule({
       imports: [DecisionRecordViewComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()],
     });
     const fixture = TestBed.createComponent(DecisionRecordViewComponent);
     const http = TestBed.inject(HttpTestingController);
@@ -111,6 +112,23 @@ describe('DecisionRecordViewComponent', () => {
     expect(section.textContent).toContain('Owner overrides');
     expect(page.querySelector('form')).toBeNull();
     const revert = Array.from(section.querySelectorAll('button')).find(button => button.textContent?.includes('Revert the change'))!;
+    revert.click();
+    http.expectOne(url + '/revert').flush({ error: 'step-up-required', message: 'Verify a second factor.' }, { status: 403, statusText: 'Forbidden' });
+    fixture.detectChanges();
+    expect(section.querySelector('[data-testid="step-up-action"]')!.textContent).toBe('You confirm: revert the change DEC-INST-4.');
+    expect(section.querySelector('[role="alert"]')!.textContent).toBe('Verify a second factor.');
+    const code = section.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+    code.value = '123456';
+    code.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    Array.from(section.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Verify code')!.click();
+    const confirmation = http.expectOne(call => call.url.endsWith('/step-up'));
+    expect(confirmation.request.body.purpose).toMatchObject({ action: 'team-member.change', path: url + '/revert', body: '{"choice":"revert","reason":null}' });
+    confirmation.flush(null);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(section.querySelector('[role="alert"]')).toBeNull();
+    expect(section.querySelector('app-owner-step-up')).toBeNull();
     revert.click();
     const request = http.expectOne(url + '/revert');
     expect(request.request.body).toEqual({ choice: 'revert', reason: null });

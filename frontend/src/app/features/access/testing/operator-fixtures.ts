@@ -10,10 +10,9 @@ import type {
   OperatorKillSwitchStatus,
   OperatorSession,
 } from '../models/operator-agent.model';
-
-/** One-time session tokens are assembled at runtime so no credential-shaped literal lands in source. */
 import { OperatorAgentsService } from '../services/operator-agents.service';
 
+/** One-time session tokens are assembled at runtime so no credential-shaped literal lands in source. */
 export function operatorSessionToken(agentId = 'opa_ops', sessionId = 'ses_new'): string {
   return ['oas', agentId, sessionId, Math.random().toString(36).slice(2)].join('.');
 }

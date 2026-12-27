@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
@@ -20,6 +21,7 @@ public sealed partial class OperatorConfirmationLevelTests
     private const string ArchiveLevelPath = LevelsPath + "/" + OperatorOperationIds.CardArchive;
     private const string OtherAction = "step-up-other-action";
     private static readonly string RenewGrantsPath = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/renew-grants";
+    private static readonly string ActivateMemberPath = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/cost-controller/activate";
     private static readonly object RaiseArchive = new { level = OperatorConfirmationLevels.Click };
 
     [Fact]
@@ -28,6 +30,10 @@ public sealed partial class OperatorConfirmationLevelTests
         using var factory = BuildFactory();
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         using var owner = await OwnerClientAsync(factory);
+        // A renewal needs a member with an access identity; without one it answers 404 (AGT-5457).
+        factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
+        await ConfirmAsync(owner, StepUpActions.TeamMemberChange, HttpMethod.Post, ActivateMemberPath, new { });
+        await ReadOk(owner.PostAsJsonAsync(ActivateMemberPath, new { }));
         await ConfirmAsync(owner, StepUpActions.TeamGrantsRenew, HttpMethod.Post, RenewGrantsPath, null);
 
         using (var refused = await owner.PutAsJsonAsync(ArchiveLevelPath, RaiseArchive))
@@ -35,7 +41,8 @@ public sealed partial class OperatorConfirmationLevelTests
         Assert.Equal(OperatorConfirmationLevels.Free, store.OperatorConfirmationLevel(OperatorOperationIds.CardArchive));
 
         // The refusal kept the confirmation: the confirmed renewal still runs, once.
-        await ReadOk(owner.PostAsync(RenewGrantsPath, null));
+        var renewal = await ReadOk(owner.PostAsync(RenewGrantsPath, null));
+        Assert.Single(renewal.GetProperty("grants").EnumerateArray());
         using var again = await owner.PostAsync(RenewGrantsPath, null);
         Assert.Equal("step-up-required", await Error(again));
     }

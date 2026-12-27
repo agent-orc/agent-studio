@@ -41,7 +41,7 @@
           <button type="button" class="btn btn--primary" [appPendingButton]="saving()"
             [disabled]="saving() || !!verification()" (click)="approveHire()">Approve hire</button>
           @if (approvalError()) { <p role="alert">{{ approvalError() }}</p> }
-          @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null)" /> }
+          @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null); approvalError.set('')" /> }
         }
       </section>
     }

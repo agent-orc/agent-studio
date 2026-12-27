@@ -253,7 +253,7 @@ test('the owner checks and publishes a project team and sees both members of a h
     `/api/workspaces/${workspace.id}/team-members/instances/quality-lead-demo-app/profile`, page.url()).href]);
   page.on('console', message => {
     // The first attempt of a protected change is refused, and the dialog then names that change.
-    const expectedStepUp = /\/(team-templates\/place|hiring\/hire|publish)$/.test(message.location().url)
+    const expectedStepUp = /\/(team-templates\/place|hiring\/hire)$/.test(message.location().url)
       && message.text().includes('403 (Forbidden)');
     const expectedMissing = unprovisionedProjectReads.has(message.location().url)
       && message.text().includes('404 (Not Found)');
@@ -446,8 +446,6 @@ test('the owner checks and publishes a project team and sees both members of a h
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('No errors or warnings');
   await surface.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(surface.getByTestId('team-naming-preview')).toContainText('existing names stay');
-  await surface.getByTestId('change-preview-confirm').click();
-  await confirmStepUp(surface, recoveryCodes[5], 'You confirm: publish the team of Demo App.');
   await surface.getByTestId('change-preview-confirm').click();
   await expect(surface.getByText('Version published')).toBeVisible();
   const named = await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }));

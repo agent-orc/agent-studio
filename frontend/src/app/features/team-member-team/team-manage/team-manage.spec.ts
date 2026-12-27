@@ -131,7 +131,7 @@ describe('TeamManageComponent', () => {
   });
 
   it('shows the code field only in the row whose action needs it', () => {
-    const { fixture, root, text, press, run } = render(true);
+    const { fixture, root, press, run } = render(true);
     expect(root.querySelector('app-owner-step-up')).toBeNull();
     press('manage-permission-row', 'Renew for 7 days');
     fixture.componentRef.setInput('verifying', { row: 'renew', target: { action: 'team-grants.renew', method: 'POST',
@@ -139,7 +139,8 @@ describe('TeamManageComponent', () => {
     fixture.detectChanges();
     expect(root.querySelectorAll('app-owner-step-up')).toHaveLength(1);
     expect(root.querySelector('[data-testid="manage-permission-row"] app-owner-step-up')).not.toBeNull();
-    expect(text('manage-permission-row')).toContain('You confirm: renew the team permission of Studio.');
+    expect(root.querySelector('[data-testid="manage-permission-row"] [data-testid="step-up-action"]')?.textContent)
+      .toBe('You confirm: renew the team permission of Studio.');
     expect(run).toEqual(['renew']);
   });
 });

@@ -28,6 +28,6 @@
         (click)="decide('keep')">Keep the change</button>
     </div>
     @if (error()) { <p role="alert">{{ error() }}</p> }
-    @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null)" /> }
+    @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null); error.set('')" /> }
   }
 </section>
