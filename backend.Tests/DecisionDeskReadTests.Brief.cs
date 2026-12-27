@@ -1,0 +1,218 @@
+using Microsoft.AspNetCore.Routing;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Operator;
+using AgentStudio.Registry;
+using AgentStudio.Security;
+using AgentStudio.TeamMembers;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+// clock-independent: the document date is fixture data; the test compares the order of dates, never one with now.
+namespace AgentStudio.Tests;
+
+public sealed partial class DecisionDeskReadTests
+{
+    private const string BriefRoute = "/api/operator/attention/brief";
+
+    [Fact]
+    public async Task Brief_list_joins_cards_and_dossier_questions_in_plain_text_without_notices()
+    {
+        var sha = string.Concat(Enumerable.Repeat("a1b2c3d4", 5));
+        WriteBriefCard("ALPHA-31", TaskStates.HumanReview, At.AddHours(-1),
+            $"## Result\n\n**The restore** works (commit `{sha}`). It takes 4 minutes. Third sentence.");
+        WriteBriefCard("ALPHA-32", TaskStates.Escalated, At.AddHours(-3), "The host is gone.");
+        WriteCard("ALPHA-33", TaskStates.Ready, TaskModes.Coding);
+        WriteCard("ALPHA-34", TaskStates.Preparation, TaskModes.Coding, decision: new DecisionContent
+        {
+            Question = "Which **restore path** should run?",
+            Options = [new() { Id = "cold", Label = "**Cold** host", Consequences = $"Uses `{sha}` on the *spare* host." }, new() { Id = "warm", Label = "Warm host" }],
+            RecommendedOptionId = "cold", Dependants = ["ALPHA-33"],
+        });
+        using var factory = Build();
+        WriteDossier(factory);
+        using var http = LocalClient(factory);
+        using var response = await http.GetAsync(BriefRoute);
+        var answer = await Body(response);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+
+        var counts = answer["counts"]!;
+        Assert.Equal((2, 1, 1), (Count(counts, "questions"), Count(counts, "accept"), Count(counts, "stuck")));
+        Assert.Equal(0, Count(answer, "unread"));
+        var items = answer["items"]!.AsArray();
+        Assert.Equal(4, items.Count);
+        Assert.DoesNotContain(items, item => Value(item!, "occurrenceId") == FixtureNotice.Id);
+        Assert.Equal(items.Select(item => item!["waitingSince"]!.GetValue<DateTime>()).Order(),
+            items.Select(item => item!["waitingSince"]!.GetValue<DateTime>()));
+        Assert.All(items, item => Assert.DoesNotMatch(@"[*#`\[\]]|\b[0-9a-f]{7,40}\b", Value(item!, "shortText")));
+
+        var accept = Item("ALPHA-31");
+        Assert.Equal("accept", Value(accept, "group"));
+        Assert.Equal("The restore works. It takes 4 minutes.", Value(accept, "shortText"));
+        Assert.Equal("stuck", Value(Item("ALPHA-32"), "group"));
+
+        var decision = Item("ALPHA-34");
+        Assert.Equal("Which restore path should run?", Value(decision, "title"));
+        Assert.Equal("ALPHA-34", Value(decision, "shortText"));
+        Assert.Equal("Cold host", Value(decision, "recommended"));
+        Assert.Equal((2, 1), (Count(decision, "choices"), Count(decision, "heldCards")));
+
+        var dossier = Assert.Single(items, item => Value(item!, "subjectKind") == "dossier")!;
+        Assert.Equal("Which restore path?", Value(dossier, "title"));
+        Assert.Equal("Compare restore paths.", Value(dossier, "shortText"));
+        Assert.Equal("Cold", Value(dossier, "recommended"));
+
+        // Every row selects its own brief detail.
+        foreach (var item in items)
+        {
+            using var read = await http.PostAsJsonAsync(Route, new DecisionDeskQuery(Value(item!, "occurrenceId"),
+                Value(item!, "subjectKind"), Value(item!, "subjectKey"), Value(item!, "project"),
+                DecisionId: (string?)item!["decisionId"], View: "brief"));
+            var detail = await Body(read);
+            Assert.Equal(Value(item!, "occurrenceId"), Value(detail, "occurrenceId"));
+            if ((string?)item!["cardKey"] != "ALPHA-34") continue;
+            Assert.Equal("Which restore path should run?", Value(detail, "question"));
+            Assert.Equal("Cold host", Value(detail["options"]![0]!, "label"));
+            Assert.Equal("Uses the commit on the spare host.", Value(detail["options"]![0]!, "consequences"));
+        }
+
+        JsonNode Item(string key) => Assert.Single(items, item => (string?)item!["cardKey"] == key)!;
+    }
+
+    [Fact]
+    public async Task Brief_list_stays_below_60_KB_with_120_waiting_cards()
+    {
+        var summary = string.Join(' ', Enumerable.Repeat("Der \"größte\" Teil der Arbeit läuft", 12)) + ".";
+        for (var index = 0; index < 120; index++)
+            WriteBriefCard($"ALPHA-{100 + index}", TaskStates.HumanReview, At.AddMinutes(-index), summary);
+        using var factory = Build();
+        using var http = LocalClient(factory);
+        using var response = await http.GetAsync(BriefRoute);
+        // No Wiki snapshot is published here: the cards still arrive, and the answer names the gap.
+        var content = await response.Content.ReadAsStringAsync();
+        var bytes = Encoding.UTF8.GetByteCount(content);
+        Assert.True(bytes < 60_000, $"The answer has {bytes} bytes.");
+        var answer = JsonNode.Parse(content)!;
+        Assert.Equal(120, answer["items"]!.AsArray().Count);
+        Assert.Equal(1, Count(answer, "unread"));
+    }
+
+    [Fact]
+    public async Task Brief_detail_of_a_large_delivery_stays_below_60_KB_without_file_lists()
+    {
+        var large = Commits("large", LargeFileCount);
+        var card = WriteDelivery("ALPHA-41", large);
+        for (var index = 0; index < 120; index++) WriteResult(card, $"capture-{index:000}.txt", "evidence");
+        WriteResult(card, "zz-screen.png", "picture");
+        WriteResult(card, "zz-report.html", "<html></html>");
+        var log = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        for (var index = 0; index < 80; index++)
+            log.Append(card, new TimelineEvent { Ts = At.AddMinutes(index), Kind = "note", Summary = $"event {index}" });
+
+        using var factory = Build();
+        using var http = LocalClient(factory);
+        var occurrence = await Occurrence(http, "ALPHA-41");
+        using var response = await http.PostAsJsonAsync(Route,
+            new DecisionDeskQuery(occurrence, "card", "ALPHA-41", Project, View: "brief"));
+        var bytes = Encoding.UTF8.GetByteCount(await response.Content.ReadAsStringAsync());
+        Assert.True(bytes < 60_000, $"The answer has {bytes} bytes.");
+        var detail = await Body(response);
+        Assert.Equal("ALPHA-41", Value(detail, "shortText"));
+
+        var delivery = detail["delivery"]!;
+        var commits = delivery["commits"]!["value"]!.AsArray();
+        Assert.Equal(20, commits.Count);
+        Assert.All(commits, commit => Assert.Empty(commit!["commit"]!["files"]!.AsArray()));
+        Assert.Equal(167, Count(commits[0]!, "fileCount"));
+        Assert.Equal(CommitCount, Count(delivery["totals"]!, "commits"));
+        var results = delivery["results"]!["value"]!.AsArray().Select(file => Value(file!, "path")).ToArray();
+        Assert.Equal(20, results.Length);
+        Assert.Equal(["zz-report.html", "zz-screen.png"], results[..2]);
+        Assert.Equal(122, Count(delivery["totals"]!, "results"));
+        Assert.Equal(20, delivery["timeline"]!["value"]!.AsArray().Count);
+        Assert.Equal(20, detail["evidence"]!.AsArray().Count);
+        Assert.True(Count(detail["totals"]!, "evidence") > 120);
+
+        // The brief view shows the same evidence, so its revision fences an answer like the full view.
+        using var full = await Read(http, occurrence, "ALPHA-41", Value(detail, "revision"));
+        var complete = await Body(full);
+        Assert.Equal(50, complete["evidence"]!.AsArray().Count);
+        Assert.Null(complete["shortText"]);
+        using var unknown = await http.PostAsJsonAsync(Route,
+            new DecisionDeskQuery(occurrence, "card", "ALPHA-41", Project, View: "tiny"));
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task Brief_routes_refuse_a_person_without_the_permission()
+    {
+        WriteBriefCard("ALPHA-51", TaskStates.HumanReview, At, "The restore works.");
+        using var factory = Build(networked: true);
+        WriteDossier(factory);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.Bootstrap(new BootstrapRequest("owner.account", "owner password phrase!", null));
+        factory.Services.GetRequiredService<StudioDecisionStore>().Create("team-hire-approval:one", null,
+            "Approve hiring Mira above the team budget", [new("approve", "Approve hire")], new(),
+            StudioDecisionWriter.Step("team-hire-approval", At, null, "The team needs a writer.", "team-member:top", "team-member",
+                StudioDecisionStatuses.Open) with
+                { TeamHireApproval = new(DefaultWorkspace.Id, null, "list", "candidate", "Mira", 12, 40, 45, [], "top") });
+        var invite = security.InviteUser(new InviteUserRequest("scoped.viewer", "Scoped Viewer", "", null,
+            [new IamGrantRequest(IamRoles.Viewer, IamScope.ForProject("beta"))]), owner.User.Id);
+        var viewer = security.AcceptInvitation(new AcceptInvitationRequest(invite.Token, "viewer password phrase!"));
+
+        using var ownerClient = SessionClient(factory, owner.SessionToken, owner.CsrfToken);
+        var visible = (await Body(await ownerClient.GetAsync(BriefRoute)))["items"]!.AsArray();
+        Assert.Equal(["card", "dossier", "record"], visible.Select(item => Value(item!, "subjectKind")).Order());
+        var query = new DecisionDeskQuery(Value(visible.Single(item => Value(item!, "subjectKind") == "card")!, "occurrenceId"),
+            "card", "ALPHA-51", Project, View: "brief");
+        using (var allowed = await ownerClient.PostAsJsonAsync(Route, query)) Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+
+        // A person without this project sees and probes nothing of it.
+        using var viewerClient = SessionClient(factory, viewer.SessionToken, viewer.CsrfToken);
+        Assert.Empty((await Body(await viewerClient.GetAsync(BriefRoute)))["items"]!.AsArray());
+        using var hidden = await viewerClient.PostAsJsonAsync(Route, query);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Assert.Empty(await hidden.Content.ReadAsStringAsync());
+
+        using var stranger = LocalClient(factory);
+        using var list = await stranger.GetAsync(BriefRoute);
+        Assert.Equal(HttpStatusCode.Unauthorized, list.StatusCode);
+        using var detail = await stranger.PostAsJsonAsync(Route, query);
+        Assert.Equal(HttpStatusCode.Unauthorized, detail.StatusCode);
+        var endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToArray();
+        foreach (var (method, path) in new[] { ("GET", BriefRoute), ("POST", Route) })
+        {
+            var endpoint = Assert.Single(endpoints, candidate => "/" + candidate.RoutePattern.RawText?.TrimStart('/') == path
+                && candidate.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains(method) == true);
+            Assert.Equal(IamPermissions.ProjectRead, RoutePermissionCatalog.Resolve(endpoint, method)?.Permission);
+        }
+    }
+
+    private void WriteBriefCard(string key, string state, DateTime entered, string summary)
+    {
+        var card = WriteCard(key, state, TaskModes.Coding);
+        TaskJsonFile.UpdateFieldOrThrow(card, "summary", summary);
+        TaskJsonFile.UpdateFieldOrThrow(card, "enteredLaneAt", entered);
+    }
+
+    private void WriteDossier(WebApplicationFactory<Program> factory)
+    {
+        var dossier = Path.Combine(Repository, "docs", "restore-plan");
+        Directory.CreateDirectory(dossier);
+        File.WriteAllText(Path.Combine(dossier, "workbench.json"),
+            """{"schemaVersion":1,"id":"restore-plan","title":"Restore plan","summary":"Compare restore paths.","status":"decision-pending","entrypoint":"index.html","updatedAt":"2026-11-28T08:00:00Z"}""");
+        File.WriteAllText(Path.Combine(dossier, "index.html"), """
+            <html><body><section data-decision-id="restore" data-decision-kind="single" data-recommended-option-id="cold">
+              <h2>Which restore path?</h2>
+              <div data-option-id="cold">Cold</div><div data-option-id="warm">Warm</div>
+            </section></body></html>
+            """);
+        // The Wiki warmup publishes the snapshot that a GET reads.
+        Assert.NotNull(factory.Services.GetRequiredService<ProjectDocsService>().ListWikiWorkbenchPreviews(Project, "restore-plan"));
+    }
+}

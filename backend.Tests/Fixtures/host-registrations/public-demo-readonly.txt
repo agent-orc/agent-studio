@@ -361,6 +361,7 @@ AgentStudio.Operator.CapacityTrialEvidence | Singleton | AgentStudio.Operator.Ca
 AgentStudio.Operator.CodingCapacityService | Singleton | AgentStudio.Operator.CodingCapacityService
 AgentStudio.Operator.CodingCapacityWaitReader | Singleton | AgentStudio.Operator.CodingCapacityWaitReader
 AgentStudio.Operator.ConfirmedRouteRequests | Singleton | AgentStudio.Operator.ConfirmedRouteRequests
+AgentStudio.Operator.DecisionBriefList | Singleton | AgentStudio.Operator.DecisionBriefList
 AgentStudio.Operator.DecisionDeskActions | Singleton | AgentStudio.Operator.DecisionDeskActions
 AgentStudio.Operator.DecisionDeskGapTransfer | Singleton | AgentStudio.Operator.DecisionDeskGapTransfer
 AgentStudio.Operator.DecisionDeskJournal | Singleton | AgentStudio.Operator.DecisionDeskJournal

@@ -1,21 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { MobilePageComponent } from '../../kit/mobile-page/mobile-page';
 import { MobileRouteService } from '../../services/mobile-route.service';
+import { DecideListComponent } from './decide-list/decide-list';
+import { DecideQuestionComponent } from './decide-question/decide-question';
 
-/** The Decide page of the phone view. Placeholder until its card fills it. */
+/** The Decide page: the list of everything that waits (`#/m/decide`), and one question (`#/m/decide/<occurrence>`). */
 @Component({
   selector: 'app-mobile-decide-page',
-  imports: [MobilePageComponent],
+  imports: [DecideListComponent, DecideQuestionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide.html',
   styleUrl: './decide.scss',
 })
 export class MobileDecidePageComponent {
   private readonly route = inject(MobileRouteService);
-  /** A sub-path such as `#/m/decide/<item>` shows the back button. */
-  protected readonly subPage = computed(() => this.route.subPath().length > 0);
-
-  protected up(): void {
-    this.route.up();
-  }
+  protected readonly occurrenceId = computed(() => this.route.subPath()[0] ?? null);
 }
