@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using AgentRunner;
 using Xunit;
@@ -343,5 +344,105 @@ public sealed class DurableAgentProcessTests
         Assert.Same(terminal, observation.Result);
         Assert.Equal("durable result ready", observation.Detail);
         Assert.Equal(2, resultReads);
+    }
+
+    [Fact]
+    public void Output_read_continues_behind_the_last_line_and_costs_only_new_bytes()
+    {
+        using var output = new OutputFile();
+        output.Append(string.Concat(Enumerable.Range(1, 1000).Select(number => OutputFile.Line(number))));
+
+        Assert.Equal(1000, output.Process.ReadAfter(0).Count);
+        var before = output.Process.OutputBytesRead;
+        Assert.Equal(new FileInfo(output.Process.LogPath).Length, before);
+
+        Assert.Empty(output.Process.ReadAfter(1000));
+        Assert.Equal(before, output.Process.OutputBytesRead);
+
+        var added = OutputFile.Line(1001);
+        added = OutputFile.Line(1001, new string('x', 200 - added.Length));
+        output.Append(added);
+        Assert.Equal(1001, Assert.Single(output.Process.ReadAfter(1000)).Sequence);
+        Assert.Equal(before + 200, output.Process.OutputBytesRead);
+    }
+
+    [Fact]
+    public void Output_read_returns_a_half_line_only_after_its_line_break()
+    {
+        using var output = new OutputFile();
+        output.Append(OutputFile.Line(1));
+        Assert.Single(output.Process.ReadAfter(0));
+        // Longer than the read buffer, and split inside a two-byte character.
+        var text = new string('a', 100_000) + "\u00e9" + new string('b', 100_000);
+        var bytes = Encoding.UTF8.GetBytes(OutputFile.Line(2, text));
+        var split = Array.IndexOf(bytes, (byte)0xC3) + 1;
+        Assert.True(split > 0);
+
+        output.Append(bytes[..split]);
+        Assert.Empty(output.Process.ReadAfter(1));
+        output.Append(bytes[split..^1]);
+        Assert.Empty(output.Process.ReadAfter(1));
+        output.Append(bytes[^1..]);
+
+        Assert.Equal(text, Assert.Single(output.Process.ReadAfter(1)).Text);
+        Assert.Empty(output.Process.ReadAfter(1));
+    }
+
+    [Fact]
+    public void Output_read_returns_a_late_line_with_a_smaller_sequence()
+    {
+        using var output = new OutputFile();
+        output.Append(OutputFile.Line(5) + OutputFile.Line(7));
+        Assert.Equal([5L, 7L], output.Process.ReadAfter(0).Select(line => line.Sequence));
+
+        output.Append(OutputFile.Line(6));
+
+        Assert.Equal(6, Assert.Single(output.Process.ReadAfter(7)).Sequence);
+    }
+
+    [Fact]
+    public void Output_read_starts_again_when_the_file_was_replaced_by_a_shorter_one()
+    {
+        using var output = new OutputFile();
+        output.Append(string.Concat(Enumerable.Range(1, 10).Select(number => OutputFile.Line(number))));
+        Assert.Equal(10, output.Process.ReadAfter(0).Count);
+
+        File.WriteAllText(output.Process.LogPath, OutputFile.Line(1) + OutputFile.Line(2) + OutputFile.Line(3));
+
+        Assert.Equal(3, Assert.Single(output.Process.ReadAfter(2)).Sequence);
+    }
+
+    [Fact]
+    public void First_output_read_filters_by_sequence_orders_lines_and_skips_invalid_json()
+    {
+        using var output = new OutputFile();
+        output.Append(OutputFile.Line(1) + OutputFile.Line(4) + "{broken}\n\n" + OutputFile.Line(3));
+
+        Assert.Equal([3L, 4L], output.Process.ReadAfter(1).Select(line => line.Sequence));
+    }
+
+    private sealed class OutputFile : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("durable-output-");
+
+        internal OutputFile() => Process = DurableAgentProcess.Attach(new PersistedRunnerSlot(
+            "AGT-1", "attempt", null!, null, null, null, null, null, null,
+            _root.FullName, _root.FullName, null, null, 0, "running", DateTime.UnixEpoch));
+
+        internal DurableAgentProcess Process { get; }
+
+        // clock-independent: the reader never compares a line timestamp with now.
+        internal static string Line(long sequence, string text = "")
+            => $$"""{"sequence":{{sequence}},"timestamp":"2026-12-27T00:00:00Z","stream":"stdout","text":"{{text}}"}""" + "\n";
+
+        internal void Append(string text) => Append(Encoding.UTF8.GetBytes(text));
+
+        internal void Append(byte[] bytes)
+        {
+            using var stream = new FileStream(Process.LogPath, FileMode.Append);
+            stream.Write(bytes);
+        }
+
+        public void Dispose() => _root.Delete(recursive: true);
     }
 }
