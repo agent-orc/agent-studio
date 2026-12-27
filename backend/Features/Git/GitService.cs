@@ -4756,8 +4756,8 @@ public partial class GitService : IApiBudgetedCache
         var commitArgs = mergeSubject is null ? new[] { "commit", "--no-edit" } : ["commit", "-m", mergeSubject];
         if (conflicted.Count > 0)
         {
-            // Per-feature registrations bound the individual merge fallback.
-            // Reuse the batch resolver's proof that no base line was changed.
+            // Registrations bound the individual merge fallback. Each names the
+            // rule that proves its file has no decision left for an agent.
             var union = TryResolveAddAddConflicts(repoRoot, conflicted, registeredOnly: true);
             if (union.Resolved)
             {
@@ -4766,6 +4766,10 @@ public partial class GitService : IApiBudgetedCache
                     return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
                 mergeError = unionError;
             }
+            else
+                _logger.LogInformation(
+                    "Mechanical merge of {Source} at {Path} was not combined by registration: {Refusal}",
+                    sourceRef, repoRoot, union.Refusal);
             RunGitArgs(repoRoot, "merge", "--abort");
             return MechanicalMergeAttempt.Conflict(
                 conflicted,

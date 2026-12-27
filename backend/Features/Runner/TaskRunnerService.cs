@@ -1521,9 +1521,14 @@ public class TaskRunnerService : BackgroundService
         if (AgentStudio.Tasks.TaskSwitchTrace.IsComposing)
             AgentStudio.Tasks.TaskSwitchTrace.RecordMeasured(
                 "compose.identity", System.Diagnostics.Stopwatch.GetTimestamp() - identityStarted);
-        return ProjectExecutionLocation(
+        var location = ProjectExecutionLocation(
             job, execution, activity, inspection, configured, _runnerIdentity,
             client?.LastSeenAt, DateTime.UtcNow);
+        return inspection is { State: "active", Lease: { } active }
+               && location.State == AgentStudio.Shared.TaskExecutionStates.RemoteRunning
+               && _runLeases?.ResultUpload(active.LeaseId) is { } upload
+            ? location with { ResultUpload = upload }
+            : location;
     }
 
     internal static AgentStudio.Shared.TaskExecutionLocation ProjectExecutionLocation(

@@ -252,7 +252,7 @@ test('project setting is legible in enabled and disabled states in both themes',
     const descriptionColours = await sampleColours(page, '[data-testid="project-settings-wiki-source-description"]');
     expect(contrastRatio(descriptionColours.color, descriptionColours.bg), `${theme} Wiki source description contrast`)
       .toBeGreaterThanOrEqual(4.5);
-    const labelColours = await sampleColours(page, '[data-testid="project-settings-wiki-source-label"]');
+    const labelColours = await sampleColours(page, 'label[for="project-settings-wiki-source-select"]');
     expect(contrastRatio(labelColours.color, labelColours.bg), `${theme} Wiki source label contrast`)
       .toBeGreaterThanOrEqual(4.5);
     const selectColours = await sampleColours(page, '[data-testid="project-settings-wiki-source-select"]');

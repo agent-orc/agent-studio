@@ -230,6 +230,12 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
+dated team rights end within three days. It is installation-wide, suggests
+`owner.decide` and links to the team page. A renewal or a longer duration clears
+it. See
+[Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
 is installation-wide, suggests `owner.decide`, and names the machines, the time
@@ -748,6 +754,12 @@ workspace operation scope can record independent passing proof at
 `POST /api/projects/{project}/operator-candidate-verifications`. The response
 reports whether proof was recorded for each named card. A covering pass
 restores the delivery to the normal acceptance authority.
+
+A waiting operator approval has `personStep.kind` `approval` and no
+`surface` link. Its title is the plain sentence of the approval, and the
+Owner approves or rejects it in the desk through the routes under
+[Owner approval with step-up](security/overview.md#owner-approval-with-step-up-sm-5).
+Other people see that the Owner can act.
 
 For a combined networked Studio, configure `DecisionDesk:TeamMemberActivations`
 with `Project` (the registered project ID), `Card` (the escalated card key)

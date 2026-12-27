@@ -6,15 +6,34 @@
         <h3>Team permission</h3>
         <p>
           @if (!ready()) { Without it no member starts. }
-          @else if (permissionEndsAt(); as end) {
+          @else if (rights().endsAt; as end) {
             {{ permissionEnded() ? 'Ended' : 'Ends' }} on {{ end | date:'d MMMM, HH:mm' }}. Without it no member starts.
+          } @else if (rights().untilEnded) {
+            Lasts until you end it. A member without a completed run for 30 days pauses.
           } @else { No member has a permission yet. Without it no member starts. }
         </p>
+        @if (ready() && rights().paused.length) {
+          <p data-testid="team-rights-paused">Paused for {{ pausedNames() }}: no completed run for 30 days.</p>
+        }
       </div>
       <div class="buttons">
+        @if (owner() && ready()) {
+          <select aria-label="How long the team permission lasts" data-testid="team-rights-duration" [disabled]="busy()"
+            (change)="durationChosen.emit($any($event.target).value)">
+            @for (option of durations; track option.value) {
+              <option [value]="option.value" [selected]="option.value === shownDuration()">{{ option.label }}</option>
+            }
+          </select>
+        }
         <button type="button" class="btn" [appPendingButton]="pending() === 'renew'" pendingLabel="Renewing…" [disabled]="busy()"
-          (click)="run.emit('renew')" data-testid="team-renew">Renew for 7 days</button>
+          (click)="run.emit('renew')" data-testid="team-renew">{{ renewLabel() }}</button>
       </div>
+      @if (verifying() === 'duration') {
+        <div class="below">
+          <p role="status">A new duration needs a fresh second factor. It renews the permission of every member at once.</p>
+          <app-owner-step-up codeLabel="Verify and save" [disabled]="busy()" (verified)="durationChosen.emit(shownDuration())" />
+        </div>
+      }
       @if (verifying() === 'renew') {
         <div class="below">
           <p role="status">Renewing needs a fresh second factor.</p>

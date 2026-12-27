@@ -87,6 +87,13 @@ internal static partial class TeamMembersRegistration
             registrations.AddSingleton<DesignWalkCapture>();
             registrationOrder.Add(1446, () => registrations.AddHostedService<DesignWalkWorker>());
         }
+        // AGT-5466: the idle pause of team grants without an end date, and the notice before a dated one ends.
+        registrations.AddSingleton(sp => new TeamGrantReview(sp.GetRequiredService<AccessSecurityStore>(),
+            sp.GetRequiredService<TeamMemberActivationStore>(), sp.GetRequiredService<TeamMemberSchedulingService>(),
+            sp.GetRequiredService<TeamMemberReportStore>(), sp.GetRequiredService<SteeringCaseLedger>(),
+            sp.GetRequiredService<AgentStudio.Milestones.MilestoneStore>(), sp.GetRequiredService<HiringStore>(),
+            sp.GetRequiredService<ProjectRegistry>()));
+        registrationOrder.Add(15, () => registrations.AddSingleton<IOperatorDecisionFactSource, TeamGrantEndFactSource>());
         registrations.AddSingleton<TeamMemberSweepCoordinator>();
         registrations.AddSingleton<FleetDiagnosisGrounds>();
         registrations.AddSingleton<InstallationModelWatch>();

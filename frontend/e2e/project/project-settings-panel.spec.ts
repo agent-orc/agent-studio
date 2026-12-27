@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
@@ -6,6 +6,12 @@ import { setTheme } from '../helpers/theme';
 
 interface WatchPath { name: string; path: string }
 const results = process.env.JOB_RESULTS_DIR || path.resolve(__dirname, '../../playwright-screenshots/project-settings-panel');
+const titles = {
+  overview: 'Overview', general: 'General', repository: 'Repository', agents: 'Agents and models',
+  execution: 'Execution and quota', review: 'Review and integration', deploy: 'Deploy and notifications',
+} as const;
+type Topic = keyof typeof titles;
+const topicKeys = Object.keys(titles) as Topic[];
 const topics = [
   ['general', ['project-basics-card', 'project-settings-wiki-source', 'project-detail-workspace']],
   ['repository', ['project-basics-card', 'project-repository-card', 'project-integration-branch']],
@@ -30,20 +36,94 @@ test.beforeAll(async () => {
   slug = projects[0].name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 });
 
-test('each settings topic opens from its address and contains the existing controls', async ({ page }) => {
+const section = (topic: Topic) => topic === 'overview' ? 'settings' : `settings/${topic}`;
+const address = (topic: Topic) => new RegExp(`#/projects/[^/]+/${section(topic)}$`);
+
+/** The new topic is on screen: its heading, and none of the topic before it. */
+async function expectTopic(page: Page, topic: Topic) {
+  await expect(page).toHaveURL(address(topic));
+  await expect(page.getByTestId('project-settings-title')).toHaveText(titles[topic]);
+  await expect(page.getByTestId('project-settings-panel').getByRole('heading', { level: 2, name: titles[topic], exact: true })).toHaveCount(1);
+}
+
+test('each tab opens its topic address with the earlier settings, and Back and reload keep the topic', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/#/projects/${slug}/settings`);
-  await expect(page.getByTestId('project-settings-desc')).toBeVisible();
+  await expectTopic(page, 'overview');
+  const tabs = page.getByRole('tablist', { name: 'Project settings topics' }).getByRole('tab');
+  await expect(tabs).toHaveText(Object.values(titles));
+  await expect(page.getByRole('combobox', { name: 'Project settings topic' })).toBeHidden();
   for (const [topic, controls] of topics) {
-    await page.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/' + topic);
-    await expect(page).toHaveURL(new RegExp('/settings/' + topic));
+    await page.getByRole('tab', { name: titles[topic], exact: true }).click();
+    await expectTopic(page, topic);
+    await expect(page.getByRole('tab', { name: titles[topic], exact: true })).toHaveAttribute('aria-selected', 'true');
     for (const id of controls) await expect(page.getByTestId(id)).toBeVisible();
     for (const selector of blocks[topic]) await expect(page.getByTestId('project-settings-panel').locator(selector)).not.toHaveCount(0);
   }
+  await page.goBack();
+  await expectTopic(page, 'review');
+  await page.reload();
+  await expectTopic(page, 'review');
+  await expect(page.getByRole('tab', { name: titles.review, exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.goto(`/#/projects/${slug}/settings-defaults`);
   await expect(page.getByTestId('project-settings-default-agent')).toBeVisible();
   await page.goto(`/#/projects/${slug}/settings-overrides`);
   await expect(page.getByTestId('project-detail-testing-strategy')).toBeVisible();
 });
+
+test('the topic field does the same on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/#/projects/${slug}/settings`);
+  await expectTopic(page, 'overview');
+  await expect(page.getByRole('tab', { name: titles.repository, exact: true })).toBeHidden();
+  const picker = page.getByRole('combobox', { name: 'Project settings topic' });
+  for (const [topic, controls] of topics) {
+    await picker.selectOption({ label: titles[topic] });
+    await expectTopic(page, topic);
+    await expect(picker).toHaveValue(section(topic));
+    for (const id of controls) await expect(page.getByTestId(id)).toBeVisible();
+  }
+  await page.goBack();
+  await expectTopic(page, 'review');
+  await page.reload();
+  await expectTopic(page, 'review');
+  await expect(picker).toHaveValue('settings/review');
+});
+
+test('the tab strip scrolls inside the bar and reveals the active topic', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto(`/#/projects/${slug}/settings/deploy`);
+  await expectTopic(page, 'deploy');
+  await expect(page.getByRole('tab', { name: titles.deploy, exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+for (const [key, topic, field] of [
+  ['repository-url', 'repository', 'project-basics-repository-url'],
+  ['repository-path', 'repository', 'project-basics-repository-path'],
+  ['server-checkout', 'repository', 'project-basics-repository-path'],
+  ['integration-branch', 'repository', 'project-integration-branch-input'],
+  ['commit-co-author', 'repository', 'project-commit-co-author-name'],
+  ['execution-runner', 'execution', 'project-execution-host-select'],
+] as const) {
+  test(`a remedy link for ${key} focuses its field`, async ({ page }) => {
+    await page.goto(`/#/projects/${slug}/settings/${topic}?field=${key}`);
+    await expect(page.getByTestId('project-settings-title')).toHaveText(titles[topic]);
+    await expect(page.locator(`[data-setting-key~="${key}"][aria-current="location"]`)).toBeInViewport();
+    await expect(page.getByTestId(field)).toBeFocused();
+  });
+}
+
+for (const [key, topic] of [['repository-visibility', 'repository'], ['verify-definition', 'execution']] as const) {
+  // These rows hold buttons only; focus on one of them would read as a choice.
+  test(`a remedy link for ${key} focuses its row`, async ({ page }) => {
+    await page.goto(`/#/projects/${slug}/settings/${topic}?field=${key}`);
+    await expect(page.getByTestId('project-settings-title')).toHaveText(titles[topic]);
+    const row = page.locator(`[data-setting-key="${key}"]`);
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport();
+  });
+}
 
 test('inherited workspace values open their editing surfaces', async ({ page }) => {
   await page.goto(`/#/projects/${slug}/settings/agents`);
@@ -55,18 +135,32 @@ test('inherited workspace values open their editing surfaces', async ({ page }) 
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [1440, 1024, 390]) {
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     test(`settings topics at ${width} in ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height });
       await page.goto(`/#/projects/${slug}/settings`);
+      await expectTopic(page, 'overview');
       await setTheme(page, theme);
-      for (const topic of ['overview', ...topics.map(([key]) => key)]) {
-        await page.goto(`/#/projects/${slug}/settings${topic === 'overview' ? '' : '/' + topic}`);
+      for (const topic of topicKeys) {
+        if (width < 768) await page.getByRole('combobox', { name: 'Project settings topic' }).selectOption(section(topic));
+        else await page.getByRole('tab', { name: titles[topic], exact: true }).click();
+        await expectTopic(page, topic);
+        await page.waitForLoadState('networkidle');
+        const wide = await page.getByTestId('project-settings-panel').evaluate(panel => {
+          const right = panel.getBoundingClientRect().right;
+          return [panel, ...panel.querySelectorAll<HTMLElement>('.setting-row, .setting-group')]
+            .filter(element => element.scrollWidth > element.clientWidth + 1 || element.getBoundingClientRect().right > right + 1)
+            .map(element => element.textContent?.trim().slice(0, 60));
+        });
+        expect(wide, `${topic} scrolls sideways at ${width}`).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (width === 1024) continue;
+        await page.screenshot({ path: path.join(results, `settings-${topic}-${theme}-${width}x${height}.png`) });
+        // The whole topic, for the review of the rows below the fold.
         const panel = page.getByTestId('project-settings-panel');
-        await expect(panel).toBeVisible();
-        const overflow = await panel.evaluate(element => element.scrollWidth > element.clientWidth + 1);
-        expect(overflow).toBe(false);
-        if (width !== 1024) await page.screenshot({ path: path.join(results, `settings-${topic}-${theme}-${width}.png`), fullPage: true });
+        await page.setViewportSize({ width, height: 400 + await panel.evaluate(element => element.scrollHeight) });
+        await panel.screenshot({ path: path.join(results, `settings-${topic}-${theme}-${width}-full.png`) });
+        await page.setViewportSize({ width, height });
       }
     });
   }

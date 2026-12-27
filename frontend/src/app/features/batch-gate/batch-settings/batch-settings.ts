@@ -1,4 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -12,7 +14,7 @@ import { BatchPhaseMetricsComponent } from '../batch-phase-metrics/batch-phase-m
 @Component({
   selector: 'app-batch-settings',
   standalone: true,
-  imports: [FormsModule, NgTemplateOutlet, PendingButtonDirective, StatusIndicatorComponent, BatchPhaseMetricsComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, FormsModule, NgTemplateOutlet, PendingButtonDirective, StatusIndicatorComponent, BatchPhaseMetricsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './batch-settings.html',
   styleUrl: './batch-settings.scss',

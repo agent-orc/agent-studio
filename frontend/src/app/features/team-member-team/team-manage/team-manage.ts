@@ -11,14 +11,16 @@ import { TeamTemplateApi } from '../../../services/team-template-api';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { skillLibraryPath } from '../skill-library/skill-library.model';
+import { memberNames, NO_TEAM_RIGHTS, TEAM_RIGHTS_DURATIONS, type TeamRights, type TeamRightsDuration } from '../team-rights.model';
 import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
-export type TeamManageAction = 'renew' | 'stop';
+export type TeamManageAction = 'renew' | 'stop' | 'duration';
 export interface TeamManageTarget { page: string; issueId?: string }
 /** The answer of a team renewal and the workspace it belongs to. */
 export interface TeamGrantRenewal {
   workspaceId: string;
-  grants: { principalId: string; expiresAt: string }[];
+  /** With `untilEnded`, `expiresAt` is the day the grant pauses without a completed run, not its end. */
+  grants: { principalId: string; expiresAt: string; untilEnded?: boolean }[];
   skipped: { instanceId: string; displayName: string; roleTitle: string; reason: string }[];
 }
 interface TeamManageTotals { used: number; allocated: number; pool: number }
@@ -43,7 +45,9 @@ export class TeamManageComponent {
   readonly ready = input(false);
   readonly memberCount = input.required<number>();
   readonly roleCount = input.required<number>();
-  readonly permissionEndsAt = input<string | null>(null);
+  readonly rights = input<TeamRights>(NO_TEAM_RIGHTS);
+  /** The duration being saved, until the server confirms or refuses it. */
+  readonly chosenDuration = input<TeamRightsDuration | null>(null);
   readonly totals = input.required<TeamManageTotals>();
   readonly members = input<readonly ReviewMember[]>([]);
   readonly verification = input<TemplateRef<unknown>>();
@@ -56,7 +60,9 @@ export class TeamManageComponent {
   readonly refresh = input(0);
   readonly openView = output<TeamManageTarget>();
   /** Runs the action; emitted again once the second factor it asked for is verified. */
-  readonly run = output<TeamManageAction>();
+  readonly run = output<Exclude<TeamManageAction, 'duration'>>();
+  /** Saves a duration; emitted again once the second factor it asked for is verified. */
+  readonly durationChosen = output<TeamRightsDuration>();
   readonly changed = output<void>();
 
   protected readonly dispatchRoute = dispatchRoute;
@@ -67,15 +73,20 @@ export class TeamManageComponent {
   protected readonly project = computed(() =>
     this.projects().find(project => project.id === this.chosenProject()) ?? this.projects()[0]);
   protected readonly permissionEnded = computed(() => {
-    const end = this.permissionEndsAt();
+    const end = this.rights().endsAt;
     return !!end && Date.parse(end) <= this.now();
   });
+  protected readonly durations = TEAM_RIGHTS_DURATIONS;
+  protected readonly shownDuration = computed(() => this.chosenDuration() ?? this.rights().duration);
+  protected readonly pausedNames = computed(() => memberNames(this.rights().paused));
+  protected readonly renewLabel = computed(() => this.rights().paused.length ? 'Continue'
+    : TEAM_RIGHTS_DURATIONS.find(option => option.value === this.rights().duration)?.renew ?? 'Renew now');
   protected readonly renewed = computed(() => {
     const result = this.renewal();
     if (result?.workspaceId !== this.workspace().id) return null;
     return {
       members: count(new Set(result.grants.map(grant => grant.principalId)).size, 'member'),
-      until: result.grants.map(grant => grant.expiresAt).sort()[0] ?? null,
+      until: result.grants.filter(grant => !grant.untilEnded).map(grant => grant.expiresAt).sort()[0] ?? null,
       skipped: result.skipped.map(member => ({
         ...member, href: teamHref({ kind: 'team', teamMemberId: member.instanceId, workspaceId: result.workspaceId }),
       })),

@@ -118,10 +118,11 @@ public static class OperatorPolicy
     }
 
     public static bool IsLive(StandingGrant grant, DateTime now)
-        => grant.RevokedAt is null && grant.IssuedAt <= now && grant.ExpiresAt > now;
+        => grant.RevokedAt is null && grant.PausedAt is null && grant.IssuedAt <= now && grant.ExpiresAt > now;
 
     public static string State(StandingGrant grant, DateTime now)
         => grant.RevokedAt is not null ? StandingGrantStates.Revoked
+            : grant.PausedAt is not null || grant.UntilEnded && grant.ExpiresAt <= now ? StandingGrantStates.Paused
             : grant.ExpiresAt <= now ? StandingGrantStates.Expired
             : StandingGrantStates.Active;
 

@@ -1198,6 +1198,11 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 }
 
 @media (width < 768px) {
+  // The settings page shows its topic select field instead (AGT-5459).
+  .studio-viewbar > .studio-viewbar__tabs--settings {
+    display: none;
+  }
+
   .studio-viewbar--decisions > .studio-viewbar__tabs {
     flex-basis: 100%;
   }

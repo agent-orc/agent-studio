@@ -243,9 +243,11 @@ public static class TeamMemberEndpoints
             AccessSecurityEndpoints.Execute(() =>
             {
                 var team = store.List(id);
+                var grants = security.TeamGrants(team.WorkspaceId, TeamGrantReview.ServingMembers(team.Instances));
                 return Results.Ok(team with
                 {
-                    PermissionEndsAtUtc = security.TeamMemberPermissionEnd(team.WorkspaceId, ServingMembers(team)),
+                    PermissionEndsAtUtc = grants.EndsAtUtc, PermissionDuration = grants.Duration,
+                    PermissionUntilEnded = grants.UntilEnded, PausedPermissions = grants.Paused,
                 });
             }));
 
@@ -421,22 +423,33 @@ public static class TeamMemberEndpoints
         {
             var owner = AccessSecurityEndpoints.RequireHuman(context, security);
             var workspace = store.List(id);
-            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, ServingMembers(workspace), owner);
+            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId,
+                TeamGrantReview.ServingMembers(workspace.Instances), owner);
             return Results.Ok(new TeamMemberGrantRenewalResponse(
-                renewed.Select(security.ToStandingGrantResponse).ToList(),
-                skippedIds.Select(instanceId =>
-                {
-                    var member = workspace.Instances.First(instance => instance.InstanceId == instanceId);
-                    return new TeamMemberGrantSkipResponse(instanceId, member.DisplayName, member.Descriptor.Title,
-                        AccessSecurityStore.TeamMemberPrincipalNotFoundCode);
-                }).ToList()));
+                renewed.Select(security.ToStandingGrantResponse).ToList(), SkippedMembers(workspace, skippedIds)));
+        })).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        // AGT-5466: the Owner's duration of the team grants; a change renews every serving member at once.
+        teamMembers.MapPut("/grant-duration", (string id, TeamGrantDurationRequest request, HttpContext context,
+            AccessSecurityStore security, TeamMemberActivationStore store) => AccessSecurityEndpoints.Execute(() =>
+        {
+            var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+            var workspace = store.List(id);
+            var (renewed, skippedIds) = security.SetTeamGrantDuration(workspace.WorkspaceId, request.Duration,
+                TeamGrantReview.ServingMembers(workspace.Instances), owner);
+            return Results.Ok(new { request.Duration, grants = renewed.Select(security.ToStandingGrantResponse).ToList(),
+                skipped = SkippedMembers(workspace, skippedIds) });
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
 
-    /// <summary>The members whose standing grants a team renewal covers.</summary>
-    private static List<string> ServingMembers(TeamMemberListResponse team) => team.Instances
-        .Where(instance => instance.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired))
-        .Select(instance => instance.InstanceId!).ToList();
+    /// <summary>The members a renewal left out because they have no active access identity.</summary>
+    private static List<TeamMemberGrantSkipResponse> SkippedMembers(TeamMemberListResponse team, IReadOnlyList<string> skippedIds)
+        => skippedIds.Select(instanceId =>
+        {
+            var member = team.Instances.First(instance => instance.InstanceId == instanceId);
+            return new TeamMemberGrantSkipResponse(instanceId, member.DisplayName, member.Descriptor.Title,
+                AccessSecurityStore.TeamMemberPrincipalNotFoundCode);
+        }).ToList();
 
     private static void MapInstances(RouteGroupBuilder group, bool installation)
     {

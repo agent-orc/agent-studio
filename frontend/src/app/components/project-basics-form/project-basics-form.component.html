@@ -1,164 +1,131 @@
-<div class="pbf" [class.pbf--settings]="topic() !== 'all'" [attr.data-testid]="fieldTestid('form')">
-  @if (topic() === 'all' || topic() === 'general') {
+<div class="pbf" [attr.data-testid]="fieldTestid('form')">
+  @if (topic() === 'general') {
+    <sui-setting-group heading="Identity">
+      @if (projectId()) { <span settingGroupAside class="pbf__id" [attr.data-testid]="fieldTestid('id')">{{ projectId() }}</span> }
+      <sui-setting-row label="Workspace" hint="The workspace whose defaults this project inherits." [controlId]="fieldTestid('workspace')">
+        <ng-container [ngTemplateOutlet]="workspaceControl" />
+      </sui-setting-row>
+      <sui-setting-row label="Display name" hint="The name of the project across Agent Studio." [controlId]="fieldTestid('display-name')">
+        <ng-container [ngTemplateOutlet]="displayNameControl" />
+      </sui-setting-row>
+      <sui-setting-row label="Short code" hint="Starts every task key: 2-6 uppercase letters or numbers, starting with a letter." [controlId]="fieldTestid('short-code')">
+        <ng-container [ngTemplateOutlet]="shortCodeControl" />
+      </sui-setting-row>
+      <sui-setting-row label="Project color" hint="Marks the project in pickers and lists.">
+        <ng-container [ngTemplateOutlet]="swatchList" />
+      </sui-setting-row>
+    </sui-setting-group>
+  }
+  @if (topic() === 'repository') {
+    <sui-setting-group heading="Code location">
+      @if (projectId()) { <span settingGroupAside class="pbf__id" [attr.data-testid]="fieldTestid('id')">{{ projectId() }}</span> }
+      <sui-setting-row label="Repository URL" hint="An http(s) URL used for navigation and remote checkout."
+                       data-setting-key="repository-url" [controlId]="fieldTestid('repository-url')">
+        <ng-container [ngTemplateOutlet]="repositoryUrlControl" />
+      </sui-setting-row>
+      <ng-content select="[codeLocationNotice]" />
+      <sui-setting-row label="Repository checkout path" data-setting-key="repository-path server-checkout" [controlId]="fieldTestid('repository-path')"
+                       [hint]="networked() ? 'Absolute checkout path on the Studio server; network paths are not supported.' : 'Absolute local path to the Git checkout; network paths are not supported.'">
+        <ng-container [ngTemplateOutlet]="repositoryPathControl" />
+      </sui-setting-row>
+      <sui-setting-row label="Working directory" hint="Where the coding CLI starts, for example a package folder in a monorepo." [controlId]="fieldTestid('root-path')">
+        <ng-container [ngTemplateOutlet]="rootPathControl" />
+      </sui-setting-row>
+    </sui-setting-group>
+  }
+  @if (topic() === 'agents') {
+    <sui-setting-group heading="Default coding agent">
+      <sui-setting-row label="Use a project-specific default agent" hint="New tasks use this CLI and model unless a task overrides them."
+                       [controlId]="fieldTestid('agent-override')">
+        <input type="checkbox"
+               [id]="fieldTestid('agent-override')"
+               [attr.data-testid]="fieldTestid('agent-override')"
+               [disabled]="disabled()"
+               [ngModel]="agentOverrideEnabled()"
+               (ngModelChange)="agentOverrideEnabled.set($event)" />
+      </sui-setting-row>
+      <sui-setting-row label="Project default agent" hint="The CLI, model and thinking level of new tasks in this project.">
+        @if (agentOverrideEnabled()) {
+          <ng-container [ngTemplateOutlet]="agentSelector" />
+        } @else {
+          <span class="setting-row__source" [attr.data-testid]="fieldTestid('agent-inherited')">This project inherits the workspace default agent.</span>
+        }
+      </sui-setting-row>
+    </sui-setting-group>
+  }
+  @if (topic() === 'all') {
   <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('identity-title')">
     <header class="pbf__section-head">
-      @if (topic() === 'all') { <span class="pbf__step" aria-hidden="true">1</span> }
+      <span class="pbf__step" aria-hidden="true">1</span>
       <div>
         <h3 class="pbf__section-title" [id]="fieldTestid('identity-title')">Identity</h3>
         <p class="pbf__section-desc">How the project appears across Agent Studio and in task keys.</p>
       </div>
     </header>
     <div class="pbf__grid">
-      <label class="pbf__field">
+      <label [for]="fieldTestid('workspace')" class="pbf__field">
         <span class="pbf__label">Workspace</span>
-        <select class="pbf__input"
-                [attr.data-testid]="fieldTestid('workspace')"
-                [disabled]="disabled()"
-                [attr.aria-invalid]="errorFor('workspaceId') ? 'true' : null"
-                [ngModel]="workspaceId()"
-                (ngModelChange)="workspaceId.set($event)"
-                (blur)="markTouched('workspaceId')">
-          @for (workspace of workspaces(); track workspace.id) {
-            <option [value]="workspace.id">{{ workspace.displayName }}</option>
-          }
-        </select>
-        @if (errorFor('workspaceId'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
+        <ng-container [ngTemplateOutlet]="workspaceControl" />
       </label>
 
-      <label class="pbf__field">
+      <label [for]="fieldTestid('display-name')" class="pbf__field">
         <span class="pbf__label">Display name</span>
-        <input #displayNameInput class="pbf__input"
-               type="text"
-               autocomplete="off"
-               required
-               maxlength="64"
-               [attr.data-testid]="fieldTestid('display-name')"
-               [disabled]="disabled()"
-               [attr.aria-invalid]="errorFor('displayName') ? 'true' : null"
-               [ngModel]="displayName()"
-               (ngModelChange)="onNameChange($event)"
-               (blur)="markTouched('displayName')" />
-        @if (errorFor('displayName'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
+        <ng-container [ngTemplateOutlet]="displayNameControl" />
       </label>
 
-      <label class="pbf__field">
+      <label [for]="fieldTestid('short-code')" class="pbf__field">
         <span class="pbf__label">Short code</span>
-        <input class="pbf__input pbf__input--code"
-               type="text"
-               autocomplete="off"
-               required
-               maxlength="6"
-               [attr.data-testid]="fieldTestid('short-code')"
-               [disabled]="disabled()"
-               [attr.aria-invalid]="errorFor('shortCode') ? 'true' : null"
-               [ngModel]="shortCode()"
-               (ngModelChange)="onCodeChange($event)"
-               (blur)="markTouched('shortCode')" />
+        <ng-container [ngTemplateOutlet]="shortCodeControl" />
         <span class="pbf__hint">2-6 uppercase letters or numbers, starting with a letter.</span>
-        @if (errorFor('shortCode'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
       </label>
 
       @if (!registration()) {
         <div class="pbf__field">
           <span class="pbf__label">Project color</span>
-          <div class="pbf__swatches" [attr.data-testid]="fieldTestid('color')">
-            @for (swatch of swatches; track swatch) {
-              <button type="button"
-                      class="pbf__swatch"
-                      [class.pbf__swatch--selected]="color() === swatch"
-                      [style.background]="swatch"
-                      [disabled]="disabled()"
-                      [attr.aria-label]="'Use project color ' + swatch"
-                      [attr.aria-pressed]="color() === swatch"
-                      (click)="color.set(swatch)"></button>
-            }
-          </div>
+          <ng-container [ngTemplateOutlet]="swatchList" />
         </div>
       }
     </div>
   </section>
 
   }
-  @if (showCodeLocation() && (topic() === 'all' || topic() === 'repository')) {
+  @if (showCodeLocation() && topic() === 'all') {
   <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('code-title')">
     <header class="pbf__section-head">
-      @if (topic() === 'all') { <span class="pbf__step" aria-hidden="true">2</span> }
+      <span class="pbf__step" aria-hidden="true">2</span>
       <div>
         <h3 class="pbf__section-title" [id]="fieldTestid('code-title')">Code location</h3>
-        <p class="pbf__section-desc">{{ topic() === 'all' ? 'Optional now. You can finish or change these paths later in Project Settings.' : 'The URL and local paths used to access this project’s code.' }}</p>
+        <p class="pbf__section-desc">Optional now. You can finish or change these paths later in Project Settings.</p>
       </div>
     </header>
     <div class="pbf__grid">
-      <label class="pbf__field pbf__field--full" data-setting-key="repository-url">
+      <label [for]="fieldTestid('repository-url')" class="pbf__field pbf__field--full" data-setting-key="repository-url">
         <span class="pbf__label">Repository URL</span>
-        <input class="pbf__input"
-               type="url"
-               autocomplete="url"
-               placeholder="https://github.com/acme/my-repo"
-               [attr.data-testid]="fieldTestid('repository-url')"
-               [disabled]="disabled()"
-               [attr.aria-invalid]="errorFor('repositoryUrl') ? 'true' : null"
-               [ngModel]="repositoryUrl()"
-               (ngModelChange)="repositoryUrl.set($event)"
-               (blur)="markTouched('repositoryUrl')" />
+        <ng-container [ngTemplateOutlet]="repositoryUrlControl" />
         <span class="pbf__hint">{{ networked()
           ? 'Studio clones this URL on the server when you create the project without a checkout path. The server must have Git read access.'
           : 'An http(s) URL used for navigation and remote checkout.' }}</span>
-        @if (errorFor('repositoryUrl'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
       </label>
-      <label class="pbf__field pbf__field--full" data-setting-key="repository-path">
+      <label [for]="fieldTestid('repository-path')" class="pbf__field pbf__field--full" data-setting-key="repository-path">
         <span class="pbf__label">Repository checkout path</span>
-        <input class="pbf__input"
-               type="text"
-               autocomplete="off"
-               [placeholder]="networked() ? '/srv/projects/my-repo' : 'C:\\Projects\\my-repo'"
-               [attr.data-testid]="fieldTestid('repository-path')"
-               [id]="fieldTestid('repository-path')"
-               [disabled]="disabled()"
-               [attr.aria-invalid]="errorFor('repositoryPath') ? 'true' : null"
-               [ngModel]="repositoryPath()"
-               (ngModelChange)="repositoryPath.set($event)"
-               (blur)="markTouched('repositoryPath')" />
+        <ng-container [ngTemplateOutlet]="repositoryPathControl" />
         <span class="pbf__hint">{{ networked() ? 'Absolute checkout path on the Studio server.' : 'Absolute local path to the Git checkout.' }} Network paths are not supported.</span>
-        @if (errorFor('repositoryPath'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
       </label>
 
-      <label class="pbf__field">
+      <label [for]="fieldTestid('root-path')" class="pbf__field">
         <span class="pbf__label">Working directory</span>
-        <input class="pbf__input"
-               type="text"
-               autocomplete="off"
-               placeholder="Defaults to the checkout path"
-               [attr.data-testid]="fieldTestid('root-path')"
-               [disabled]="disabled()"
-               [attr.aria-invalid]="errorFor('rootPath') ? 'true' : null"
-               [ngModel]="rootPath()"
-               (ngModelChange)="rootPath.set($event)"
-               (blur)="markTouched('rootPath')" />
+        <ng-container [ngTemplateOutlet]="rootPathControl" />
         <span class="pbf__hint">Where the coding CLI starts, for example a package folder in a monorepo.</span>
-        @if (errorFor('rootPath'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
       </label>
 
     </div>
   </section>
   }
 
-  @if (!registration() && (topic() === 'all' || topic() === 'agents')) {
+  @if (!registration() && topic() === 'all') {
     <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('agent-title')">
       <header class="pbf__section-head">
-        @if (topic() === 'all') { <span class="pbf__step" aria-hidden="true">3</span> }
+        <span class="pbf__step" aria-hidden="true">3</span>
         <div>
           <h3 class="pbf__section-title" [id]="fieldTestid('agent-title')">Default coding agent</h3>
           <p class="pbf__section-desc">The CLI and model new tasks use unless a task overrides them.</p>
@@ -176,15 +143,7 @@
       }
       @if (agentOverrideEnabled() || !allowAgentInheritance()) {
         <div class="pbf__agent">
-          <app-cli-model-selector
-            [cliType]="cliDefault()"
-            [model]="modelDefault()"
-            [availableModels]="availableModels()"
-            [disabled]="disabled()"
-            eyebrow="Project default agent"
-            [triggerTestid]="fieldTestid('agent')"
-            [pickerTestidPrefix]="fieldTestid('agent-picker')"
-            (commit)="onAgentCommit($event)" />
+          <ng-container [ngTemplateOutlet]="agentSelector" />
         </div>
       } @else {
         <p class="pbf__inherited" [attr.data-testid]="fieldTestid('agent-inherited')">
@@ -194,3 +153,101 @@
     </section>
   }
 </div>
+<ng-template #swatchList>
+  <div class="pbf__swatches" [attr.data-testid]="fieldTestid('color')">
+    @for (swatch of swatches; track swatch) {
+      <button type="button"
+              class="pbf__swatch"
+              [class.pbf__swatch--selected]="color() === swatch"
+              [style.background]="swatch"
+              [disabled]="disabled()"
+              [attr.aria-label]="'Use project color ' + swatch"
+              [attr.aria-pressed]="color() === swatch"
+              (click)="color.set(swatch)"></button>
+    }
+  </div>
+</ng-template>
+<ng-template #agentSelector>
+  <app-cli-model-selector
+    [cliType]="cliDefault()"
+    [model]="modelDefault()"
+    [availableModels]="availableModels()"
+    [disabled]="disabled()"
+    eyebrow="Project default agent"
+    [triggerTestid]="fieldTestid('agent')"
+    [pickerTestidPrefix]="fieldTestid('agent-picker')"
+    (commit)="onAgentCommit($event)" />
+</ng-template>
+<ng-template #workspaceControl>
+  <select [class.pbf__input]="topic() === 'all'" [id]="fieldTestid('workspace')"
+          [attr.data-testid]="fieldTestid('workspace')"
+          [disabled]="disabled()"
+          [attr.aria-invalid]="errorFor('workspaceId') ? 'true' : null"
+          [ngModel]="workspaceId()"
+          (ngModelChange)="workspaceId.set($event)"
+          (blur)="markTouched('workspaceId')">
+    @for (workspace of workspaces(); track workspace.id) {
+      <option [value]="workspace.id">{{ workspace.displayName }}</option>
+    }
+  </select>
+  <ng-container [ngTemplateOutlet]="fieldError" [ngTemplateOutletContext]="{ $implicit: errorFor('workspaceId') }" />
+</ng-template>
+<ng-template #displayNameControl>
+  <input #displayNameInput [class.pbf__input]="topic() === 'all'" type="text" autocomplete="off" required maxlength="64"
+         [id]="fieldTestid('display-name')"
+         [attr.data-testid]="fieldTestid('display-name')"
+         [disabled]="disabled()"
+         [attr.aria-invalid]="errorFor('displayName') ? 'true' : null"
+         [ngModel]="displayName()"
+         (ngModelChange)="onNameChange($event)"
+         (blur)="markTouched('displayName')" />
+  <ng-container [ngTemplateOutlet]="fieldError" [ngTemplateOutletContext]="{ $implicit: errorFor('displayName') }" />
+</ng-template>
+<ng-template #shortCodeControl>
+  <input class="pbf__input--code" [class.pbf__input]="topic() === 'all'" type="text" autocomplete="off" required maxlength="6"
+         [id]="fieldTestid('short-code')"
+         [attr.data-testid]="fieldTestid('short-code')"
+         [disabled]="disabled()"
+         [attr.aria-invalid]="errorFor('shortCode') ? 'true' : null"
+         [ngModel]="shortCode()"
+         (ngModelChange)="onCodeChange($event)"
+         (blur)="markTouched('shortCode')" />
+  <ng-container [ngTemplateOutlet]="fieldError" [ngTemplateOutletContext]="{ $implicit: errorFor('shortCode') }" />
+</ng-template>
+<ng-template #repositoryUrlControl>
+  <input [class.pbf__input]="topic() === 'all'" type="url" autocomplete="url" placeholder="https://github.com/acme/my-repo"
+         [id]="fieldTestid('repository-url')"
+         [attr.data-testid]="fieldTestid('repository-url')"
+         [disabled]="disabled()"
+         [attr.aria-invalid]="errorFor('repositoryUrl') ? 'true' : null"
+         [ngModel]="repositoryUrl()"
+         (ngModelChange)="repositoryUrl.set($event)"
+         (blur)="markTouched('repositoryUrl')" />
+  <ng-container [ngTemplateOutlet]="fieldError" [ngTemplateOutletContext]="{ $implicit: errorFor('repositoryUrl') }" />
+</ng-template>
+<ng-template #repositoryPathControl>
+  <input [class.pbf__input]="topic() === 'all'" type="text" autocomplete="off"
+         [placeholder]="networked() ? '/srv/projects/my-repo' : 'C:\\Projects\\my-repo'"
+         [id]="fieldTestid('repository-path')"
+         [attr.data-testid]="fieldTestid('repository-path')"
+         [disabled]="disabled()"
+         [attr.aria-invalid]="errorFor('repositoryPath') ? 'true' : null"
+         [ngModel]="repositoryPath()"
+         (ngModelChange)="repositoryPath.set($event)"
+         (blur)="markTouched('repositoryPath')" />
+  <ng-container [ngTemplateOutlet]="fieldError" [ngTemplateOutletContext]="{ $implicit: errorFor('repositoryPath') }" />
+</ng-template>
+<ng-template #rootPathControl>
+  <input [class.pbf__input]="topic() === 'all'" type="text" autocomplete="off" placeholder="Defaults to the checkout path"
+         [id]="fieldTestid('root-path')"
+         [attr.data-testid]="fieldTestid('root-path')"
+         [disabled]="disabled()"
+         [attr.aria-invalid]="errorFor('rootPath') ? 'true' : null"
+         [ngModel]="rootPath()"
+         (ngModelChange)="rootPath.set($event)"
+         (blur)="markTouched('rootPath')" />
+  <ng-container [ngTemplateOutlet]="fieldError" [ngTemplateOutletContext]="{ $implicit: errorFor('rootPath') }" />
+</ng-template>
+<ng-template #fieldError let-error>
+  @if (error) { <span class="pbf__error setting-row__error" role="alert">{{ error }}</span> }
+</ng-template>

@@ -140,3 +140,15 @@ code {
     transform: translateX(50%);
   }
 }
+
+/* In a settings row the card around it is the only frame (AGT-5459). */
+:host(.pipeline-diagram-host--flat) .pipeline-diagram__node {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:host(.pipeline-diagram-host--flat) .pipeline-diagram__node:not(:last-child)::after {
+  top: 0;
+  transform: none;
+}
