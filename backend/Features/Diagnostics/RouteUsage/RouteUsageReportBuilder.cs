@@ -53,6 +53,7 @@ public static class RouteUsageMarks
         ("POST", "/api/tasks/AGT-1/unpark"),
         ("PUT", "/api/tasks/AGT-1/files/prompt.md"),
         ("PUT", "/api/tasks/AGT-1/summary"),
+        ("PUT", "/api/tasks/AGT-1/short-version"),
         ("PUT", "/api/tasks/AGT-1/route"),
         ("PUT", "/api/tasks/AGT-1/exclusive"),
         ("POST", "/api/tasks/AGT-1/prompt/append"),
