@@ -2,6 +2,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
+import { SUB_APPS, SubAppRouteService } from '../sub-apps';
 import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -248,6 +249,9 @@ export class StudioShellComponent {
   readonly chatToggle = output<void>();
   /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
   readonly phoneViewRequested = output<void>();
+  /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
+  readonly subAppList = SUB_APPS;
+  readonly subApps = inject(SubAppRouteService);
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 
