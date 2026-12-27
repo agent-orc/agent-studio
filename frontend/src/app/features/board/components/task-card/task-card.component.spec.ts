@@ -55,12 +55,21 @@ describe('TaskCardComponent (smoke)', () => {
       providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
-    fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**.' }));
+    fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**. Then read more.' }));
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
     const text = host.querySelector('[data-testid="task-card-summary"]');
     expect(text?.textContent).toBe('Include **review evidence**.');
     expect(text?.children.length).toBe(0);
+    fixture.componentRef.setInput('job', makeJob({ summary: 'A new choice is ready. Save it here.',
+      shortVersion: 'Choose your favourite colour.' }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-summary"]')?.textContent).toBe('Choose your favourite colour.');
+    expect(host.textContent).not.toContain('Save it here.');
+    fixture.componentRef.setInput('job', makeJob({ shortVersion: 'Review the changes.', shortVersionGenerated: true, summary: 'Full text.' }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-summary"]')?.textContent).toContain('Review the changes.');
+    expect(host.querySelector('[data-testid="task-card-summary"]')?.textContent).toContain('Generated');
     fixture.componentRef.setInput('job', makeJob());
     fixture.detectChanges();
     expect(host.querySelector('[data-testid="task-card-summary"]')).toBeNull();

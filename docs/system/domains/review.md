@@ -743,7 +743,9 @@ idle, the same host claims immediately.
 
 **Idle means it can start soon (AGT-4803).** In the monolith a host counts as
 an idle alternative only when its heartbeat is fresh, its admission is open,
-its active review leases are below its parallelism, *and* no fresh telemetry
+its active review leases are below its parallelism, the
+[start memory rule](pipeline.md#host-capacity-memory-for-run-starts-agt-5431)
+admits another run on it, *and* no fresh telemetry
 reading (at most three minutes old) of any identity on that host says it is
 loaded. A host is loaded when its claim load gate is `closed`, or when its CPU
 is above the target load that `HostCapacityPolicy` applies to coding on that

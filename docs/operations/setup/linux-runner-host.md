@@ -1411,7 +1411,7 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS` | `--server-request-timeout-seconds` | `60` | Hard deadline for every Task Server HTTP request, including capability advertisement and worker-loss release. |
 | `RUNNER_GIT_NETWORK_TIMEOUT_SECONDS` | none | `120` | Per-command deadline for runner-owned Git clone, fetch, remote ref lookup, and push. |
 | `RUNNER_GIT_LOCAL_TIMEOUT_SECONDS` | none | `45` | Deadline for each local Git command, stale-lock check, and shared-repository gate wait. |
-| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. |
+| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. Deleting the folder after the result is verified has its own fixed budget of 5 minutes. |
 | `RUNNER_GIT_TERMINATION_TIMEOUT_SECONDS` | none | `3` | Maximum wait to kill Git and drain its output, capped at one quarter of the cleanup budget. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
 | `RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES` | env only | `60` | Coding and review provider-auth caches release a limit with no reset time after this many minutes since the latest limit observation. Positive integers only; invalid values use the default. Recovery advertises `ready` with `unverified` health and logs `provider-auth recovered provider=... after=...`. Known reset times take precedence. |
@@ -2721,6 +2721,18 @@ it can check the remote and enforce the attempt fence.
   worktree path, attempt, and fence. Legacy worktrees omit the project
   directory. The runner retries from the retained checkout and removes the
   marker when it clears the lease after successful teardown.
+- **Deferred worktree removal.** Once the result is verified on the remote,
+  the runner deletes the folder with a separate budget of 5 minutes, outside
+  the shared repository gate. If the deletion fails or runs out of time, the run
+  still completes with its result. The runner logs
+  `worktree-removal-deferred path=... reason=...`, and the same marker carries
+  `"secured": true`, `resultSha`, and `resultRef`. The next run of the card on
+  this host deletes the folder first. Otherwise the
+  [retention sweep](#salvage-store-retention) deletes the folder, lease, and
+  marker in any lane, once no run of the card is active on this host and
+  `git branch -r --contains <resultSha>` in the project's `repo` clone names a
+  branch. A folder that stays is logged as `runner-worktree-retention kept`
+  with the reason. A marker without `"secured": true` always keeps its folder.
 - **Remote probe refs.** The runner writes a `*.pending` file under
   `.git-probe-cleanup/<scope-hash>/` before pushing each probe ref. Project
   preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The

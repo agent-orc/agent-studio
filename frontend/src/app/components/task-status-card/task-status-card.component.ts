@@ -1,3 +1,4 @@
+import { cardShortVersion } from '../../models/card-short-version';
 import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, input } from '@angular/core';
 import type { TaskInfo } from '../../models/task.model';
 import { laneName, laneTone as laneToneFor } from '../../models/lane-presentation';
@@ -44,6 +45,7 @@ export function runStatusTone(status: string | null | undefined): StatusTone {
 })
 export class TaskStatusCardComponent {
   readonly job = input.required<TaskInfo>();
+  readonly shortVersion = computed(() => cardShortVersion(this.job()));
   readonly variant = input<'popover' | 'inline'>('inline');
 
   readonly identity = computed(() => projectIdentity(this.job().projectName));

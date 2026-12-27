@@ -68,12 +68,12 @@ export class CreateTaskDialogComponent implements AfterViewInit {
   readonly newWatchPath = model<string>('');
   readonly newModel = model<string>('');
   readonly newThinkingLevel = model<string | null>(null);
+  readonly newShortVersion = model('');
   readonly newSummary = model('');
   readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
   readonly guideOpen = signal(false); readonly guideProject = computed(() => this.watchPaths().find(entry => entry.path === this.newWatchPath())?.name ?? null);
   readonly newPrompt = model<string>('');
   readonly attachments = model<PendingAttachment[]>([]);
-  /** Backlog-lane spec: structural classification picker. */
   readonly newTaskType = model<string>('chore');
   /** Backlog-lane spec: tag ids attached on create. */
   readonly newTags = model<string[]>([]);

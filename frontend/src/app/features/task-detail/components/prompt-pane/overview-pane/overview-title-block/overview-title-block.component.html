@@ -20,40 +20,42 @@
       <span class="ov-subline__sep" aria-hidden="true">·</span>
       <span class="ov-phase-chip" data-testid="overview-created-by-orchestrator">Created by Orchestrator</span>
     }
-    @if (!job().summary && promptMarkdown()) {
-      <span class="ov-subline__sep" aria-hidden="true">·</span>
-      <app-task-prompt-popover
-        [markdown]="promptMarkdown()"
-        [jobId]="job().id"
-        [watchPath]="job().watchPath" />
-    }
   </div>
 
-  @if (summaryDraft() !== null) {
-    <form class="ov-summary" (submit)="$event.preventDefault(); saveSummary()">
-      <label for="overview-summary-input">Summary</label>
-      <textarea id="overview-summary-input" data-testid="overview-summary-input" rows="4"
-                [attr.maxlength]="summaryMaxLength" [value]="summaryDraft()"
-                [readOnly]="savingSummary() || isRunning()"
-                (input)="summaryDraft.set($any($event.target).value)"></textarea>
-      <div class="ov-summary__actions">
-        <button type="submit" class="studio-button studio-button--primary"
-                [disabled]="savingSummary() || isRunning()">Save summary</button>
-        <button type="button" class="studio-button studio-button--ghost"
-                [disabled]="savingSummary()" (click)="summaryDraft.set(null)">Cancel</button>
-      </div>
-    </form>
-  } @else {
-    @if (job().summary; as summary) {
-      <p class="ov-summary__text" data-testid="overview-summary"
-         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
-    }
-    @if (!isRunning() && !reviewsOnly()) {
-      <button type="button" class="studio-button studio-button--ghost ov-summary__edit"
-              data-testid="overview-summary-edit"
-              (click)="summaryDraft.set(job().summary ?? '')">
-        {{ job().summary ? 'Edit summary' : 'Add summary' }}
-      </button>
+  <h2 class="ov-brief__heading">
+    <button type="button" class="ov-brief__control" data-testid="overview-summary-toggle"
+            [attr.aria-expanded]="summaryOpen()" (click)="summaryOpen.set(!summaryOpen())">
+      <app-disclosure-marker [open]="summaryOpen()" />
+      Summary
+    </button>
+  </h2>
+  @if (summaryOpen()) {
+    @if (summaryDraft() !== null) {
+      <form class="ov-summary" (submit)="$event.preventDefault(); saveSummary()">
+        <label for="overview-summary-input">Summary</label>
+        <textarea id="overview-summary-input" data-testid="overview-summary-input" rows="4"
+                  [attr.maxlength]="summaryMaxLength" [value]="summaryDraft()"
+                  [readOnly]="savingSummary() || isRunning()"
+                  (input)="summaryDraft.set($any($event.target).value)"></textarea>
+        <div class="ov-summary__actions">
+          <button type="submit" class="studio-button studio-button--primary"
+                  [disabled]="savingSummary() || isRunning()">Save summary</button>
+          <button type="button" class="studio-button studio-button--ghost"
+                  [disabled]="savingSummary()" (click)="summaryDraft.set(null)">Cancel</button>
+        </div>
+      </form>
+    } @else {
+      @if (job().summary; as summary) {
+        <p class="ov-summary__text" data-testid="overview-summary"
+           [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
+      }
+      @if (!isRunning() && !reviewsOnly()) {
+        <button type="button" class="studio-button studio-button--ghost ov-summary__edit"
+                data-testid="overview-summary-edit"
+                (click)="summaryDraft.set(job().summary ?? '')">
+          {{ job().summary ? 'Edit summary' : 'Add summary' }}
+        </button>
+      }
     }
   }
 
@@ -64,9 +66,9 @@
     <section class="ov-brief">
       <h2 class="ov-brief__heading">
         <button type="button" class="ov-brief__control" data-testid="overview-agent-brief"
-                [attr.aria-expanded]="briefOpen()" (click)="toggleBrief()">
+                [attr.aria-expanded]="briefOpen()" (click)="briefOpen.set(!briefOpen())">
           <app-disclosure-marker [open]="briefOpen()" />
-          Agent brief
+          Full brief
         </button>
       </h2>
       @if (briefOpen()) {

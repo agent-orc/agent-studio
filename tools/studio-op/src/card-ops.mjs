@@ -59,6 +59,13 @@ export function checkedSummary(value) {
   return text;
 }
 
+export function checkedShortVersion(value) {
+  if (typeof value !== 'string' || value.length > 280 || !value.trim()
+      || value.trim().split(/(?<=[.!?。！？])\s+|(?<=[。！？])(?=\S)/u).length > 3)
+    throw usage('invalid-short-version', 'Give up to three sentences in 280 characters.');
+  return noToken(value.trim(), 'The short version');
+}
+
 // --- attempts -------------------------------------------------------------
 
 const optional = promise => promise.catch(error => {
@@ -324,8 +331,24 @@ export const cardCommands = {
     },
   },
 
+  'short-version': {
+    summary: 'short-version KEY [text]: read or replace the plain-language text shown first on a card.',
+    spec: { project: 'string' },
+    async run(ctx, positionals, options) {
+      const [key, ...words] = positionals;
+      if (!key) throw usage('missing-argument', 'short-version KEY [text] [--project NAME]');
+      const card = words.length
+        ? await cardWrite(ctx, key, options.project, 'PUT', '/short-version', { shortVersion: checkedShortVersion(words.join(' ')) })
+        : await readCard(ctx, key, options.project);
+      const shortVersion = card.shortVersion ?? null;
+      const generated = card.shortVersionGenerated === true;
+      return { data: { key, shortVersion, shortVersionGenerated: generated },
+        text: lines(shortVersion ?? 'No short version yet.', generated ? 'Generated' : null) };
+    },
+  },
+
   summary: {
-    summary: 'summary KEY "text": set the short summary shown on the card (at most 1,000 characters).',
+    summary: 'summary KEY "text": set the planning summary (at most 1,000 characters).',
     spec: { project: 'string' },
     async run(ctx, positionals, options) {
       const [key, ...words] = positionals;
