@@ -1541,7 +1541,11 @@ either. Two paths are deliberately outside the attempt directory (AGT-3429):
 A baseline checkout (`baseline-<12 hex>`, `baseline-clean-*`), a clean-repeat
 or target-merge clone, its `baseline-runtime-*` folder and its `TMPDIR`
 segment are removed as soon as the checkout's last command has ended,
-including after a failed or cancelled run (AGT-5326). Their evidence is in
+including after a failed or cancelled run (AGT-5326). A clean baseline, clean
+repeat or target merge also has its own project preparation cache,
+`cache/project-preparation/<role>-project-prepare-<id>.json`, which goes with
+the checkout (AGT-5512); `cache/project-preparation/shared` stays until the
+attempt cleanup. Their evidence is in
 `artifacts` and the merge-base result is in the baseline result cache by then,
 so a later step that needs the same commit reads those. Baselines run one at a
 time while the step holds the turn, so an attempt holds at most one baseline
