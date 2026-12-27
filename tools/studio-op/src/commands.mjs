@@ -357,7 +357,8 @@ export const COMMANDS = {
       const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
         { targetState: lane, runIntent: options.runIntent, reason });
-      return { data: { card, lane, answer, link } };
+      // The Studio may say what the move could not do, for example stop a merge that has started.
+      return { data: { card, lane, answer, link, ...(answer?.message ? { notice: answer.message } : {}) } };
     },
   },
 

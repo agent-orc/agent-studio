@@ -327,6 +327,11 @@ public sealed class MonolithOrchestrationApplier(
                 // and its folder with it; read the card it left.
                 scanner.InvalidateCache();
                 task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                // AGT-5487: a person took the card out before the publication.
+                // The settlement stays pending, so the next lane visit asks the
+                // engine again and integrates without a new review.
+                if (result.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane)
+                    throw new OrchestrationSourceStateMismatchException(task.State);
                 deliverySettlement = RemoteDeliverySettlementStore.RecordIntegration(task.FolderPath,
                     settlement, result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
                 if (deliverySettlement is null)

@@ -199,6 +199,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string IntegrationFailed = "integration_failed";
     /// <summary>
+    /// AGT-5487: a person or an operator moved the card out of its lane before
+    /// its delivery was published, so the delivery left the integration queue
+    /// unmerged. This is no failure: <see cref="TimelineEvent.Details"/> names
+    /// the move with <c>from</c>, <c>to</c> and <c>movedBy</c>.
+    /// </summary>
+    public const string IntegrationWithdrawn = "integration_withdrawn";
+    /// <summary>
     /// An operator explicitly completed acceptance without integration. The
     /// event details and status.md retain the one-shot override reason.
     /// </summary>

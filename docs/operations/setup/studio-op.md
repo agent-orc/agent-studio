@@ -338,6 +338,11 @@ URL. Each move confirmation ends with its card's URL. With `--json`, read
 `link` in each `card` summary, `snap` progress, escalation and accept-verdict
 entry, and `deps` edge. For `move`, read `items[].answer.link`.
 
+A move cannot stop a delivery whose push has started. `move` then prints the
+sentence from Studio below the confirmation and exits 0: "This delivery is
+already being merged into develop. Moving the card does not stop it." With
+`--json`, read `items[].answer.notice`; the field is absent otherwise.
+
 ```text
 escalated AGT-5114 2026-12-15T10:00:00Z https://studio.example.com/#/tasks/AGT-5114 Needs an Owner decision.
 ```
