@@ -166,7 +166,9 @@ allows its existing escalation route. The host re-reads the exact gate
 receipt and the monitor's outage bound when submitting and applying the
 occurrence, so an expired wait gets a new decision subject even in Engine
 mode. The gate environment retry sweep reuses the saved review when the host
-answers, as it does for transport escalations.
+answers, as it does for transport escalations. The fact is also true once the
+sweep recorded a final replay refusal on the receipt (AGT-5438);
+`GateEnvironmentRetryPolicy.RefusalKind` decides which refusal codes are final.
 
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,

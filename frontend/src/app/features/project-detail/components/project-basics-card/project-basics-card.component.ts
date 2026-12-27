@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { catchError, forkJoin, of } from 'rxjs';
 import { ProjectBasicsFormComponent } from '../../../../components/project-basics-form';
@@ -55,8 +55,12 @@ export function checkoutStatusTone(status: string): StatusTone {
   styleUrl: './project-basics-card.component.scss',
 })
 export class ProjectBasicsCardComponent {
+  readonly topic = input<'all' | 'general' | 'repository' | 'agents'>('all');
   readonly projectName = input.required<string>();
   readonly pathsSaved = output<void>();
+  readonly repository = viewChild(ProjectRepositoryCardComponent);
+  readonly repositoryDirty = computed(() => this.topic() === 'repository' && !!this.repository()?.changes().length);
+  readonly pageSaving = computed(() => this.saving() || (this.topic() === 'repository' && !!this.repository()?.saving()));
 
   private readonly tasks = inject(TaskService);
   private readonly http = inject(HttpClient);
@@ -117,23 +121,30 @@ export class ProjectBasicsCardComponent {
     currentProjectId: this.project()?.id,
   }));
   readonly validationValid = computed(() => projectBasicsAreValid(this.validation()));
-  readonly dirty = computed(() => {
+  readonly changedFields = computed(() => {
     const project = this.project();
-    if (!project) return false;
+    if (!project) return [];
     const value = this.value();
-    return value.workspaceId.trim() !== project.workspaceId
-      || value.displayName.trim() !== project.displayName
-      || value.shortCode.trim().toUpperCase() !== project.shortCode
-      || value.color !== (project.color ?? PROJECT_COLOR_SWATCHES[0])
-      || value.repositoryPath.trim() !== (project.repositoryPath ?? '')
-      || value.rootPath.trim() !== (project.rootPath ?? '')
-      || value.repositoryUrl.trim() !== projectRepositoryUrl(project)
-      || value.agentOverrideEnabled !== !!project.cliDefault
-      || (value.agentOverrideEnabled && value.cliDefault !== project.cliDefault)
-      || (value.agentOverrideEnabled && value.modelDefault.trim() !== (project.modelDefault ?? ''));
+    return [
+      ...(value.workspaceId.trim() !== project.workspaceId ? ['Workspace'] : []),
+      ...(value.displayName.trim() !== project.displayName ? ['Display name'] : []),
+      ...(value.shortCode.trim().toUpperCase() !== project.shortCode ? ['Short code'] : []),
+      ...(value.color !== (project.color ?? PROJECT_COLOR_SWATCHES[0]) ? ['Project color'] : []),
+      ...(value.repositoryPath.trim() !== (project.repositoryPath ?? '') ? ['Repository checkout path'] : []),
+      ...(value.rootPath.trim() !== (project.rootPath ?? '') ? ['Working directory'] : []),
+      ...(value.repositoryUrl.trim() !== projectRepositoryUrl(project) ? ['Repository URL'] : []),
+      ...(value.agentOverrideEnabled !== !!project.cliDefault ||
+        (value.agentOverrideEnabled && (value.cliDefault !== project.cliDefault ||
+          value.modelDefault.trim() !== (project.modelDefault ?? ''))) ? ['Default coding agent'] : []),
+    ];
   });
+  readonly dirty = computed(() => this.changedFields().length > 0);
+  readonly pageChanges = computed(() => [
+    ...this.changedFields(),
+    ...(this.topic() === 'repository' ? this.repository()?.changes() ?? [] : []),
+  ]);
   readonly canSave = computed(() =>
-    !this.loading() && !this.saving() && this.dirty() && this.validationValid(),
+    !this.loading() && !this.pageSaving() && (this.dirty() ? this.validationValid() : this.repositoryDirty()),
   );
   readonly remoteRepositoryWarning = computed(() =>
     !!this.remoteExecutionLocation()
@@ -210,6 +221,10 @@ export class ProjectBasicsCardComponent {
   save(): void {
     const project = this.project();
     if (!project || !this.canSave()) return;
+    if (!this.dirty()) {
+      this.repository()?.saveChanges();
+      return;
+    }
     const value = this.value();
     const effectiveRootPath = effectiveProjectRootPath(value.rootPath, value.repositoryPath);
     const renamed = value.displayName.trim() !== project.displayName;
@@ -253,6 +268,7 @@ export class ProjectBasicsCardComponent {
           this.manager.notifyRegistryChanged();
         }
         this.refreshRegistry();
+        if (this.topic() === 'repository') this.repository()?.saveChanges();
       },
       error: (error) => {
         this.saving.set(false);
@@ -303,6 +319,14 @@ export class ProjectBasicsCardComponent {
       },
       error: () => void 0,
     });
+  }
+
+  discard(): void {
+    if (this.topic() === 'repository') this.repository()?.discard();
+    const project = this.project();
+    if (project) this.seed(project);
+    this.saveError.set(null);
+    this.savedMessage.set(null);
   }
 
   private seed(project: RegistryProjectSummary): void {

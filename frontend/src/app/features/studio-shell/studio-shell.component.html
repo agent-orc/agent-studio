@@ -40,10 +40,9 @@
       }
     </ng-template>
     <ng-template #taskDefaults>
-      @defer (on immediate) {
-        <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
-                                   (modelChange)="defaultModelChange.emit($event)" />
-      }
+      <button type="button" class="studio-button studio-button--ghost" data-testid="studio-titlebar-defaults"
+              (click)="headerMoreOpen.set(false); openWorkspaceSettingsSection('overview')"
+              cacTooltip="Edit default coding agent in Workspace settings">Task defaults</button>
     </ng-template>
     <ng-template #elevation><app-elevation-control /></ng-template>
     <header class="studio-topbar" data-testid="studio-titlebar">

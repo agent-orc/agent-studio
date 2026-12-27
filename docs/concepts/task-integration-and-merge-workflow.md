@@ -325,6 +325,8 @@ The one contention allowance and slow-test evidence are documented in
   current completed failure (or its retry receipt if later). An unfinished review
   prevents replay. Configure with `GateEnvironmentRetry:BackoffMinutes`,
   `GateEnvironmentRetry:SweepIntervalSeconds`, and `GateEnvironmentRetry:Enabled`.
+  Disabled retries replay nothing, but the sweep still ends
+  [waits for the gate host](../system/domains/review.md) with an escalation.
 - **No new review.** A rung replays `MergeIntoDevelopRunner` against the
   unchanged delivery SHA and nothing else. It never creates a review attempt, so
   a broken gate host costs zero review slots.

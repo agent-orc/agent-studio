@@ -45,7 +45,7 @@ export function groupByReadiness(
       kind,
       testid: `review-subsection-${kind}`,
       label: kind === 'unchecked' ? 'Not checked yet' : READINESS_PRESENTATION[kind].label,
-      icon: '',
+      icon: null,
       jobs: buckets.get(kind)!,
     }));
 }

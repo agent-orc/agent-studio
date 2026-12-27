@@ -835,6 +835,32 @@ calibration, stacking, review test level, timeout, and advisor mode. Enabling
 the gate while the scope is Documentation switches the scope to Code and says
 so; the operator can switch it back before saving. A link at the top of the
 project settings page jumps to the section (AGT-3592).
+
+### Project settings topics
+
+The Project Hub settings overview is at `#/projects/<id>/settings`. It links
+to missing setup fields and the individual topics. The topic route suffixes
+are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
+The Project Hub URL service resolves the immutable project id and accepts
+legacy name slugs. The former `settings-defaults` and `settings-overrides`
+routes resolve to Agents and models and Review and integration respectively.
+A topic may carry a `?field=<setting-key>` query. The setting-focus directive
+waits for the matching `data-setting-key` element, scrolls it into view, and
+focuses it.
+
+Project basics uses the existing registry form on General, Repository and
+Agents and models, with only the corresponding form section visible.
+Repository contains the checkout notice, paths, URL, visibility, integration
+branch and human co-author. Its save bar stages the registry fields and
+repository metadata and applies their existing writes in sequence. Failed
+writes remain in the draft for retry or discard. Workspace default agent and usage caps are
+summarised under Agents and models and Execution and quota. Workspace
+orchestrator model and autonomy are read-only on the project and editable
+under Workspace settings / Workspaces, using the existing workspace settings
+API. The Models and CLIs section offers the existing default-task-agent
+selector, with the header Task defaults shortcut opening that section. Existing project-specific save endpoints and defaults retain
+their semantics.
+
 Code scope includes code and documentation follow-ups from concept work;
 Documentation scope includes only documentation follow-ups. A save that enables
 batch verification requires the remote SSH gate host and worker path, and an
@@ -1886,13 +1912,13 @@ legacy `4-review` / `1b-needs-human-review` keys) to:
 | `name` | The one display name, on every surface | `Human review` |
 | `sentence` | Prose form for role copy, help text, verdict detail | `Waiting for a human decision.` |
 | `tone` | Tone key resolving to `--studio-lane-<tone>-{fg,bg,border}` | `human-review` |
-| `glyph` | Lane emoji for board headers and settings lists | `👁️` |
+| `icon` | Name of the line icon that `app-icon` draws in board headers and settings lists | `eye` |
 | `docTopic` | Lane-guide concept doc behind the info button | `lane-5-human-review` |
 
 Rules:
 
 - **No component, template, or utility keeps its own lane string.** Import
-  `laneName()` / `laneSentence()` / `laneGlyph()` / `laneTone()`. The board
+  `laneName()` / `laneSentence()` / `laneIcon()` / `laneTone()`. The board
   headers, detail header chip, Overview and Description lane pills, Result tab
   header, verdict signals, decision badge, task-status card, Explorer lane
   counters, cycle-time matrix, project workflow section, and lane pickers all

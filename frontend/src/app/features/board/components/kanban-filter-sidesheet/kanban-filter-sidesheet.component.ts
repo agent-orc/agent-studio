@@ -17,6 +17,8 @@ import { BoardFiltersService, type EnvironmentCardFilter } from '../../state/boa
 
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /**
  * VS Code-style right-edge sidesheet that hosts the board's search box and
  * faceted filters in one place. The board reflows live as the user types
@@ -42,7 +44,7 @@ export interface TypeFilterOption {
   value: string;
   /** Visible chip label, e.g. `Bugs`. */
   label: string;
-  icon: string;
+  icon: IconName;
   /** CSS modifier suffix (`bug` / `feature` / `chore`). */
   kind: string;
 }
@@ -50,7 +52,7 @@ export interface TypeFilterOption {
 @Component({
   selector: 'app-kanban-filter-sidesheet',
   standalone: true,
-  imports: [TooltipDirective, SidesheetComponent, NgTemplateOutlet],
+  imports: [IconComponent, TooltipDirective, SidesheetComponent, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './kanban-filter-sidesheet.component.html',
   styleUrl: './kanban-filter-sidesheet.component.scss',

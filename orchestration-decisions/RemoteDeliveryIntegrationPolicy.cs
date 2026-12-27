@@ -35,7 +35,7 @@ public static class RemoteDeliveryIntegrationPolicy
 
     public static string? ReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
     {
-        if (facts.DecisionPending) return "review-admission-pending";
+        if (facts.DecisionPending) return GateEnvironmentRetryReasons.ReviewAdmissionPending;
         if (!facts.CurrentDelivery) return "review-admission-obsolete";
         if (!facts.HasEngineDecision)
             return facts.HasDeliverySettlement && !facts.IntegrationAdmitted ? "review-admission-refused"
@@ -49,7 +49,7 @@ public static class RemoteDeliveryIntegrationPolicy
 
     public static string ExplainReplayRefusal(string code) => code switch
     {
-        "review-admission-pending" => "The review or integration admission decision is still pending.",
+        GateEnvironmentRetryReasons.ReviewAdmissionPending => "The review or integration admission decision is still pending.",
         "review-admission-obsolete" => "The admission receipt no longer matches the current review, delivery or integration branch.",
         "review-admission-settlement-unavailable" => "The recorded decision admitted this delivery, but its settlement could not be recovered. Restore the matching delivery settlement from task evidence, then retry integration.",
         "review-admission-refused" => "The settled decision did not admit this delivery to integration.",
