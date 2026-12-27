@@ -488,6 +488,7 @@
 /api/runner/project-chat/usage	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/runner/project:{projectId}/orchestrator-chat/follow-ups	free	-	-	-
+/api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/events	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/events	free	-	-	-
 /api/runner/queue-starvation	free	-	-	-
 /api/runner/status	free	-	-	-

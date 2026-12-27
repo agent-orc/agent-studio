@@ -128,6 +128,7 @@ public sealed class ClaudeOneShot : ICliOneShot
         // call has no tools at all, so it keeps that posture and writes nothing.
         if (request.ArtifactScratch is { } scratch && !isolated)
             AgentStudio.TaskServer.Contracts.ChatArtifactSandbox.Narrow(CliTypes.Claude, psi.ArgumentList, scratch, psi.WorkingDirectory);
+        if (!isolated) request.Lookup?.NarrowClaude(psi.ArgumentList);
         AddThinkingArguments(psi.ArgumentList, request.Model, request.ThinkingLevel);
         ClaudeOneShotLimits.Apply(psi.Environment, psi.ArgumentList, request.ClaudeMaxOutputTokens);
         var multimodal = request.InlineImages is { Count: > 0 };

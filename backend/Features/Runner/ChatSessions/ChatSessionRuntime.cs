@@ -67,7 +67,7 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
             networked: !SecurityProfiles.IsLocal(config)),
     };
 
-    /// <summary>The session runtime for an admitted turn, otherwise <paramref name="oneShot"/>.</summary>
+    /// <summary>The session runtime for an admitted conversation turn, otherwise <paramref name="oneShot"/>.</summary>
     internal IChatTurnRuntime Select(IChatTurnRuntime oneShot, string cli, string model,
         ChatSessionSender? sender, OrchestratorChatTurnStream? stream)
     {
@@ -79,6 +79,12 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
             : null;
         var decision = ChatSessionPolicy.Decide(new ChatSessionFacts(configured, SecurityProfiles.IsLocal(_config),
             stream is not null, sender, cli, signIn));
+        if (stream?.Lookup is { } lookup)
+        {
+            // AGT-5519: a lookup never joins the member's open session. It keeps the sign-in of the decision.
+            lookup.CodexHome = decision.SignIn?.CodexHome;
+            return oneShot;
+        }
         if (decision.UseSession) return new BoundRuntime(this, decision.SignIn, oneShot);
         _logger.LogDebug("Chat turn runs one-shot: {Reason}", decision.Reason);
         return oneShot;

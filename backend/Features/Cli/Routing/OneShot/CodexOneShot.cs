@@ -68,7 +68,7 @@ public sealed class CodexOneShot : ICliOneShot
             timeoutCts.CancelAfter(timeout);
             var imagePaths = MaterializeInlineImages(request.InlineImages, out imageDirectory);
             var psi = BuildStartInfo(executable, request, imagePaths);
-            if (admission.SourceHome is { } sourceHome)
+            if ((request.Lookup?.CodexHome ?? admission.SourceHome) is { } sourceHome)
             {
                 if (request.RequiresHeavyProcess)
                 {

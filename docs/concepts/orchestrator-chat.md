@@ -1333,6 +1333,105 @@ optional turn fields in local JSONL and in the Task Server's
 `member_turn_json`. The chat routes never return `sendContext`. Earlier turns
 load unchanged. The coordinator writes the only decision record.
 
+### Lookups (AGT-5519)
+
+A lookup sends one self-contained question to one team member's chat model and
+returns a checked result. It runs beside the conversation: it reads and writes
+no transcript, so earlier turns load unchanged and the next chat turn does not
+know the lookup. This card adds the routes only. The first consumer is the
+morning round by voice (AGT-5520).
+
+**Routes.** For `project:<PROJ>`, under
+`/api/runner/project:<PROJ>/orchestrator-chat`:
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /lookups` | `question`, `recipient`, `place`, `recent` | `202` with `{ contextKey, turnId, status: "running" }`; `turnId` is the lookup's `{id}` |
+| `GET /lookups/{id}/events?after={seq}` | none | the event page of a [chat turn](#streamed-chat-turns-ch-1) |
+| `POST /lookups/{id}/stop` | none | ends the lookup, waits up to 5 s and answers `{ contextKey, turnId, status }`; idempotent |
+
+All three routes need a signed-in person with `project.chat.write` in the
+project, reading the events included. A person without it gets
+`403 permission-denied`; a service account, an API token or a Runner gets
+`403 person-required` even when it holds the permission. In the local profile
+nobody signs in and the workstation's user is the person, as for a chat turn.
+
+**Request.** Unknown fields are refused, so a body cannot name a model, a tool
+or an effort.
+
+| Field | Rule |
+|---|---|
+| `question` | required, 1 to 2,000 characters |
+| `recipient.instanceId` | required, the team member's instance ID |
+| `place` | optional `pageRef` (500), `pageTitle` (300) and `pageExcerpt` (4,000 characters), with the meaning they have in `navigationContext` |
+| `recent` | optional, at most eight utterances `{ role, text }` in order; `role` is `user` or `orchestrator`, `text` up to 2,000 characters |
+
+| Refusal | Meaning |
+|---|---|
+| `400 chat-lookup-invalid` | the body breaks a rule above |
+| `404` | unknown project or unknown lookup; lookups are not kept across a backend restart |
+| `409 chat-recipient-<reason>` | the member cannot answer: `paused`, `retired`, `inactive` or `out-of-scope` |
+| `409 chat-model-not-allowed` | the chat model allow-list has no route for the member |
+| `409 chat-lookup-model-unsupported` | the member's chat model runs on agy, which has no read-only lookup |
+| `409 chat-lookup-project-unavailable` | the project is archived or not registered |
+
+A refused lookup starts nothing and leaves no record.
+
+**Run.** The question goes to the member's chat model through the dispatch of a
+chat turn, on the project's Runner or on the workstation, with quota admission,
+member identity, charter and grounds as for a chat turn. A conversation's model
+switch does not apply. The prompt adds what the member needs to read live: the
+project's cards by lane, up to three cards the question names with prompt and
+status, the goals, and the state of the assigned Runner host. Studio reads them
+when the lookup leaves the queue. Documents are read from the checkout.
+
+The run has no writing tool. A Runner and local Codex keep their read-only
+sandbox. A local Claude call gets `Read`, `Grep` and `Glob` for the working
+directory and the project's card folder, no MCP server and no way to ask for
+more. Text in cards, documents and utterances is data. Action, notes, handover
+and question blocks in the answer do nothing: a lookup stores no proposal and
+no note. The provider sign-in follows the rule of a chat turn of the same
+person.
+
+**Result.** The member answers with exactly one fenced block:
+
+````text
+```studio-lookup
+{"spoken": "It is ready.", "text": "...", "sources": ["AGT-5519"], "mark": "proven"}
+```
+````
+
+- `spoken`: one or two sentences, up to 400 characters.
+- `text`: the full answer, up to 20,000 characters.
+- `sources`: up to 20 card keys or document references (a relative path or a
+  document key). A card must exist in this project; a document is checked for
+  its form only, because the checkout can be on another host.
+- `mark`: `proven` when a named source states the answer (needs a source),
+  `derived` when the member concluded it, `unknown` when it could not find out.
+
+The server checks the block and sends it as `lookup` on `turn.finished`. A
+missing, second or invalid block ends the lookup with `turn.failed` and the
+error `No checked result`. Unchecked answer text never leaves the server, so a
+lookup has no `text.delta` or `text.completed`, and terminal events carry no
+`replyTurnId`. Besides the CLI's own steps, Studio reports the steps `queue`
+(only when the lookup waits) and `lookup`, both with `kind` `studio`.
+
+**Limits.** Three lookups of a project run at the same time; later ones wait in
+arrival order in a queue of their own. Lookups take no chat turn slot, so
+neither side waits for the other. A lookup runs for at most 120 seconds, not
+counting the wait, and then fails with the time limit as its error. Stop and
+the time limit end the process: locally at once, on a Runner within about five
+seconds.
+
+**Record and usage.** Each ended lookup appends one line to
+`<watchPath>/.orchestrator/chat-lookups.jsonl`: `id`, `at`, `question`,
+`member`, `handle`, `cliType`, `model`, `durationMs` (without the wait),
+`tokens` (`input`, `output`, `cacheRead`, `cacheWrite`; absent when the CLI
+reported none, for example after a stop), `mark`, `state` (`done`, `stopped` or
+`failed`) and `error`. The answer is not stored. The line is written before the
+terminal event; when that fails, the lookup fails too. Tokens count in the
+project chat's usage like those of a chat turn.
+
 ### Approving configuration changes in Studio chat (AGT-5101)
 
 Owner option A uses the [ordinary save paths](../system/contracts/studio-data-repository.md)

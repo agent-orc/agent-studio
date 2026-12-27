@@ -118,6 +118,8 @@ POST /api/runner/project:{projectId}/orchestrator-chat | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups/steer | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups/{followUpId}/send-now | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/lookups | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/stop | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions/ask | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions/preview | Chat
