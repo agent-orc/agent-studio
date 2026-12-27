@@ -72,6 +72,8 @@ public sealed record ProjectCycleTimeResponse(
     public IReadOnlyList<FlowDimensionAggregate> Holds { get; init; } = [];
     public IReadOnlyList<FlowDimensionAggregate> Human { get; init; } = [];
     public IReadOnlyList<CycleTimeThroughputDay> ThroughputPerDay { get; init; } = [];
+    /// <summary>The time after coding split into review and integration lane parts, with the lane's wait reasons (AGT-5393).</summary>
+    public IntegrationLaneSection? IntegrationLane { get; init; }
 }
 
 /// <summary>Per-task response of <c>GET /api/projects/{project}/cycle-time/tasks/{taskKey}</c>.</summary>
@@ -187,7 +189,8 @@ public sealed class ProjectCycleTimeService
         var tasks = ProjectTasks(entry);
         var analyses = AnalyzeProject(entry.Name, entry.Path, normalizedWindow, tasks, since);
         var includeTransitions = string.Equals(detail?.Trim(), TransitionsDetail, StringComparison.OrdinalIgnoreCase);
-        return BuildResponse(entry.Name, project?.Id, project?.ShortCode, normalizedWindow, now, since, analyses, includeTransitions);
+        return BuildResponse(entry.Name, project?.Id, project?.ShortCode, normalizedWindow, now, since, analyses,
+            includeTransitions, tasks);
     }
 
     /// <summary>
@@ -231,7 +234,8 @@ public sealed class ProjectCycleTimeService
         DateTime now,
         DateTime? since,
         IReadOnlyList<TaskCycleAnalysis> analyses,
-        bool includeTransitions = false)
+        bool includeTransitions = false,
+        IReadOnlyList<TaskInfo>? cards = null)
     {
         var completed = analyses.Where(a => a.Row is not null).Select(a => a.Row!).ToList();
         var rows = completed
@@ -305,7 +309,25 @@ public sealed class ProjectCycleTimeService
             Holds = FlowAggregates.BuildDimensions(rows, "systemHold"),
             Human = FlowAggregates.BuildDimensions(rows, "humanWait"),
             ThroughputPerDay = FlowAggregates.BuildThroughputDays(analyses, now, since),
+            IntegrationLane = IntegrationLaneAggregates.Build(rows, CardResolver(cards)),
         };
+    }
+
+    /// <summary>Resolves a lane job id or card key to the card the page can open.</summary>
+    private static Func<string, IntegrationLaneCardRef?> CardResolver(IReadOnlyList<TaskInfo>? cards)
+    {
+        // Built on the first lookup: only the few longest waits name a card.
+        var index = new Lazy<Dictionary<string, TaskInfo>>(() =>
+        {
+            var byHandle = new Dictionary<string, TaskInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var card in cards ?? [])
+            foreach (var handle in new[] { card.Id, card.Key, card.TaskKey })
+                if (!string.IsNullOrWhiteSpace(handle)) byHandle.TryAdd(handle, card);
+            return byHandle;
+        });
+        return handle => index.Value.TryGetValue(handle, out var card)
+            ? new IntegrationLaneCardRef(!string.IsNullOrWhiteSpace(card.Key) ? card.Key! : card.TaskKey, card.Id, card.WatchPath)
+            : null;
     }
 
     private WatchPathEntry? ResolveWatchPath(string handle) => ResolveWatchPath(_scanner, _projects, handle);
@@ -406,6 +428,7 @@ public sealed class ProjectCycleTimeService
         var timelineStamp = Stamp(TaskPaths.TimelineLog(folder));
         var pipelineStamp = Stamp(Path.Combine(folder, PipelineExecutionLog.FileName));
         var postStepsStamp = DirectoryStamp(Path.Combine(folder, "post-steps"));
+        var laneStamp = Stamp(Path.Combine(folder, AgentStudio.Integration.IntegrationLaneEvents.FileName));
         var summary = tokens is not null && tokens.TryGetValue(task.Id, out var found) ? found : null;
         var tokenStamp = (summary?.Calls ?? 0, summary?.LastUpdate?.Ticks ?? 0);
         var dependencyStamp = DependencyStamp(task, byKey);
@@ -418,6 +441,7 @@ public sealed class ProjectCycleTimeService
             && ReferenceEquals(memo.GateEvidence, gates)
             && memo.BackfillStamp == backfillStamp
             && memo.ReviewGateStamp == reviewGateStamp
+            && memo.LaneStamp == laneStamp
             && memo.State == task.State
             && memo.EnteredLaneAt == task.EnteredLaneAt)
         {
@@ -445,7 +469,8 @@ public sealed class ProjectCycleTimeService
             var inFlight = new TaskCycleAnalysis(null, TaskCycleAnalysis.ExcludedNotCompleted)
                 { Deliveries = deliveries };
             _taskMemo[folder] = new TaskMemo(timelineStamp, pipelineStamp, postStepsStamp, tokenStamp,
-                dependencyStamp, gates, backfillStamp, reviewGateStamp, task.State, task.EnteredLaneAt, inFlight);
+                dependencyStamp, gates, backfillStamp, reviewGateStamp, task.State, task.EnteredLaneAt, inFlight)
+                { LaneStamp = laneStamp };
             return inFlight;
         }
 
@@ -486,8 +511,11 @@ public sealed class ProjectCycleTimeService
         IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null;
         if (_attemptAuthority is not null)
             reviewAuthority = _attemptAuthority.GetTaskProjection(taskKey, includeArchived: false).ReviewAttempts;
+        var laneEvidence = laneStamp.Length > 0
+            ? IntegrationLaneFlowEvidence.Build(AgentStudio.Integration.IntegrationLaneEvents.Read(folder))
+            : [];
         var analysis = TaskCycleTimeAnalyzer.Analyze(task, events, pipeline, backfill,
-            gateSpans, reviewAuthority, taskReviewGates);
+            gateSpans, reviewAuthority, taskReviewGates, laneEvidence);
         analysis = analysis with { Deliveries = deliveries };
         if (gateLogs.Malformed && analysis.Row is not null)
             analysis = analysis with { Row = analysis.Row with
@@ -495,7 +523,8 @@ public sealed class ProjectCycleTimeService
         if (analysis.Row is not null)
             analysis = analysis with { Row = FlowTokenAttribution.Apply(analysis.Row, summary, events) };
         _taskMemo[folder] = new TaskMemo(timelineStamp, pipelineStamp, postStepsStamp, tokenStamp,
-            dependencyStamp, gates, backfillStamp, reviewGateStamp, task.State, task.EnteredLaneAt, analysis);
+            dependencyStamp, gates, backfillStamp, reviewGateStamp, task.State, task.EnteredLaneAt, analysis)
+            { LaneStamp = laneStamp };
         return analysis;
     }
 
@@ -670,7 +699,10 @@ public sealed class ProjectCycleTimeService
         (int Count, double Seconds) ReviewGateStamp,
         string State,
         DateTime EnteredLaneAt,
-        TaskCycleAnalysis Analysis);
+        TaskCycleAnalysis Analysis)
+    {
+        public (long Length, long Ticks) LaneStamp { get; init; }
+    }
 
     private static readonly IReadOnlyDictionary<string, CycleTimeBackfillEntry> EmptyBackfill =
         new Dictionary<string, CycleTimeBackfillEntry>();
