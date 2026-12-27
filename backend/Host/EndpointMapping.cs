@@ -93,6 +93,7 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapOperatorNowEndpoints();
+        app.MapOperatorPushEndpoints();
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
