@@ -1658,12 +1658,14 @@ public class TaskStateMachine
     /// in its current lane (within the same project / watch path) and
     /// rewrite every job's <c>order</c> field to a dense 1..N sequence so
     /// the resulting order is stable. Used by the move endpoint when a
-    /// drag-and-drop cross-lane drop carries a desired insertion slot:
-    /// without this the moved folder keeps its source-lane <c>order</c>
-    /// value and snaps to a position the user did not choose.
+    /// move carries a desired insertion slot, for a change of lane and
+    /// inside the lane: without this a card that changed lanes keeps its
+    /// source-lane <c>order</c> value and snaps to a position the user did
+    /// not choose.
     /// </summary>
     /// <returns><c>true</c> when the job was found and the lane was
-    /// rewritten; <c>false</c> when the job cannot be located.</returns>
+    /// rewritten; <c>false</c> when the job cannot be located or an
+    /// <c>order</c> value could not be saved.</returns>
     public bool SetOrderInLane(string jobId, string? watchPath, int targetIndex)
     {
         var info = _scanner.FindJob(jobId, watchPath);
@@ -1687,14 +1689,17 @@ public class TaskStateMachine
         ordered.Add(moved);
         ordered.AddRange(others.Skip(slot));
 
+        var written = true;
         for (int i = 0; i < ordered.Count; i++)
         {
-            TaskJsonFile.UpdateOrder(ordered[i].FolderPath, i + 1, _logger);
+            // A sibling that left the lane since the scan no longer affects its order.
+            written &= TaskJsonFile.UpdateOrder(ordered[i].FolderPath, i + 1, _logger)
+                || (ordered[i] != moved && !Directory.Exists(ordered[i].FolderPath));
             _scanner.PublishCoreFromFolder(ordered[i].FolderPath, ordered[i].WatchPath,
                 ordered[i].ProjectName, ordered[i].State);
         }
         _scanner.InvalidateCache();
-        return true;
+        return written;
     }
 
     internal void OrderReadyByGoal(string watchPath, IReadOnlyList<AgentStudio.Goals.GoalView> goals,

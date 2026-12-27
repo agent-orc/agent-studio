@@ -10,6 +10,8 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+// clock-independent: the fixed lane-entry time is only compared with itself.
+
 /// <summary>
 /// AGT-4775: <c>GET /api/tasks/ready-queue</c> answers Ready in the remote
 /// claim's order, and a lane reorder addressed by card key, as
@@ -74,6 +76,26 @@ public sealed class ReadyQueueEndpointTests : IDisposable
         Assert.Equal("ALP-3", claimOrder[0].Key);
     }
 
+    [Fact]
+    public async Task Move_InsideReadyWithTargetIndex_IsTheReadyQueueOrder()
+    {
+        var entered = new DateTime(2026, 11, 3, 4, 5, 6, DateTimeKind.Utc);
+        SeedTask(_alphaPath, "alpha-unplaced", "ALP-3", 999, entered);
+        await using var factory = BuildFactory();
+        using var client = CreateClient(factory);
+
+        using var move = await client.PostAsJsonAsync("/api/tasks/ALP-3/move",
+            new { targetState = TaskStates.Ready, targetIndex = 0 });
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, move.StatusCode);
+        var cards = await Cards(client, "Alpha Project");
+        Assert.Equal(["ALP-3", "ALP-1", "ALP-2"], cards.Select(card => card.GetProperty("key").GetString()));
+        Assert.Equal(entered, cards[0].GetProperty("enteredLaneAt").GetDateTime().ToUniversalTime());
+        var timeline = TaskPaths.TimelineLog(Path.Combine(_alphaPath, TaskStates.Ready, "alpha-unplaced"));
+        Assert.DoesNotContain(TimelineEventKinds.LaneChanged,
+            File.Exists(timeline) ? await File.ReadAllTextAsync(timeline) : "");
+    }
+
     private static async Task<string?[]> Keys(HttpClient client, string? project)
         => (await Cards(client, project)).Select(card => card.GetProperty("key").GetString()).ToArray();
 
@@ -110,7 +132,7 @@ public sealed class ReadyQueueEndpointTests : IDisposable
         return client;
     }
 
-    private static void SeedTask(string watchPath, string id, string key, int order)
+    private static void SeedTask(string watchPath, string id, string key, int order, DateTime? enteredLaneAt = null)
     {
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(watchPath, state));
@@ -124,6 +146,7 @@ public sealed class ReadyQueueEndpointTests : IDisposable
             title = id,
             state = TaskStates.Ready,
             order,
+            enteredLaneAt,
             agent = "codex",
         }));
     }
