@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
+import { ReadStatus } from '../../../utils/first-load';
 
 export interface ReviewQueueSnapshot {
   queueDepth: number;
@@ -24,6 +25,8 @@ export class ReviewQueueService {
 
   readonly snapshot = signal<ReviewQueueSnapshot | null>(null);
   readonly loading = signal(false);
+  /** Whether `snapshot` comes from an answer (AGT-5403). */
+  readonly read = new ReadStatus(() => this.refresh());
 
   refresh(): void {
     if (!this.http) return;
@@ -31,9 +34,11 @@ export class ReviewQueueService {
     this.http.get<ReviewQueueSnapshot>('/api/runner/auto-review-queue').subscribe({
       next: data => {
         this.snapshot.set(data);
+        this.read.succeed();
         this.loading.set(false);
       },
       error: () => {
+        this.read.fail();
         this.loading.set(false);
       },
     });

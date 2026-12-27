@@ -89,7 +89,8 @@ public sealed class GreenDeployReleaseTests : IDisposable
     [InlineData("running-deploy", "The deploy of production commit {0} has not finished.")]
     [InlineData("not-contained", "Delivery {1} is not in production commit {0}.")]
     [InlineData("old-delivery-live", "Delivery {1} is not in production commit {0}.")]
-    [InlineData("no-delivery", "The card has no recorded delivery commit.")]
+    [InlineData("no-delivery", "No delivery commit can be read for the card.")]
+    [InlineData("unreadable-delivery", "No delivery commit can be read for the card.")]
     [InlineData("unreadable-records", "The production deploy records cannot be read.")]
     [InlineData("no-deploy", "No production deploy is recorded for this project.")]
     public async Task Anything_but_a_green_check_of_the_live_delivery_holds_the_release_and_names_the_reason(
@@ -98,7 +99,7 @@ public sealed class GreenDeployReleaseTests : IDisposable
         await using var host = Factory();
         if (scenario != "setting-off") Enable(host);
         var delivery = scenario is "not-contained" or "old-delivery-live" ? _unmerged : _delivery;
-        if (scenario == "old-delivery-live")
+        if (scenario is "old-delivery-live" or "unreadable-delivery")
         {
             // The first delivery of this card is live, and its verified commit still stands in the folder.
             IntegrationVerificationStore.Write(Folder, new IntegrationVerificationRecord
@@ -107,6 +108,7 @@ public sealed class GreenDeployReleaseTests : IDisposable
             });
         }
         if (scenario != "no-delivery") Deliver(delivery);
+        if (scenario == "unreadable-delivery") await File.WriteAllTextAsync(ReviewSubjectStore.PathFor(Folder), "{");
         if (scenario == "unreadable-check")
         {
             host.Services.GetRequiredService<BatchGateStore>().RecordBaseVerdict(new("alpha", _live, "digest", "fail", "Broken.Test",

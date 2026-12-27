@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map, timer } from 'rxjs';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { FirstLoadComponent } from '../../../../components/first-load/first-load';
 import { ModelLevelIndicatorComponent } from '../../../../components/model-level-indicator/model-level-indicator.component';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { laneName, laneTone } from '../../../../models/lane-presentation';
@@ -13,7 +14,7 @@ import { taskReference } from '../../../work-area';
 import {
   completedOnDay, completedSince, deployNumber, formatUtc, liveDeploy, readyOldestFirst, recentlyCompleted, shortSha, studioInstallation,
 } from '../../models/run-figures';
-import { readValue, runRead } from '../../models/run-read';
+import { firstLoad, settledBy } from '../../../../utils/first-load';
 import type { RunMatrix } from '../../models/run-sources';
 import { recentDeployRecords } from '../../models/run-deploy-records';
 
@@ -38,7 +39,7 @@ const DEVELOP_LABEL: Record<string, string> = { green: 'Green', running: 'Verify
  */
 @Component({
   selector: 'app-run-development',
-  imports: [ModelLevelIndicatorComponent, StatusIndicatorComponent],
+  imports: [FirstLoadComponent, ModelLevelIndicatorComponent, StatusIndicatorComponent],
   templateUrl: './run-development.html',
   styleUrl: './run-development.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -51,20 +52,25 @@ export class RunDevelopmentComponent {
   private readonly clock = toSignal(timer(0, 60_000).pipe(map(() => Date.now())), { initialValue: Date.now() });
 
   private readonly http = inject(HttpClient);
-  protected readonly matrix = runRead(this.http.get<RunMatrix>('/api/deploy/matrix'));
-  protected readonly developStates = runRead(this.http.get<DevelopStateRow[]>('/api/develop-states'));
-  protected readonly developRows = computed(() => (readValue(this.developStates()) ?? [])
+  protected readonly matrix = firstLoad(this.http.get<RunMatrix>('/api/deploy/matrix'));
+  protected readonly developStates = firstLoad(this.http.get<DevelopStateRow[]>('/api/develop-states'));
+  protected readonly developRows = computed(() => (this.developStates.value() ?? [])
     .filter(row => this.scope.includes(row.project)));
-  protected readonly production = computed(() => studioInstallation(readValue(this.matrix())));
-  protected readonly deployRecords = runRead(recentDeployRecords(this.http));
+  protected readonly production = computed(() => studioInstallation(this.matrix.value()));
+  protected readonly deployRecords = firstLoad(recentDeployRecords(this.http));
+  /** The deploy number comes from the records; without them the tile names the version. */
+  protected readonly productionRead = settledBy(this.matrix, this.deployRecords);
   protected readonly currentDeploy = computed(() =>
-    liveDeploy(this.production()?.installation, readValue(this.deployRecords())?.items ?? []));
+    liveDeploy(this.production()?.installation, this.deployRecords.value()?.items ?? []));
   protected readonly productionNumber = computed(() => deployNumber(this.currentDeploy()));
   protected readonly verificationStep = computed(() => this.currentDeploy()?.steps?.find(
     step => /^(?:full[ _-]+)?verification$/i.test(step.name) || step.name.toLowerCase() === 'gate_verify'));
   protected readonly decisionStep = computed(() => this.currentDeploy()?.steps?.find(
     step => step.name.toLowerCase() === 'decision'));
 
+  /** AGT-5403: without a board answer the page shows skeletons, not zeros. */
+  protected readonly board = this.scope.boardRead;
+  protected readonly boardKnown = computed(() => this.board.loadedAt() !== null);
   protected readonly inProgress = computed(() => this.scope.grouped().progress ?? []);
   protected readonly autoReview = computed(() => this.scope.grouped().autoReview ?? []);
   protected readonly running = computed(() => openTasksIn(this.scope.grouped(), [TaskState.Progress, TaskState.AutoReview]));

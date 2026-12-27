@@ -50,6 +50,7 @@ export class GreenDeployReleaseSettingsComponent {
   change(enabled: boolean): void {
     this.draft.set(enabled);
     this.message.set('');
+    this.error.set('');
     // Back at the saved value there is nothing left to verify.
     if (enabled === this.setting()?.enabled) this.verification.set(false);
   }

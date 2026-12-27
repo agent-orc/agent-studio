@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import type { TaskInfo } from '../../models/task.model';
 import { TaskLiveStatusComponent, liveIndicatorTone } from './task-live-status.component';
+import { clock } from './task-live-status.util';
 import { RemoteHostsService } from '../../features/remote-hosts';
 import { TaskReferenceNavigationService } from '../../services/task-reference-navigation.service';
 import { TaskService } from '../../services/task.service';
@@ -103,6 +104,25 @@ describe('TaskLiveStatusComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="task-live-current"]').textContent)
       .toContain('Per-task gate queued (2 of 4) after batch batch-1 paused: fresh gate verdict required');
+  });
+
+  it('shows the reason and the start of a sign-in wait instead of a running state', () => {
+    const since = '2026-12-27T08:15:00Z';
+    fixture.componentRef.setInput('task', task({
+      state: '3-progress',
+      execution: { status: 'running' } as TaskInfo['execution'],
+      liveStatus: { attempt: 1, activeStep: null, nextSteps: [], queue: {
+        kind: 'runner', state: 'capacity-wait', reasonCode: 'codex-sign-in-busy',
+        reason: 'All Codex sign-ins on runner-berlin are in use.', since } },
+    }));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const current = root.querySelector('[data-testid="task-live-current"]')?.textContent;
+    expect(current).toContain(`Waiting for a free sign-in since ${clock(Date.parse(since))}`);
+    expect(root.textContent).toContain('All Codex sign-ins on runner-berlin are in use.');
+    expect(root.textContent).not.toMatch(/running/i);
+    expect(root.querySelector('[data-testid="task-live-status"]')?.getAttribute('data-wait-reason'))
+      .toBe('codex-sign-in-busy');
   });
 
   it('shows a Ready pickup hold without a previous live run', () => {

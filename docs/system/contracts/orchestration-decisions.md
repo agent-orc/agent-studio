@@ -277,6 +277,14 @@ through `MonolithTransitionAdapter.GoalPickup`; the local pickup, the remote
 claim, the board hold, the hold sweep and the starvation watchdog apply the
 same decision.
 
+AGT-5481: `CodexSignInAdmissionPolicy.Decide(CodexSignInFacts)` admits a Codex
+card while the host has more valid sign-in entries than Codex processes. The
+facts are the reported entries, the report time and the start times of the
+active Codex leases on the host. The count in use is the larger of the active
+leases and the busy entries plus the leases since the report. No reported entry
+admits with `codex-sign-ins-not-reported`. The host `CodexSignInGate` submits the
+facts through `MonolithTransitionAdapter.CodexSignIn` under the claim gate.
+
 ## Decision grounds, shadow receipts and active coding choice
 
 AGT-3063 implements AGT-W73 OD-S1 for the `CodingCompletion` profile while it

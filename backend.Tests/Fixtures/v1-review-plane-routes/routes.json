@@ -11,6 +11,18 @@
     "cors preflight: False",
     "permission GET: project.read"
   ],
+  "GET /api/v1/runs/{runId}/artifacts": [
+    "route values: runId",
+    "binds: context:HttpContext, runId:String",
+    "cors preflight: False",
+    "permission GET: runner.service"
+  ],
+  "GET /api/v1/runs/{runId}/artifacts/{artifactId}/content": [
+    "route values: runId, artifactId",
+    "binds: context:HttpContext, runId:String, artifactId:String",
+    "cors preflight: False",
+    "permission GET: runner.service"
+  ],
   "GET /api/v1/runs/{runId}/result-handoff": [
     "route values: runId",
     "binds: runId:String",

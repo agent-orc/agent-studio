@@ -168,6 +168,9 @@ that is already allowed to edit that project's checkout.
   authenticator code, recovery code, or passkey assertion. Verification grants
   one session administration action and expires after five minutes. Sign-in
   itself does not grant step-up authority.
+  Disabling a person asks for confirmation and revokes open sessions immediately.
+  A correct-password sign-in to a disabled account explains its state. A signed-in
+  person with no project access sees a single instruction to ask the owner.
 - The project setting **Release finished cards after a green deploy**
   (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
   person's release decision, so only an active Owner's Studio session changes
@@ -178,9 +181,6 @@ that is already allowed to edit that project's checkout.
   `project.green-deploy-release.set`. The
   [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
   describes what the setting releases.
-  Disabling a person asks for confirmation and revokes open sessions immediately.
-  A correct-password sign-in to a disabled account explains its state. A signed-in
-  person with no project access sees a single instruction to ask the owner.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered
@@ -1259,9 +1259,16 @@ one. Renewal neither creates nor enables an identity; deactivate and activate
 the member to get one. When no member has an identity, the route answers `404
 team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
-team member records; an account that already has an id keeps it. The SM-2 End
-all operator access action also disables team member principals and revokes
-their sessions and grants.
+team member records; an account that already has an id keeps it.
+
+`GET .../team-members/brief` and its details
+`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`workspace.read` as the other team member reads do; they return only goals,
+card titles and documents of projects the person may read, no grant ids, and
+whether the person is the Owner who may renew.
+
+The SM-2 End all operator access action also disables team member principals
+and revokes their sessions and grants.
 
 The Owner sets the team duration with one fresh step-up:
 `PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,

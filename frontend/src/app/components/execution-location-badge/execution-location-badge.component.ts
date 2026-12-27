@@ -38,6 +38,8 @@ export class ExecutionLocationBadgeComponent {
   readonly compact = input(true);
   /** AGT-4034: the status line above already names the host, so the badge does not repeat it. */
   readonly hostNamedElsewhere = input(false);
+  /** AGT-5481: the host holds the run, but no agent works yet, so a live state is not shown as running. */
+  readonly waiting = input(false);
   private readonly aliases = inject(HostAliasService);
   private hostName(value: TaskExecutionLocation, id: string) {
     return this.aliases.display(id, isRawRunnerId(id) ? value.hostDisplayName : null).label;
@@ -52,7 +54,10 @@ export class ExecutionLocationBadgeComponent {
     const state = this.execution()?.state;
     return (state === 'remote-disconnected' || state === 'remote-stale') && !this.execution()?.historical;
   });
-  readonly tone = computed(() => executionLocationTone(this.execution()));
+  readonly tone = computed(() => {
+    const tone = executionLocationTone(this.execution());
+    return this.waiting() && tone === 'running' ? 'neutral' : tone;
+  });
   readonly label = computed(() => {
     const value = this.execution();
     if (!value) return '';
@@ -62,7 +67,7 @@ export class ExecutionLocationBadgeComponent {
     const id = value.runnerId || value.hostDisplayName || value.configuredRunnerId || 'remote';
     return `Host · ${this.hostName(value, id)}`;
   });
-  readonly stateLabel = computed(() => ({
+  readonly stateLabel = computed(() => this.waiting() && executionLocationTone(this.execution()) === 'running' ? 'Waiting on this host' : ({
     'local-running': 'Local running',
     'remote-running': 'Host running',
     'remote-disconnected': 'Host disconnected or stale',

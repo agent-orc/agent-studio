@@ -87,6 +87,9 @@ describe('GreenDeployReleaseSettingsComponent', () => {
     expect(host.querySelector('[role=alert]')!.textContent).toContain('could not be saved');
     expect(find<HTMLInputElement>('green-deploy-release-toggle')!.checked).toBe(true);
     expect(find<HTMLButtonElement>('green-deploy-release-save')!.disabled).toBe(false);
+    // Back at the saved value the failure no longer describes anything.
+    toggle(false);
+    expect(host.querySelector('[role=alert]')).toBeNull();
   });
 
   it('shows the state without a control to a person who is not the Owner', () => {

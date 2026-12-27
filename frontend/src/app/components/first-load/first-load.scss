@@ -1,0 +1,64 @@
+@use '../../../styles/work-panel' as work;
+
+// The content keeps the layout of the tile or panel around it.
+:host { display: contents; }
+
+.first-load__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  // The line box of a tile's number.
+  font-size: var(--studio-font-size-2xl);
+}
+
+.first-load__skeleton--line { display: inline-flex; font-size: var(--studio-font-size-sm); vertical-align: bottom; }
+
+.first-load__bar {
+  display: block;
+  width: 3ch;
+  height: 1lh;
+  border-radius: var(--studio-compat-radius-6);
+  // Neutral on every panel background.
+  background: color-mix(in srgb, var(--studio-text-muted) 16%, transparent);
+  animation: first-load-pulse 1.4s ease-in-out infinite;
+}
+
+.first-load__bar--sub { width: 14ch; max-width: 100%; font-size: var(--studio-font-size-sm); }
+.first-load__skeleton--line .first-load__bar { width: 18ch; }
+
+.first-load__failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--studio-spacing-1);
+}
+
+.first-load__failed--list { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-3); }
+
+// A flush panel sets the inset its rows would have.
+.first-load__failed--list,
+.first-load__stale--list,
+.first-load__rows { padding: var(--first-load-inset, 0); }
+.first-load__rows { display: block; }
+
+.first-load__message { color: var(--studio-fg-muted); font-size: var(--studio-font-size-md); font-weight: 600; }
+
+.first-load__stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.first-load__again { @include work.button; }
+
+@keyframes first-load-pulse {
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-load__bar { animation: none; }
+}

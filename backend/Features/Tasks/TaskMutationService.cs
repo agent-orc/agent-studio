@@ -1954,6 +1954,24 @@ public partial class TaskMutationService
         return status;
     }
 
+    /// <summary>The stored improvement of a card, read under the caller's <see cref="TaskJsonFile.SyncRoot"/>.</summary>
+    internal TaskImprovement? ReadImprovement(TaskInfo card)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(card.FolderPath, "task.json")));
+        return TaskScannerService.ReadImprovement(document.RootElement);
+    }
+
+    /// <summary>AGT-5422: stores or removes <c>task.json.improvement</c>; the improvement service owns the rules.</summary>
+    internal TaskJsonWriteStatus WriteImprovement(TaskInfo card, TaskImprovement? improvement)
+    {
+        var status = improvement is null
+            ? TaskJsonFile.ClearField(card.FolderPath, TaskImprovement.FieldName, _logger, _keyFileWriter)
+            : TaskJsonFile.UpdateFieldWithStatus(card.FolderPath, TaskImprovement.FieldName, improvement, _logger, _keyFileWriter);
+        if (status == TaskJsonWriteStatus.Persisted) Updated(card);
+        else InvalidateUnconfirmedWrite(card, status);
+        return status;
+    }
+
     public bool SetJobRequiresIntegration(string jobId, bool? requiresIntegration, string? watchPath = null)
         => WriteJobRequiresIntegration(jobId, requiresIntegration, watchPath) == TaskJsonWriteStatus.Persisted;
 
@@ -2814,8 +2832,8 @@ public partial class TaskMutationService
     }
 
     internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration,
-        WatchPathEntry destination)
-        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
+        WatchPathEntry destination, TaskImprovement? improvement = null)
+        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination, improvement: improvement);
 
     /// <summary>The stable key a create wrote to task.json, for the create answer.</summary>
     internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
@@ -2876,7 +2894,7 @@ public partial class TaskMutationService
 
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
         bool authenticatedTeamMember = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
-        bool createExact = false)
+        bool createExact = false, TaskImprovement? improvement = null)
     {
         if (TaskSummaryText.IsTooLong(req.Summary) || !CardShortVersion.Valid(req.ShortVersion)) return null;
         var entry = destination ?? ResolveCreationProject(req);
@@ -3117,6 +3135,8 @@ public partial class TaskMutationService
             jobJson["references"] = initialReferences;
         if (acceptanceScope is not null)
             jobJson["acceptanceScope"] = acceptanceScope;
+        if (improvement is not null)
+            jobJson[TaskImprovement.FieldName] = improvement;
         if (!string.IsNullOrWhiteSpace(effectiveModel))
             jobJson["model"] = effectiveModel;
         jobJson["modelExplicit"] = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);

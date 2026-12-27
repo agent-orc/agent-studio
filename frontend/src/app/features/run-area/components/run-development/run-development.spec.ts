@@ -4,6 +4,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GroupedJobs, TaskInfo } from '../../../../models/task.model';
+import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { TaskService } from '../../../../services/task.service';
 import { RunDevelopmentComponent } from './run-development';
 
@@ -27,12 +28,14 @@ function text(root: HTMLElement, testid: string): string {
 describe('RunDevelopmentComponent (AGT-5023)', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify());
 
-  async function render(view: 'overview' | 'completed', matrix: object = { environmentKinds: [], projects: [] }): Promise<HTMLElement> {
+  async function render(view: 'overview' | 'completed', matrix: object = { environmentKinds: [], projects: [] }, boardLoaded = true): Promise<HTMLElement> {
     await TestBed.configureTestingModule({
       imports: [RunDevelopmentComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
     TestBed.inject(TaskService).grouped.set(GROUPED);
+    if (boardLoaded) TestBed.inject(TaskService).boardRead.succeed();
+    TestBed.inject(ProjectLookupService).setWorkspaces([]);
     const fixture = TestBed.createComponent(RunDevelopmentComponent);
     fixture.componentRef.setInput('view', view);
     fixture.detectChanges();
@@ -59,6 +62,16 @@ describe('RunDevelopmentComponent (AGT-5023)', () => {
     const root = await render('overview');
     expect(text(root, 'run-kpi-production')).toContain('reports no Studio installation');
     expect(root.querySelector('[data-testid="run-development-after-deploy"]')).toBeNull();
+  });
+
+  it('states no board number and no empty sentence before the board answered (AGT-5403)', async () => {
+    const root = await render('overview', undefined, false);
+    for (const tile of ['run-kpi-progress', 'run-kpi-ready', 'run-kpi-completed']) {
+      expect(root.querySelector(`[data-testid="${tile}"] [data-testid="first-load-skeleton"]`)).not.toBeNull();
+      expect(text(root, tile)).not.toMatch(/\d/);
+    }
+    expect(text(root, 'run-development-running')).toMatch(/^Running now\s*In Progress and Auto review, longest running first$/);
+    expect(root.textContent).not.toContain('No card waits');
   });
 
   it('lists recently completed cards newest first', async () => {

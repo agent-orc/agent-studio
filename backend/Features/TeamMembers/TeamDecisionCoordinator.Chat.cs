@@ -15,6 +15,16 @@ internal interface ITeamChatDecisionCoordinator
 {
     IReadOnlySet<string> Reachable(TeamScope team, TeamMemberActivationV1 member, IEnumerable<string> operations);
     TeamChatProposalResult? Propose(TeamChatProposalRequest request);
+
+    /// <summary>The second-opinion giver and dispute decider the team file names for the member (AGT-5103).</summary>
+    TeamChatOpinionRelations ReadOpinionRelations(TeamScope team, TeamMemberActivationV1 member);
+    /// <summary>The decision record of an exchange: a new one, or the unfinished one of the same question.</summary>
+    string? OpenOpinion(TeamChatOpinionRequest request);
+    /// <summary>Compares the blind verdicts and asks the named dispute decider once when they differ.</summary>
+    Task<TeamDecisionResult> DecideOpinionAsync(TeamChatOpinionRequest request, string decisionId,
+        ITeamVerdictRunner runner, CancellationToken ct);
+    /// <summary>Records the owner's other choice on the exchange, which gives its members a lesson.</summary>
+    bool OverrideOpinion(TeamChatOpinionOverride request);
 }
 
 public sealed partial class TeamDecisionCoordinator

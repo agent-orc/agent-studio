@@ -53,7 +53,7 @@ public sealed record ProductionReleaseFacts(string Environment, string Commit, P
 }
 
 /// <summary>Facts about one finished, unreleased card that an open card waits for through a release gate.</summary>
-/// <param name="Delivery">Commit of the card's current delivery, or null when none is recorded.</param>
+/// <param name="Delivery">Commit of the card's current delivery, or null when none is recorded or readable.</param>
 /// <param name="Production">One row for each production environment with a recorded deploy; null when the evidence is unreadable.</param>
 public sealed record GreenDeployReleaseFacts(bool SettingOn, string? Delivery, EarlierRelease Earlier,
     IReadOnlyList<ProductionReleaseFacts>? Production);
@@ -77,7 +77,7 @@ public static class GreenDeployReleasePolicy
         if (!facts.SettingOn)
             return Hold("setting-off", "The project does not release finished cards after a green deploy.");
         if (string.IsNullOrWhiteSpace(facts.Delivery))
-            return Hold("delivery-missing", "The card has no recorded delivery commit.");
+            return Hold("delivery-missing", "No delivery commit can be read for the card.");
         if (facts.Earlier == EarlierRelease.TakenBack)
             return Hold("release-taken-back", "A person took back the release of this delivery.");
         if (facts.Earlier == EarlierRelease.Released)

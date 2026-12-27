@@ -8,7 +8,10 @@ namespace AgentStudio.Integration;
 /// </summary>
 public sealed record CurrentDelivery(string Sha, string? VerifiedIn)
 {
-    /// <summary>Null when the card has no recorded delivery, or its last one was superseded by a new attempt.</summary>
+    /// <summary>
+    /// Null when the card has no recorded delivery, its review subject cannot be read,
+    /// or its last delivery was superseded by a new attempt.
+    /// </summary>
     public static CurrentDelivery? Read(string taskFolder)
     {
         var verification = IntegrationVerificationStore.Read(taskFolder);
@@ -17,8 +20,10 @@ public sealed record CurrentDelivery(string Sha, string? VerifiedIn)
         if (ReviewSubjectStore.Read(taskFolder)?.ResultSha is { } sha && ReviewSubjectStore.IsValidResultSha(sha))
             return new(sha.ToLowerInvariant(),
                 verification?.DeliveryShas.Contains(sha, StringComparer.OrdinalIgnoreCase) == true ? verifiedIn : null);
-        // A card without a review subject, such as one integrated by hand, is identified by its verified commit.
-        return verifiedIn is null || File.Exists(ReviewSubjectStore.PathFor(taskFolder) + ".invalidated")
+        // Only a card without a review subject, such as one integrated by hand, is identified by its verified commit.
+        // An unreadable or superseded subject may name a newer delivery than that commit.
+        var subject = ReviewSubjectStore.PathFor(taskFolder);
+        return verifiedIn is null || File.Exists(subject) || File.Exists(subject + ".invalidated")
             ? null : new(verifiedIn, verifiedIn);
     }
 }

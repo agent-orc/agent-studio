@@ -312,6 +312,17 @@ missing or multi-line reason `exclusive-reason-required`. The route needs
 `project.cards.write`; an operator session uses it as `card.exclusive` (T1,
 like `card.route`).
 
+### Improvement
+
+A card can name one loss it should reduce and a target in minutes per finished
+card (AGT-5422). `PUT /api/tasks/{id}/improvement` stores
+`task.json.improvement`, `DELETE` removes it, and the create request accepts
+the same object as `improvement`. The rights are those of `PUT
+/api/tasks/{id}/tags`. After the deploy the server measures the loss again,
+stores the result in the field and writes one `improvement_measured` timeline
+row; the card stays in its lane. Fields, refusals and rules:
+[improvements](../../operations/improvements.md#improvement-of-a-card).
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -2583,7 +2594,8 @@ While it is on, the server releases a card when all of these hold:
   result commit of the review subject, or the verified integration commit of a
   card that has none. That commit, or the integration commit verified to carry
   it, must be an ancestor of the production commit. An older delivery of the
-  same card does not count.
+  same card does not count, and a review subject that cannot be read holds the
+  release.
 - The latest production deploy finished with outcome `succeeded`. An attempt that
   stopped before the switch is ignored, because production kept its commit.
 - A full check of exactly the production commit is recorded as green, and no

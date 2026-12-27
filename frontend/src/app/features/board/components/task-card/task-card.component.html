@@ -81,6 +81,7 @@
     @if (compactReason(); as reason) {
       <app-status-indicator class="task-card__compact-reason" [tone]="reason.tone" [label]="reason.label"
                             [detail]="reason.detail" [compact]="true" testId="task-card-compact-reason" />
+      @if (reason.note) { <p class="task-card__compact-note" data-testid="task-card-compact-note">{{ reason.note }}</p> }
     } @else if (job().state === '4-auto-review') {
       <app-post-processing-activity [job]="job()" />
     }
@@ -274,7 +275,7 @@
             [pinMode]="job().pinMode"
             testId="task-card-model-migration" />
         }
-        <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
+        <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [waiting]="capacityWait()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
         @if (integrationStatus(); as integ) {
           @defer (on immediate) {
             <app-integration-status-badge

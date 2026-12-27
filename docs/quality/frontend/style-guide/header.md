@@ -85,7 +85,8 @@ then green (AGT-5450).
 Needs you (`app-attention-control`) counts open decisions, including Dossier
 gates. A quiet Notices count includes operational signals, backup warnings and
 credential warnings. Both counts equal the rows in their respective sections
-(R3). The button opens the Needs decision view at `#/decisions`, the same
+(R3). Each count stays blank, in its own reserved room, until its sources have
+answered, so a loading header states no zero and nothing beside it moves. The button opens the Needs decision view at `#/decisions`, the same
 destination as the sidebar Decisions item. Its queue is ordered
 by known blocked cards, then occurrence age and identity. The selected decision
 reads its evidence separately from queue membership. Notices open on demand.

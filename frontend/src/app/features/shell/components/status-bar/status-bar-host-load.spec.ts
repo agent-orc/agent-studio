@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HostTelemetryPoint, RemoteHost } from '../../../remote-hosts';
-import { summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
+import { describePlaneHosts, summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
 
 function remoteHost(
   load1: number,
@@ -226,5 +226,19 @@ describe('summarizeStatusBarSlotsByRole', () => {
     expect(summarizeStatusBarSlotsByRole([fresh, unreported])).toMatchObject({
       coding: { active: 3, ceiling: null, hasUtilization: false, hostCount: 2 },
     });
+  });
+});
+
+describe('describePlaneHosts', () => {
+  const plane = { active: 2, ceiling: 6, hasUtilization: true };
+
+  it('names each host with its slot use, and says when a figure is missing', () => {
+    expect(describePlaneHosts('Review', { ...plane, hostCount: 3, hosts: [
+      { id: 'a', name: 'a', active: 2, ceiling: 6 }, { id: 'b', name: 'b', active: 1, ceiling: null }, { id: 'c', name: 'c', active: null, ceiling: 4 },
+    ] })).toBe('Review: 3 hosts connected. a: 2/6 slots busy; b: 1 busy; c: slot usage unavailable.');
+  });
+
+  it('says that the detail is unavailable without a host', () => {
+    expect(describePlaneHosts('Remote coding', { ...plane, hostCount: 0, hosts: [] })).toBe('Remote coding host detail is unavailable.');
   });
 });
