@@ -172,6 +172,7 @@ stores the loss the card should reduce. `POST /api/tasks/` accepts the same
 object as `improvement`. `DELETE /api/tasks/{jobId}/improvement` removes it.
 Both routes accept `project` as a query, need the rights of
 `PUT /api/tasks/{jobId}/tags` and answer `{ "improvement": <the stored field or null> }`.
+An operator session uses them as `card.improvement` (T1, level `free`).
 From the terminal: [`studio-op improvement`](setup/studio-op.md#commands).
 
 The server adds `startMinutesPerCard` and `startDay` from the newest list. A
