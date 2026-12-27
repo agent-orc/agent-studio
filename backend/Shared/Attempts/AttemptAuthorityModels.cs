@@ -132,6 +132,8 @@ public enum AttemptWriteStatus
     SubjectMismatch,
     InvalidState,
     ReceiptPersistenceFailed,
+    /// <summary>AGT-5225: the Claude sign-in already carries its limit of heavy attempts.</summary>
+    ClaudeParallelCap,
 }
 
 public sealed record AttemptWriteResult(

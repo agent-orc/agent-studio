@@ -65,6 +65,7 @@ AgentStudio.Cli.QuotaCacheStore | Singleton | AgentStudio.Cli.QuotaCacheStore
 AgentStudio.Cli.QuotaHistoryStore | Singleton | AgentStudio.Cli.QuotaHistoryStore
 AgentStudio.Cli.QuotaService | Singleton | AgentStudio.Cli.QuotaService
 AgentStudio.Cli.ResetTailAllowanceService | Singleton | AgentStudio.Cli.ResetTailAllowanceService
+AgentStudio.Cli.RunnerSignInRegistry | Singleton | AgentStudio.Cli.RunnerSignInRegistry
 AgentStudio.Cli.SessionRegistry | Singleton | AgentStudio.Cli.SessionRegistry
 AgentStudio.Cli.SessionToTaskIndex | Singleton | AgentStudio.Cli.SessionToTaskIndex
 AgentStudio.Cli.StepMoveService | Singleton | AgentStudio.Cli.StepMoveService
