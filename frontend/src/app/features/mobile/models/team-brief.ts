@@ -1,5 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { countText, sentenceStart } from './decide-item';
+import { countText, sentenceStart } from '../../decide';
 
 /** Why a member or the team does not work; the server names the reason as a code. */
 type TeamStopReason = 'permission-ended' | 'permission-missing' | 'paused' | 'not-onboarded' | 'operator-stop' | 'no-members';

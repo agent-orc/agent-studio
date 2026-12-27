@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   bugsFigure, deploysFigure, environmentsFigure, questionsFigure, quotaFigure, reviewFigure,
-  type AttentionAnswer, type BugsAnswer, type CycleTimeAnswer, type OperationsAnswer, type QuotaAnswer,
+  type BugsAnswer, type CycleTimeAnswer, type OperationsAnswer, type QuotaAnswer,
 } from './round-figures';
+import type { DecideItem } from '../../../decide';
 import type { RoundProject } from './round-project';
 
 const PROJECT: RoundProject = { id: 'PROJ-1', name: 'One', shortCode: 'ONE', workspaceId: 'ws', workspaceName: 'W', segment: 'one' };
@@ -11,22 +12,23 @@ const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 
 describe('questionsFigure', () => {
-  const item = (key: string, hours: number, over: Partial<AttentionAnswer['items'][number]> = {}) => ({
-    occurrenceId: key, subjectKind: 'card', subjectKey: key, cardKey: key, group: 'questions', title: key, waitingSince: ago(hours), project: 'PROJ-1', ...over,
+  const item = (key: string, hours: number, over: Partial<DecideItem> = {}): DecideItem => ({
+    occurrenceId: key, subjectKind: 'card', subjectKey: key, cardKey: key, group: 'questions', title: key, shortText: '', waitingSince: ago(hours), project: 'PROJ-1', ...over,
   });
 
-  it('counts the questions of this project, the oldest first', () => {
-    const figure = questionsFigure({ items: [
+  it('counts the questions of this project and of the whole workspace, the oldest first', () => {
+    const figure = questionsFigure([
       item('A', 2), item('B', 50), item('C', 90, { project: 'PROJ-2' }), item('D', 90, { group: 'stuck' }),
       item('E', 1, { subjectKind: 'record', subjectKey: 'DEC-7', cardKey: undefined }),
-    ] }, PROJECT, NOW);
-    expect(figure).toMatchObject({ value: '3', unit: 'questions', note: 'oldest 2 days', tone: 'warning' });
-    expect(figure.rows.map(row => row.route)).toEqual(['/tasks/B', '/tasks/A', '/decisions/DEC-7']);
+      item('operator-approval.pending|F', 3, { subjectKind: 'attention', cardKey: undefined, project: undefined }),
+    ], 0, PROJECT, NOW);
+    expect(figure).toMatchObject({ value: '4', unit: 'questions', note: 'oldest 2 days', tone: 'warning' });
+    expect(figure.rows.map(row => row.route)).toEqual(['/tasks/B', '/decisions', '/tasks/A', '/decisions/DEC-7']);
   });
 
   it('says when nothing waits and when the server could not read a source', () => {
-    expect(questionsFigure({ items: [], unread: 0 }, PROJECT, NOW)).toMatchObject({ value: '0', note: 'nothing waits', tone: 'plain' });
-    expect(questionsFigure({ items: [item('A', 1)], unread: 1 }, PROJECT, NOW)).toMatchObject({ value: '1', unit: 'question', note: '1 source could not be read', tone: 'warning' });
+    expect(questionsFigure([], 0, PROJECT, NOW)).toMatchObject({ value: '0', note: 'nothing waits', tone: 'plain' });
+    expect(questionsFigure([item('A', 1)], 1, PROJECT, NOW)).toMatchObject({ value: '1', unit: 'question', note: '1 source could not be read', tone: 'warning' });
   });
 });
 

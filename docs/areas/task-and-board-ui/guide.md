@@ -91,13 +91,17 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
 
-The morning round shows where one project stands, through the six people who answer for it. It only reads; it changes nothing.
+The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. Nothing is sent before "Send" on the last page.
 
 | Element | Behaviour |
 |---|---|
 | Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
-| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six |
+| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
 | One person | Portrait, figure, the goals this member leads and the latest report on one page, with the entries behind the figure. Cards, goals, the report and the Studio page of the figure are links |
+| Decisions | The open questions of the project and of the whole workspace stand on the page of a member: releases and deploys with the release manager, an incident of an environment with deployment and hosting, all else with the chief of staff. Each shows its options, what an option leads to and the recommended one; none is chosen for you. A question Studio answers elsewhere has a link. Questions a member asks in a report stay on the Team page |
+| Minutes | Every decision with your answer, what it leads to and "Change". A question without an answer says "No answer yet" and stays open. "Send" sends the answers one after the other and shows for each: "Sent", "Waits for you", "Changed since you read it" or the reason it failed |
+| Second factor | Answers that need it wait until the others are sent. Each one has its own confirmation |
+| Leaving | Chosen answers live in the open page only. Studio asks before you leave while some are not sent |
 | Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |

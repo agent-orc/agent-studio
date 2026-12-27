@@ -364,7 +364,10 @@ lives in `features/mobile/`:
   visible, and at once on return. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page.
-- The Decide page (AGT-5395) lives in `pages/decide/`. `DecideListService`
+- The Decide page (AGT-5395) lives in `pages/decide/`; its two services and their
+  models are in `features/decide/`, shared with the morning round. What a list keeps
+  on the phone and the count on the tab go through `DECIDE_LIST_HOST`
+  (`MobileDecideListHost`); without a host nothing is kept. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
   the tab count (questions and stuck cards) and holds the walk; the address of
   a question is `#/m/decide/<occurrence>`, and `MobileRouteService.replace()`
@@ -480,8 +483,13 @@ session and the routes of Studio. The design is the
   phone view, the desktop does not run meanwhile (`App.shellReplaced`).
 - `app-sub-app-root` is the frame of every sub-app: name, Experiment label and
   the "Studio" control, whose menu holds "Open at start on this device".
+- `SubAppLeaveGuard` asks before a sub-app is left while its page would lose
+  something: at "Studio", a link, browser Back, a typed address and a closing tab.
+  The page sets `loss` to the title and text of the question, else null.
 - The account menu, the More menu below 768 px and the phone menu list the
-  registry; the phone menu only entries with `phone: true`.
+  registry; the phone menu only entries with `phone: true`. The two desktop menus
+  get it through the port `SUB_APP_MENU` (`core/navigation/`), so the shell does not
+  import `features/sub-apps`, whose pages use features of the shell.
 - A sub-app page may add to that bar through `SubAppBar`: `subject` stands under
   the name, `navigation` beside it. It takes link addresses from
   `SubAppRouteService.href(subPath)`; `open(subPath, replace)` changes the page in
@@ -489,9 +497,9 @@ session and the routes of Studio. The design is the
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 The morning round (`features/sub-apps/morning-round/`) is the first sub-app. It
-only reads.
+writes nothing before "Send" on its last page.
 
-- Addresses: `#/apps/morning-round/<project>/all` and `/<role>`. An incomplete
+- Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
   (`atp.studio.morning-round.project`), else the first one.
 - `models/round-role.ts` holds the six roles: order, line under the name, figure
@@ -503,9 +511,21 @@ only reads.
   `statusReason` of its newest completed report, else the first open item.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
-- `reads` in `sub-app.registry.ts` lists every route the page requests.
-  `frontend/e2e/sub-apps/morning-round.spec.ts` fails for a request that is
-  not listed or is not a GET.
+- The decisions (AGT-5497) are the group `questions` of `DecideListService`, for the
+  project and for the whole workspace (operator approvals name no project).
+  `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
+  for the release manager, `environment.incident-open` for deployment and hosting,
+  all else for the chief of staff.
+- `RoundAnswersService` keeps the chosen answers in memory, for as long as the round
+  is open, and sends them one after the other through `DecideQuestionService`, so the
+  requests are those of the Decide page. An answer the server refuses with `step-up-required`
+  waits until the others are sent; each confirmation covers one answer. A changed
+  question loses its answer and is read again; a failed answer stays and can be
+  sent again. An answer in a document gives the document a new revision, so the next question
+  of the same document is read again, and sent only when it still says the same.
+- `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
+  `POST /api/operator/attention/detail` only reads. `frontend/e2e/sub-apps/morning-round.spec.ts`
+  and `morning-round-decisions.spec.ts` fail for a request that is not listed.
 
 ## Manual task creation
 

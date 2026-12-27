@@ -30,6 +30,9 @@
     "cli": [
       "features/cli/index.ts"
     ],
+    "decide": [
+      "features/decide/index.ts"
+    ],
     "deployments": [
       "features/deployments/index.ts"
     ],
