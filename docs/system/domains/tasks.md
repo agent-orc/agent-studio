@@ -1675,6 +1675,11 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   (`lane-changed`) before changing lane, order, version or run authority.
   Omitting the field keeps the existing move behavior. Decisions uses
   `5e-escalated` when retrying a card by moving it to Ready.
+- A successful move answers with an empty body, or with `message` when it could
+  not do what the person expects. Today that is one case (AGT-5487): the push of
+  the card's delivery has started or is done, so the move does not stop the merge. A batch
+  move carries the same sentence in the `message` of the moved item. The rule is
+  in [Pipeline](pipeline.md), "A card that leaves its lane".
 - The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
   the zero-based position in the target lane, applied both for a change of lane
   and inside the lane.

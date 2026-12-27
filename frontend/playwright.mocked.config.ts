@@ -64,6 +64,7 @@ export default defineConfig({
       '**/task-detail/acceptance-attempt-gap-core-first.spec.ts',
       '**/task-detail/triage-merge-status.spec.ts',
       '**/task-detail/parked-cause-copy.spec.ts',
+      '**/task-detail/move-merge-notice.spec.ts',
       '**/task-detail/exclusive-mark.spec.ts',
       '**/perf/board-bundle-lazy.spec.ts',
       '**/perf/board-window-benchmark.spec.ts',

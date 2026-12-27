@@ -78,7 +78,10 @@ function result(data, text) { return { data, text }; }
 function command(summary, run, spec = {}) { return { summary, run, spec, taskProtocol: true }; }
 
 const doneLine = ({ key }) => `${key} done`;
-const linkedDoneLine = item => doneLine(item) + (item.answer.link ? ` ${item.answer.link}` : '');
+const linkedDoneLine = item => [doneLine(item) + (item.answer.link ? ` ${item.answer.link}` : ''),
+  ...noticeLines(item.answer)].join('\n');
+/** What a successful move could not do, in the Studio's own words. */
+const noticeLines = move => move.notice ? [move.notice] : [];
 
 async function batch(keys, act, line = doneLine) {
   needKeys(keys);
@@ -823,7 +826,7 @@ export function workingSetCommands(existing) {
         if (lane !== lanes.ready) return moved;
         const outcomes = moved.data.items.map(item => item.answer);
         const held = outcomes.some(briefCheckHeld);
-        return { data: moved.data, text: outcomes.flatMap(readyMoveLines).join('\n'),
+        return { data: moved.data, text: outcomes.flatMap(move => [...readyMoveLines(move), ...noticeLines(move)]).join('\n'),
           ok: !held, exitCode: held ? EXIT.BRIEF_CHECK_HELD : EXIT.OK };
       } },
     top: command('top KEY... [--force]: put cards first in Ready. Refuses cards outside Backlog or Ready, with a live run lease, or with pending completion unless forced.',
