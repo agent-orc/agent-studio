@@ -412,6 +412,14 @@ public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwn
         slot.RequestWork(work);
     }
 
+    /// <summary>
+    /// The authors of the stored commits by SHA, without their file lists. A
+    /// commit the store does not have is absent. No Git, nothing is queued.
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> CommitAuthors(string? watchPath, IReadOnlyCollection<string> shas)
+        => _store is not null && Read(watchPath).Facts is { } facts
+            ? _store.ReadCommitAuthors(facts.RepoId, shas) : new Dictionary<string, string>();
+
     /// <summary>The manifest of a diff object, from memory or the store. Null when it does not exist yet.</summary>
     public GitDiffObjectManifest? DiffObject(GitPublishedFacts facts, string objectId)
     {
