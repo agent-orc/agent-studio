@@ -705,21 +705,32 @@ public sealed class SummaryGenerationService
         return SummaryAssessmentParser.Merge(policy, parsed, model, parseError);
     }
 
-    internal async Task<string?> GenerateShortVersionAsync(TaskInfo info, string input, CancellationToken ct)
+    internal async Task<ShortVersionAnswer> GenerateShortVersionAsync(TaskInfo info, string input, CancellationToken ct)
     {
         var selection = ResolveStepSelection(info) with { ThinkingLevel = "low" };
-        if (PreviewDeferral(SummaryRequest(info, selection, "", RuntimePromptService.CardShortVersion)) is not null) return null;
+        if (PreviewDeferral(SummaryRequest(info, selection, "", RuntimePromptService.CardShortVersion)) is { } preview)
+            return new(ShortVersionOutcome.Deferred, Error: preview.Error);
         var evidence = SummaryEvidenceAssembler.ReadFromFolder(info, _pipelineLog, _timeline, null);
         var prompt = _prompts.Render(RuntimePromptService.CardShortVersion, new Dictionary<string, string?>
         {
             ["input"] = input,
             ["evidence"] = SummaryEvidenceAssembler.ToPromptJson(evidence, 4096),
         }, new PromptCallContext(info.ProjectName, PipelineCatalogue.SummaryAssessmentStepId, selection.Model));
-        var result = await RunModelAsync(prompt, info, selection, ct, RuntimePromptService.CardShortVersion);
+        SummaryModelResult result;
+        try
+        {
+            result = await RunModelAsync(prompt, info, selection, ct, RuntimePromptService.CardShortVersion);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Short version call threw for {JobId}", info.Id);
+            return new(ShortVersionOutcome.Failed, Error: ex.Message);
+        }
         AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.SummaryGeneration, result.Model, result.Usage,
             result.DurationMs, ok: result.Ok, cliType: result.EffectiveCliType ?? selection.Cli,
             project: info.ProjectName, jobId: info.Id, thinkingLevel: selection.ThinkingLevel);
-        return result.Ok ? result.Summary?.Trim() : null;
+        if (result.Ok) return new(ShortVersionOutcome.Generated, result.Summary?.Trim() ?? "");
+        return new(result.Deferral is null ? ShortVersionOutcome.Failed : ShortVersionOutcome.Deferred, Error: result.Error);
     }
 
     private async Task<SummaryModelResult> RunValidatedSummaryAsync(
@@ -729,8 +740,6 @@ public sealed class SummaryGenerationService
         ct.ThrowIfCancellationRequested();
         var result = await RunModelAsync(prompt, info, selection, ct);
         ct.ThrowIfCancellationRequested();
-        if (result.Deferral is null && ResultFinalizationPolicy.IsWaitingForHost(result.Error))
-            result = result with { Deferral = new(ResultSummaryDeferralKind.HostAvailability) };
         if (result.Deferral is not null) return result;
         if (result.Ok)
         {
@@ -817,7 +826,8 @@ public sealed class SummaryGenerationService
                 {
                     Usage = effectiveUsage,
                     EffectiveCliType = effectiveCli,
-                    Deferral = r.HostWaiting ? new(ResultSummaryDeferralKind.HostAvailability)
+                    Deferral = r.HostWaiting || ResultFinalizationPolicy.IsWaitingForHost(r.Error)
+                        ? new(ResultSummaryDeferralKind.HostAvailability)
                         : r.QuotaDeferred ? AdmissionDeferral(r.QuotaAdmission) : null,
                 };
             return SummaryModelResult.Success(effectiveModel, effectiveUsage, r.ParsedText.Trim(), startedAt, endedAt,
