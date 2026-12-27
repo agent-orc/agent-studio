@@ -540,6 +540,13 @@
       "strategy": "Every team-member chat card (recipient, grounds, notes, proposals, handover) adds a field, a constructor argument and a step to OrchestratorChatService.SendAsync here. Make OrchestratorChatService partial and move the request and envelope records, the member turn steps (recipient and handover selection, member grounds and instructions, reply block parsing for handover, notes, actions and questions) and prompt composition into OrchestratorChatService partial files beside it; OrchestratorChat.cs keeps the constructor wiring and one call per step. Preserve the parse order of reply blocks, the execution gate and the persistence order of user and reply turns.",
       "lines": 2853,
       "bytes": 144091
+    },
+    {
+      "path": "docs/operations/operator-api.md",
+      "status": "measured-backlog",
+      "strategy": "Every card that adds an operator route or field edits this page. Split it into linked feature-owned pages under docs/operations/operator-api/: capacity, claims, runner hosts and queue order; attention, plain reasons, the waiting list and the decision detail; deliveries, deploy preflight and batch triage. Keep studio-op, access and confirmation levels and the route overview in this page, with links at the existing section anchors.",
+      "lines": 993,
+      "bytes": 62305
     }
   ]
 }

@@ -13,11 +13,11 @@ describe('TechnicalDetailsComponent (AGT-5405)', () => {
   let fixture: ComponentFixture<TechnicalDetailsComponent>;
   let http: HttpTestingController;
 
-  beforeEach(() => {
-    TestBed.configureTestingModule({
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
       imports: [TechnicalDetailsComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
-    });
+    }).compileComponents();
     fixture = TestBed.createComponent(TechnicalDetailsComponent);
     http = TestBed.inject(HttpTestingController);
   });
