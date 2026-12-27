@@ -112,6 +112,22 @@ public sealed class GateRunDeadlineTests : IDisposable
     }
 
     [Fact]
+    public void The_deadline_keeps_naming_a_stage_that_runs_on_after_its_parallel_sibling_ended()
+    {
+        using var deadline = new GateRunDeadline(CancellationToken.None);
+        deadline.Arm(TimeSpan.FromMinutes(25));
+        deadline.Enter(GateRunPhases.Verification);
+        deadline.StageStarted("sh first");
+        deadline.StageStarted("sh second");
+        Assert.Equal("sh first, sh second", deadline.Evidence().RunningStage);
+
+        deadline.StageEnded(new BuildTestGateProcessEvidence { Command = "sh second", Phase = "verification", ExitCode = 0 });
+        Assert.Equal("sh first", deadline.Evidence().RunningStage);
+        deadline.StageEnded(new BuildTestGateProcessEvidence { Command = "sh first", Phase = "verification", ExitCode = 0 });
+        Assert.Null(deadline.Evidence().RunningStage);
+    }
+
+    [Fact]
     public async Task A_suite_that_never_ends_returns_a_result_at_the_deadline_and_leaves_no_process()
     {
         if (!OperatingSystem.IsLinux()) return;
