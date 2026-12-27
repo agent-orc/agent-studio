@@ -2822,6 +2822,10 @@ public partial class TaskMutationService
             ? CreateJob(req, initialReferences: null, authenticatedTeamMember: true)
             : null;
 
+    /// <summary>A card promoted from a concept; <paramref name="improvement"/> is null for every card without a loss to reduce.</summary>
+    internal string? CreatePromotedCard(CreateTaskRequest request, TaskImprovement? improvement) =>
+        CreateJob(request, initialReferences: null, improvement: improvement);
+
     internal string? CreatePlannedCard(CreateTaskRequest request, TaskReferences references) =>
         CreateJob(request, references, authenticatedTeamMember: true);
 

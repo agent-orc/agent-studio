@@ -438,7 +438,9 @@ claims its fenced team member lease, receives a bounded `TeamMemberGroundsV1` pa
 runs one read-only digest call. The grounds pack contains only in-scope project
 references, Watcher cases, cards and prior item outcomes. Standard sessions
 allow 24,000 input tokens and 2,500 output tokens. The Improvement scout keeps
-its 9,000-byte source budget. Fleet diagnosis, Design walk and card planning
+its 9,000-byte source budget, of which at most 3,500 bytes hold the
+[measured losses and improvement cards](../../operations/improvements.md#the-improvement-scout).
+Fleet diagnosis, Design walk and card planning
 keep their separate limits.
 
 Before claiming an occurrence, the server estimates the complete session prompt,
