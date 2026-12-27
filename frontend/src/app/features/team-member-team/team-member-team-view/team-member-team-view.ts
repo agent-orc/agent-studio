@@ -6,6 +6,7 @@ import { teamEvaluationProject } from '../team-evaluation.model';
 import { teamEditorProject } from '../team-editor.model';
 import { TeamOverviewComponent, type TeamPageTab } from '../team-overview/team-overview';
 import { TeamManageComponent, type TeamManageTarget } from '../team-manage/team-manage';
+import { NO_TEAM_RIGHTS, teamRights, type TeamRights, type TeamRightsList } from '../team-rights.model';
 import { TeamMemberNameFormComponent } from '../team-member-name-form/team-member-name-form';
 import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
 import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
@@ -106,7 +107,7 @@ export class TeamMemberTeamViewComponent {
   readonly error = signal('');
   readonly busy = signal('');
   readonly showVerification = signal(true);
-  readonly permissionEndsAt = signal<string | null>(null);
+  readonly rights = signal<TeamRights>(NO_TEAM_RIGHTS);
   readonly entries = signal<TeamMemberEntry[]>([]);
   readonly agentRoles = signal<TeamMemberEntry[]>([]);
   readonly items = signal<TeamMemberItem[]>([]);
@@ -115,7 +116,7 @@ export class TeamMemberTeamViewComponent {
     busy: this.busy, error: this.error, failed: (failure, fallback) => this.actionFailed(failure, fallback),
     activated: () => { this.showVerification.set(true); this.load(); } });
   readonly manage = manageActions({ workspaceId: this.workspaceId, entries: this.entries,
-    action: (path, key, rollback, stepUp) => this.action(path, key, rollback, undefined, {}, stepUp) });
+    action: (path, key, rollback, stepUp, body, method) => this.action(path, key, rollback, undefined, body, stepUp, method) });
   readonly reportRatings = signal<TeamMemberReportRating[]>([]);
   readonly budget = signal<TeamMemberBudget | null>(null);
   readonly sheet = signal<TeamMemberSheet | null>(null);
@@ -230,7 +231,7 @@ export class TeamMemberTeamViewComponent {
     const id = this.workspaceId(); if (!id) return;
     this.loading.set(true); this.error.set('');
     const root = `/api/workspaces/${encodeURIComponent(id)}/team-members`;
-    return forkJoin({ list: this.http.get<{ teamMembers: TeamMemberEntry[]; instances?: TeamMemberInstance[]; modelCategories?: string[]; permissionEndsAtUtc?: string | null }>(root),
+    return forkJoin({ list: this.http.get<{ teamMembers: TeamMemberEntry[]; instances?: TeamMemberInstance[]; modelCategories?: string[] } & TeamRightsList>(root),
       budget: this.http.get<TeamMemberBudget>(`${root}/budget`),
       items: this.http.get<TeamMemberItem[]>(`${root}/items`),
       reports: this.http.get<TeamMemberReport[]>(`${root}/reports`) }).subscribe({
@@ -240,7 +241,7 @@ export class TeamMemberTeamViewComponent {
         this.agentRoles.set(data.list.teamMembers);
         this.modelCategories.set(data.list.modelCategories ?? []);
         this.entries.set(this.instanceEntries(data.list.teamMembers, data.list.instances));
-        this.permissionEndsAt.set(data.list.permissionEndsAtUtc ?? null);
+        this.rights.set(teamRights(data.list, this.reviewMembers()));
         this.budget.set(data.budget);
         this.items.set(data.items); this.reports.set(data.reports); this.loading.set(false);
         this.http.get<TeamMemberReportRating[]>(`${root}/reports/ratings`).subscribe({
@@ -364,13 +365,13 @@ export class TeamMemberTeamViewComponent {
   open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
   /** Returns the answer of the server, or null when the action failed or the workspace changed meanwhile. */
   async action<T = unknown>(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {},
-    stepUp?: () => void): Promise<T | null> {
+    stepUp?: () => void, method: 'POST' | 'PUT' = 'POST'): Promise<T | null> {
     const workspace = this.workspaceId();
     if (!workspace) return null;
     this.busy.set(key); this.error.set('');
     try {
-      const answer = await firstValueFrom(this.http.post<T>(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`, body,
-        { headers: changePreviewHeaders(previewId) }));
+      const answer = await firstValueFrom(this.http.request<T>(method, `/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`,
+        { body, headers: changePreviewHeaders(previewId) }));
       if (workspace !== this.workspaceId()) return null;
       this.pendingChange.set(null); this.pendingRetire.set(null);
       this.refreshOverview();
@@ -401,6 +402,11 @@ export class TeamMemberTeamViewComponent {
     } catch {
       this.items.set(before); this.error.set('The decision failed. The previous item state has been restored.');
     } finally { this.busy.set(''); }
+  }
+  /** The header's way to the renewal row of Manage, which continues paused rights. */
+  continueRights(): Promise<void> {
+    this.showPage('manage');
+    return this.manage.run('renew');
   }
   change(entry: TeamMemberEntry, verb: string, previewId?: string): void {
     const instance = entry.activation;

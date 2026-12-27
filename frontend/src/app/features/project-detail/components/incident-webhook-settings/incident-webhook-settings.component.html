@@ -1,32 +1,24 @@
 @if (owner()) {
-  <section class="webhook" aria-labelledby="webhook-title" data-testid="incident-webhook-settings">
-    <header class="webhook__head">
-      <h3 id="webhook-title">Incident notifications</h3>
-      <p>Send production health incident openings and recoveries to an HTTPS webhook. The receiver gets the project, environment, signal, start time, and a link to Studio.</p>
-    </header>
-    <div class="webhook__panel">
-      @if (destination()) {
-        <p>Sending to {{ destination() }}</p>
-      } @else {
-        <p>No webhook configured.</p>
-      }
-      <label class="webhook__field">
-        <span>HTTPS webhook URL</span>
-        <input type="url" autocomplete="off" data-testid="incident-webhook-url"
-               [value]="url()" (input)="url.set($any($event.target).value)"
-               placeholder="https://hooks.example/incident" />
-      </label>
-      <div class="webhook__actions">
-        <button type="button" class="webhook__primary" data-testid="incident-webhook-save"
-                [disabled]="busy() || !url().trim()" (click)="save()">Save webhook</button>
+  <sui-setting-group heading="Incident notifications" data-testid="incident-webhook-settings"
+                     description="Openings and recoveries of production health incidents go to an HTTPS webhook with the project, environment, signal, start time, and a link to Studio.">
+    <sui-setting-row label="HTTPS webhook URL" controlId="incident-webhook-url"
+                     [hint]="destination() ? 'Sending to ' + destination() : 'No webhook configured.'">
+      <input type="url" autocomplete="off" id="incident-webhook-url" data-testid="incident-webhook-url"
+             [value]="url()" (input)="url.set($any($event.target).value)"
+             placeholder="https://hooks.example/incident" />
+    </sui-setting-row>
+    <sui-setting-row>
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      <div class="setting-row__actions">
         @if (destination()) {
-          <button type="button" class="webhook__secondary" data-testid="incident-webhook-test"
-                  [disabled]="busy()" (click)="test()">Send test</button>
-          <button type="button" class="webhook__secondary" data-testid="incident-webhook-remove"
+          <button type="button" class="studio-button studio-button--ghost" data-testid="incident-webhook-remove"
                   [disabled]="busy()" (click)="remove()">Remove</button>
+          <button type="button" class="studio-button studio-button--secondary" data-testid="incident-webhook-test"
+                  [disabled]="busy()" (click)="test()">Send test</button>
         }
+        <button type="button" class="studio-button studio-button--primary" data-testid="incident-webhook-save"
+                [disabled]="busy() || !url().trim()" (click)="save()">Save webhook</button>
       </div>
-      @if (message()) { <p role="status">{{ message() }}</p> }
-    </div>
-  </section>
+    </sui-setting-row>
+  </sui-setting-group>
 }

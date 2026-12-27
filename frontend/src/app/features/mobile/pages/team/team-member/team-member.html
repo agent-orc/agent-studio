@@ -1,0 +1,25 @@
+<app-mobile-page [title]="title()" [lead]="view()?.detail?.purpose ?? null" [context]="view()?.member?.role ?? 'Member'" [back]="true"
+                 (backRequest)="back()" data-testid="mobile-page-team-member">
+  @if (view(); as view) {
+    <article class="m-card" data-testid="team-member-state">
+      <p class="m-meta"><app-status-indicator [compact]="true" [tone]="view.state.tone" [label]="view.state.label" /></p>
+      <h2>{{ view.next }}</h2>
+    </article>
+    <article class="m-card" data-testid="team-member-budget">
+      <p class="m-meta">Weekly budget: {{ view.budget }} percent used</p>
+      <div class="m-bar" role="progressbar" aria-label="Weekly budget" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="view.budget">
+        <i [style.width.%]="view.budget"></i>
+      </div>
+    </article>
+    <p class="m-section">Last results</p>
+    <app-mobile-team-results [results]="view.detail.results" />
+    @if (!view.chat) { <p class="m-meta" data-testid="team-member-silent">{{ view.member.name }} cannot answer in the chat now.</p> }
+  } @else if (state() === 'gone') {
+    <app-mobile-state kind="empty" message="This member is not in the team any more." />
+  } @else {
+    <app-mobile-state [kind]="$any(state())" (retry)="load()" />
+  }
+  @if (view()?.chat) {
+    <button mobileActions type="button" class="btn btn--primary" data-testid="team-member-write" (click)="write()">Write to {{ title() }}</button>
+  }
+</app-mobile-page>

@@ -1,26 +1,27 @@
-<section aria-labelledby="deploy-class-heading" data-testid="deploy-class-settings">
-  <h3 id="deploy-class-heading">Deploy approval</h3>
+<sui-setting-group heading="Deploy approval" data-testid="deploy-class-settings">
   @if (settings(); as current) {
-    <label class="deploy-class__field">
-      Deploy class
-      <select #selected [value]="current.deployClass" [disabled]="!current.canEdit || saving()">
+    <sui-setting-row label="Deploy class" controlId="deploy-class-select"
+                     hint="K1 deploys automatically after a green check. K2 requires Stage, a verified backup and Owner approval. K3 requires Owner approval.">
+      <select #selected id="deploy-class-select" [value]="current.deployClass" [disabled]="!current.canEdit || saving()">
         <option value="K1">K1 · Site without data</option>
         <option value="K2">K2 · Application with user data</option>
         <option value="K3">K3 · Platform</option>
       </select>
-    </label>
-    <p>K1 deploys automatically after a green check. K2 requires Stage, a verified backup and Owner approval. K3 requires Owner approval.</p>
-    <label class="deploy-class__hold">
-      <input #hold type="checkbox" [checked]="current.holdAutomatic" [disabled]="!current.canEdit || saving()" />
-      Hold automatic K1 deployment
-    </label>
-    @if (current.canEdit) {
-      <button type="button" class="btn btn--primary" [disabled]="saving()"
-              (click)="save($any(selected.value), hold.checked)">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
-    } @else { <p>You need permission to change deploy approval.</p> }
-    @if (message()) { <p role="status">{{ message() }}</p> }
-  } @else if (!error()) {
-    <p role="status">Loading deploy settings…</p>
+    </sui-setting-row>
+    <sui-setting-row label="Hold automatic K1 deployment" hint="A green check then does not deploy by itself." controlId="deploy-class-hold">
+      <input #hold id="deploy-class-hold" type="checkbox" [checked]="current.holdAutomatic" [disabled]="!current.canEdit || saving()" />
+    </sui-setting-row>
+    <sui-setting-row [hint]="current.canEdit ? '' : 'You need permission to change deploy approval.'">
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (current.canEdit) {
+        <button type="button" class="studio-button studio-button--primary" [disabled]="saving()"
+                (click)="save($any(selected.value), hold.checked)">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
+      }
+    </sui-setting-row>
+  } @else if (error()) {
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  } @else {
+    <sui-setting-row><p settingHint role="status">Loading deploy settings…</p></sui-setting-row>
   }
-  @if (error()) { <p role="alert">{{ error() }}</p> }
-</section>
+</sui-setting-group>

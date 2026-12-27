@@ -62,7 +62,8 @@ public sealed partial class MergeIntoDevelopRunner
         string branch,
         string pipelineType,
         DeliveryRefResolution delivery,
-        MergeIntoIntegrationResult result)
+        MergeIntoIntegrationResult result,
+        Func<bool>? settlesConflict)
     {
         var releaseGate = IsReleaseBranch(branch);
         var deliveryShas = ContainedDeliveryShas(repoRoot, delivery, result);
@@ -131,7 +132,8 @@ public sealed partial class MergeIntoDevelopRunner
             // A no-op runs nothing, but "no gate applies to this delivery" is
             // a path classification, not a gate run. It stays an explicit
             // NotApplicable receipt, exactly as before AGT-3103.
-            var (_, scopeVerdict) = VerificationScope(jobId, jobFolderPath, repoRoot, sha!, BuildProfileFor(project));
+            var (_, scopeVerdict) = VerificationScope(
+                project, jobId, jobFolderPath, repoRoot, branch, sha!, BuildProfileFor(project), settlesConflict);
             if (scopeVerdict?.Verdict == BuildTestGateVerdict.NotApplicable)
             {
                 IntegrationGateReceipts.Record(
@@ -152,7 +154,7 @@ public sealed partial class MergeIntoDevelopRunner
                 ? UnresolvedPublicationPaths(sha!)
                 : await RunVerificationGateAsync(
                     project, jobId, jobFolderPath, repoRoot, branch, sha!, releaseGate,
-                    guardPaths is null ? null : tree ?? string.Empty, guardPaths).ConfigureAwait(false);
+                    guardPaths is null ? null : tree ?? string.Empty, guardPaths, settlesConflict).ConfigureAwait(false);
             Volatile.Write(ref _integrationGateHolder, null);
             IntegrationGateReceipts.Record(
                 jobFolderPath,
@@ -448,7 +450,8 @@ public sealed partial class MergeIntoDevelopRunner
         string sha,
         bool releaseGate,
         string? guardTree,
-        IReadOnlyList<string>? guardPaths)
+        IReadOnlyList<string>? guardPaths,
+        Func<bool>? settlesConflict)
     {
         if (releaseGate)
         {
@@ -469,7 +472,7 @@ public sealed partial class MergeIntoDevelopRunner
 
         var profile = BuildProfileFor(project);
         var (changedPaths, scopeVerdict) = guardPaths is null
-            ? VerificationScope(jobId, jobFolderPath, repoRoot, sha, profile)
+            ? VerificationScope(project, jobId, jobFolderPath, repoRoot, branch, sha, profile, settlesConflict)
             : (guardPaths, null);
         if (scopeVerdict is not null) return scopeVerdict;
 
@@ -502,7 +505,8 @@ public sealed partial class MergeIntoDevelopRunner
     /// MissingSource failure when no trustworthy scope can be derived.
     /// </summary>
     private (IReadOnlyList<string>? ChangedPaths, BuildTestGateResult? Verdict) VerificationScope(
-        string jobId, string jobFolderPath, string repoRoot, string sha, BuildProfile? profile)
+        string project, string jobId, string jobFolderPath, string repoRoot, string branch, string sha,
+        BuildProfile? profile, Func<bool>? settlesConflict)
     {
         var changedPaths = VerificationChangedPaths(repoRoot, jobId, jobFolderPath, sha);
         // An exact delivery range is unavailable for some fast-forwarded
@@ -527,7 +531,8 @@ public sealed partial class MergeIntoDevelopRunner
             });
         }
 
-        if (!PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot))
+        var documentsOnlyReason = DocumentsOnlySkipReason(project, branch, repoRoot, sha, changedPaths, settlesConflict);
+        if (documentsOnlyReason is not null || !PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot))
         {
             // Written as an explicit receipt: "no gate applies" is itself a
             // gate verdict, and the card must be able to name it.
@@ -536,7 +541,8 @@ public sealed partial class MergeIntoDevelopRunner
                 null,
                 0,
                 string.Empty,
-                "No gate applies to the contained delivery: " + PreDevelopBuildGate.NotApplicableReason + ".",
+                "No gate applies to the contained delivery: "
+                    + (documentsOnlyReason ?? PreDevelopBuildGate.NotApplicableReason) + ".",
                 false,
                 false)
             {
@@ -546,6 +552,28 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         return (changedPaths, null);
+    }
+
+    /// <summary>
+    /// Strategy fast with the post-merge run: why a merge that changes only
+    /// documents has no build gate, or null when the ordinary gate rules decide.
+    /// An unknown or empty diff and a document missing at <paramref name="sha"/>
+    /// keep the gate, because some documents are embedded in assemblies. So does
+    /// a delivery that settles a recorded merge conflict: its publication needs a
+    /// real gate pass.
+    /// </summary>
+    private string? DocumentsOnlySkipReason(string project, string branch, string repoRoot, string sha,
+        IReadOnlyList<string>? changedPaths, Func<bool>? settlesConflict = null)
+    {
+        if (!DocsOnlyDeliveryPolicy.IsDocsOnly(changedPaths) || IsReleaseBranch(branch)) return null;
+        var settings = ProjectSettingsFor(project);
+        if (TestingStrategies.Normalize(TestingStrategies.Resolve(settings)) != TestingStrategies.Fast
+            || PostMergeModeService.Effective(_postMergeMode, project, settings) != IntegrationTestModes.PostMerge
+            || changedPaths!.Any(path => !_git.FileExistsAtCommit(repoRoot, sha, path))
+            || settlesConflict?.Invoke() == true)
+            return null;
+        return $"no gate ran: the delivery changes only documents ({changedPaths!.Count} files); "
+            + "the post-merge run checks the repository rules";
     }
 
     // Integration gates carry no WatchPath, so they stay out of the pipeline-health

@@ -1572,7 +1572,8 @@ public sealed partial class RemoteReviewWorkspace
             {
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
-                    VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
+                    VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
+                    VisualReviewScreenshotBundle.TransferError(AttemptRoot));
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
             if (isSemantic && command.FindingVerifier is not null && execution.Process.Success)

@@ -292,6 +292,7 @@ public static partial class LeaseEndpoints
             TaskScannerService scanner,
             TaskMutationService mutations,
             TaskSessionLog sessions,
+            HostPreparationPauses hostPauses,
             CancellationToken ct) =>
         {
             if (!RunnerMatches(context, req.RunnerId)) return Results.Unauthorized();
@@ -341,6 +342,10 @@ public static partial class LeaseEndpoints
                     return Results.Conflict(new RunLeaseResponse(
                         "PromptMismatch", false, renewed.Lease, promptRejection));
                 if (!renewed.Granted) return Results.Ok(renewed);
+                // The runner names the base commit once, right before it starts
+                // the agent: the environment of this attempt is prepared.
+                if (ReviewSubjectStore.IsValidResultSha(req.CodingBaseCommit))
+                    hostPauses.RecordPrepared(CodingPreparationHolds.Host(renewed.Lease?.Hostname, req.RunnerId), req.AttemptId!);
                 if (ReviewSubjectStore.IsValidResultSha(req.CodingBaseCommit)
                     && FindTask(scanner, req.TaskKey) is { } launchedTask)
                 {
@@ -392,6 +397,7 @@ public static partial class LeaseEndpoints
             HumanReviewEscalation humanReviewEscalation,
             OrchestratorLog orchestratorLog,
             ReviewInputDecisionGateway reviewInputDecisions,
+            HostPreparationPauses hostPauses,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -410,6 +416,10 @@ public static partial class LeaseEndpoints
             await ClaimGate.WaitAsync(ct);
             try
             {
+                var budget = new RemoteClaimFailureBudget(
+                    loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
+                    configuration.GetValue("Runner:RemoteClaimFailureBudget", RemoteClaimFailureBudget.MaxAttempts));
+                var clientId = context.Items["ClientId"] as string;
                 if (route == RemoteLeaseReleaseRoute.LostWorker && !leases.IsCompletionPending(req.TaskKey))
                     await ApplyLostWorkerContinuationAsync(
                         req, scanner, continuations, humanReviewEscalation, orchestratorLog,
@@ -432,7 +442,9 @@ public static partial class LeaseEndpoints
                         preparedRelease = leases.Release(req,
                             beforeActiveRelease: () =>
                             {
-                                if (task is { State: TaskStates.Progress })
+                                if (task is { State: TaskStates.Progress }
+                                    && !hostPauses.RecordFailure(task, host, req.RunnerId, clientId,
+                                        req.AttemptId!, req.Outcome!, req.Detail))
                                     holds.Record(task, host, req.AttemptId!, req.Detail!,
                                         mutations.ReadStashedPendingIntent(task.FolderPath));
                                 stops.Clear(req.TaskKey, req.AttemptId, req.FencingToken, "released");
@@ -443,9 +455,10 @@ public static partial class LeaseEndpoints
                         preparedRelease = leases.Release(req,
                             () => stops.Clear(req.TaskKey, req.AttemptId, req.FencingToken, "released"));
                     }
+                    var failedHost = CodingPreparationHolds.Host(preparedRelease.Lease?.Hostname, req.RunnerId);
                     if (preparedRelease.Outcome == "Released" && task is { State: TaskStates.Progress }
-                        && holds.Recorded(task.FolderPath,
-                            CodingPreparationHolds.Host(preparedRelease.Lease?.Hostname, req.RunnerId), req.AttemptId!))
+                        && (holds.Recorded(task.FolderPath, failedHost, req.AttemptId!)
+                            || hostPauses.Excuses(failedHost, req.AttemptId!)))
                     {
                         var write = leases.CurrentWriteReference(req.TaskKey, $"preparation-release:{req.AttemptId}:{req.LeaseId}");
                         mutations.RollbackStashedPendingIntent(task.FolderPath);
@@ -454,6 +467,7 @@ public static partial class LeaseEndpoints
                             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                                 title: "The repository preparation failure was recorded. Retry moving the card to Ready.",
                                 detail: moved.Message);
+                        await hostPauses.CarryOutAsync(transitions, budget, ct);
                     }
                     return Results.Ok(preparedRelease);
                 }
@@ -466,13 +480,14 @@ public static partial class LeaseEndpoints
                     var task = FindTask(scanner, req.TaskKey);
                     if (task is not null)
                         mutations.RollbackStashedPendingIntent(task.FolderPath);
-                    var budget = new RemoteClaimFailureBudget(
-                        loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
-                        configuration.GetValue("Runner:RemoteClaimFailureBudget", RemoteClaimFailureBudget.MaxAttempts));
                     // A lost worker had started an agent process, so it ends the
                     // chain of consecutive prelaunch failures, as on the Task Server.
                     if (task is not null && route == RemoteLeaseReleaseRoute.LostWorker)
+                    {
                         budget.Reset(task);
+                        hostPauses.RecordPrepared(CodingPreparationHolds.Host(released.Lease?.Hostname, req.RunnerId),
+                            req.AttemptId!, released.Lease?.AcquiredAt);
+                    }
                     if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible)
                     {
@@ -508,6 +523,24 @@ public static partial class LeaseEndpoints
                             ct, releaseWrite);
                     }
                     if (task is { State: TaskStates.Progress }
+                        && route == RemoteLeaseReleaseRoute.PrelaunchInfrastructure
+                        && hostPauses.RecordFailure(task, CodingPreparationHolds.Host(released.Lease?.Hostname, req.RunnerId),
+                            req.RunnerId, clientId, req.AttemptId!, req.Outcome!, req.Detail))
+                    {
+                        var moved = await transitions.MoveAsync(
+                            task.Id, TaskStates.Ready, task.WatchPath, ct,
+                            cause: HostPreparationPauses.AdmissionReason,
+                            authorityWrite: releaseWrite,
+                            suppressProductExecution: true,
+                            transitionCause: LaneChangeCauses.ClaimEnvironmentRetry,
+                            transitionDetail: HostPreparationPauses.AdmissionReason);
+                        if (moved.Status is not (MoveJobStatus.Success or MoveJobStatus.SourceStateMismatch))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "The preparation failure was recorded. Retry moving the card to Ready.",
+                                detail: moved.Message);
+                        await hostPauses.CarryOutAsync(transitions, budget, ct);
+                    }
+                    else if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.PrelaunchInfrastructure)
                     {
                         var decision = budget.Record(task, req.Detail, req.Outcome, released.Lease?.Hostname);
@@ -675,6 +708,7 @@ public static partial class LeaseEndpoints
             DossierMaintenanceService dossierMaintenance,
             RemoteDispatchRejectionStore dispatchRejections,
             AgentStudio.Runner.RemoteClaimDecisionLog claimDecisions,
+            HostPreparationPauses hostPauses,
             OverlapDispatchGuard overlapGuard,
             CliQuotaWaitPolicyService quotaWaitPolicy,
             IModelSelectionService modelSelection,
@@ -723,12 +757,12 @@ public static partial class LeaseEndpoints
             // AGT-5225: a project's own federated credential is no host sign-in.
             ProviderLeaseUse? HostSignInUse(string project, string? cli)
                 => UsesProviderFederation(project, cli) ? null : signIns.Use(req.RunnerId.Trim(), cli);
-            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, bool leaseRefused = false)
+            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, string reason, bool leaseRefused = false)
             {
                 QuotaWaitMarker.Clear(task.FolderPath);
-                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route),
+                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route, reason),
                     source: "remote-claim", host: req.RunnerId);
-                RecordRejection(task, ClaudeParallelCap.Code, ClaudeParallelCap.Reason, leaseRefused: leaseRefused);
+                RecordRejection(task, ClaudeParallelCap.Code, reason, leaseRefused: leaseRefused);
             }
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
@@ -1167,6 +1201,17 @@ public static partial class LeaseEndpoints
                         RunnerClaimStatus.Empty,
                         Message: "runner status recorded; the daemon reports no free host slots")));
 
+                // AGT-5478: a host on which several cards failed to prepare gets
+                // no coding card until its pause ends, and then one at a time.
+                var claimHost = CodingPreparationHolds.Host(req.Hostname, req.RunnerId);
+                await hostPauses.CarryOutAsync(transitions, remoteClaimFailures, ct);
+                var hostPause = hostPauses.Admit(claimHost, req.RunnerId, clientId, (leaseKey, attemptId) =>
+                    leases.Inspect(leaseKey) is { State: "active", Lease: { } testLease } && testLease.AttemptId == attemptId);
+                if (!hostPause.Admitted)
+                    return Results.Ok(WithCapacity(
+                        new RunnerClaimResponse(RunnerClaimStatus.Empty, Message: hostPause.Detail),
+                        HostPreparationPauses.AdmissionReason));
+
                 var admission = capacityTargets is null
                     ? new HostAdmissionVerdict(
                         true, HostAdmissionReasons.NoCentralCeiling, "no central host ceiling is configured")
@@ -1227,7 +1272,7 @@ public static partial class LeaseEndpoints
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
                 string? refusedAcquireMessage = null;
-                var claudeCapHeld = false;
+                string? claudeCapReason = null;
                 // AGT-4692: a card that waits on quota admission keeps its
                 // queue position and the scan continues to the next card in
                 // queue order, bounded so one claim cannot walk an unbounded lane.
@@ -1239,8 +1284,11 @@ public static partial class LeaseEndpoints
                 // acquire is refused records the refusal and the scan resumes
                 // with the next card of the same window, so one card that cannot
                 // take a lease never empties the claim for the cards behind it.
-                var claimHost = CodingPreparationHolds.Host(req.Hostname, req.RunnerId);
-                var scanWindow = eligible.Where(task =>
+                // The one card after a pause is, where possible, a card that has
+                // not failed on this host, so that a card with a defect of its own
+                // does not keep a repaired host paused.
+                var scanWindow = eligible
+                    .OrderBy(task => hostPause.FailedCards.Contains(HostPreparationEvent.CardIdOf(task.WatchPath, task.Id))).Where(task =>
                 {
                     if (preparationHolds.Waiting(task, claimHost) is not { } preparationHold) return true;
                     var reason = preparationHold.RetryAtUtc is { } retryAt
@@ -1544,10 +1592,11 @@ public static partial class LeaseEndpoints
                                 capabilityAdmission.Message);
                             continue;
                         }
-                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse && !leases.HasClaudeRoom(signInUse))
+                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse
+                            && leases.ClaudeRefusal(signInUse) is { } claudeRefusal)
                         {
-                            HoldForClaudeCap(task, quotaPlan);
-                            claudeCapHeld = true;
+                            HoldForClaudeCap(task, quotaPlan, claudeRefusal);
+                            claudeCapReason = claudeRefusal;
                             continue;
                         }
                         var registryProject = projects.FindByStorageLocation(task.WatchPath)
@@ -1673,7 +1722,7 @@ public static partial class LeaseEndpoints
                             Message: nonRemoteCapableProject is not null
                                 ? $"project '{nonRemoteCapableProject}' is not remote-capable: repository URL is not configured"
                                 : capabilityMismatch ?? refusedAcquireMessage
-                                    ?? (claudeCapHeld ? ClaudeParallelCap.Reason : null),
+                                    ?? claudeCapReason,
                             ReprobeCapabilities: reprobeCapabilities.Count == 0
                                 ? null
                                 : reprobeCapabilities.ToArray())));
@@ -1890,7 +1939,7 @@ public static partial class LeaseEndpoints
                             RecordRejection(candidate, RemoteDispatchRejection.CompletionPendingCode,
                                 CompletionPendingReason(refusedPending), leaseRefused: true);
                         else if (acquire.Outcome == ClaudeParallelCap.Code && candidateQuotaPlan is not null)
-                            HoldForClaudeCap(candidate, candidateQuotaPlan, leaseRefused: true);
+                            HoldForClaudeCap(candidate, candidateQuotaPlan, acquire.Message ?? acquire.Outcome, leaseRefused: true);
                         else
                             RecordRejection(candidate, "lease-acquire-refused",
                                 $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}", leaseRefused: true);
@@ -1906,6 +1955,8 @@ public static partial class LeaseEndpoints
                         continue;
                     }
 
+                    if (hostPause.Admission == HostPreparationAdmission.OneCard)
+                        hostPauses.RecordTestCard(claimHost, candidate, taskKey, acquire.Lease.AttemptId!);
                     overlapGuard.Claimed(candidate, acquire.Lease.AttemptId);
                     stops.RetireSuperseded(taskKey, acquire.Lease.AttemptId, acquire.Lease.FencingToken);
                     var stashedIntent = candidate.PendingIntent is null
@@ -2209,6 +2260,7 @@ public static partial class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             ReviewInputDecisionGateway reviewInputDecisions,
             AgentStudio.Projects.RunTimeRecorder runTime,
+            HostPreparationPauses hostPauses,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
             CancellationToken ct) =>
@@ -2334,6 +2386,7 @@ public static partial class LeaseEndpoints
             AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope? resultEnvelope = null;
             string? resultEnvelopeDigest = null;
             var leasedRun = authority.GetRun(attemptId);
+            var runHost = CodingPreparationHolds.Host(leasedRun?.Lease?.HostId, req.RunnerId);
             var worktreeBlocked = (req.GateItems ?? []).Any(item =>
                 item.TrimStart().StartsWith(
                     HumanReviewEscalationCategories.WorktreeBlocked + ":",
@@ -2412,9 +2465,10 @@ public static partial class LeaseEndpoints
             {
                 tokenReceipt = PersistReceipt();
                 if (tokenReceipt is { Persisted: false, StatusCommands: not null }) return false;
-                if (repositoryPreparationFailed && task.State == TaskStates.Progress)
-                    preparationHolds.Record(task, CodingPreparationHolds.Host(leasedRun?.Lease?.HostId, req.RunnerId),
-                        attemptId, req.Reason!, mutations.ReadStashedPendingIntent(task.FolderPath));
+                if (repositoryPreparationFailed && task.State == TaskStates.Progress
+                    && !hostPauses.RecordFailure(task, runHost, req.RunnerId, context.Items["ClientId"] as string,
+                        attemptId, CodingPreparationFailure.ReleaseOutcome, req.Reason))
+                    preparationHolds.Record(task, runHost, attemptId, req.Reason!, mutations.ReadStashedPendingIntent(task.FolderPath));
                 return true;
             }, abandonmentReceipt);
             if (settled.Status == AttemptWriteStatus.ReceiptPersistenceFailed)
@@ -3068,7 +3122,18 @@ public static partial class LeaseEndpoints
                 && queuedContinuation is not { State: TaskStates.Ready, PendingIntent: not null })
                 ContinuationBaseStore.ClearAfterCompletion(task.FolderPath);
             RemoteClaimFailureDecision? claimFailure = null;
-            if (outcome == "environmentfailure" && !repositoryPreparationFailed)
+            // Only an agent that ran proves that the preparation succeeded.
+            if (outcome is "done" or "noop" or "blocked" or "needsinput" or "unknown")
+                hostPauses.RecordPrepared(runHost, attemptId, leasedRun?.Lease?.AcquiredAt);
+            var hostFailure = outcome == "environmentfailure"
+                && (repositoryPreparationFailed
+                    ? hostPauses.Excuses(runHost, attemptId)
+                    : task.State == TaskStates.Progress
+                        && hostPauses.RecordFailure(task, runHost, req.RunnerId, context.Items["ClientId"] as string,
+                            attemptId, CodingPreparationFailure.ReleaseOutcome, reportedReason));
+            if (hostFailure)
+                details["hostPause"] = $"The failure belongs to the pause of host {runHost}; the card keeps its attempts.";
+            else if (outcome == "environmentfailure" && !repositoryPreparationFailed)
             {
                 claimFailure = remoteClaimFailures.Record(task, reportedReason,
                     "runner-environment-preparation-failed",
@@ -3245,13 +3310,14 @@ public static partial class LeaseEndpoints
             if (activeModelFallback is not null && !providerSignInExpired)
                 mutations.DiscardPendingIntent(task.FolderPath);
 
-            if (repositoryPreparationFailed && task.State == TaskStates.Progress)
+            if ((repositoryPreparationFailed || hostFailure) && task.State == TaskStates.Progress)
             {
                 mutations.RollbackStashedPendingIntent(task.FolderPath);
                 var moved = await RequeueCodingPreparationFailureAsync(task, transitions, laneWrite, ct);
                 if (moved.Status != MoveJobStatus.Success)
                     return Results.Conflict(new RemoteRunCompletionResponse(
                         req.TaskKey, reportedOutcome, task.State, moved.Message, RunAttemptId: attemptId));
+                await hostPauses.CarryOutAsync(transitions, remoteClaimFailures, ct);
                 return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, TaskStates.Ready, reportedReason, RunAttemptId: attemptId));
             }

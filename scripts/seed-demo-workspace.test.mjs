@@ -151,6 +151,20 @@ test('two independent generations are byte-identical', () => {
   }, 2);
 });
 
+test('the opinion team is seeded on Demo Platform only when asked for', () => {
+  const instances = (root) =>
+    readJson(join(root, '.metadata', 'team-members', 'ws-default.json')).activations.map((member) => member.instanceId);
+  const root = mkdtempSync(join(tmpdir(), 'demo-seed-opinion-'));
+  try {
+    execFileSync(process.execPath, [SEED, '--root', root, '--opinion-team'], { stdio: 'pipe', windowsHide: true });
+    withSeed((plain) => assert.deepEqual(instances(plain), ['quality-lead-demo-app']));
+    assert.deepEqual(instances(root), ['quality-lead-demo-app',
+      'quality-lead-avery-platform', 'quality-lead-blake-platform', 'quality-lead-casey-platform']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('project identities, committed Dossiers, and tag registry match backend contracts', () => {
   withSeed((root) => {
     const registry = readJson(join(root, '.metadata', 'projects.json'));

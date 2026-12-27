@@ -197,7 +197,7 @@ public sealed class ModelAcceptanceProbeProcessTests
             _contexts = new ProviderAuthProbeContexts(provider => TaskCleanContextStore.Acquire(
                 provider, ProviderAuthProbe.CleanContextIdentity, userHome: home, rootOverride: CleanRoot), _ => { });
             var codex = Path.Combine(_temp.FullName, "codex");
-            File.WriteAllText(codex,
+            ExecutableScript.Write(codex,
                 """
                 #!/bin/sh
                 echo "$$" > cli.pid
@@ -205,8 +205,6 @@ public sealed class ModelAcceptanceProbeProcessTests
                 kill -STOP "$$"
                 wait
                 """);
-            if (OperatingSystem.IsLinux())
-                File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             _options = new RunnerOptions
             {
                 ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",

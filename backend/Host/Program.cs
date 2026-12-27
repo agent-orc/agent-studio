@@ -3,6 +3,7 @@ using AgentStudio.Deploy;
 using AgentStudio.Dispatch;
 using AgentStudio.Docs;
 using AgentStudio.GitHubApp;
+using AgentStudio.Improvements;
 using AgentStudio.Instructions;
 using AgentStudio.Magazine;
 using AgentStudio.TeamMembers;
@@ -410,6 +411,7 @@ builder.Services.AddGitHubApp(registrationOrder);
 builder.Services.AddHostServices(builder.Configuration, registrationOrder);
 builder.Services.AddPersistence();
 builder.Services.AddState();
+builder.Services.AddImprovements(builder.Configuration, builder.Environment, underTestHost, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddInstructions();
 builder.Services.AddIntegration(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddMagazine(underTestHost, publicDemoExecutionProfile, registrationOrder);
@@ -1178,6 +1180,8 @@ watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // the board response also projects generated sidecars, so the validator folds
 // in a counter over the raw path stream.
 app.Services.GetRequiredService<TaskSidecarGeneration>().Attach(watcher);
+// AGT-5413: the workspace feed keeps the owner rows of the timelines until one moves.
+watcher.OnPathChanged += app.Services.GetRequiredService<TimelineLog>().NotePathChanged;
 // AGT-4800: archived card folders are not watched. A card the API restores
 // from the archive is watched again at once instead of at the next timed pass.
 app.Services.GetRequiredService<TaskChangeNotifier>().TaskMoved += move =>

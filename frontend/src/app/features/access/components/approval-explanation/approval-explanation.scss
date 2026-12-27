@@ -1,0 +1,66 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  overflow-wrap: anywhere;
+}
+
+p, blockquote, dl, dd, pre { margin: 0; }
+
+.undo { color: var(--studio-fg-strong); font-weight: 600; }
+
+// The agent's own words sit in a bordered block, apart from what Studio says on any surface.
+.agent {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-surface-muted);
+}
+
+.agent__label { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); }
+
+.source { color: var(--studio-fg-strong); }
+
+.source[data-tone='untrusted'] {
+  padding-inline: var(--studio-spacing-1);
+  border-radius: var(--studio-compat-radius-2);
+  background: color-mix(in srgb, var(--studio-warn) 18%, transparent);
+}
+
+.disclosure {
+  @include m.disclosure-control;
+  justify-self: start;
+}
+
+dl { display: grid; gap: var(--studio-spacing-2); }
+dl[hidden] { display: none; }
+
+dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+}
+
+dt { color: var(--studio-fg-dim); }
+code, pre { font-family: var(--studio-mono); font-size: var(--studio-font-size-sm); }
+
+pre {
+  max-height: 12rem;
+  overflow: auto;
+  padding: var(--studio-spacing-2);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-surface-muted);
+  color: var(--studio-fg-strong);
+  white-space: pre-wrap;
+}
+
+@media (max-width: 640px) {
+  .disclosure { min-height: var(--studio-target-coarse-min); }
+  dl > div { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-1); }
+}

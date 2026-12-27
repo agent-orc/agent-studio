@@ -46,7 +46,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ITeamChatDecisionCoordinator>(sp => sp.GetRequiredService<TeamDecisionCoordinator>());
         registrations.AddSingleton(sp => new ChatMemberProposals(sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
             sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
-            sp.GetRequiredService<PeoplePartnerReviews>()));
+            sp.GetRequiredService<PeoplePartnerReviews>(), sp.GetRequiredService<ChatOpinionService>));
         registrations.AddSingleton<ChatRecipientResolver>();
         registrations.AddSingleton(sp => new ChatHandovers(sp.GetRequiredService<ChatRecipientResolver>(),
             sp.GetRequiredService<TeamDefinitionReader>()));
@@ -55,6 +55,11 @@ internal static class RunnerRegistration
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatFollowUpStore>();
         registrations.AddSingleton<OrchestratorChatTurnService>();
+        registrations.AddSingleton(sp => new ChatOpinionService(sp.GetRequiredService<OrchestratorChatService>(),
+            sp.GetRequiredService<OrchestratorChatTurnService>(), sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
+            sp.GetRequiredService<StudioDecisionStore>(), sp.GetRequiredService<TeamMemberActivationStore>(),
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ChatActionService>(),
+            sp.GetRequiredService<ITokenPricing>(), sp.GetRequiredService<ILogger<ChatOpinionService>>()));
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(
             sp.GetRequiredService<ILogger<OrchestratorRunner>>(),
             sp.GetService<CliUsageParserRegistry>(),
@@ -84,6 +89,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ReviewVerifyReceiptStore>();
         registrations.AddSingleton<RemoteDispatchRejectionStore>();
         registrations.AddSingleton<RemoteClaimDecisionLog>();
+        registrations.AddSingleton<HostPreparationPauses>();
         registrations.AddSingleton<RemoteQueueStarvationWatchdog>();
         registrations.AddSingleton<AutoReviewQueueStagnationWatchdog>();
         registrations.AddSingleton<ReviewClaimStallRecovery>();
@@ -165,6 +171,7 @@ internal static class RunnerRegistration
         // here until the owning runner picks it up on its next lease renewal.
         registrations.AddSingleton<RemoteRunStopRequestStore>();
         registrations.AddSingleton<SteeringFeedbackProjection>();
+        registrations.AddSingleton<OrchestratorFeedReader>();
         registrations.AddSingleton<ProviderRejectionContinuationService>();
         if (!TaskServerPlaneProxy.IsConfigured(hostConfiguration))
             registrations.AddSingleton<TaskServerCpuMonitor>();

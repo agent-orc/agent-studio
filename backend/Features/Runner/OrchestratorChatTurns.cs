@@ -33,6 +33,11 @@ public static class OrchestratorChatTurnEventTypes
     public const string TurnSession = "turn.session";
     /// <summary>AGT-5165: the turn stored an artifact version, labelled "wrote &lt;name&gt;/v&lt;N&gt;".</summary>
     public const string ArtifactVersion = "artifact.version";
+    /// <summary>
+    /// AGT-5103: a second-opinion exchange changed; read the transcript again. The event is not
+    /// part of a turn, so its turn id is the exchange's decision id and it is not replayed.
+    /// </summary>
+    public const string OpinionUpdated = "opinion.updated";
 }
 
 /// <summary>
@@ -101,6 +106,12 @@ public sealed class OrchestratorChatTurnStream
 
     /// <summary>The sender that started the turn. Only this sender may steer its session (AGT-5106).</summary>
     internal ChatSessionSender? Sender { get; init; }
+
+    /// <summary>The second-opinion exchange the turn runs for (AGT-5103).</summary>
+    internal ChatOpinionTurn? Opinion { get; init; }
+
+    /// <summary>The stored reply, set before <see cref="Finished"/> completes.</summary>
+    internal OrchestratorChatTurn? Reply { get; set; }
 
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
@@ -472,10 +483,15 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string? clientId,
         OrchestratorContextKey context,
         ChatSessionSender? sender = null)
+        => Start(projectName, watchPath, request, clientId, context, sender, opinion: null);
+
+    /// <summary>Starts a turn of a second-opinion exchange, or a plain turn without one.</summary>
+    internal OrchestratorChatTurnAccepted Start(string projectName, string watchPath, SendOrchestratorChatRequest request,
+        string? clientId, OrchestratorContextKey context, ChatSessionSender? sender, ChatOpinionTurn? opinion)
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
-            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender };
+            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender, Opinion = opinion };
         stream.FollowUpReported = delivery => RecordDelivery(projectName, watchPath, context, delivery);
         lock (_gate)
         {
@@ -486,6 +502,18 @@ public sealed class OrchestratorChatTurnService : IDisposable
         _ = Task.Run(() => RunAsync(stream, projectName, watchPath, request, clientId, context, sender));
         return new OrchestratorChatTurnAccepted(context.Value, stream.TurnId, stream.Status);
     }
+
+    /// <summary>Waits for a started turn and returns the reply it stored, or null when it stored none.</summary>
+    internal async Task<OrchestratorChatTurn?> ReplyAsync(string contextKey, string turnId)
+    {
+        if (Find(contextKey, turnId) is not { } stream) return null;
+        await stream.Finished.ConfigureAwait(false);
+        return stream.Reply;
+    }
+
+    internal void PublishOpinion(string projectName, string contextKey, string decisionId) =>
+        _outbox.Writer.TryWrite((projectName, new(OrchestratorChatTurnEventTypes.OpinionUpdated, contextKey,
+            decisionId, 0, DateTime.UtcNow, "Second opinion updated")));
 
     /// <summary>Queued follow-up messages of a context, oldest first.</summary>
     public IReadOnlyList<OrchestratorChatFollowUp> FollowUps(string watchPath, OrchestratorContextKey context)
@@ -759,6 +787,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         {
             return _turns.Values.FirstOrDefault(stream =>
                 stream.Status == OrchestratorChatTurnStatus.Running
+                && stream.Opinion is not { Independent: true }
                 && string.Equals(stream.ContextKey, contextKey, StringComparison.Ordinal));
         }
     }
@@ -799,7 +828,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         OrchestratorContextKey context)
     {
         // Host shutdown stops every turn; the queue waits for the next start.
-        if (_followUps is null || _disposed || stream.FollowUpsClaimed) return;
+        if (_followUps is null || _disposed || stream.FollowUpsClaimed || stream.Opinion is { Independent: true }) return;
         if (stream.Status is not (OrchestratorChatTurnStatus.Completed or OrchestratorChatTurnStatus.Stopped)) return;
         try
         {
@@ -847,8 +876,10 @@ public sealed class OrchestratorChatTurnService : IDisposable
             }
             finally
             {
-                SettleHandedFollowUps(watchPath, context);
+                // A giver or dispute decider runs beside the conversation's own turn.
+                if (stream.Opinion is not { Independent: true }) SettleHandedFollowUps(watchPath, context);
             }
+            stream.Reply = reply;
             if (stream.StoppedReplyStored)
                 stream.Finish(OrchestratorChatTurnStatus.Stopped, reply.Id, null);
             else if (string.IsNullOrEmpty(reply.ErrorMessage))

@@ -127,6 +127,11 @@ public sealed record ModelSelectionPolicy
     /// <c>team</c>). A policy written before it has no entry and reads as <c>off</c>.
     /// </summary>
     public QuotaDistributionSetting QuotaDistribution { get; init; } = new();
+    /// <summary>
+    /// AGT-5482: the shared limit of heavy Claude attempts over all hosts. A policy written
+    /// before it has no entry and reads as <see cref="ClaudeParallelSetting.Default"/>.
+    /// </summary>
+    public ClaudeParallelSetting ClaudeParallel { get; init; } = new();
 
     internal static ConsumerModelPolicy DefaultTeamMember { get; } = new(Category: TeamMemberModelCategory.Default);
 
@@ -341,6 +346,32 @@ public sealed class ModelSelectionPolicyStore(
     {
         if (!QuotaDistributionModes.IsValid(mode)) throw new ArgumentException("Unknown quota distribution mode.", nameof(mode));
         lock (_lock) return SavePolicyEdit(Get() with { QuotaDistribution = new(mode) });
+    }
+
+    /// <summary>
+    /// Sets the shared limit of heavy Claude attempts; null means no shared limit (AGT-5482).
+    /// <paramref name="audit"/> receives the previous value. A change without its audit record
+    /// is taken back, and an unchanged value writes nothing.
+    /// </summary>
+    public void SetClaudeParallelLimit(int? limit, Action<int?> audit)
+    {
+        if (!ClaudeParallelSetting.IsValid(limit)) throw new ArgumentOutOfRangeException(nameof(limit));
+        lock (_lock)
+        {
+            var previous = ClaudeParallelSetting.Of(Get());
+            if (previous == limit) return;
+            try
+            {
+                SavePolicyEdit(Get() with { ClaudeParallel = new(limit) });
+                audit(previous);
+            }
+            catch
+            {
+                if (ClaudeParallelSetting.Of(Get()) != previous)
+                    SavePolicyEdit(Get() with { ClaudeParallel = new(previous) });
+                throw;
+            }
+        }
     }
 
     private ModelSelectionPolicy SavePolicyEdit(ModelSelectionPolicy policy) =>

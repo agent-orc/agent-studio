@@ -1,4 +1,5 @@
-<section class="project-urls" data-testid="project-urls-panel">
+<section class="project-urls" [class.project-urls--row]="quickSetup()" data-testid="project-urls-panel">
+  @if (!quickSetup()) {
   <header class="project-urls__head">
     <h2 class="project-urls__title">Project URLs</h2>
     <p class="project-urls__desc">
@@ -6,6 +7,7 @@
       Explorer tree for one-click access.
     </p>
   </header>
+  }
 
   @if (loading()) {
     <div class="project-urls__empty" data-testid="project-urls-loading">Loading…</div>

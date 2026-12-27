@@ -19,10 +19,11 @@ using RClient = Runner::AgentRunner.TaskServerClient;
 namespace AgentStudio.Tests;
 
 /// <summary>
-/// AGT-5225: at most six heavy Claude attempts hold a lease per Claude sign-in,
-/// counted over the leases of every host, coding runs and reviews together.
+/// AGT-5225: a shared limit of heavy Claude attempts per Claude sign-in, counted over
+/// the leases of every host, coding runs and reviews together. Six is the default; the
+/// Owner sets another value or no shared limit (AGT-5482).
 /// </summary>
-public sealed class ClaudeParallelCapTests : IDisposable
+public sealed partial class ClaudeParallelCapTests : IDisposable
 {
     private const string ProjectName = "claude-cap";
     private const string RunnerId = "cap-runner-01";
@@ -104,15 +105,15 @@ public sealed class ClaudeParallelCapTests : IDisposable
         signIns.Observe(OtherRunnerId, CliTypes.Claude, Contract.ProviderAccountDigest.Create(CliTypes.Claude, "account-b"));
         var first = signIns.Use(RunnerId, CliTypes.Claude);
         var second = signIns.Use(OtherRunnerId, CliTypes.Claude);
-        var six = Enumerable.Repeat(first, ClaudeParallelCap.Limit).ToArray();
+        var six = Enumerable.Repeat(first, 6).ToArray();
 
-        Assert.False(ClaudeParallelCap.HasRoom(six, first));
-        Assert.True(ClaudeParallelCap.HasRoom(six, second));
+        Assert.NotNull(ClaudeParallelCap.Refusal(six, first, 6));
+        Assert.Null(ClaudeParallelCap.Refusal(six, second, 6));
 
         // A managed host's environment token names no account: it may be the same one.
         signIns.Observe(OtherRunnerId, CliTypes.Claude, Contract.ProviderAccountDigest.Create(CliTypes.Claude, null));
         Assert.Null(signIns.Use(OtherRunnerId, CliTypes.Claude).SignIn);
-        Assert.False(ClaudeParallelCap.HasRoom(six, signIns.Use(OtherRunnerId, CliTypes.Claude)));
+        Assert.NotNull(ClaudeParallelCap.Refusal(six, signIns.Use(OtherRunnerId, CliTypes.Claude), 6));
     }
 
     [Fact]
@@ -122,8 +123,8 @@ public sealed class ClaudeParallelCapTests : IDisposable
         var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority);
         var attemptId = CreateReview(authority, "CAP-REVIEW", CliTypes.Claude, ModelIds.ClaudeSonnet5, 'a');
         var claimed = authority.ClaimReview(attemptId, ReviewRunnerId, "review-host", 60, "claim", "instance-1").ReviewAttempt!;
-        Assert.True(authority.TryBookClaudeReview(attemptId, claimed.LastFence, Claude));
-        Assert.False(authority.TryBookClaudeReview(attemptId, claimed.LastFence + 1, Claude));
+        Assert.Null(authority.BookClaudeReview(attemptId, claimed.LastFence, Claude));
+        Assert.NotNull(authority.BookClaudeReview(attemptId, claimed.LastFence + 1, Claude));
         for (var index = 1; index <= 5; index++)
             Assert.True(Acquire(leases, $"CAP-{index}", RunnerId, Claude).Granted);
         Assert.False(leases.HasClaudeRoom(Claude));
@@ -220,11 +221,7 @@ public sealed class ClaudeParallelCapTests : IDisposable
         SeedTask(TaskStates.AutoReview, "CAP-R2", CliTypes.Codex, ModelIds.Gpt6Sol, 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
-        await AdvertiseAsync(factory, http, ReviewRunnerId, "review-host", "review-1",
-            Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
-            Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.GitMaterialization,
-            Contract.ReviewCapabilities.SemanticReview, Contract.ReviewCapabilities.LibraryStepV1,
-            Contract.ReviewCapabilities.ToolStepDependencies, Contract.ReviewCapabilities.CodexCheckoutRead);
+        await AdvertiseReviewerAsync(factory, http);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
         var claudeReview = CreateReview(authority, "CAP-R1", CliTypes.Claude, ModelIds.ClaudeSonnet5, 'a');
@@ -269,7 +266,7 @@ public sealed class ClaudeParallelCapTests : IDisposable
             Id = "cap", State = TaskStates.Ready, ProjectName = ProjectName, EnteredLaneAt = now,
             RemoteDispatchRejection = new RemoteDispatchRejection
             {
-                Code = ClaudeParallelCap.Code, Reason = ClaudeParallelCap.Reason, RunnerId = RunnerId,
+                Code = ClaudeParallelCap.Code, Reason = ClaudeParallelCap.Reason(6), RunnerId = RunnerId,
                 RunnerName = RunnerId, RejectedAtUtc = now,
             },
         };
@@ -310,14 +307,14 @@ public sealed class ClaudeParallelCapTests : IDisposable
             lease.FencingToken, lease.RunnerId, lease.AttemptId, lease.AuthorityEpoch, "release-" + lease.LeaseId)).Outcome);
     }
 
-    private AttemptAuthorityService NewAuthority()
+    private AttemptAuthorityService NewAuthority(ModelSelectionPolicyStore? policy = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _workspace,
         }).Build();
         return new AttemptAuthorityService(config, NullLogger<AttemptAuthorityService>.Instance,
-            () => _clock.GetUtcNow().UtcDateTime);
+            () => _clock.GetUtcNow().UtcDateTime, policy: policy);
     }
 
     private static string CreateReview(AttemptAuthorityService authority, string taskKey, string cli, string model, char sha)
@@ -354,6 +351,13 @@ public sealed class ClaudeParallelCapTests : IDisposable
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
     }
+
+    private static Task AdvertiseReviewerAsync(WebApplicationFactory<Program> factory, HttpClient http)
+        => AdvertiseAsync(factory, http, ReviewRunnerId, "review-host", "review-1",
+            Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
+            Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.GitMaterialization,
+            Contract.ReviewCapabilities.SemanticReview, Contract.ReviewCapabilities.LibraryStepV1,
+            Contract.ReviewCapabilities.ToolStepDependencies, Contract.ReviewCapabilities.CodexCheckoutRead);
 
     private static async Task AdvertiseAsync(WebApplicationFactory<Program> factory, HttpClient http,
         string runnerId, string host, string instance, params string[] role)
@@ -402,7 +406,8 @@ public sealed class ClaudeParallelCapTests : IDisposable
         {
             TestHostFactory.RemoveBackgroundHostedServices(services);
             services.AddSingleton(sp => new AttemptAuthorityService(sp.GetRequiredService<IConfiguration>(),
-                NullLogger<AttemptAuthorityService>.Instance, () => _clock.GetUtcNow().UtcDateTime));
+                NullLogger<AttemptAuthorityService>.Instance, () => _clock.GetUtcNow().UtcDateTime,
+                policy: sp.GetRequiredService<ModelSelectionPolicyStore>()));
         });
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {

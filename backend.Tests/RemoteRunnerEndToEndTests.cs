@@ -461,7 +461,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
     ];
 
-    private static async Task RegisterReviewExecutorAsync(
+    internal static async Task RegisterReviewExecutorAsync(
         HttpClient http,
         string runnerId,
         string instanceId)

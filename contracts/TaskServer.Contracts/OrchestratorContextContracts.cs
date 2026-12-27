@@ -220,7 +220,20 @@ public sealed record OrchestratorContextTurnDto(
     public bool ArtifactTurn { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<OrchestratorChatArtifactDto>? Artifacts { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatVerdictDto? Verdict { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatOpinionDto? Opinion { get; init; }
+    /// <summary>JSON of the navigation context and context envelope a user turn was sent with (AGT-5103).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SendContext { get; init; }
 }
+
+/// <summary>The position a team member's answer takes (AGT-5103).</summary>
+public sealed record OrchestratorChatVerdictDto(string Position, string Stance, string? OptionId = null);
+
+/// <summary>Links a turn to its second-opinion exchange (AGT-5103).</summary>
+public sealed record OrchestratorChatOpinionDto(string Role, string QuestionTurnId, string? DecisionId = null, int Turns = 0);
 
 /// <summary>One artifact a reply's turn wrote: a stored version, or why it was not stored.</summary>
 public sealed record OrchestratorChatArtifactDto(string Name, int? Version, string? Kind, string? Rejection);

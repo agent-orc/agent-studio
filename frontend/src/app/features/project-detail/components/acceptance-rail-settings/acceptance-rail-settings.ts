@@ -1,4 +1,6 @@
 import { HttpClient } from '@angular/common/http';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -12,7 +14,7 @@ interface AcceptanceRailSettings {
 @Component({
   selector: 'app-acceptance-rail-settings',
   standalone: true,
-  imports: [PendingButtonDirective],
+  imports: [SettingGroupComponent, SettingRowComponent, PendingButtonDirective],
   templateUrl: './acceptance-rail-settings.html',
   styleUrl: './acceptance-rail-settings.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

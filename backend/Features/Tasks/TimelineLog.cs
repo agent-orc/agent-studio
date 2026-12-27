@@ -86,6 +86,22 @@ public sealed class TimelineLog : IDisposable, AgentStudio.Diagnostics.IBoundedC
 
     private readonly AppendOnlyLogCache _logCache;
 
+    private long _version;
+
+    /// <summary>
+    /// Advances after every append through this log and after every watched
+    /// change of a timeline file. It covers all cards; a reader that needs to
+    /// know which card changed compares the files.
+    /// </summary>
+    internal long Version => Interlocked.Read(ref _version);
+
+    /// <summary>Watcher hook for timeline writes that do not pass <see cref="Append(string, TimelineEvent)"/>.</summary>
+    internal void NotePathChanged(string path)
+    {
+        if (string.Equals(Path.GetFileName(path), TaskPaths.TimelineLogFileName, StringComparison.OrdinalIgnoreCase))
+            Interlocked.Increment(ref _version);
+    }
+
     public TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure = null,
         AppendOnlyLogCache? logCache = null)
     {
@@ -151,6 +167,7 @@ public sealed class TimelineLog : IDisposable, AgentStudio.Diagnostics.IBoundedC
             }
             else
                 DurableJsonlProjection.AppendOnce(path, evt, matchesReceipt, WriteOpts, ReadOpts);
+            Interlocked.Increment(ref _version);
             if (evt.Kind == TimelineEventKinds.IntegrationSucceeded)
                 _structure?.Add(new(evt.Ts, "task timeline", "delivery-integrated", Path.GetFileName(jobFolderPath)));
             return true;

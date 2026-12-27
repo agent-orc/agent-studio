@@ -39,9 +39,24 @@ public sealed record ArtifactIngestRequest(
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
     bool FinalizeResult = false,
-    string? ResultSha = null);
+    string? ResultSha = null,
+    ArtifactUploadProgress? Progress = null);
 
-public sealed record RunnerArtifactUpload(string Path, string ContentBase64);
+/// <summary>
+/// One result file. A server that reads <paramref name="Sha256"/> checks the
+/// decoded content against it; without it the content is stored unchecked, as
+/// an older runner sends it.
+/// </summary>
+public sealed record RunnerArtifactUpload(string Path, string ContentBase64, string? Sha256 = null);
+
+/// <summary>How many of the run's result files the server stored before this request, and how many the run sends.</summary>
+public sealed record ArtifactUploadProgress(int Sent, int Total);
+
+/// <summary>
+/// One refused file of a package. <paramref name="StatusCode"/> and
+/// <paramref name="Reason"/> are the answer the file gets when it is sent alone.
+/// </summary>
+public sealed record ArtifactRefusal(string Path, int StatusCode, string Reason);
 
 public sealed record ArtifactIngestResponse(
     string TaskKey,
@@ -51,7 +66,8 @@ public sealed record ArtifactIngestResponse(
     string? CommitSha = null,
     string? CommitStatus = null,
     bool ResultDocumentGenerated = false,
-    string? ResultDocumentStatus = null);
+    string? ResultDocumentStatus = null,
+    List<ArtifactRefusal>? Refused = null);
 
 public sealed record ArtifactTransferIssue(
     string Path,

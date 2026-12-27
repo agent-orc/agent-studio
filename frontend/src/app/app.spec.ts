@@ -68,6 +68,29 @@ describe('App workspace Feed navigation', () => {
     expect(overlays.orchFeedProject()).toBeNull();
     expect(markSeen).toHaveBeenCalledTimes(2);
   });
+
+  it('polls the feed only while the feed tab or the project overlay shows it (AGT-5413)', () => {
+    localStorage.removeItem('atp.studio.tabs.v1');
+    TestBed.configureTestingModule({
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const start = vi.spyOn(TestBed.inject(OrchestratorFeedStore), 'start').mockImplementation(() => undefined);
+    const app = TestBed.inject(App);
+    vi.spyOn(app as unknown as { initializeStudio(): void }, 'initializeStudio').mockImplementation(() => undefined);
+    app.auth.status.set({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
+    const overlays = TestBed.inject(ProjectOverlaysService);
+    const polls = () => { TestBed.tick(); return start.mock.lastCall?.[0]; };
+
+    app.studioTabState.open({ kind: 'decision-desk' });
+    expect(polls()).toBe(false);
+    app.openWorkspaceFeed();
+    expect(polls()).toBe(true);
+    app.studioTabState.open({ kind: 'decision-desk' });
+    expect(polls()).toBe(false);
+    overlays.orchFeedProject.set('Alpha');
+    expect(polls()).toBe(true);
+    app.ngOnDestroy();
+  });
 });
 
 describe('App boot board reads (AGT-3088)', () => {
