@@ -1242,7 +1242,8 @@ export declare const STATUS_TONE_ICONS: Readonly<Record<StatusTone, StudioIconNa
  * tinted from the `--studio-status-*` tokens. The icon is decorative
  * (`aria-hidden`); the label is the accessible text. An optional `detail`
  * becomes a tooltip and makes the indicator focusable so keyboard users can
- * read it too. `compact` drops the tinted chip for dense rows and tables.
+ * read it too. Without `wrap` the label stays on one line; when it is cut off,
+ * the tooltip shows the full text. `compact` drops the tinted chip for dense rows and tables.
  *
  *   <app-status-indicator tone="success" label="Connected" />
  *
@@ -1307,6 +1308,8 @@ export declare class AppTooltipDirective implements OnDestroy {
     readonly appTooltip: import("@angular/core").InputSignal<string | null>;
     readonly appTooltipTestId: import("@angular/core").InputSignal<string | null>;
     readonly appTooltipDelay: import("@angular/core").InputSignal<number>;
+    /** Element whose text the tooltip shows first while that text is cut off. */
+    readonly appTooltipOverflow: import("@angular/core").InputSignal<HTMLElement | null>;
     readonly appTooltipLinks: import("@angular/core").InputSignal<readonly {
         label: string;
         href: string;
@@ -1321,6 +1324,8 @@ export declare class AppTooltipDirective implements OnDestroy {
     onFocusOut(event: FocusEvent): void;
     hide(): void;
     ngOnDestroy(): void;
+    /** Measured on demand, so a label needs no observer to follow its width. */
+    private content;
     private show;
     private readonly position;
     private addDescription;

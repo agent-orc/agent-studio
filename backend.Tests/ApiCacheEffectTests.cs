@@ -283,10 +283,12 @@ public sealed class ApiCacheEffectTests : IDisposable
         using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var logs = Assert.Single(timeline.BoundedCaches());
         Assert.Equal((nameof(AppendOnlyLogCache), AppendOnlyLogCache.DefaultBudgetBytes), (logs.Owner, logs.LimitBytes));
-        var distances = new TestRunAncestryCache().Reading();
-        Assert.All(new[] { logs, distances }, reading =>
+        var pairs = new TestRunAncestryCache().BoundedCaches().ToArray();
+        Assert.All(pairs.Prepend(logs), reading =>
             Assert.Equal((0L, 0L, 0L), (reading.Hits, reading.Misses, reading.Evictions)));
-        Assert.Equal((nameof(TestRunAncestryCache), 160L * 1024 * 1024), (distances.Owner, distances.LimitBytes));
+        Assert.Equal(["review-ancestry-pairs", "run-ancestry-pairs"], pairs.Select(reading => reading.Cache));
+        Assert.All(pairs, reading => Assert.Equal(nameof(TestRunService), reading.Owner));
+        Assert.Equal(16L * 1024 * 1024, pairs.Sum(reading => reading.LimitBytes));
         Assert.True(typeof(IBoundedCacheOwner).IsAssignableFrom(typeof(TestRunService)));
         Assert.True(typeof(IBoundedCacheOwner).IsAssignableFrom(typeof(GitService)));
     }

@@ -24,7 +24,8 @@ namespace AgentStudio.TestSupport;
 /// <see cref="StaleSuiteRootRetention"/>.
 ///
 /// The same call installs <see cref="TestCliGuard"/>, which puts a stub for
-/// the provider CLIs first on the <c>PATH</c> below the suite root.
+/// the provider CLIs first on the <c>PATH</c> below the suite root, and
+/// <see cref="TestProviderHome"/>, which replaces the sign-in folders of the machine.
 ///
 /// The root also stays <em>short</em>: which base directory it is created in and
 /// how much of the path budget it may spend is
@@ -160,6 +161,9 @@ public static class TestTempRoot
 
             AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDelete(suite);
             _suiteRoot = suite;
+            // Heavy provider processes find a free stand-in sign-in here instead of
+            // waiting for one of the machine (AGT-5448). Reads the redirected temp path.
+            TestProviderHome.Install();
             return suite;
         }
     }

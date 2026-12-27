@@ -154,7 +154,7 @@ test('project owner can set weekly USD and card budgets', async ({ page }) => {
   });
   const slug = project.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/execution`);
   const panel = page.getByTestId('project-settings-panel').getByTestId('workspace-quota');
   await expect(panel).toBeVisible({ timeout: 60_000 });
   await expect(panel).toContainText('Project quota');

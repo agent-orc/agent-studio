@@ -55,7 +55,7 @@ describe('laneChrome', () => {
     expect(lane).toEqual({
       state: TaskState.HumanReview,
       title: lanePresentation(TaskState.HumanReview).name,
-      icon: lanePresentation(TaskState.HumanReview).glyph,
+      icon: lanePresentation(TaskState.HumanReview).icon,
     });
   });
 });

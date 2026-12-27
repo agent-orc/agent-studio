@@ -53,6 +53,7 @@ import { ProjectLookupService } from '../../services/project-lookup.service';
 import { WorkspaceScopeService } from '../../services/workspace-scope.service';
 import { sameProjects } from '../../core/workspace/per-project-reads';
 import { ThemeService } from './services/theme.service';
+import type { ThemePreference } from './services/theme-token-sets';
 import { projectRunnerMode, type ProjectPickupMode } from './studio-shell.auto-pickup';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { TooltipDirective } from 'coding-agent-chat/shared';
@@ -90,9 +91,9 @@ import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent } from '../shell';
 import { EnvironmentFlowComponent } from './components/environment-flow/environment-flow.component';
 import { WorkspaceDeploymentDashboardComponent } from '../deployments';
-import { TaskDefaultsControlComponent } from './components/task-defaults-control/task-defaults-control';
 import { CapacityLineComponent } from '../board/components/capacity-line/capacity-line.component';
 import { DevelopStateIndicatorComponent } from './components/develop-state-indicator/develop-state-indicator.component';
+import { LiveStateControlComponent } from './components/live-state-control/live-state-control';
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -119,7 +120,7 @@ import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -127,8 +128,6 @@ import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
 })
 export class StudioShellComponent {
   readonly environmentOpen = signal(false);
-  readonly defaultCliChange = output<import('../../models/task.model').CliType>();
-  readonly defaultModelChange = output<{ cliType: import('../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   private readonly jobService = inject(TaskService);
   readonly clientService = inject(ClientService);
   /**
@@ -236,6 +235,8 @@ export class StudioShellComponent {
    * settings row stay in sync; the shell just re-exposes the read signal.
    */
   readonly theme = this.themeService.theme;
+  /** Light, dark or system; the desktop account menu sets it (AGT-5402). */
+  readonly themePreference = this.themeService.preference;
 
   /** Bubbles to app.ts so the parent can flip the orchestrator side
    *  sheet open without the shell needing a reference to it. */
@@ -677,10 +678,11 @@ export class StudioShellComponent {
   }
 
   protected readonly decisionLaneSum = computed(() => {
-    const { escalatedCount, humanReviewCount } = this.r3.counts();
+    const { escalatedCount, humanReviewCount, pendingReleaseCount } = this.r3.counts();
     return sumSentence([
       { label: laneName(TaskState.Escalated), value: escalatedCount },
       { label: laneName(TaskState.HumanReview), value: humanReviewCount },
+      ...(pendingReleaseCount ? [{ label: 'Pending releases', value: pendingReleaseCount }] : []),
     ]);
   });
   readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
@@ -909,6 +911,10 @@ export class StudioShellComponent {
     this.themeService.toggle();
   }
 
+  setThemePreference(preference: ThemePreference): void {
+    this.themeService.set(preference);
+  }
+
   /** Project's registry shortCode (e.g. "ASS") when known, else the full
    *  display name. Keeps project-scoped tab titles short and scannable while
    *  degrading cleanly for projects without a registry shortCode. */
@@ -928,6 +934,7 @@ export class StudioShellComponent {
 
   private projectAreaLabel(section: string | undefined): string | null {
     const rail = resolveProjectSection(section).rail;
+    if (rail.startsWith('settings/')) return 'Settings';
     if (rail === 'deploy') return 'Deploy';
     if (rail === 'operations') return 'Operations';
     if (rail === 'studio-releases' || rail === 'releases') return 'Releases';

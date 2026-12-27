@@ -137,13 +137,14 @@
             }
           </div>
         }
-        <div data-task-section="result" tabindex="-1" #result>
-          @defer (on viewport(result); when activePane() === 'result') {
+        <div data-task-section="result" tabindex="-1">
+          <button type="button" class="studio-button studio-button--ghost" data-testid="full-result"
+                  [attr.aria-expanded]="resultExpanded()" (click)="resultExpanded.set(!resultExpanded())">
+            <app-disclosure-marker [open]="resultExpanded()" />
+            Full result
+          </button>
+          @if (resultExpanded()) {
             <ng-container *ngTemplateOutlet="protocolPane; context: { $implicit: 'protocol' }" />
-          } @placeholder {
-            <section class="pane detail__section">
-              <h2 class="detail__section-title">Result</h2>
-            </section>
           }
         </div>
       </div>

@@ -27,7 +27,8 @@
   color: var(--status-tone);
   font-size: 12px;
   font-weight: 600;
-  line-height: 1.2;
+  // Whole pixels: a fractional line box rounds the 12px text off the middle.
+  line-height: 14px;
   white-space: nowrap;
 
   &:focus-visible {
@@ -64,6 +65,9 @@
 .status-indicator__icon {
   display: inline-flex;
   flex: 0 0 auto;
+
+  // Without this the SVG sits on a text baseline, above the middle of its box.
+  > app-studio-icon { display: inline-flex; }
 }
 
 .status-indicator__label {
@@ -72,7 +76,7 @@
   text-overflow: ellipsis;
 }
 
-.status-indicator--wrap { white-space: normal; align-items: flex-start; }
+.status-indicator--wrap { white-space: normal; }
 .status-indicator--wrap .status-indicator__label {
   overflow: visible;
   text-overflow: clip;

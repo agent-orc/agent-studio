@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import type { Subscription } from 'rxjs';
 import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
+import type { IconName } from '../../../models/icon-name';
 import { TaskService } from '../../../services/task.service';
 import { shortModelName } from '../../../services/format.util';
 import { ClientService } from '../../../services/client.service';
@@ -42,6 +43,8 @@ export interface ActiveFilterPill {
   label: string;
   /** Optional CSS colour for the leading swatch (tag colour, project colour). */
   swatch: string | null;
+  /** Optional leading icon. */
+  icon?: IconName;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -427,6 +430,7 @@ export class BoardFiltersService {
         kind: 'type', kindLabel: 'Type', value: t,
         label: `Type: ${typeFilterLabel(t)}`,
         swatch: null,
+        icon: TYPE_FILTER_ICONS[t],
       });
     }
     const byId = this.tagRegistryStore.byId();
@@ -936,11 +940,13 @@ function releaseTargetRef(key: string | null | undefined): string {
   return (key ?? '').trim().toUpperCase();
 }
 
+const TYPE_FILTER_ICONS: Readonly<Record<string, IconName | undefined>> = { bug: 'bug', feature: 'sparkles', chore: 'circle' };
+
 function typeFilterLabel(value: string): string {
   switch (value) {
-    case 'bug': return '🐞 Bugs';
-    case 'feature': return '✨ Features';
-    case 'chore': return '· Chores';
+    case 'bug': return 'Bugs';
+    case 'feature': return 'Features';
+    case 'chore': return 'Chores';
     default: return value;
   }
 }

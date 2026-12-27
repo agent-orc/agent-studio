@@ -59,12 +59,13 @@ public sealed class MonolithDecisionBoundaryTests
 
     /// <summary>
     /// Library helpers a routed decider may call: they validate an operator's
-    /// Retry integration intent, read the effect of a settled admission, or
-    /// explain a refusal or park reason. They choose no transition.
+    /// Retry integration intent, read the effect of a settled admission,
+    /// classify a refusal, or explain a refusal or park reason. They choose no transition.
     /// </summary>
     private static readonly IReadOnlySet<string> LibraryHelpers = new HashSet<string>(StringComparer.Ordinal)
     {
         "MonolithTransitionAdapter.GateEnvironmentRetryPolicyOperatorReplayRefusal",
+        "MonolithTransitionAdapter.GateEnvironmentRetryPolicyRefusalKind",
         "MonolithTransitionAdapter.GateEnvironmentRetryPolicyParkedReason",
         "MonolithTransitionAdapter.RemoteDeliveryReplayRefusal",
         "MonolithTransitionAdapter.ExplainRemoteDeliveryReplayRefusal",

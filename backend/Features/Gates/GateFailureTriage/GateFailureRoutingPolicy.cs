@@ -95,6 +95,7 @@ public static class GateFailureRoutingPolicy
 {
     internal const string EvidenceRetryWithoutPassedReview = "gate-evidence-no-passed-review";
     internal const string RunBudgetUnchanged = "run-budget-unchanged-subject";
+    internal const string TransportRetrySpent = "transport-gate-retry-spent";
     private const string EvidenceRetry = "gate-evidence-retry";
 
     /// <summary>One fix round per delivery SHA. A round that changes nothing leaves the same SHA red.</summary>
@@ -122,7 +123,7 @@ public static class GateFailureRoutingPolicy
                     if (facts.GateHostOutageSinceUtc is { } since && !facts.GateHostOutageExpired)
                         return new(GateFailureRouteAction.WaitForGateHost, null, "gate-host-reachable", since);
                     return new(GateFailureRouteAction.ParkExhausted,
-                        GateFailureParkCategories.EnvironmentExhausted, "transport-gate-retry-spent",
+                        GateFailureParkCategories.EnvironmentExhausted, TransportRetrySpent,
                         facts.GateHostOutageSinceUtc);
                 }
                 // AGT-5316: a used-up run budget without a red test repeats on
@@ -178,12 +179,27 @@ public static class GateFailureRoutingPolicy
     }
 
     /// <summary>
+    /// The route that ends a wait for the gate host whose replay was refused
+    /// for good (AGT-5438). It keeps the outage start, which identifies the
+    /// receipt as the end of this wait.
+    /// </summary>
+    public static GateFailureRoute EndHostWait(GateFailureRoute wait)
+        => new(GateFailureRouteAction.ParkExhausted, GateFailureParkCategories.EnvironmentExhausted,
+            TransportRetrySpent, wait.GateHostOutageSinceUtc);
+
+    private static string Sentence(string text) => text.Trim().TrimEnd('.') + ".";
+
+    /// <summary>
     /// The park reason the card shows. It names the class, the fingerprint, and
     /// for an undecidable failure the evidence that would have decided it, so
     /// the person it reaches does not need to open the gate log to learn why.
     /// </summary>
-    public static string ParkReason(GateFailureTriage triage, GateFailureRoute route, string? causeKey = null)
+    /// <param name="replayRefusal">Why the replay after a gate host wait was refused, or null.</param>
+    public static string ParkReason(GateFailureTriage triage, GateFailureRoute route, string? causeKey = null,
+        string? replayRefusal = null)
     {
+        if (route.Action == GateFailureRouteAction.WaitForGateHost && replayRefusal is not null)
+            return $"Waiting for the gate host to answer. Last retry refused: {Sentence(replayRefusal)}";
         if (route.Action == GateFailureRouteAction.WaitForGateHost)
             return $"Waiting for the gate host since {route.GateHostOutageSinceUtc:yyyy-MM-dd HH:mm}Z. "
                 + "Integration resumes automatically with the retained review when the host answers.";
@@ -209,7 +225,9 @@ public static class GateFailureRoutingPolicy
                 "The bounded replay ladder is spent and origin still refuses this host's Git credential; reconnect the GitHub App or repair the host credential, then use Retry integration.",
             _ when route.Reason == "environment-replay-budget-spent" =>
                 "The bounded environment replay ladder is spent or disabled for this project; repair the gate host, then use Retry integration.",
-            _ when route.Reason == "transport-gate-retry-spent" =>
+            _ when route.Reason == TransportRetrySpent && replayRefusal is not null =>
+                $"The integration check cannot be repeated: {Sentence(replayRefusal)}",
+            _ when route.Reason == TransportRetrySpent =>
                 "The same exact-subject gate was retried after a transport failure and remains unavailable; repair the gate transport, then retry the gate.",
             _ when route.Reason == "automatic-fix-rounds-disabled" =>
                 "Automatic fix rounds are disabled for this project; start a steer round with the failing items.",
@@ -217,7 +235,8 @@ public static class GateFailureRoutingPolicy
                 "The same preparation failure remains after two automatic fix rounds; correct the named rule before retrying.",
             _ => "The bounded fix round is spent and the gate is still red on the same delivery.",
         };
-        if (route.GateHostOutageSinceUtc is { } outageStart)
+        // A refused replay means the host answered again, so no outage is named.
+        if (replayRefusal is null && route.GateHostOutageSinceUtc is { } outageStart)
             detail += $" The gate host has been unreachable since {outageStart:yyyy-MM-dd HH:mm}Z.";
         var kind = triage.Kind is null ? string.Empty : $"/{triage.Kind}";
         return HumanReviewEscalation.FormatReason(

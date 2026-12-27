@@ -237,3 +237,12 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
+
+.td-header__short-version {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+
+  small { color: var(--studio-fg-dim); }
+}

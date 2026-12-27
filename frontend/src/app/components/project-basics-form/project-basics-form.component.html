@@ -1,7 +1,8 @@
-<div class="pbf" [attr.data-testid]="fieldTestid('form')">
+<div class="pbf" [class.pbf--settings]="topic() !== 'all'" [attr.data-testid]="fieldTestid('form')">
+  @if (topic() === 'all' || topic() === 'general') {
   <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('identity-title')">
     <header class="pbf__section-head">
-      <span class="pbf__step" aria-hidden="true">1</span>
+      @if (topic() === 'all') { <span class="pbf__step" aria-hidden="true">1</span> }
       <div>
         <h3 class="pbf__section-title" [id]="fieldTestid('identity-title')">Identity</h3>
         <p class="pbf__section-desc">How the project appears across Agent Studio and in task keys.</p>
@@ -83,17 +84,37 @@
     </div>
   </section>
 
-  @if (showCodeLocation()) {
+  }
+  @if (showCodeLocation() && (topic() === 'all' || topic() === 'repository')) {
   <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('code-title')">
     <header class="pbf__section-head">
-      <span class="pbf__step" aria-hidden="true">2</span>
+      @if (topic() === 'all') { <span class="pbf__step" aria-hidden="true">2</span> }
       <div>
         <h3 class="pbf__section-title" [id]="fieldTestid('code-title')">Code location</h3>
-        <p class="pbf__section-desc">Optional now. You can finish or change these paths later in Project Settings.</p>
+        <p class="pbf__section-desc">{{ topic() === 'all' ? 'Optional now. You can finish or change these paths later in Project Settings.' : 'The URL and local paths used to access this project’s code.' }}</p>
       </div>
     </header>
     <div class="pbf__grid">
-      <label class="pbf__field pbf__field--full">
+      <label class="pbf__field pbf__field--full" data-setting-key="repository-url">
+        <span class="pbf__label">Repository URL</span>
+        <input class="pbf__input"
+               type="url"
+               autocomplete="url"
+               placeholder="https://github.com/acme/my-repo"
+               [attr.data-testid]="fieldTestid('repository-url')"
+               [disabled]="disabled()"
+               [attr.aria-invalid]="errorFor('repositoryUrl') ? 'true' : null"
+               [ngModel]="repositoryUrl()"
+               (ngModelChange)="repositoryUrl.set($event)"
+               (blur)="markTouched('repositoryUrl')" />
+        <span class="pbf__hint">{{ networked()
+          ? 'Studio clones this URL on the server when you create the project without a checkout path. The server must have Git read access.'
+          : 'An http(s) URL used for navigation and remote checkout.' }}</span>
+        @if (errorFor('repositoryUrl'); as error) {
+          <span class="pbf__error" role="alert">{{ error }}</span>
+        }
+      </label>
+      <label class="pbf__field pbf__field--full" data-setting-key="repository-path">
         <span class="pbf__label">Repository checkout path</span>
         <input class="pbf__input"
                type="text"
@@ -130,33 +151,14 @@
         }
       </label>
 
-      <label class="pbf__field">
-        <span class="pbf__label">Repository URL</span>
-        <input class="pbf__input"
-               type="url"
-               autocomplete="url"
-               placeholder="https://github.com/acme/my-repo"
-               [attr.data-testid]="fieldTestid('repository-url')"
-               [disabled]="disabled()"
-               [attr.aria-invalid]="errorFor('repositoryUrl') ? 'true' : null"
-               [ngModel]="repositoryUrl()"
-               (ngModelChange)="repositoryUrl.set($event)"
-               (blur)="markTouched('repositoryUrl')" />
-        <span class="pbf__hint">{{ networked()
-          ? 'Studio clones this URL on the server when you create the project without a checkout path. The server must have Git read access.'
-          : 'An http(s) URL used for navigation and remote checkout.' }}</span>
-        @if (errorFor('repositoryUrl'); as error) {
-          <span class="pbf__error" role="alert">{{ error }}</span>
-        }
-      </label>
     </div>
   </section>
   }
 
-  @if (!registration()) {
+  @if (!registration() && (topic() === 'all' || topic() === 'agents')) {
     <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('agent-title')">
       <header class="pbf__section-head">
-        <span class="pbf__step" aria-hidden="true">3</span>
+        @if (topic() === 'all') { <span class="pbf__step" aria-hidden="true">3</span> }
         <div>
           <h3 class="pbf__section-title" [id]="fieldTestid('agent-title')">Default coding agent</h3>
           <p class="pbf__section-desc">The CLI and model new tasks use unless a task overrides them.</p>

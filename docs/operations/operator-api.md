@@ -222,6 +222,14 @@ the head, its blocker, the kind of step it needs and the held Ready cards in
 the kind of step as `stepCategory`. See
 [Chain heads that hold Ready cards](../system/domains/tasks.md#chain-heads-that-hold-ready-cards-agt-5229).
 
+The task board publishes `release.pending` (AGT-5389), one per finished card
+whose missing release holds back open cards. The event names the finished card
+in `cardKey` and suggests `card.inspect` and `owner.decide`.
+`GET /api/operator/attention` adds `pendingRelease` with the waiting cards, the
+counts and `canRelease`. An operator or runner token cannot release; hand the
+item to a person with the production approval right. See
+[Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
+
 The quota distribution round service publishes `quota.reset-headroom` and
 `quota.near-limit` (AGT-5246). Both are installation-wide and suggest
 `capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly
@@ -440,6 +448,43 @@ returns 204 and records the actor, reason and occurrences in the control-plane
 audit. A changed or invisible group returns 409. A new occurrence appears
 again, including a recurring host condition after an observed recovery.
 
+### Read what waits for you
+
+`GET /api/operator/attention/brief` returns everything that waits for the
+signed-in person, in plain text and longest wait first. The phone page Decide
+reads it. It needs `project.read` and lists only projects the person can read.
+It joins the decisions of the attention list, the open Dossier questions and,
+for the Owner, the open team decisions. Notices are not part of it.
+
+```json
+{
+  "counts": { "questions": 6, "accept": 61, "stuck": 14 },
+  "items": [
+    {
+      "occurrenceId": "decision-card.opened|PROJ-1|ALPHA-1",
+      "subjectKind": "card", "subjectKey": "ALPHA-1", "group": "questions",
+      "title": "Should both servers form one cluster?",
+      "shortText": "Websites and coding work share two servers.",
+      "waitingSince": "2026-12-27T07:00:00Z",
+      "project": "PROJ-1", "projectName": "Agent Studio", "cardKey": "ALPHA-1",
+      "heldCards": 3, "choices": 3, "recommended": "Yes, with three nodes"
+    }
+  ],
+  "unread": 0
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `group` | `accept` is finished work in Human Review, `stuck` is an escalated card, and `questions` is everything else. |
+| `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
+| `shortText` | At most 280 characters without Markdown, commit hashes, run IDs or lane codes: the first two sentences of the card or document summary, or the title when there is no summary. |
+| `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
+| `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
+
+The answer stays below 60 KB. With many items it shortens the titles and texts
+together; it never drops an item.
+
 ### Read one decision
 
 Send `POST /api/operator/attention/detail` with `occurrenceId`,
@@ -487,6 +532,15 @@ entries. `delivery.totals` gives the full size of each list (`results`,
 `reviewAttempts`, `timeline`, `followUps`, `gapFindings`, `gapTargets`,
 `evidence`). Send `allEntries: true` to read every entry of these lists; it
 defaults to `false` and does not change the `revision`.
+
+Send `view: "brief"` for a small screen; any other value of `view` is refused
+with 400. This view leaves out every file name of the commits (`fileCount`
+stays), lists Result reports and pictures first, holds at most 20 entries in
+each list and stays the same small answer with `allEntries`. Options, permitted
+actions and recorded Dossier answers stay complete. It adds `shortText` and
+`totals` (`whatWaits`, `evidence`, `decisionPoints`), and its question, reasons,
+options and brief sentences are plain text without Markdown, commit hashes or
+run IDs. The `revision` is the same as in the full answer.
 
 Every commit row has its message, `fileCount`, the `author` when the Git facts
 store knows the commit, and the `files` link. `commit.files` holds file names

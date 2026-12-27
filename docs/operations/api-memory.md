@@ -545,6 +545,7 @@ read path for an entry it dropped:
 | `PipelineExecutionLog` records by job folder (K6) | 64 MiB estimated, least recently used first. | `<job folder>/pipeline-execution.json`; a hit still requires the same length and write time. |
 | `AgentMessageBusStore` projection per project (K7) | The newest 7 days of day files, whole oldest days dropped above 50,000 messages; older day files parsed on demand in a 32 MiB cache. An append adds to an immutable list instead of copying it. | `logs/bus/<project>/<yyyy-mm-dd>.jsonl` ([bus query surface](../system/architecture/bus/agent-message-bus.md#9a-http-query-surface)). |
 | `GitRepositoryFactCatalog` per repository (K8) | Commits 64 MiB, ranges and open run windows 16 MiB each, diff manifests 16 MiB, in-memory diff objects 64 MiB, all least recently used first; abbreviations, store misses and missing SHAs at most 16,384 entries each. | Commits (also by abbreviation) and ranges: the Git fact store, an indexed read without Git; a store miss is remembered until the producer adds the fact. Manifests: the fact store through `GitCardFactReader.DiffObject` and the producer. Open windows, in-memory diff objects and missing SHAs: the producer's next pass, from Git. |
+| `TestRunService` ancestry answers per pair of commits (AGT-5410) | 16 MiB estimated in two shares, least recently used first: `review-ancestry-pairs` 4 MiB, `run-ancestry-pairs` 12 MiB. | One walk over the Git commit graph per source commit ([test evidence pair answers](api-stalls.md#test-evidence-pair-answers-agt-5410)). |
 
 `TaskScannerService` reports `publication-blockers` (AGT-5411): one short
 result per accepted or delivery-lane card, "no blocker" for nearly all of
@@ -556,8 +557,8 @@ index pass parsed the logs of all accepted cards, more than the 64 MiB record
 cache holds.
 
 The archive caches of attempt authority (AGT-4793) also report here
-(`archive-cards`, `archive-shards`). Since AGT-5414 so do the test run distance
-maps (`TestRunAncestryCache`), the [append-only log
+(`archive-cards`, `archive-shards`). Since AGT-5414 so do the
+test run ancestry answers (`TestRunAncestryCache`), the [append-only log
 cache](#append-only-log-cache-agt-4796-agt-4821) and the publication answers of
 `GitService`. Byte figures are estimates of the
 retained objects (UTF-16 text plus a fixed overhead per object), not exact
@@ -612,7 +613,8 @@ card of its own:
 
 1. **A smaller value per entry.** Store only what readers use, or share strings
    and objects between entries. Prefer this when one pass is many times the
-   budget, as for `TestRunAncestryCache`.
+   budget, as for `TestRunAncestryCache`; AGT-5410 replaced its maps by [one
+   answer per pair of commits](api-stalls.md#test-evidence-pair-answers-agt-5410).
 2. **A larger budget.** It must hold one full pass over the data plus growth; a
    budget just below one pass has as little effect as a tiny one. Prefer this
    when the pass is close to the budget, as for `PipelineExecutionLog`, and

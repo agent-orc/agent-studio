@@ -9,7 +9,8 @@ public sealed record ReviewClaimEmptyObservation(
     string InstanceId,
     string Reason,
     string? AdmissionReason,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    string? Detail = null);
 
 /// <summary>
 /// Claim-side facts of the canonical review queue (AGT-2987). Read from
