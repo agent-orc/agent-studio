@@ -51,6 +51,9 @@ export interface OrchestratorLogEntry {
   startedAt?: string | null;
   finishedAt?: string | null;
   userOverride?: { at: string; newDirection: string } | null;
+  /** AGT-5413: the list shortened `summary` or `reasoning`; `textId` names the full text. */
+  truncated?: boolean;
+  textId?: string;
   /** ED-11: present on a Magazine owner-attention row. */
   magazine?: MagazineOwnerAttention | null;
 }

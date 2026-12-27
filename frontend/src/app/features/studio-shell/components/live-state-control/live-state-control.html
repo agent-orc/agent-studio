@@ -27,6 +27,9 @@
             @if (develop()?.lastGreenSha; as sha) {
               <span class="live-state__hint">Last green <span class="live-state__mono">{{ sha.slice(0, 12) }}</span></span>
             }
+            @if (developWaitReason(); as reason) {
+              <span class="live-state__hint live-state__hint--line" data-testid="studio-live-develop-waits">Next full run: {{ reason }}</span>
+            }
           } @else {
             Not reported
           }

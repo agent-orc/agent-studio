@@ -55,18 +55,18 @@ function json(route: Route, body: unknown) {
 }
 
 /** The reads behind the opened card. */
-function detailRead(name: string, resource?: string): unknown {
+function detailRead(task: typeof waiting | typeof ready, name: string, resource?: string): unknown {
   const text = { state: 'ready', text: 'Fixture brief.', originalBytes: 14 };
   const missing = { state: 'missing', originalBytes: 0 };
   switch (name) {
     case 'core': return {
-      ...waiting, projectId: PROJECT, kind: 'task', taskType: 'chore', lane: waiting.state, mode: 'coding',
-      state: 'ready', released: false, pendingIntent: false, enteredLaneAt: waiting.createdAt,
+      ...task, projectId: PROJECT, kind: 'task', taskType: 'chore', lane: task.state, mode: 'coding',
+      state: 'ready', released: false, pendingIntent: false, enteredLaneAt: task.createdAt,
       coreVersion: '1', runtimeVersion: '1',
       pins: { modelExplicit: false, thinkingLevelExplicit: false, allowWebAccess: false, noBranchExpected: false },
       actions: { canEdit: true, canMove: true, canDelete: true, canContinue: true },
       blocking: { dependencyBlocked: false, dependencyState: 'ready', dependencies: [], dependsOn: [], blockedBy: [] },
-      runtime: { location: 'remote', leaseState: 'active' },
+      runtime: task === waiting ? { location: 'remote', leaseState: 'active' } : { location: 'none', leaseState: 'none' },
       statusSummary: missing, prompt: text, timeline: { ...missing, events: [] },
     };
     case 'session-events': return { events: [], sessionChain: [] };
@@ -80,9 +80,9 @@ function detailRead(name: string, resource?: string): unknown {
       runs: [], promptEntries: [], refinements: [], runnerEvents: [],
     };
     default: return {
-      id: waiting.id, taskKey: waiting.taskKey, projectId: PROJECT, attemptId: null, coreVersion: '1', resource,
+      id: task.id, taskKey: task.taskKey, projectId: PROJECT, attemptId: null, coreVersion: '1', resource,
       version: '1', computedAt: NOW, state: 'ready', reason: null,
-      data: resource === 'overview' ? waiting
+      data: resource === 'overview' ? task
         : resource === 'documents' ? { name: 'prompt.md', markdown: 'Fixture brief.', summaryState: null }
           : resource === 'review' ? { reviewProjection: null, evidence: [] }
             : resource === 'skills' ? { receipts: [] } : {},
@@ -100,8 +100,8 @@ async function openBoard(page: Page): Promise<void> {
   })));
   await page.route('**/api/**', route => {
     const url = route.request().url();
-    const read = /\/tasks\/AGT-9001\/(core|details\/([^/]+)|run-facts|session-events|plan|pipeline|runs)$/i.exec(new URL(url).pathname);
-    if (read) return json(route, detailRead(read[1], read[2]));
+    const read = /\/tasks\/(AGT-900[12])\/(core|details\/([^/]+)|run-facts|session-events|plan|pipeline|runs)$/i.exec(new URL(url).pathname);
+    if (read) return json(route, detailRead(read[1].toUpperCase() === waiting.id ? waiting : ready, read[2], read[3]));
     if (url.includes('/api/v1/studio/board')) return json(route, grouped);
     if (/\/api\/(?:tasks|jobs)(\?|$)/.test(url)) return json(route, [ready, waiting]);
     if (url.endsWith('/workbenches') || url.includes('/workbenches?')) return json(route, { items: [] });
@@ -174,6 +174,19 @@ for (const width of [390, 1400]) {
     for (const theme of ['dark', 'light'] as const) {
       await setTheme(page, theme);
       await page.screenshot({ path: join(RESULTS_DIR, `detail-${width}-${theme}--mocked.png`) });
+    }
+
+    // The opened Ready card names the sign-in wait too.
+    await page.getByRole('button', { name: 'Taskboard' }).first().click();
+    if (width === 390) await lane.selectOption('2-ready');
+    await held.getByTestId('task-card-open').click();
+    const hold = page.getByTestId('studio-task').getByTestId('pickup-hold').first();
+    await expect(hold.getByTestId('pickup-hold-headline')).toContainText('Waiting for a free Codex sign-in');
+    await expect(hold.getByTestId('pickup-hold-reason')).toContainText(ALL_IN_USE);
+    expect(await hold.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    for (const theme of ['dark', 'light'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(RESULTS_DIR, `ready-detail-${width}-${theme}--mocked.png`) });
     }
     expect(pageErrors).toEqual([]);
   });

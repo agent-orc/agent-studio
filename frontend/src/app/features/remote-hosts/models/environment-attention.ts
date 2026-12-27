@@ -1,6 +1,7 @@
 import type { RemoteHost } from './remote-host.model';
 import { hostReadiness } from './host-readiness';
 import { claimLoadGateLabel, hostsNotClaiming, notClaimingLabel } from './claim-load-gate';
+import { hostsPaused } from './host-coding-pause';
 import type { OperationalStallCase } from '../../orchestrator/models/orchestrator.model';
 import type { RunnerInfrastructureFailure } from '../services/remote-hosts.service';
 import type { ReviewQueueSnapshot } from '../services/review-queue.service';
@@ -59,6 +60,10 @@ export function buildEnvironmentAttention(input: EnvironmentAttentionInput): Env
       : `${notClaimingLabel(notClaiming.length)}: load per core is above the claim threshold. Running work continues.`;
     causes.set('claim-load-gate:closed', { id: 'claim-load-gate:closed', statement,
       count: notClaiming.length, since: first.claimLoadGate?.since ?? null, hostId: first.id, action: null });
+  }
+  for (const host of hostsPaused(input.hosts)) {
+    add(`coding-pause:${host.id}`, `${host.name} is paused for new coding work: ${host.codingPause!.reason}`,
+      host.codingPause!.startedAt, host.id);
   }
   for (const stall of input.stalls) {
     if (!stall.subject.startsWith('host:') && !stall.subject.startsWith('container:')) continue;

@@ -36,6 +36,7 @@ public sealed class RemoteGateDaemon
 
     public async Task RunAsync(CancellationToken shutdown)
     {
+        await using var sourceMaintenance = HostSourceCacheMaintenance.StopWithDaemon();
         var diskAdmission = new RunnerDiskAdmission(_options);
         var telemetry = new HostTelemetrySampler(_options);
         await _client.RegisterAsync(_options.RunnerName, "gate-executor", shutdown);

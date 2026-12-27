@@ -1,6 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { instructionSourceLabel, isUntrustedSource, type OperatorApproval } from '../../access';
-import { evidenceValue, type DecisionDelivery, type DecisionDetail } from '../../operator-attention';
+import { evidenceHref, evidenceValue, type DecisionDelivery, type DecisionDetail } from '../../operator-attention';
 import { countText, type DecideItem } from './decide-item';
 
 /** How an answer is sent. `elsewhere` cannot be answered on the phone. */
@@ -31,6 +31,8 @@ export interface DecideQuestion {
   /** One sentence why the main answer, or every answer, is not possible here. */
   readonly blocked?: string;
   readonly changeable?: boolean;
+  /** The page that settles a question the phone cannot answer; without it the full Studio opens. */
+  readonly page?: DecideFile;
   readonly facts: readonly DecideFact[];
   /** The exact request an approval allows. */
   readonly request?: string;
@@ -153,6 +155,12 @@ export function detailQuestion(item: DecideItem, detail: DecisionDetail & { shor
   if (actions.has('decide') && detail.cardRevision) return { ...base, kind: 'card', changeable: true };
   if (actions.has('decide-in-dossier') && detail.decisionId && detail.decisionKind)
     return { ...base, kind: 'dossier', changeable: true, multiple: detail.decisionKind === 'multi' };
+  if (item.occurrenceId.startsWith('provider.sign-in-required|')) {
+    const [host] = detail.evidence;
+    const href = host && evidenceHref(host);
+    return { ...base, blocked: 'Sign in on the machine itself. This entry closes when the sign-in works again.',
+      page: href ? { name: host.label, href } : undefined };
+  }
   const answerable = detail.requiredDecider || detail.decisionId;
   return { ...base, blocked: answerable ? NOT_ALLOWED : 'This question needs the full Studio.' };
 }

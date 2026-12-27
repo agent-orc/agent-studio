@@ -23,6 +23,7 @@ const HOLD_LABELS: Record<string, string> = {
   'host-capability-missing': 'Host capability',
   'quota-wait': 'Quota wait',
   'sign-in-wait': 'Codex sign-in',
+  'claude-parallel-cap': 'Claude slots',
   'brief-check': 'Brief check',
   'operator-park': 'Parked',
   'goal-paused': 'Goal paused',
@@ -118,6 +119,12 @@ export function quotaWaitHeadline(reason: string | null | undefined): string {
   const subject = /^(Waiting for [^:]+ quota(?: \([^)]*\))?)/.exec((reason ?? '').trim())?.[1];
   return subject ?? 'Waiting for provider quota';
 }
+
+/** AGT-5225: six heavy Claude attempts already run on this sign-in across all hosts. */
+export const CLAUDE_CAP_HEADLINE = 'Waiting for a free Claude slot';
+
+/** AGT-5481: no connected host has a free, valid Codex sign-in for the card. */
+export const SIGN_IN_WAIT_HEADLINE = 'Waiting for a free Codex sign-in';
 
 const KIND_ORDER: Record<ReadyWaitKind, number> = { hold: 0, runner: 1, queued: 2 };
 

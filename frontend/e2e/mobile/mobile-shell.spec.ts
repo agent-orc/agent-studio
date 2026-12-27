@@ -34,7 +34,10 @@ for (const phone of PHONES) {
       for (const { id, title } of PAGES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
-        if (id !== 'read') await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : 'This page is being built.')).toBeVisible();
+        // Read (AGT-5396) and Now (AGT-5398) are built; mobile-read.spec.ts and mobile-now.spec.ts cover their content.
+        if (id !== 'read' && id !== 'now') {
+          await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : 'This page is being built.')).toBeVisible();
+        }
         await expect(page.getByTestId(`mobile-tab-${id}`)).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('app-shell')).toHaveCount(0);
         await expectNoHorizontalOverflow(page, `#/m/${id}`);

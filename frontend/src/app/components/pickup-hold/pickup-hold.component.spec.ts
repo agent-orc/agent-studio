@@ -483,6 +483,26 @@ describe('PickupHoldComponent', () => {
     expect(root.querySelector('[data-testid="pickup-hold-reason"]')).toBeNull();
   });
 
+  it('shows the Claude slot wait as a wait and leaves its sentence to the card record (AGT-5225)', () => {
+    const root = render({
+      ...REFUSED_DISPATCH, mechanism: 'claude-parallel-cap',
+      reason: 'Waiting for a free Claude slot: this card keeps its queue position.',
+    });
+    expect(root.querySelector('[data-testid="pickup-hold-headline"]')?.textContent).toContain('Waiting for a free Claude slot');
+    expect(root.querySelector('[data-testid="pickup-hold-mechanism"]')?.textContent).toContain('Claude slots');
+    expect(root.querySelector('[data-testid="pickup-hold-reason"]')).toBeNull();
+  });
+
+  it('shows the Codex sign-in wait as a wait and keeps its reason in the detail (AGT-5481)', async () => {
+    const hold = { ...REFUSED_DISPATCH, mechanism: 'sign-in-wait', reason: 'All Codex sign-ins on the connected hosts are in use.', resolutions: [] };
+    const root = render(hold);
+    expect(root.querySelector('[data-testid="pickup-hold-headline"]')?.textContent).toContain('Waiting for a free Codex sign-in');
+    expect(root.querySelector('[data-testid="pickup-hold-mechanism"]')?.textContent).toContain('Codex sign-in');
+    expect(root.querySelector('[data-testid="pickup-hold-reason"]')).toBeNull();
+    expect((await renderDetail(hold)).querySelector('[data-testid="pickup-hold-reason"]')?.textContent)
+      .toContain('All Codex sign-ins on the connected hosts are in use.');
+  });
+
   it('states the refusal reason on the detail variant, which has no other copy of it', async () => {
     const root = await renderDetail(REFUSED_DISPATCH);
     const reason = root.querySelector('[data-testid="pickup-hold-reason"]')?.textContent ?? '';

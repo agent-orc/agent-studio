@@ -72,4 +72,62 @@ public sealed class SteeringFeedbackProjectionTests
             entry => entry.Details?.GetValueOrDefault("identity") == terminal.Identity);
         Assert.Equal(terminalState, terminalEvent.Details!["state"]);
     }
+
+    [Fact]
+    public void Kept_history_is_rebuilt_only_for_a_changed_source_of_the_card()
+    {
+        var now = new DateTime(2026, 10, 7, 8, 0, 0, DateTimeKind.Utc);
+        var folder = Directory.CreateTempSubdirectory("steering-history-").FullName;
+        try
+        {
+            var stops = new RemoteRunStopRequestStore(() => now);
+            var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance, () => now);
+            var projection = new SteeringFeedbackProjection(authority, stops);
+            TaskInfo[] cards =
+            [
+                new() { Key = "AGT-1", TaskKey = "p::AGT-1", FolderPath = Path.Combine(folder, "one") },
+                new() { Key = "AGT-2", TaskKey = "p::AGT-2", FolderPath = Path.Combine(folder, "two") },
+            ];
+            var run = authority.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 60, "run-1").RunAttempt!;
+            var first = projection.ReadHistories(cards);
+            Assert.Equal(2, projection.HistoryBuilds);
+
+            // A heartbeat is a stored write, but no fact of the history changes.
+            Assert.Equal(AttemptWriteStatus.Accepted, authority.RenewRun(Write(run, "renew"), "runner", 60).Status);
+            Assert.Equal(first.Select(history => history.Revision),
+                projection.ReadHistories(cards).Select(history => history.Revision));
+
+            // A stop receipt changes its own card only.
+            stops.Record("AGT-2", "operator stop", "attempt-x", "operator", 4, "stop-2");
+            var stopped = projection.ReadHistories(cards);
+            Assert.Equal(first[0].Revision, stopped[0].Revision);
+            Assert.Contains(stopped[1].Facts, fact => fact.CommandId == "stop-2");
+            Assert.Equal(3, projection.HistoryBuilds);
+
+            // The settlement file of an accepted review moves without an attempt write.
+            authority.SettleRun(new SettleRunAttemptRequest { Write = Write(run, "settle"), Outcome = "done", ResultSha = "sha-a" });
+            var review = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
+                "AGT-1", "PROJ-1", "sha-a", run.AttemptId, "req", "policy", [], "review-1")).ReviewAttempt!;
+            var claimed = authority.ClaimReview(review.AttemptId, "reviewer", "host", 60, "claim").ReviewAttempt!;
+            Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleReview(new SettleReviewAttemptRequest(
+                new AttemptWriteReference(claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "report"),
+                "sha-a", ReviewTerminalOutcome.Pass)).Status);
+            Assert.Equal("requested", Settlement().State);
+            RemoteDeliverySettlementStore.Write(cards[0].FolderPath, new RemoteDeliverySettlementRecord
+            {
+                TaskKey = "AGT-1", ReviewAttemptId = review.AttemptId, Stage = RemoteDeliverySettlementStage.LaneSettled,
+            });
+            Assert.Equal("recovered", Settlement().State);
+
+            SteeringFeedbackFact Settlement() => Assert.Single(projection.ReadHistories(cards)[0].Facts,
+                fact => fact.Kind == "settlement");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static AttemptWriteReference Write(RunAttemptDto run, string key)
+        => new(run.AttemptId, run.LastFence, run.AuthorityEpoch, key);
 }

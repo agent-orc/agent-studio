@@ -1742,9 +1742,7 @@ public sealed partial class RemoteTaskRunner
             }
             catch (Exception ex)
             {
-                var preparationError = ex is RemoteEnvironmentPreparationException ? ex.InnerException ?? ex : ex;
-                var detail = CodingPreparationFailure.IsPreparationFailure(preparationError.Message)
-                    ? preparationError.Message : DescribePreparationFailure(preparationError);
+                var detail = PreparationFailureDetail(ex);
                 if (replaceRetained) detail = $"{CodingPreparationFailure.DiagnosticPrefix} while replacing the retained worktree. {detail}";
                 throw new RemoteClaimPreparationException(detail, ex);
             }
@@ -3837,6 +3835,23 @@ public sealed partial class RemoteTaskRunner
         return line.Length <= 300 ? line : line[..300];
     }
 
+    /// <summary>
+    /// The operator-facing cause. It leads with the first error of the attempts and
+    /// adds the last one. A repository preparation failure keeps its prefix in
+    /// front, because the claim authorities recognize it there.
+    /// </summary>
+    internal static string PreparationFailureDetail(Exception exception)
+    {
+        var last = exception is RemoteEnvironmentPreparationException ? exception.InnerException ?? exception : exception;
+        var first = (exception as RemoteEnvironmentPreparationException)?.FirstCause ?? last;
+        var repositoryFailure = CodingPreparationFailure.IsPreparationFailure(last.Message);
+        var lead = repositoryFailure ? last.Message : DescribePreparationFailure(first);
+        if (first.Message == last.Message) return lead;
+        return repositoryFailure
+            ? $"{lead}; first cause: {DescribePreparationFailure(first)}"
+            : $"{lead}; last error: {DescribePreparationFailure(last)}";
+    }
+
     private static string DescribePreparationFailure(Exception exception)
         => DescribePreparationFailure(exception.Message);
 
@@ -4062,6 +4077,7 @@ public sealed partial class RemoteTaskRunner
         ArgumentNullException.ThrowIfNull(log);
         delay ??= Task.Delay;
 
+        Exception? first = null;
         Exception? last = null;
         for (var attempt = 1; attempt <= MaxEnvironmentPreparationAttempts; attempt++)
         {
@@ -4072,6 +4088,7 @@ public sealed partial class RemoteTaskRunner
             catch (Exception ex) when (ex is not OperationCanceledException and not WorktreeSalvageException
                 and not ContinuationBaseUnavailableException)
             {
+                first ??= ex;
                 last = ex;
                 log(
                     $"remote-environment-preparation-failed attempt={attempt}/{MaxEnvironmentPreparationAttempts} " +
@@ -4081,9 +4098,8 @@ public sealed partial class RemoteTaskRunner
             }
         }
 
-        throw new RemoteEnvironmentPreparationException(
-            MaxEnvironmentPreparationAttempts,
-            last ?? new InvalidOperationException("Environment preparation failed without an exception."));
+        last ??= new InvalidOperationException("Environment preparation failed without an exception.");
+        throw new RemoteEnvironmentPreparationException(MaxEnvironmentPreparationAttempts, first ?? last, last);
     }
 
     private static string OneLine(string value)
@@ -4099,13 +4115,17 @@ public sealed partial class RemoteTaskRunner
 
 internal sealed class RemoteEnvironmentPreparationException : Exception
 {
-    public RemoteEnvironmentPreparationException(int attempts, Exception innerException)
-        : base($"Remote environment preparation failed after {attempts} attempts.", innerException)
+    public RemoteEnvironmentPreparationException(int attempts, Exception firstCause, Exception lastError)
+        : base($"Remote environment preparation failed after {attempts} attempts. First cause: {firstCause.Message}" +
+            (firstCause.Message == lastError.Message ? string.Empty : $" Last error: {lastError.Message}"), lastError)
     {
         Attempts = attempts;
+        FirstCause = firstCause;
     }
 
     public int Attempts { get; }
+    /// <summary>The error of the first attempt. Later attempts can fail on its consequences.</summary>
+    public Exception FirstCause { get; }
 }
 
 internal sealed class RunnerResultsPreparationException : Exception

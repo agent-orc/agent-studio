@@ -69,7 +69,12 @@ public sealed class RunLeaseService
     public RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request)
         => TryAcquire(request, null);
 
-    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory)
+    /// <param name="providerUse">
+    /// The CLI and sign-in the run uses, counted against <see cref="ClaudeParallelCap"/>.
+    /// Null for a run that does not use a host sign-in.
+    /// </param>
+    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory,
+        ProviderLeaseUse? providerUse = null)
     {
         if (Blank(request.TaskKey) || Blank(request.RunnerId))
             return new RunLeaseResponse("Invalid", false, null, "TaskKey and RunnerId are required.");
@@ -89,7 +94,8 @@ public sealed class RunLeaseService
             request.LeaseInstanceId,
             request.BriefVersion,
             inventory,
-            request.SignInPool);
+            request.SignInPool,
+            providerUse);
 
         return result.Status switch
         {
@@ -98,9 +104,17 @@ public sealed class RunLeaseService
                 => new RunLeaseResponse("AlreadyOwn", true, ToLease(result.RunAttempt)),
             AttemptWriteStatus.InvalidState => new RunLeaseResponse("Held", false, ToLease(result.RunAttempt), result.Message),
             AttemptWriteStatus.Invalid => new RunLeaseResponse("Invalid", false, null, result.Message),
+            AttemptWriteStatus.ClaudeParallelCap
+                => new RunLeaseResponse(ClaudeParallelCap.Code, false, null, result.Message),
             _ => new RunLeaseResponse(result.Status.ToString(), false, ToLease(result.RunAttempt), result.Message),
         };
     }
+
+    /// <summary>
+    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?)"/>
+    /// repeats the check in the same step that takes the lease.
+    /// </summary>
+    internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
 
     /// <summary>
     /// Replays a daemon acquire delivery before the server selects a Ready

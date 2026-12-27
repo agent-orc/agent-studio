@@ -192,6 +192,7 @@
 /api/operator/decisions/stream	free	-	-	-
 /api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
+/api/operator/now	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
@@ -476,6 +477,7 @@
 /api/runner/lease/{taskKey}	free	-	-	-
 /api/runner/orchestrator-chat/model-allow-list	free	-	-	-
 /api/runner/orchestrator-feed	reachable	measured-zero	-	-
+/api/runner/orchestrator-feed/entry	reachable	measured-zero	-	-
 /api/runner/post-merge/projects	free	-	-	-
 /api/runner/post-merge/projects/{project}	free	-	-	-
 /api/runner/release-candidates/{project}/{commit}	reachable	gap	Deploy and environments	Release candidate plan from Task Server source facts
@@ -684,6 +686,7 @@
 /api/workspaces/{id}/team-members/issues	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
+/api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/sheet	free	-	-	-
 /api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/	free	-	-	-

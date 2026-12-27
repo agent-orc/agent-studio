@@ -334,7 +334,7 @@ public abstract partial class TeamMemberEndpointsTests
         var session = security.Login("first.owner", Password, "steering-renewal", CurrentCode(), requireSecondFactor: true);
         var owner = security.AuthenticateSession(session.SessionToken)!;
         security.VerifyStepUp(owner, CurrentCode());
-        Assert.Single(security.RenewTeamMemberTeamGrants(fixture.Project.WorkspaceId, [SteeringPolicy.Id], owner));
+        Assert.Single(security.RenewTeamMemberTeamGrants(fixture.Project.WorkspaceId, [SteeringPolicy.Id], owner).Renewed);
     }
 
     private protected void CompleteSteeringCard(SteeringTrialFixture fixture, TaskInfo card, string commit)

@@ -29,6 +29,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
     private readonly CauseBreakerService? _causeBreakers;
     private readonly ProjectRegistry _projects;
     private readonly WatcherCaseStore _cases;
+    private readonly IProviderSignIns _signIns;
     private readonly ProjectPreflightOutageTracker _preflightOutages = new();
 
     public string Name => "operational-stalls";
@@ -45,7 +46,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         HostReleaseDriftWatchdog releaseDrift, V1ReviewExecutorRegistry reviewHosts,
         ReviewClaimUnclaimableLog unclaimable, GateSlotUsageTracker gateSlots, PullGateStore pullGates,
         IConfiguration configuration, ProjectSettingsService settings, ProjectRegistry projects,
-        WatcherCaseStore cases, CauseBreakerService? causeBreakers = null)
+        WatcherCaseStore cases, IProviderSignIns signIns, CauseBreakerService? causeBreakers = null)
     {
         _clients = clients;
         _telemetry = telemetry;
@@ -61,6 +62,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         _settings = settings;
         _projects = projects;
         _cases = cases;
+        _signIns = signIns;
         _causeBreakers = causeBreakers;
     }
 
@@ -244,20 +246,35 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
             .Select(group => new ProviderStallFact(group.Key.Host, group.Key.Provider, group.Key.Failure,
                 group.Min(x => x.RemoteClaimFailure!.LastFailureAtUtc),
                 group.Select(x => x.Id).ToArray(), group.First().RemoteClaimFailure!.Reason)).ToArray();
+        // AGT-5480: a host's own reports decide its sign-in, whatever its role; a
+        // card failure counts only for a host whose reports do not tell. The
+        // shared request asks the Owner, so its Watcher case drafts no card.
+        var ownerAsked = StallInterventionOptions.FromConfiguration(_configuration).Enabled;
+        var signIns = _signIns.Read(nowUtc).Where(host => host.Decides).ToArray();
+        var signInProviders = signIns.Where(host => host.State == ProviderSignInState.Invalid)
+            .Select(host => new ProviderStallFact(host.HostId, host.Provider, "auth-invalid", host.SinceUtc,
+                cardProviders.Where(card => card.Failure == "auth-invalid" && host.Is(card.Host, card.Provider))
+                    .SelectMany(card => card.Cards)
+                    .Concat(pendingReviews.Where(review => NeedsProvider(review, host.Provider)).Select(review => review.TaskKey))
+                    .Distinct().ToArray(),
+                allReviewHosts.Where(snapshot => snapshot.HostId == host.HostId).SelectMany(snapshot => snapshot.Capabilities)
+                    .Where(capability => capability.Key == "provider-auth:" + host.Provider)
+                    .Select(capability => capability.EvidenceExcerpt ?? capability.Reason).FirstOrDefault(text => text is not null),
+                OwnerAsked: ownerAsked));
         var capabilityProviders = allReviewHosts
             .Where(host => nowUtc - host.LastSeenAt <= TimeSpan.FromMinutes(thresholds.HostHeartbeatMinutes))
             .SelectMany(host => host.Capabilities
             .Where(capability => capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal)
-                && capability.IsFresh
-                && (capability.CredentialHealth == "invalid"
-                    || capability.Signal is "signed-out" or "rate-limited"))
+                && capability.IsFresh && capability.Signal == "rate-limited")
             .Select(capability => new ProviderStallFact(host.HostId,
                 capability.Key["provider-auth:".Length..],
-                capability.Signal == "rate-limited" ? "rate-limited" : "auth-invalid",
+                "rate-limited",
                 capability.FirstFailureAt ?? capability.AdvertisedAt,
                 pendingReviews.Select(x => x.TaskKey).Distinct().ToArray(),
                 capability.EvidenceExcerpt ?? capability.Reason)));
-        var providers = cardProviders.Concat(capabilityProviders)
+        var providers = cardProviders.Where(card => card.Failure != "auth-invalid"
+                || !signIns.Any(host => host.Is(card.Host, card.Provider)))
+            .Concat(capabilityProviders).Concat(signInProviders)
             .GroupBy(x => (x.Host, x.Provider, x.Failure))
             .Select(group => group.OrderBy(x => x.SinceUtc).First() with
             {
@@ -324,6 +341,11 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
             : ProjectDeliveryPreflightFingerprint.Create(repository);
         return ProjectPreflightObservation.ForProject(cards.Key, registered.Id, fingerprint, settings, cards, codingHosts);
     }
+
+    /// <summary>True when the attempt's plan runs a step with this provider.</summary>
+    public static bool NeedsProvider(ReviewAttemptDto attempt, string provider)
+        => attempt.Subject.Plan is { } plan && Contract.ReviewLibraryStepPolicy.ExecutionCapabilities(plan)
+            .Contains(Contract.CapabilityProtocol.ProviderAuthentication(provider));
 
     /// <summary>True when the review host's admitted capabilities satisfy the attempt's plan.</summary>
     public static bool CanClaim(V1ReviewExecutorRegistry registry, Contract.RunnerCapabilitySnapshotDto host,

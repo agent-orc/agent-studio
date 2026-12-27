@@ -75,6 +75,25 @@ public static class MonolithTransitionAdapter
     internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
         => ReviewCapabilityBlockerPolicy.Reason(missing);
 
+    internal static ProviderSignInRun NextProviderSignIn(ProviderSignInRun? run, CapabilityHealthDto report)
+        => ProviderSignInPolicy.Next(run, ProviderSignInPolicy.Classify(report), report.AdvertisedAt, report.FreshUntil);
+
+    internal static (ProviderSignInState State, DateTime SinceUtc) HostSignIn(
+        IReadOnlyCollection<ProviderSignInRun> roles, DateTime nowUtc) => ProviderSignInPolicy.Host(roles, nowUtc);
+
+    internal static IReadOnlyList<IReadOnlyList<StallSignInHost>> GroupSignIns(IEnumerable<StallSignInHost> hosts)
+        => ProviderSignInPolicy.Group(hosts);
+
+    internal static IReadOnlyList<StallSignInHost> ExtendSignIns(IReadOnlyList<StallSignInHost> open,
+        IEnumerable<StallSignInHost> unnamed) => ProviderSignInPolicy.Extend(open, unnamed);
+
+    internal static bool SignInsRecovered(IEnumerable<ProviderSignInState> named) => ProviderSignInPolicy.Recovered(named);
+
+    internal static string SignInTitle(string provider, IReadOnlyList<StallSignInHost> hosts)
+        => ProviderSignInPolicy.Title(provider, hosts);
+
+    internal static StallInterventionPlan SignInRequest(StallSignInFacts facts) => ProviderSignInPolicy.Plan(facts);
+
     internal static bool IsCheckoutIncidentCandidate(string project, string state)
         => CheckoutIncidentRecoveryPolicy.IsCandidate(project, state);
 
@@ -926,4 +945,14 @@ public static class MonolithTransitionAdapter
     public static string? TransitionDecisionPolicyTargetLane(TransitionAction? action, string? sourcePayloadTarget, OrchestrationAction stageAction)
         => TransitionDecisionPolicy.TargetLane(action, sourcePayloadTarget, stageAction);
 
+    // AGT-5478: when a host is paused after failed environment preparations.
+    internal static IReadOnlyList<int> FailuresThatPauseHost(
+        IReadOnlyList<HostPreparationResult> results, HostPreparationPauseSettings settings, DateTime now)
+        => HostPreparationPausePolicy.FailuresThatPause(results, settings, now);
+    internal static TimeSpan NextHostPause(TimeSpan previous, HostPreparationPauseSettings settings)
+        => HostPreparationPausePolicy.NextPause(previous, settings);
+    internal static HostPreparationAdmission AdmitPausedHost(DateTime? pauseEndsAt, bool cardIsPreparing, DateTime now)
+        => HostPreparationPausePolicy.Admit(pauseEndsAt, cardIsPreparing, now);
+    internal static int AttemptsWithoutHostPause(int recorded, int causedByHost)
+        => HostPreparationPausePolicy.RemainingAttempts(recorded, causedByHost);
 }

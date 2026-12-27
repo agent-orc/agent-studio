@@ -287,6 +287,7 @@ public sealed class EnvironmentFlowService(TaskScannerService scanner, TimelineL
         PickupHoldMechanisms.DispatchRejection => "Dispatch rejection",
         PickupHoldMechanisms.QuotaWait => "Provider quota",
         PickupHoldMechanisms.SignInWait => "Codex sign-in",
+        PickupHoldMechanisms.ClaudeParallelCap => "Claude slots",
         PickupHoldMechanisms.PickupPolicy => "Pickup policy",
         PickupHoldMechanisms.GoalPaused => "Goal paused",
         _ => "Pickup hold",

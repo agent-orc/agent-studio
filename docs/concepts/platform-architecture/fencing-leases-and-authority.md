@@ -122,7 +122,9 @@ files the lease under the card's authority key and returns that key as
 `lease.taskKey`, so a second acquire under another name of the same card
 answers `Held`. It answers 409 `NotInProgress` for a card outside Progress and
 never moves the card; the claim (`POST /api/runner/claim`) is the route that
-moves a Ready card to Progress (AGT-5331).
+moves a Ready card to Progress (AGT-5331). For a card routed to Claude it
+answers `claude-parallel-cap` without a lease while the sign-in is full
+([Subscription process admission](../../system/cli/supported-clis.md#subscription-process-admission)).
 
 Monolith runners can send an optional `inventory` on
 `POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains

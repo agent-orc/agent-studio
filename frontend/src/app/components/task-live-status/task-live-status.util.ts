@@ -1,4 +1,4 @@
-import { hostCapabilityWait, quotaWaitHeadline } from '../../models/ready-wait-reason';
+import { CLAUDE_CAP_HEADLINE, SIGN_IN_WAIT_HEADLINE, hostCapabilityWait, quotaWaitHeadline } from '../../models/ready-wait-reason';
 import type { TaskInfo } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 
@@ -37,8 +37,9 @@ export function holdHeadline(mechanism: string, reason = ''): string {
   switch (mechanism) {
     case 'host-capability-missing': return hostCapabilityWait(reason).status;
     case 'dispatch-rejection': return 'Queued, but the runner refused it';
-    case 'sign-in-wait': return 'Waiting for a free Codex sign-in';
+    case 'sign-in-wait': return SIGN_IN_WAIT_HEADLINE;
     case 'quota-wait': return quotaWaitHeadline(reason);
+    case 'claude-parallel-cap': return CLAUDE_CAP_HEADLINE;
     case 'crash-backoff': return 'Crash cooldown before the next attempt';
     case 'brief-check': return 'Brief check before the run';
     case 'operator-park': return 'Parked by an operator, out of dispatch';

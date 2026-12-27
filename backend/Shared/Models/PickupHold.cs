@@ -26,6 +26,12 @@ public static class PickupHoldMechanisms
     /// </summary>
     public const string SignInWait = "sign-in-wait";
 
+    /// <summary>
+    /// AGT-5225: the last claim skipped the card because its Claude sign-in
+    /// carries the limit of heavy attempts. The card keeps its queue position.
+    /// </summary>
+    public const string ClaudeParallelCap = "claude-parallel-cap";
+
     /// <summary>A named model lacks a required verdict from this host.</summary>
     public const string HostCapabilityMissing = "host-capability-missing";
 

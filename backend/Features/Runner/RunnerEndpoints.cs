@@ -1,3 +1,4 @@
+using System.Globalization;
 using AgentStudio.Orchestrator;
 using AgentStudio.DecisionRecords;
 
@@ -12,12 +13,6 @@ namespace AgentStudio.Runner;
 /// </summary>
 public static class RunnerEndpoints
 {
-    /// <summary>
-    /// Rows the workspace feed returns. Each journal contributes only its
-    /// newest rows of this count, read as a bounded tail (AGT-4821).
-    /// </summary>
-    private const int FeedLimit = 500;
-
     public static void MapRunnerEndpoints(this WebApplication app)
     {
         var runnerGroup = app.MapGroup("/api/runner");
@@ -51,149 +46,27 @@ public static class RunnerEndpoints
                 return Results.Ok(new { project = "(global)", session });
             });
 
-        // Workspace-wide activity feed. Keep the project on every row so the
-        // client can group and navigate without issuing one request per watch
-        // path. The result is capped after the merge: a noisy project cannot
-        // force every other project out before timestamps are compared.
-        runnerGroup.MapGet("/orchestrator-feed",
-            (HttpContext context, TaskScannerService scanner, OrchestratorLog log,
-                TimelineLog timeline, AgentStudio.Docs.ProjectDocsService docs,
-                SteeringFeedbackProjection feedback,
-                AgentStudio.Registry.ProjectRegistry projects,
-                AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
-                AgentStudio.Pipeline.PipelineHealthService health,
-                AgentStudio.Magazine.MagazineStore magazine,
-                AgentStudio.Registry.WorkspaceRegistry workspaces,
-                AgentStudio.DecisionRecords.StudioDecisionStore decisions, AccessSecurityStore security) =>
+        // Workspace-wide activity feed. Every row carries its project, so the
+        // client can group and navigate without one request per watch path. An
+        // unchanged feed answers 304 before any row is composed (AGT-5413).
+        runnerGroup.MapGet("/orchestrator-feed", (HttpContext context, OrchestratorFeedReader feed) =>
+        {
+            var selection = feed.Select(context);
+            return BoardReadValidator.NotModified(context, selection.ETag)
+                ?? BoardReadValidator.Ok(context, selection.ETag, selection.Compose().Shortened());
+        });
+
+        // The full text of one row the list shortened. It searches the caller's
+        // own feed, so it never answers with a row the caller cannot read.
+        runnerGroup.MapGet("/orchestrator-feed/entry",
+            (HttpContext context, OrchestratorFeedReader feed, string? project, string? ts, string? topic, string? textId) =>
             {
-                var perProject = scanner.GetWatchPaths()
-                    .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                                      || ProjectAccessAuthorization.Allows(human.User, project.Name, projects))
-                    .SelectMany(project => log.ReadLatest(project.Path, FeedLimit).Concat(health.ResultPushEntries(project.Name, project.Path))
-                        .Select(entry => new
-                    {
-                        project = (string?)project.Name,
-                        watchPath = (string?)project.Path,
-                        entry.Ts,
-                        entry.Kind,
-                        entry.Topic,
-                        entry.Summary,
-                        entry.Reasoning,
-                        entry.JobId,
-                        entry.ParticipantId,
-                        entry.TokenUsage,
-                        entry.UserOverride,
-                        entry.TestingUndoSequence,
-                        commandId = (string?)null,
-                        attemptId = entry.ResultPush?.AttemptId,
-                        incidentId = entry.IncidentId,
-                        settlementId = (string?)null
-                    }));
-
-                // Rebuild receipt observations from authority after a restart.
-                // Only the current unresolved generation is acute; a repeated
-                // route observation keeps one incident identity in the feed.
-                var receiptEntries = scanner.ScanAllJobsWithArchive()
-                    .Where(task => !task.Fixture
-                        && task.LastActivity >= DateTime.UtcNow.AddDays(-7)
-                        && (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                            || ProjectAccessAuthorization.Allows(human.User, task.ProjectName, projects)))
-                    .OrderByDescending(task => task.LastActivity).Take(200)
-                    .SelectMany(task => feedback.Build(task, includeArchived: false).History.Select(fact => new { task, fact }))
-                    .GroupBy(item => item.fact.IncidentId is { Length: > 0 } incident
-                        ? $"incident:{incident}" : $"{item.task.TaskKey}:{item.fact.Identity}")
-                    .Select(group => new
-                    {
-                        latest = group.OrderByDescending(item => item.fact.AtUtc).First(),
-                        incident = group.Key.StartsWith("incident:", StringComparison.Ordinal),
-                        affected = group.Select(item => item.fact.AttemptId).Where(id => id is not null).Distinct().Count(),
-                        unresolved = group.Count(item => item.fact.State == "unresolved" && item.fact.Current),
-                        recovered = group.Count(item => item.fact.State == "recovered"),
-                        quarantined = group.Count(item => item.fact.State == "quarantined" && item.fact.Current),
-                    })
-                    .Select(group => new
-                    {
-                        project = (string?)group.latest.task.ProjectName,
-                        watchPath = (string?)group.latest.task.WatchPath,
-                        Ts = group.latest.fact.AtUtc,
-                        Kind = group.unresolved > 0 || group.quarantined > 0 || (!group.incident
-                            && group.latest.fact.Current
-                            && group.latest.fact.State is "unresolved" or "quarantined")
-                            ? "alert" : "observation",
-                        Topic = "steering-receipt",
-                        Summary = group.incident ? $"Route incident: {group.affected} affected attempt(s)"
-                            : $"{group.latest.fact.Kind}: {group.latest.fact.State}",
-                        Reasoning = (string?)(group.incident
-                            ? $"{group.unresolved} unresolved, {group.recovered} recovered, "
-                              + $"{group.quarantined} quarantined. {group.latest.fact.Reason}"
-                            : group.latest.fact.Reason),
-                        JobId = (string?)group.latest.task.Id,
-                        ParticipantId = (string?)null,
-                        TokenUsage = (AgentStudio.TaskServer.Contracts.RunnerWire.OrchestratorTokenUsage?)null,
-                        UserOverride = (OrchestratorIntervention?)null,
-                        TestingUndoSequence = (long?)null,
-                        commandId = group.latest.fact.CommandId,
-                        attemptId = group.latest.fact.AttemptId,
-                        incidentId = group.latest.fact.IncidentId,
-                        settlementId = group.latest.fact.SettlementId,
-                    });
-
-                // Workspace-wide Watcher findings (e.g. quota probe silence/drift)
-                // are not attributable to one project; they merge with
-                // project: null, matching the dossier's §4a workspace health
-                // event convention. Visible to every authorized viewer since
-                // they carry no per-project access boundary of their own.
-                var workspacePath = watcherActivity?.WorkspaceWatchPath();
-                var workspaceEntries = string.IsNullOrWhiteSpace(workspacePath)
-                    ? []
-                    : log.ReadLatest(workspacePath, FeedLimit).Select(entry => new
-                    {
-                        project = (string?)null,
-                        watchPath = (string?)null,
-                        entry.Ts,
-                        entry.Kind,
-                        entry.Topic,
-                        entry.Summary,
-                        entry.Reasoning,
-                        entry.JobId,
-                        entry.ParticipantId,
-                        entry.TokenUsage,
-                        entry.UserOverride,
-                        entry.TestingUndoSequence,
-                        commandId = (string?)null,
-                        attemptId = (string?)null,
-                        incidentId = (string?)null,
-                        settlementId = (string?)null
-                    });
-
-                var entries = perProject.Concat(workspaceEntries).Concat(receiptEntries)
-                    .OrderByDescending(entry => entry.Ts)
-                    .Take(FeedLimit)
-                    .ToList();
-
-                var allowed = scanner.GetWatchPaths()
-                    .Select(path => path.Name)
-                    .Where(name => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                        || ProjectAccessAuthorization.Allows(human.User, name, projects))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var ownerEntries = OwnerActivityProjection.Read(scanner.ScanAllJobsWithArchive(),
-                    timeline, docs.GetPublishedWikiWorkbenches, allowed);
-                // ED-11: articles that ask the owner to act. Each Magazine
-                // scope is authorized before its titles or counts are read,
-                // and the row cap applies after that check.
-                var magazineEntries = AgentStudio.Magazine.MagazineOwnerAttentionFeed.Read(
-                    context, magazine, projects, workspaces);
-                var teamEntries = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context, security) is null
-                    ? [] : decisions.TeamDecisions()
-                        .Where(record => AgentStudio.DecisionRecords.StudioDecisionEndpoints.IsTopChange(record)
-                            && AgentStudio.DecisionRecords.StudioDecisionEndpoints.CanReadProject(context, record.Project, projects))
-                        .Select(record => new
-                        {
-                            project = record.Project is { } id ? projects.FindById(id)?.DisplayName : null,
-                            ts = record.Timeline[0].AtUtc, kind = "decision", topic = "Team change",
-                            summary = record.Question, reasoning = record.Timeline[0].Reasons, decisionId = record.Id,
-                        }).Take(FeedLimit).ToArray();
-                return Results.Ok(new { entries, ownerEntries, magazineEntries, teamEntries });
+                if (string.IsNullOrWhiteSpace(topic) || !DateTime.TryParse(ts, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at))
+                    return Results.BadRequest(new { error = "topic and a valid ts are required." });
+                return feed.FindEntry(context, project, at, topic, textId) is { } entry
+                    ? Results.Ok(entry)
+                    : Results.NotFound(new { error = "The feed entry was not found." });
             });
 
         runnerGroup.MapPut("/{projectName}/mode", (string projectName, SetRunnerModeRequest req, TaskRunnerService runner, TaskScannerService scanner) =>

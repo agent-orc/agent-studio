@@ -1,7 +1,6 @@
 import { cardShortVersion } from '../../../../models/card-short-version';
 import { BoardDocumentCardDirective } from '../../document-focus/board-document-card';
 import { CardWaitingLineComponent } from '../../../../components/card-waiting-line/card-waiting-line';
-import { deriveActiveTaskRun } from '../../../../services/run-activity.util';
 import { identityDisplay } from '../../../../components/identity-chip/identity-display';
 import { HostAliasService } from '../../../../components/identity-chip/host-alias.service';
 import { IdentityChipComponent } from '../../../../components/identity-chip/identity-chip.component';
@@ -83,7 +82,7 @@ import { taskCardNow } from './task-card-clock';
 import { relativeActivityLabel, remoteRunLocation } from './task-card-run-facts';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { copyTextToClipboard } from '../../../../services/clipboard.util';
-import { deriveStalledTaskState, isCapacityWait, isTaskRunActive } from '../../../../services/run-activity.util';
+import { deriveActiveTaskRun, deriveStalledTaskState, isCapacityWait, isTaskRunActive } from '../../../../services/run-activity.util';
 import { BoardFiltersService } from '../../state/board-filters.service';
 import { TaskSelectionService } from '../../../task-detail/runtime';
 import { PostProcessingActivityComponent } from '../post-processing-activity/post-processing-activity.component';

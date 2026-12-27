@@ -356,6 +356,14 @@ lives in `features/mobile/`:
   `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
   The menu sets the theme through the `MOBILE_THEME` token the app root provides,
   which keeps the desktop shell's modules out of the phone chunk.
+  `app-mobile-page` takes its lead line as the `lead` input, or as projected
+  `[mobileLead]` content when the line carries a status indicator.
+- The Now page (`pages/now/`, AGT-5398) reads
+  [`GET /api/operator/now`](../../operations/operator-api.md#now) and no other
+  route. `MobileNowService` reads it every 20 seconds while the page is open and
+  visible, and at once on return. A failed read keeps the last answer and its
+  age on screen. The server writes the problem sentences; `now-text.ts` holds
+  the other wording of the page.
 - The Decide page (AGT-5395) lives in `pages/decide/`. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
   the tab count (questions and stuck cards) and holds the walk; the address of
@@ -1015,6 +1023,12 @@ surface and shares the same live feed store. Alert treatment follows the
 AGT-2410 acute-only status contract, and every event kind uses the same
 row-width grid so Watcher Problem and Decision projections can join the stream
 without a parallel surface.
+
+The feed is requested only while the Activity view or the project feed overlay
+is open. The store sends the last `ETag` and keeps its entries after a 304. The
+list carries shortened texts; opening an entry loads the full text in the
+detail pane. The shortened text stays until then, and also after a failed
+request, with the line "The full text could not be loaded."
 
 Owner actions join the workspace chronology from the task timeline and Dossier
 decision descriptor. The Owner actions class includes accepted and reissued

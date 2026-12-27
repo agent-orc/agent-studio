@@ -79,18 +79,26 @@ describe('TeamMemberTeamViewComponent', () => {
     view.workspaceId.set('team');
     const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
 
-    const refused = view.manage('renew');
-    expect([view.managePending(), view.manageVerifying()]).toEqual(['renew', null]);
+    const refused = view.manage.run('renew');
+    expect([view.manage.pending(), view.manage.verifying()]).toEqual(['renew', null]);
     http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
     await refused;
-    expect([view.managePending(), view.manageVerifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect([view.manage.pending(), view.manage.verifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect(view.manage.renewal()).toBeNull();
     expect(load).not.toHaveBeenCalled();
 
-    const renewed = view.manage('renew');
-    http.expectOne(url).flush({});
+    const renewed = view.manage.run('renew');
+    const answer = { grants: [{ principalId: 'a', expiresAt: '2027-01-03T10:40:00Z' }], skipped: [] };
+    http.expectOne(url).flush(answer);
     await renewed;
-    expect(view.manageVerifying()).toBeNull();
+    expect(view.manage.renewal()).toEqual({ ...answer, workspaceId: 'team' });
+    expect(view.manage.verifying()).toBeNull();
     expect(load).toHaveBeenCalledOnce();
+
+    const stopped = view.manage.run('stop');
+    expect(view.manage.renewal()).toBeNull();
+    http.expectOne('/api/workspaces/team/team-members/stop-all').flush({});
+    await stopped;
     http.verify();
   });
 
