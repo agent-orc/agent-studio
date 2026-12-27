@@ -53,7 +53,13 @@ STEPS = (
 )
 PREPARE_ACTIONS = ("builds", "verification", "review_image", "catalog_before", "preflight")
 ERRORS = (RuntimeError, ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError)
-VERIFY = Path(__file__).with_name("studio-deploy-verify.sh")
+# The gate host gets these files for each full check.
+CHECK = Path(__file__).with_name("studio-deploy-check.py")
+CHECK_FILES = (CHECK, CHECK.with_name("studio-deploy-verify.sh"), ROOT / "scripts/operator/verify_full_reports.py")
+CHECK_SECONDS = 6000
+# Time to end and clean up on the gate host after the limit.
+CHECK_MARGIN = 300
+CHECK_POLL = 30
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
 RETRY_SECONDS = 600
 FREE_BYTES = 20 * 10**9
@@ -69,6 +75,10 @@ class Refusal(RuntimeError):
 
 class Abort(Refusal):
     """Ends the attempt, even inside a probe that reads other failures as "not yet"."""
+
+
+class Unreachable(Abort):
+    """A host did not answer for the whole time of repeated tries."""
 
 
 def utc():
@@ -132,7 +142,7 @@ def repeat(host, operation, lost=ssh_lost):
             if deadline is None:
                 deadline = now + RETRY_SECONDS
             if now >= deadline:
-                raise Abort(f"{host} did not answer for {RETRY_SECONDS // 60} minutes: {error}") from error
+                raise Unreachable(f"{host} did not answer for {RETRY_SECONDS // 60} minutes: {error}") from error
             print(f"{host} did not answer, trying again: {error}", file=sys.stderr, flush=True)
             time.sleep(min(pause, deadline - now))
             pause = min(pause * 2, 60)
@@ -181,12 +191,29 @@ def idle_lane(log):
     return not lines or "remote-delivery-integration started" not in lines[-1]
 
 
-def verify_result(result, reason):
+def verify_result(check, reason):
+    """Return the note of a passed or accepted check. Only failed tests and guards can be accepted."""
+    result = check["result"]
+    detail = f": {check['reason']}" if check.get("reason") else ""
     if result == "green":
         return None
-    if result == "red" and reason:
-        return f"Accepted red verification: {reason}"
-    raise Refusal("verification red" if result == "red" else "verification did not complete")
+    if result == "green-after-repeat":
+        return f"Verification green after repetition{detail}"
+    if result == "red":
+        if reason and all(stage["kind"] in ("test", "guard") for stage in check.get("failedStages", ())):
+            return f"Accepted red verification: {reason}"
+        raise Refusal(f"verification red{detail}")
+    raise Refusal(f"verification has no result{detail}")
+
+
+def result_of(check, commit):
+    if not isinstance(check, dict) or check.get("commit") != commit:
+        raise Refusal(f"result.json of the full check belongs to another commit than {commit}")
+    return check
+
+
+def repeated_tests(check):
+    return [test["test"] for test in check["failedTests"] if test["passes"] is not None]
 
 
 def build_result(status):
@@ -368,7 +395,7 @@ class DryRun:
         if action == "builds":
             build_result(self.fixture["builds"])
         elif action == "verification":
-            return verify_result(self.fixture["verification"], reason)
+            return verify_result({"result": self.fixture["verification"]}, reason)
         elif action == "switch_window" and not quiet_gate(self.fixture["gateState"]):
             raise Refusal("no switch window")
         elif action == "idle_lane" and not idle_lane(self.fixture["laneLog"]):
@@ -498,6 +525,7 @@ class Installation:
     completed = "succeeded"
     needs_token = True
     prepared = None
+    check = None
 
     def __init__(self, config, commit, skip_review):
         self.config = config
@@ -505,6 +533,9 @@ class Installation:
         self.gate = config["gate"]
         self.review = None if skip_review else config["review"]
         self.commit = commit
+        for path in CHECK_FILES:
+            if not path.is_file():
+                raise Refusal(f"{path} is missing; install the scripts again")
         if SOURCE != ROOT:
             fetch_commit(SOURCE, commit)
         self.version = safe_version(run(["git", "-C", SOURCE, "show", f"{commit}:VERSION"]))
@@ -721,15 +752,97 @@ class Installation:
 
     def verification(self, reason):
         if self.prepared:
-            return f"Green verification reused from {self.prepared['id']}"
-        log = self.journal / "verification.log"
-        with VERIFY.open() as script, log.open("w") as output:
-            result = subprocess.run(self.gate_command("timeout", "5970", "bash", "-s", "--",
-                                                       self.gate["sourceRepository"], self.commit),
-                                    stdin=script, stdout=output, stderr=subprocess.STDOUT, timeout=6000)
-        verdict = {0: "green", 42: "red"}.get(result.returncode, "incomplete")
-        print(f"Verification log: {log}", flush=True)
-        return verify_result(verdict, reason)
+            self.check = self.prepared.get("verification") or {"result": "green", "repeatedTests": []}
+            source = f"Verification {self.check['result']} reused from {self.prepared['id']}"
+            repeated = self.check["repeatedTests"]
+            if self.previous != self.prepared["liveCommit"] and (same := self.same_as_live(repeated)):
+                raise Refusal(f"verification red: {same}")
+            return source + (f"; repeated tests: {', '.join(repeated)}" if repeated else "")
+        self.own("verification")
+        # A check without a result gets one new run.
+        for name in ("verification", "verification-rerun"):
+            check = result_of(self.run_check(name), self.commit)
+            if check["result"] != "no-result":
+                break
+            print(f"The full check has no result: {check['reason']}", file=sys.stderr, flush=True)
+        self.save_check(check)
+        if check["result"] == "green-after-repeat":
+            same = self.same_as_live(self.check["repeatedTests"])
+            if same:
+                self.save_check({**check, "result": "red", "reason": same})
+        return verify_result(self.check, reason)
+
+    def save_check(self, check):
+        self.check = {**check, "repeatedTests": repeated_tests(check)}
+        write_catalog_file(self.journal / "verification.json", self.check)
+
+    def check_directory(self, commit):
+        return self.absolute(self.gate["releases"]) / "verification" / commit
+
+    def same_as_live(self, repeated):
+        """Name the repeated tests that failed in the live version too. They count as red."""
+        if not repeated or self.previous == self.commit:
+            return None
+        live = json.loads(self.gate_repeat("sh", "-c", 'if [ -e "$1" ]; then cat "$1"; else echo null; fi', "sh",
+                                           self.check_directory(self.previous) / "result.json"))
+        if live is None:
+            print(f"No full check of the live version {self.previous} to compare the repeated tests with", flush=True)
+            return None
+        failed = {test["test"] for test in result_of(live, self.previous)["failedTests"]}
+        same = [test for test in repeated if test in failed]
+        return f"failed in the live version {self.previous[:9]} too: {', '.join(same)}" if same else None
+
+    def start_check(self, directory, run_id):
+        """Start the check, or join one of the same commit. Safe to repeat with the same run ID."""
+        own = directory / f"run-{run_id}"
+        with tempfile.TemporaryFile(dir=self.journal) as bundle:
+            with tarfile.open(fileobj=bundle, mode="w") as archive:
+                for path in CHECK_FILES:
+                    archive.add(path, arcname=path.name)
+
+            def start():
+                bundle.seek(0)
+                return run(self.gate_command(
+                    "sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1" && shift && exec python3 -B "$@"', "sh", own,
+                    own / CHECK.name, "start", directory, run_id, self.gate["sourceRepository"], self.commit,
+                    CHECK_SECONDS), stdin=bundle)
+
+            return json.loads(repeat(self.gate["ssh"], start))
+
+    def run_check(self, name):
+        """Wait for the result of a check that runs on the gate without this connection."""
+        directory = self.check_directory(self.commit)
+        lost = {"commit": self.commit, "result": "no-result", "failedStages": [], "failedTests": []}
+        try:
+            state = self.start_check(directory, uuid.uuid4().hex[:12])
+        except Unreachable as error:
+            return {**lost, "reason": str(error)}
+        print(f"Full check on {self.gate['ssh']}: {state['state']}, log {state['log']}", flush=True)
+        tool = directory / f"run-{state['run']}" / CHECK.name
+        deadline, silence = time.monotonic() + CHECK_SECONDS + CHECK_MARGIN, None
+        while state["state"] == "running":
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {**lost, "reason": silence or "the check did not end within its time limit"}
+            time.sleep(min(CHECK_POLL, remaining))
+            try:
+                state = json.loads(run(self.gate_command("python3", "-B", tool, "status", directory, state["run"])))
+                silence = None
+            except ERRORS as error:
+                if isinstance(error, Abort) or not ssh_lost(error):
+                    raise
+                if silence is None:
+                    print(f"{self.gate['ssh']} did not answer, the check goes on: {error}", file=sys.stderr, flush=True)
+                silence = f"{self.gate['ssh']} did not answer until the time limit: {error}"
+        log = self.journal / f"{name}.log"
+        try:
+            self.archive_command(self.gate_command("cat", state["log"]), log, self.gate["ssh"])
+            print(f"Verification log: {log}", flush=True)
+        except (Unreachable, subprocess.SubprocessError) as error:
+            print(f"The verification log stays on {self.gate['ssh']}: {error}", file=sys.stderr, flush=True)
+        if state["state"] == "gone":
+            return {**lost, "reason": "the check process ended without a result"}
+        return state["result"]
 
     def review_image(self):
         if not self.review:
@@ -1390,6 +1503,13 @@ mv "$4.tmp" "$4"
 """
 
 
+# $1 directory of a full check.
+REMOVE_CHECK = """if [ ! -e "$1" ]; then exit 0; fi
+exec flock -n "$1/lock" sh -c 'if [ -L "$1/scratch" ]; then rm -rf -- "$(readlink "$1/scratch")"; fi
+rm -rf -- "$1"' sh "$1"
+"""
+
+
 class Preparation(PreparedResult, Installation):
     """Build one commit and prepare it on the installation. Never changes a running container."""
     needs_token = False
@@ -1405,6 +1525,7 @@ class Preparation(PreparedResult, Installation):
             "images": {role: {"ref": ref, "id": self.ids.get(role)} for role, ref in self.refs.items()},
             "agentHostReleaseId": self.release_id, "workerCommit": self.worker_commit,
             "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
+            "verification": self.check and {key: self.check[key] for key in ("result", "repeatedTests")},
         }
 
     def builds(self):
@@ -1630,6 +1751,9 @@ class Preparation(PreparedResult, Installation):
                     shutil.rmtree(path)
         elif kind == "worker":
             self.gate_repeat("rm", "-rf", "--", releases / commit / "build.status", releases / commit)
+        elif kind == "verification":
+            # A check that still runs holds the lock, and its artifacts stay until the next cleanup.
+            self.gate_repeat("sh", "-c", REMOVE_CHECK, "sh", self.check_directory(commit))
         elif kind == "ref":
             self.gate_repeat("git", "-C", self.gate["sourceRepository"], "update-ref", "-d", self.gate_ref(commit))
         elif kind == "review":
