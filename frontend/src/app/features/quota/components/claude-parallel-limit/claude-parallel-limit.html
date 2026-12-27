@@ -1,0 +1,43 @@
+@if (loadError(); as error) {
+  <p class="claude-limit__error" role="alert" data-testid="claude-limit-load-error">{{ error }}</p>
+}
+@if (status(); as current) {
+  <dl class="claude-limit__facts">
+    <div>
+      <dt>Limit in force</dt>
+      <dd data-testid="claude-limit-in-force">{{ inForce() }}</dd>
+    </div>
+    <div>
+      <dt>Heavy Claude attempts now</dt>
+      <dd data-testid="claude-limit-active">{{ current.activeAttempts }}</dd>
+    </div>
+  </dl>
+  <p class="claude-limit__note" id="claude-limit-note">The limit counts coding runs and reviews on all hosts together.</p>
+  <form class="claude-limit__form" novalidate (ngSubmit)="save()">
+    <label class="claude-limit__field">
+      <span>Shared limit ({{ current.minLimit }} to {{ current.maxLimit }})</span>
+      <input type="number" name="limit" step="1" inputmode="numeric" data-testid="claude-limit-value"
+             [min]="current.minLimit" [max]="current.maxLimit"
+             [ngModel]="value()" (ngModelChange)="editValue($event)"
+             [disabled]="unlimited() || saving() || !current.canChange"
+             [attr.aria-invalid]="saveError() ? 'true' : null"
+             [attr.aria-describedby]="saveError() ? 'claude-limit-note claude-limit-error' : 'claude-limit-note'" />
+    </label>
+    <label class="claude-limit__toggle">
+      <input type="checkbox" name="unlimited" data-testid="claude-limit-unlimited"
+             [ngModel]="unlimited()" (ngModelChange)="editUnlimited($event)"
+             [disabled]="saving() || !current.canChange" />
+      <span>No shared limit</span>
+    </label>
+    <button class="studio-button studio-button--primary" type="submit" data-testid="claude-limit-save"
+            [appPendingButton]="saving()" pendingLabel="Saving…" [disabled]="!current.canChange">Save</button>
+  </form>
+  @if (saveError(); as error) {
+    <p class="claude-limit__error" id="claude-limit-error" role="alert" data-testid="claude-limit-error">{{ error }}</p>
+  }
+  @if (!current.canChange) {
+    <p class="claude-limit__note" data-testid="claude-limit-read-only">You need the right to change usage caps to edit this limit.</p>
+  }
+} @else if (!loadError()) {
+  <app-loading-surface label="Reading the shared limit" />
+}

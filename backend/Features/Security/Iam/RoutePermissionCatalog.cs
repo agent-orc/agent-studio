@@ -468,7 +468,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
             "/api/workspaces/**", "/api/watch-paths/**", "/api/tags/**", "/api/admin/**",
-            "/api/cli/quota/caps", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
+            "/api/cli/quota/caps", "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
             "/api/cli/quota/wait-policy", "/api/cli/maintenance-model", "/api/cli/model-routing/**",
             "/api/model-selection/policy/consumers/{}",
             "/api/model-selection/policy/reserve", "/api/model-selection/policy/pace/{}/{}",
@@ -496,7 +496,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/{}/models", "/api/cli/maintenance-model", "/api/cli/{}/effective-mode",
             "/api/cli/quota", "/api/cli/quota/outlook", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
-            "/api/cli/quota/model-routes");
+            "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/model-routes");
         Add("R", IamPermissions.WorkspaceOperate, "/api/cli/**");
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.

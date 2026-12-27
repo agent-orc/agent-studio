@@ -76,6 +76,7 @@
 /api/cli/quota/caps	free	-	-	-
 /api/cli/quota/changes/restore-requests	free	-	-	-
 /api/cli/quota/changes/{id:guid}	free	-	-	-
+/api/cli/quota/claude-parallel-limit	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
 /api/cli/quota/outlook	free	-	-	-
