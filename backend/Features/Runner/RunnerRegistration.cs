@@ -60,6 +60,12 @@ internal static class RunnerRegistration
             sp.GetRequiredService<StudioDecisionStore>(), sp.GetRequiredService<TeamMemberActivationStore>(),
             sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ChatActionService>(),
             sp.GetRequiredService<ITokenPricing>(), sp.GetRequiredService<ILogger<ChatOpinionService>>()));
+        registrations.AddSingleton<ChatLookupEvidence>();
+        registrations.AddSingleton<ChatLookupStore>();
+        registrations.AddSingleton(sp => new ChatLookupService(sp.GetRequiredService<OrchestratorChatService>(),
+            sp.GetRequiredService<OrchestratorChatTurnService>(), sp.GetRequiredService<ChatRecipientResolver>(),
+            sp.GetRequiredService<ChatLookupEvidence>(), sp.GetRequiredService<ChatLookupStore>(),
+            sp.GetRequiredService<ILogger<ChatLookupService>>()));
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(
             sp.GetRequiredService<ILogger<OrchestratorRunner>>(),
             sp.GetService<CliUsageParserRegistry>(),
