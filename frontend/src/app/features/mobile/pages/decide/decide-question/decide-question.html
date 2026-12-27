@@ -18,6 +18,14 @@
         @if (notice(); as notice) { <p class="m-card m-card--warning" role="alert" data-testid="decide-notice">{{ notice }}</p> }
         <h1 #heading class="m-question" tabindex="-1" data-testid="decide-title">{{ question.title }}</h1>
         @if (question.text) { <p data-testid="decide-text">{{ question.text }}</p> }
+        @if (question.undo) { <p class="decide-undo" data-testid="decide-can-undo">{{ question.undo }}</p> }
+        @if (question.agentWords; as words) {
+          <div class="decide-agent" data-testid="decide-agent-words">
+            <p>Reason in the words of {{ words.agent }}, not checked by Studio</p>
+            <blockquote>{{ words.reason }}</blockquote>
+            @if (words.warning) { <p>{{ words.warning }}</p> }
+          </div>
+        }
         <p class="m-meta" data-testid="decide-meta">{{ meta() }}</p>
         @if (question.kind === 'delivery') { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
         @if (blocked(); as blocked) { <p class="m-card m-card--warning" data-testid="decide-blocked">{{ blocked }}</p> }
@@ -43,7 +51,7 @@
         }
         <div class="m-list">
           <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-details" (click)="detailsOpen.set(true)">
-            <div><h3>More details</h3></div>
+            <div><h3>{{ detailsLabel() }}</h3></div>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
           </button>
           @if (question.fileCount > 0) {
@@ -64,6 +72,7 @@
   <app-mobile-undo [message]="undo.message" [send]="undo.send" (undone)="this.undo.set(null)" />
 } @else if (state() === 'ready') {
   <div class="m-actions">
+    @if (question()?.notice; as notice) { <p class="m-card m-card--warning decide-unseen" data-testid="decide-unseen">{{ notice }}</p> }
     @if (question()?.kind === 'elsewhere') {
       <a class="btn btn--primary" href="#/decisions" data-testid="decide-full-studio">Open in the full Studio</a>
     } @else {
@@ -76,8 +85,8 @@
   <div class="m-actions"><button type="button" class="btn btn--primary" data-testid="decide-next" (click)="later()">Next</button></div>
 }
 
-<app-mobile-sheet label="More details" [(open)]="detailsOpen">
-  <h2 class="m-question">More details</h2>
+<app-mobile-sheet [label]="detailsLabel()" [(open)]="detailsOpen">
+  <h2 class="m-question">{{ detailsLabel() }}</h2>
   <dl class="decide-facts" data-testid="decide-facts">
     @for (fact of question()?.facts ?? []; track fact.label) { <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
   </dl>

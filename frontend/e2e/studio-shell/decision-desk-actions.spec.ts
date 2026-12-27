@@ -111,6 +111,7 @@ test('exception keeps refusals and owner approval visible, and requires a fresh 
   };
   const pending = { ...receipt, status: 'pending-approval', approvalId: 'owner-approval' };
   await common(context, item);
+  await context.route('**/api/auth/iam/operator-approvals', route => route.fulfill({ status: 403, json: { error: 'owner-required' } }));
   await context.route('**/api/operator/attention/detail', route => route.fulfill({
     json: deliveryDetail(revision, ['accept-with-reason', 'send-back']),
   }));
@@ -162,7 +163,9 @@ test('exception keeps refusals and owner approval visible, and requires a fresh 
   }
   await confirm(page);
   await expect(page.getByText('Pending approval', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open approval' })).toHaveAttribute('href', /approval=owner-approval/);
+  // Only the Owner reads the approval; the receipt says so without sending the operator to another page.
+  await expect(page.getByTestId('approval-decision')).toContainText('Only an Owner can read and decide this approval.');
+  await expect(page.getByRole('link', { name: 'Open approval' })).toHaveCount(0);
   await expect(page.getByText('Applied', { exact: true })).toHaveCount(0);
   approved = true;
   await page.getByRole('button', { name: 'Check receipt status' }).press('Enter');
