@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import { PHONES, PHONE_COPY, emptyCopy, expectNoHorizontalOverflow, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import { ANNA, BEN, CLUSTER, OfflineStudio, question } from './fixtures/offline-studio';
-import { NOTES_ID, PROJECT, SERVERS_ID, SERVERS_TITLE } from './fixtures/reading-fixtures';
+import { BRIEF, NOTES_ID, PROJECT, SERVERS_ID, SERVERS_TITLE } from './fixtures/reading-fixtures';
 
 /**
  * AGT-5399: the phone view opens from the copy on this device. The specs run
@@ -221,24 +221,47 @@ test('a refused session deletes the copy, and a changed person starts without it
   expect(await storedKeys(page)).not.toContain(`document:${PROJECT.id}/${SERVERS_ID}`);
 });
 
-test('fresh answers replace the copy without moving what the person reads', async ({ page, context }) => {
-  await fillCopy(page, context);
-  studio.hold = /attention\/brief/;
-  studio.questions = [question(20, 'A new question at the top'), ...studio.questions];
-  await open(page);
-  await expect(items(page)).toHaveCount(8);
-  await expect(line(page)).toHaveText(/^State from \d\d:\d\d\. Updating\.$/);
-  const place = () => items(page).filter({ hasText: 'Who may start a release?' }).evaluate(element => Math.round(element.getBoundingClientRect().top));
-  await page.getByTestId('mobile-scroll').evaluate(scroller => {
-    const row = [...scroller.querySelectorAll('[data-testid="decide-item"]')][3];
-    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 40;
+const REPLACED = [{
+  name: 'the questions', address: '/#/m/decide', route: /attention\/brief/, item: 'decide-item', text: 'Who may start a release?', added: 'A new question at the top',
+  change: () => { studio.questions = [question(20, 'A new question at the top'), ...studio.questions]; },
+}, {
+  name: 'the Now page', address: '/#/m/now', route: /operator\/now/, item: 'mobile-now-version', text: 'Version 2.4', added: 'The queue is slow.',
+  change: () => { studio.now = { ...studio.now, health: { state: 'slow', problems: [{ level: 'slow', text: 'The queue is slow.', target: '#/board' }] } }; },
+}, {
+  name: 'the Read list', address: '/#/m/read', route: /workbenches\?view=brief/, item: 'read-row', text: 'The landing lane', added: 'A new document at the top',
+  change: () => {
+    const [project] = BRIEF.projects;
+    const added = { ...project.documents[0], id: 'new-document', key: 'AGT-W99', title: 'A new document at the top', updatedAt: new Date().toISOString() };
+    studio.documents = { count: BRIEF.count + 1, projects: [{ ...project, documents: [added, ...project.documents] }] };
+  },
+}];
+for (const { name, address, route, item, text, added, change } of REPLACED) {
+  test(`fresh answers replace the copy of ${name} without moving what the person reads`, async ({ page, context }) => {
+    await fillCopy(page, context);
+    // Low enough that every page scrolls.
+    await page.setViewportSize({ width: 390, height: 480 });
+    studio.hold = route;
+    change();
+    await open(page, address);
+    const scroller = page.getByTestId('mobile-scroll');
+    const read = page.getByTestId(item).filter({ hasText: text });
+    await expect(read).toBeVisible();
+    await expect(line(page)).toHaveText(/^State from \d\d:\d\d\. Updating\.$/);
+    // Safari has no scroll anchoring that would hide a jump.
+    await page.addStyleTag({ content: '[data-testid="mobile-scroll"] { overflow-anchor: none; }' });
+    const place = () => read.evaluate(element => Math.round(element.getBoundingClientRect().top));
+    await read.evaluate(element => {
+      const area = element.closest('[data-testid="mobile-scroll"]')!;
+      area.scrollTop += element.getBoundingClientRect().top - area.getBoundingClientRect().top - 40;
+    });
+    expect(await scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    const before = await place();
+    studio.release();
+    await expect(scroller.getByText(added)).toBeAttached();
+    await expect(line(page)).toHaveText('');
+    expect(Math.abs(await place() - before)).toBeLessThanOrEqual(1);
   });
-  const before = await place();
-  studio.release();
-  await expect(items(page)).toHaveCount(9);
-  await expect(line(page)).toHaveText('');
-  expect(Math.abs(await place() - before)).toBeLessThanOrEqual(1);
-});
+}
 
 test('offers a new version in one line, but not while an answer is open', async ({ page, context }) => {
   await fillCopy(page, context);

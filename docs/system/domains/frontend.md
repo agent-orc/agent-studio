@@ -387,7 +387,8 @@ lives in `features/mobile/`:
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
   same time, shows the copy first and replaces it when the server answers.
   `MobileScrollService.keep()` holds the first visible card in its place
-  meanwhile. The Team page has no content yet; it adds its own key to
+  meanwhile. It is one instance for the whole app, because the stores of the
+  Now and Read pages outlive the phone view that attaches the scroll area. The Team page has no content yet; it adds its own key to
   `DeviceCopyKey` when it reads data.
 - `MobileDeviceService` ties the copy to the signed-in person and starts the
   phone view with the remembered session, so the pages do not wait for

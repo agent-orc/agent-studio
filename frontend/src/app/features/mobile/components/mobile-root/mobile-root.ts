@@ -36,8 +36,7 @@ import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line
   styleUrl: './mobile-root.scss',
   providers: [
     { provide: MOBILE_MENU, useExisting: MobileRootComponent },
-    MobileBadgesService, MobileConnectionService, MobileScrollService, MobileUpdateService, DecideListService, DecideQuestionService,
-    DecideOutboxService,
+    MobileBadgesService, MobileConnectionService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
   ],
 })
 export class MobileRootComponent implements MobileMenu {
@@ -65,7 +64,11 @@ export class MobileRootComponent implements MobileMenu {
     void inject(DecideListService).load();
     inject(MobileInstallService).countVisit();
     const scroll = inject(MobileScrollService);
-    afterNextRender(() => scroll.attach(this.scroller().nativeElement));
+    afterNextRender(() => {
+      const scroller = this.scroller().nativeElement;
+      scroll.attach(scroller);
+      this.destroyRef.onDestroy(() => scroll.detach(scroller));
+    });
     effect(() => {
       const page = this.activePage();
       this.route.route();

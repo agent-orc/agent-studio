@@ -1,6 +1,10 @@
 import { Injectable, Injector, afterNextRender, inject } from '@angular/core';
 
-/** Keeps the place in the scroll area while fresh data replaces the shown data (AGT-5399). */
+/**
+ * Keeps the place in the scroll area while fresh data replaces the shown data (AGT-5399).
+ * One instance for the whole app: `MobileNowService` and `ReadingListStore` outlive the
+ * phone view, so the phone view must not provide an instance of its own.
+ */
 @Injectable({ providedIn: 'root' })
 export class MobileScrollService {
   private readonly injector = inject(Injector);
@@ -8,6 +12,11 @@ export class MobileScrollService {
 
   attach(scroller: HTMLElement): void {
     this.scroller = scroller;
+  }
+
+  /** Lets go of the scroll area of a closed phone view, unless another one took its place. */
+  detach(scroller: HTMLElement): void {
+    if (this.scroller === scroller) this.scroller = null;
   }
 
   /** Runs `update` and moves the scroll area so the first visible card or row stays where it is. */

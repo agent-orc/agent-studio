@@ -32,7 +32,7 @@ const QUESTIONS = [
 ].map((title, index) => question(index + 1, title));
 
 const NOW = {
-  at: ago(0), timeZone: 'UTC', health: { state: 'good', problems: [] },
+  at: ago(0), timeZone: 'UTC', health: { state: 'good', problems: [] as { level: string; text: string; target: string }[] },
   counts: { running: 1, waiting: 4, inReview: 2, finishedToday: 7 },
   days: [3, 8, 5, 9, 2, 0, 7].map((finished, index) => ({ date: ago((6 - index) * 24).slice(0, 10), finished })),
   running: [{
@@ -54,6 +54,8 @@ export class OfflineStudio {
   /** Answers of these paths wait until `release`. */
   hold: RegExp | null = null;
   questions = [...QUESTIONS];
+  now = NOW;
+  documents = BRIEF;
   /** Answers that reached the server. */
   readonly sent: { path: string; body: unknown; csrf: string | undefined }[] = [];
   /** Compressed bytes of every program file and data answer since `resetTraffic`. */
@@ -183,8 +185,8 @@ export class OfflineStudio {
       this.questions = this.questions.filter(item => item.subjectKey !== key);
       return ok({ decision: { status: 'decided', chosenOptionId: (body as { optionId: string }).optionId }, targetState: '9' });
     }
-    if (path === '/api/operator/now') return ok(NOW);
-    if (path === '/api/workbenches') return ok(person === ANNA ? BRIEF : { count: 0, projects: [] });
+    if (path === '/api/operator/now') return ok(this.now);
+    if (path === '/api/workbenches') return ok(person === ANNA ? this.documents : { count: 0, projects: [] });
     const documents = `/api/projects/${encodeURIComponent(PROJECT.name)}/workbenches/`;
     if (path === documents + SERVERS_ID) return ok(serversDocument([]));
     if (path === documents + NOTES_ID) return ok(NOTES_DOCUMENT);
