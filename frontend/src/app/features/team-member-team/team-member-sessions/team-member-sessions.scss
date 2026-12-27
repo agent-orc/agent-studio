@@ -1,0 +1,5 @@
+.sessions { padding: var(--studio-compat-space-8); border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-7); background: var(--studio-card-muted-bg); font-variant-numeric: tabular-nums; }
+.sessions h3, .sessions p { margin: 0; }
+.sessions ul { display: grid; gap: var(--studio-spacing-3); margin: var(--studio-spacing-3) 0 0; padding: 0; list-style: none; }
+.sessions time { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+.sessions__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-2); }
