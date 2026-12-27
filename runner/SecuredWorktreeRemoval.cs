@@ -97,7 +97,7 @@ internal static class SecuredWorktreeRemoval
     /// </summary>
     internal static void DeleteRecords(string leasePath)
     {
-        foreach (var suffix in new[] { "", ".push-protection.json", ".retained.json", WorktreeCleanupMarker.Suffix })
+        foreach (var suffix in new[] { WorktreeCreateMarker.Suffix, "", ".push-protection.json", ".retained.json", WorktreeCleanupMarker.Suffix })
             if (File.Exists(leasePath + suffix)) File.Delete(leasePath + suffix);
     }
 }

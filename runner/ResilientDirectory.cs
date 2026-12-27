@@ -22,10 +22,10 @@ public static class ResilientDirectory
     /// Delete <paramref name="path"/> and everything below it. Missing paths are
     /// a no-op, so callers do not need their own existence check.
     /// </summary>
-    public static void Delete(string path)
+    public static void Delete(string path, CancellationToken ct = default)
     {
         if (!Directory.Exists(path)) return;
-        DeleteWithoutFollowingReparsePoints(path);
+        DeleteWithoutFollowingReparsePoints(path, ct);
     }
 
     /// <summary>
@@ -45,8 +45,9 @@ public static class ResilientDirectory
         }
     }
 
-    private static void DeleteWithoutFollowingReparsePoints(string path)
+    private static void DeleteWithoutFollowingReparsePoints(string path, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var attributes = File.GetAttributes(path);
         if ((attributes & FileAttributes.ReparsePoint) != 0)
         {
@@ -57,6 +58,7 @@ public static class ResilientDirectory
 
         foreach (var entry in Directory.EnumerateFileSystemEntries(path))
         {
+            ct.ThrowIfCancellationRequested();
             var entryAttributes = File.GetAttributes(entry);
             if ((entryAttributes & FileAttributes.Directory) == 0)
             {
@@ -72,7 +74,7 @@ public static class ResilientDirectory
                 continue;
             }
 
-            DeleteWithoutFollowingReparsePoints(entry);
+            DeleteWithoutFollowingReparsePoints(entry, ct);
         }
 
         ClearReadOnly(path, attributes);
