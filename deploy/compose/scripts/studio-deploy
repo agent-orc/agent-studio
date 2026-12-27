@@ -32,8 +32,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT
 sys.path.insert(0, str(ROOT / "deploy/networked"))
 from remote_host import (CATALOG_ENTRY_POINTS, IMAGE_REVISION, archive_resolves, catalog_key,
-                         env_set, known_reader, release_zip, review_dockerfile, review_release_id,
-                         studio_identity, studio_release, write_catalog_file)
+                         claim_web_releases, env_set, known_reader, prune_web_releases, release_zip,
+                         review_dockerfile, review_release_id, stage_web_assets, studio_identity,
+                         studio_release, write_catalog_file)
 
 
 STEPS = (
@@ -60,6 +61,11 @@ CHECK_SECONDS = 6000
 # Time to end and clean up on the gate host after the limit.
 CHECK_MARGIN = 300
 CHECK_POLL = 30
+RETAINED_MOUNT = "/srv/retained"
+RETAINED_VERSIONS = 2
+RETAINED_SECONDS = 7 * 24 * 3600
+NOT_RETAINED = ("Open tabs lose their files at this switch: the frontend does not serve " + RETAINED_MOUNT
+                + ". Owner step: studio-deploy.md, Files for open tabs")
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
 RETRY_SECONDS = 600
 FREE_BYTES = 20 * 10**9
@@ -363,6 +369,48 @@ def compose_command(stack, env_file, *args):
     return ["docker", "compose", "--env-file", env_file, *args], {"cwd": stack, "env": environment}
 
 
+def hashed_asset(name):
+    """Angular puts an eight-character base32 content hash at the end of the name."""
+    return re.search(r"-[A-Z2-7]{8}(?:\.[a-z0-9]+)+$", name) is not None
+
+
+def retained_web_root(services):
+    """The web-assets directory behind the frontend's retained mount, or None if it serves none."""
+    volumes = {volume.get("target"): volume for volume in services["frontend"].get("volumes", [])}
+    retained, caddyfile = volumes.get(RETAINED_MOUNT), volumes.get("/etc/caddy/Caddyfile")
+    if (not retained or retained.get("type") != "bind" or retained.get("read_only") is not True
+            or Path(retained["source"]).name != "files"
+            or not caddyfile or RETAINED_MOUNT not in Path(caddyfile["source"]).read_text()):
+        return None
+    return Path(retained["source"]).parent
+
+
+def prune_retained(root):
+    prune_web_releases(root, RETAINED_VERSIONS, RETAINED_SECONDS)
+
+
+def prune_web_assets(config):
+    """Apply the age limit between deploys. Never touches files while a switch is open."""
+    stack = Installation.absolute(config["studio"]["stack"])
+    journal_root = Installation.absolute(config["journalDirectory"])
+    with (journal_root / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Retained web files unchanged: a deploy or preparation is running")
+            return
+        if (journal_root / "switch-pending").exists():
+            print("Retained web files unchanged: a server transaction is unfinished")
+            return
+        argv, options = compose_command(stack, stack / ".env", "config", "--format", "json")
+        root = retained_web_root(json.loads(run(argv, **options))["services"])
+        if root is None:
+            print("The frontend does not serve " + RETAINED_MOUNT)
+            return
+        prune_retained(root)
+        print(f"Retained web files pruned in {root}")
+
+
 def check_stack(stack, live, target, compose_call):
     try:
         argv, options = compose_call(stack, "--profile", "*", "config", "--format", "json")
@@ -479,13 +527,16 @@ class RunReporter:
         if clean.startswith("Stack comparison\n") and len(clean.encode("utf-16-le")) > 1024:
             # Keep both categories visible in the bounded run report. The history
             # record and local journal retain the full comparison.
-            heading, introduced, older, *_ = clean.splitlines()
+            heading, introduced, older, *rest = clean.splitlines()
+            rest = "\n".join(rest)[:180]
+            limit = 458 - len(rest.encode("utf-16-le")) // 2
             sections = []
             for section in (introduced, older):
-                if len(section.encode("utf-16-le")) > 458:
-                    section = section.encode("utf-16-le")[:418].decode("utf-16-le", errors="ignore") + "... (see record)"
+                if len(section.encode("utf-16-le")) > limit:
+                    section = (section.encode("utf-16-le")[:limit // 2 * 2 - 40].decode("utf-16-le", errors="ignore")
+                               + "... (see record)")
                 sections.append(section)
-            clean = "\n".join((heading, *sections))
+            clean = "\n".join(filter(None, (heading, *sections, rest)))
         return clean.encode("utf-16-le", errors="replace")[:1024].decode("utf-16-le", errors="ignore")
 
     def hook_start(self, record, driver, skip_review):
@@ -567,6 +618,8 @@ class Installation:
         self.refs = {role: self.studio["images"][role] + ":" + tag
                      for role, tag in (("api", self.tag), ("web", self.tag), ("engine", commit[:9]))}
         self.ids = {}
+        self.web_root = None
+        self.web_releases = []
         self.previous = None
         self.outage = None
         self.outcome = "stopped-before-switch"
@@ -1099,8 +1152,39 @@ class Installation:
             self.check_candidate_images()
             output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240"], seconds=300)
             (self.journal / "preflight.log").write_text(output + "\n")
+            return self.retain_web_assets(services)
         except ERRORS as error:
             raise Refusal(f"preflight failed, not switched: {error}") from error
+
+    def retain_web_assets(self, services):
+        """Add the hashed files of the live and the target web image for open tabs.
+
+        The running frontend may already serve this directory, so files are only
+        added here. Different content under a retained name stops the deploy.
+        """
+        self.web_root = retained_web_root(services)
+        if self.web_root is None:
+            return NOT_RETAINED
+        prune_retained(self.web_root)
+        # The target comes last, as the newest release. Its files must also
+        # outlive a way back, for tabs opened on it.
+        self.web_releases = [
+            stage_web_assets(self.web_root, image, image.removeprefix("sha256:"), from_image=True,
+                             include=hashed_asset)
+            for image in (self.base_images["frontend"], self.ids["web"])]
+
+    def prune_after_switch(self):
+        """Cleanup must not change the outcome of a finished switch or way back."""
+        if self.web_root is None:
+            return None
+        try:
+            prune_retained(self.web_root)
+        except Abort:
+            raise
+        except ERRORS as error:
+            note = f"Old web files not removed: {error}"
+            print(note, file=sys.stderr, flush=True)
+            return note
 
     def check_candidate_images(self):
         for role, ref in self.refs.items():
@@ -1265,6 +1349,8 @@ class Installation:
             self.compose(self.stack, "config", "-q")
             self.compose(self.engine, "config", "-q")
             self.assert_original()
+            if self.web_root is not None:
+                claim_web_releases(self.web_root, self.web_releases)
             switched = True
             self.outcome = "partial"
             # Observe the API while Compose is recreating it, including the
@@ -1308,8 +1394,11 @@ class Installation:
             except ERRORS as rollback:
                 self.outcome = "partial"
                 raise Refusal(f"{error}. Rollback requires recovery from {self.journal}: {rollback}") from rollback
+            if switched:
+                self.prune_after_switch()
             raise
         self.pending.unlink()
+        return self.prune_after_switch()
 
     def observe_switch(self, observe):
         # Use the same Compose command as up(), with its own deadline so a
@@ -1786,8 +1875,8 @@ def execute(driver, record, args, reporter):
                 note = driver.perform(action, args.accept_red_verification)
                 step["outcome"] = "succeeded"
                 if note:
-                    step["note"] = note
-                    if action == "verification" and note != "planned":
+                    step["note"] = "\n".join(filter(None, (step.get("note"), note)))
+                    if action in ("verification", "preflight", "switch") and note != "planned":
                         print(note, flush=True)
                         notes.append(note)
         except ERRORS as caught:
@@ -1824,7 +1913,9 @@ def interrupted(signum, _frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--commit", required=True, help="full target Git commit")
+    parser.add_argument("--commit", help="full target Git commit")
+    parser.add_argument("--prune-web-assets", action="store_true",
+                        help="remove retained web files past their limit without deploying")
     parser.add_argument("--check-stack", action="store_true", help="compare installed stack without deploying")
     parser.add_argument("--live-commit", help="full live Git commit for --check-stack")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without effects")
@@ -1839,6 +1930,9 @@ def main():
     args = parser.parse_args()
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
+    if args.prune_web_assets == bool(args.commit) or (args.prune_web_assets and (
+            args.check_stack or args.dry_run or args.prepare_only or args.prepared)):
+        parser.error("use either --commit or --prune-web-assets")
     if args.check_stack != bool(args.live_commit) or (args.check_stack and args.dry_run):
         parser.error("--check-stack requires --live-commit and cannot be combined with --dry-run")
     if args.prepare_only and (args.check_stack or args.accept_red_verification or args.prepared):
@@ -1846,6 +1940,9 @@ def main():
     if args.prepared and (args.check_stack or args.dry_run or args.accept_red_verification):
         parser.error("--prepared cannot be combined with --check-stack, --dry-run or --accept-red-verification")
     try:
+        if args.prune_web_assets:
+            prune_web_assets(json.loads(args.config.read_text()))
+            return 0
         commit = revision(args.commit)
         started = timestamp()
         record_id = f"{'prepare' if args.prepare_only else 'deploy'}-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"

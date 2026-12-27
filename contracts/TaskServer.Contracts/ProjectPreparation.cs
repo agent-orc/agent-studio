@@ -1104,6 +1104,16 @@ public static partial class ProjectDefinitionValidator
                 issues.Add(new($"testSuites[{index}].id", "suite-id-invalid", "Test suite ids are required and unique."));
             if (string.IsNullOrWhiteSpace(suite.Category))
                 issues.Add(new($"testSuites[{index}].category", "suite-category-required", "A test suite category is required."));
+            else if (!ProjectTestSuiteCategories.All.Contains(suite.Category, StringComparer.Ordinal))
+                issues.Add(new($"testSuites[{index}].category", "suite-category-unknown",
+                    $"Unknown test suite category '{suite.Category}'. Use one of {string.Join(", ", ProjectTestSuiteCategories.All)}."));
+            // Commands identify suites in a run, and commands.* also runs for cards, merges and releases.
+            if (suite.Category == ProjectTestSuiteCategories.Nightly
+                && (definition.Commands.Build.Concat(definition.Commands.Test).Concat(definition.Commands.Lint)
+                        .Contains(suite.Command, StringComparer.Ordinal)
+                    || definition.TestSuites.Count(other => other.Command == suite.Command) > 1))
+                issues.Add(new($"testSuites[{index}].command", "nightly-command-shared",
+                    "A nightly suite runs only at night, so its command must not appear in commands or in another test suite."));
             if (suite.ExpectedDurationSeconds <= 0)
                 issues.Add(new($"testSuites[{index}].expectedDurationSeconds", "suite-duration-invalid", "Expected duration must be positive."));
             if (string.IsNullOrWhiteSpace(suite.Command))

@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { code, defaultCell, maxFallbacks, maxSources, sourceCell, valueCell } from './cells.mjs';
+
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url));
 const { load } = require('js-yaml');
@@ -229,26 +231,6 @@ function frontendFlags(entries) {
   }
 }
 
-function markdownCell(value) {
-  return value.replace(/\s+/g, ' ').replaceAll('|', '&#124;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-}
-
-function code(value) {
-  return `<code>${markdownCell(value.replaceAll('&', '&amp;'))}</code>`;
-}
-
-function confidential(key) {
-  return /(?:key|token|password|secret|credential|bootstrapcode)(?:value)?$/i.test(key.replaceAll('_', '').replaceAll('-', ''))
-    && !/(?:public|fingerprint|url|mode|name|enabled|target)/i.test(key);
-}
-
-function valueCell(key, value) {
-  if (confidential(key) && value && !['unset', '""', '[]'].includes(value) && !value.startsWith('<')) {
-    return 'Configured (value omitted)';
-  }
-  return code(value);
-}
-
 const entries = JSON.parse(execFileSync('dotnet', [
   'run', '--project', project, '--no-launch-profile', '--verbosity', 'quiet', '--', root,
 ], {
@@ -285,6 +267,7 @@ const lines = [
   '', 'A persisted rollout decision takes precedence over its `Orchestration:Transitions:…` setting.',
   '', 'Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH` ahead of their `TaskServer:` counterparts. These deployment variables appear on their own rows. The runner image starts the host in `--poll` mode.',
   '', '`Quota:TtlSeconds` (10 minutes) is how long a Claude or Codex host reading counts for admission near a limit. A reading counts for 45 minutes when every window reports a percentage and every percentage is below 70. An unconfirmed reading, for example after a run reported a usage limit, never gets the 45 minutes. A failed try leaves the last good reading valid until its own end. Both limits of the longer time are constants in [HostQuotaCoordinator.cs](../../contracts/TaskServer.Contracts/HostQuotaCoordinator.cs). Hosts still refresh a reading 150 seconds before `Quota:TtlSeconds` ends, after 7.5 minutes by default.',
+  '', `\`Read in many places\` in the Source column marks a setting with more than ${maxSources} source files, and \`Differs by caller\` in the Default column marks a setting with more than ${maxFallbacks} different fallbacks.`,
 ];
 
 for (const [area, deployments] of Object.entries(profiles)) {
@@ -323,11 +306,8 @@ for (const [area, deployments] of Object.entries(profiles)) {
     // Bound sections already appear as qualified keys. Keep otherwise unexpanded sections.
     if (!defaults.size && deployed.every(value => value === undefined)
         && [...rows.keys()].some(other => other.startsWith(identity + ':'))) continue;
-    const fallback = defaults.size ? [...defaults].sort().map(value => valueCell(key, value)).join(' / ')
-      : sources.size ? 'section' : 'unset';
     const values = deployed.map(value => value === undefined ? 'Default' : valueCell(key, value));
-    const links = [...sources].sort().map(source => `[${source.split('/').at(-1)}](../../${source})`);
-    lines.push('| ' + [code(key), fallback, ...values, links.join(', ') || 'Deployment files above'].join(' | ') + ' |');
+    lines.push('| ' + [code(key), defaultCell(key, defaults, sources), ...values, sourceCell(sources)].join(' | ') + ' |');
   }
 }
 

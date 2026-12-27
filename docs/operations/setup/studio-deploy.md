@@ -15,6 +15,46 @@ Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the install
 
 Keep the review stack's `REVIEW_IMAGE_REF` parameter wired to every configured service. Supply the immutable review base image from the existing review build, register a distinct client for each configured service, and set each work root to that client's disposable work directories. The review SSH account needs Docker and a non-interactive `sudo -n lsof` rule for those roots. Quarantine moves old directories to a sibling named `<root>-deploy-stale`. The catalog reads the review runner directory from the running container. The configured Studio runner services are the coding and review units managed by `agent-runner-deploy`.
 
+## Files for open tabs
+
+Studio loads many parts only when they are needed. The chain keeps the files of the last two versions so that a tab opened before a switch can still open them. The frontend serves its own files first and then those under `/srv/retained`, using the [`Caddyfile.frontend`](../../../deploy/compose/monolith-networked/Caddyfile.frontend) rule and the `web-assets/files` and `web-assets/releases` layout of the [networked deploy](networked-deploy.md#traffic-switch-behind-the-stable-edge).
+
+At the end of step 7 the script adds the files of the live and the target web image to the mounted directory. It keeps only names that end in an Angular content hash, so `index.html`, icons and service worker files always come from the running version. If a name already exists with different content, the deploy stops before the switch. Step 9 records both versions before it replaces a container. After the switch or the way back it removes files that neither of the two newest records names. The files of a version taken back therefore stay available.
+
+A [preparation](#prepare-a-version-on-the-server) runs step 7 too. It adds the same files or reports the missing mount, but records no version. The switch adds the files again, so a cleanup between the two does no harm.
+
+A record older than seven days is removed at the next deploy. To hold the limit between deploys as well, run the cleanup once a day under the account that runs the deploy:
+
+```sh
+deploy/compose/scripts/studio-deploy --prune-web-assets
+```
+
+It uses the same configuration file, needs no token and changes nothing while a deploy or preparation runs or a `switch-pending` marker exists.
+
+**Owner step.** The installed stack needs both of these parts. If one is missing, step 7 reports `Open tabs lose their files at this switch` and the deploy continues without keeping files.
+
+1. Add the mount to the `frontend` service in the installed `compose.yaml`:
+
+   ```yaml
+   - ${STUDIO_DATA_DIR}/web-assets/${STUDIO_WEB_ASSET_PATH:-files}:/srv/retained:ro
+   ```
+
+2. Install the current `Caddyfile.frontend`, which contains the `@retained` rule.
+3. Create the directory for the account that runs the preparation and the deploy, before Docker creates it as root. Replace the path with the installed `STUDIO_DATA_DIR`, and the account if it is not `studio-deploy`:
+
+   ```sh
+   sudo install -d -o studio-deploy -g studio-deploy -m 0755 \
+     /srv/agent-studio/data/web-assets /srv/agent-studio/data/web-assets/files
+   ```
+
+4. Schedule the daily cleanup for the same account, for example with this `crontab` line. It uses the [installed copy](#install-or-update-the-unit) of the script:
+
+   ```text
+   17 4 * * * /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --prune-web-assets
+   ```
+
+The next deploy recreates the frontend with the mount. No separate restart is needed.
+
 ## Prepare a version on the server
 
 `studio-deploy-prepare@<commit>.service` builds one commit on the Studio host and takes it up to the point before the switch. It needs no laptop. It never switches a version, never recreates a running container and has no timer. A person starts it and later starts the switch.
@@ -77,6 +117,7 @@ Before this check, the unit removes artifacts that its own older attempts made: 
 | Read `/etc/agent-studio/studio-deploy.json`, `runnerCurrent` and `runnerApprovals` | Configuration, live agent-host release, approval check. |
 | Read both Compose directories with their environment files | Find the live containers and compare the stack. The environment files hold secrets. |
 | Write `journalDirectory`, `buildStatusRoot`, `runnerBuildRoot`, `catalogDirectory` and `sourceRepository` | Result and logs, build output, catalog rows, fetched commits. |
+| Write `web-assets` below `STUDIO_DATA_DIR`, if the frontend mounts it | Add the [files for open tabs](#files-for-open-tabs) in step 7. |
 | SSH to the gate host | Write below `releases`, push the commit to `sourceRepository` as `refs/studio-deploy-prepare/<sha40>`, run the full check with .NET, Node, Git, `flock` and Python 3.11 or newer. The check must outlive its SSH session, so keep the systemd-logind default `KillUserProcesses=no`. |
 | SSH to the review host | Use Docker there to read the readers, build the review image and remove older ones. |
 | Read access to the Git `origin` of `sourceRepository` | Fetch the target commit, for example with a read-only deploy key. |
@@ -197,9 +238,9 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
 | 5. Switch window | Studio API | Poll `GET /api/projects/<project>/batch-gate/state` with the environment token for up to 120 minutes. Require null `pushWait`, no queued push waits and no running batch or live flight. | Stop with `no switch window` on timeout. An API or schema failure stops the deploy. |
 | 6. Idle integration lane | Studio | Read API logs for the last 30 minutes every 20 seconds, for up to 20 minutes. The last integration-lane line must not be a `remote-delivery-integration started` line. | Stop with `integration lane busy` on timeout. A container or log inspection error stops the deploy. |
-| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. | Stop with `preflight failed, not switched`. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
+| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous override if validation or writing fails. A recovery marker remains if restoration fails. |
-| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced the API, stop with `replaced` and preserve the recovery marker for the operator. |
+| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. Remove the web files of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced the API, stop with `replaced` and preserve the recovery marker for the operator. |
 | 10. Agent host install | Studio | Copy the approved publish output into the existing agent-owned deploy incoming directory using the approved release ID. Promote with `agent-runner-deploy --restart-review-drain`. The installer verifies root-managed provenance, restarts the coding and review services, and checks restart completion. Check the release and both active units. | Stop as `partial` on a staging, promotion or service failure. Retain the successful server switch. |
 | 11. Catalog after the host install | Studio, gate and review | Read the newly installed Studio runner and current remote readers and refresh the additive catalog. | Stop as `partial` if an identity or artifact cannot be verified. |
 | 12. Review host rollout | Review and Studio API | Drain the registered old-image services. Every 60 seconds, inspect remaining old-image containers for active leases, reported slots and detached workers. Move unused work folders older than six hours aside. Recreate each idle service separately, verify its image and health, register its reader in the catalog and resume it. Finish within the 120-minute rollout window. | Stop as `partial` on failure or timeout. Resume untouched services that this attempt drained. A service whose switch is uncertain stays drained for repair. |

@@ -1,6 +1,7 @@
 """Exercise the CLI against read-only fixtures, without host access."""
 
 from contextlib import redirect_stdout, redirect_stderr
+import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -415,6 +416,11 @@ class StackComparisonTests(unittest.TestCase):
         self.assertIn("Introduced by this release:", message)
         self.assertIn("Older differences:", message)
         self.assertIn("see record", message)
+        missing = self.namespace["NOT_RETAINED"]
+        message = reporter.message(report + "\n" + missing)
+        self.assertLessEqual(len(message.encode("utf-16-le")), 1024)
+        self.assertIn("Older differences:", message)
+        self.assertTrue(message.endswith(missing))
 
     def test_standalone_command(self):
         config = self.stack / "config.json"
@@ -429,11 +435,12 @@ class StackComparisonTests(unittest.TestCase):
         self.assertNotIn(self.secret, stdout.getvalue())
 
 
-class ServerTransactionTests(unittest.TestCase):
+class ServerTransactionFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))
         cls.installation = namespace["Installation"]
+        cls.namespace = namespace["execute"].__globals__
         cls.refusal = namespace["Refusal"]
 
     def setUp(self):
@@ -463,6 +470,7 @@ class ServerTransactionTests(unittest.TestCase):
         driver.ids = {"api": "api-new", "web": "web-new", "engine": "engine-new"}
         driver.base_images = {"api": "api-old", "frontend": "web-old", "orchestrator-engine": "engine-old"}
         driver.outcome = "stopped-before-switch"
+        driver.web_root, driver.web_releases = None, []
         driver.assert_original = Mock()
         driver.check_candidate_images = Mock()
         driver.gate_is_quiet = Mock(return_value=True)
@@ -473,6 +481,8 @@ class ServerTransactionTests(unittest.TestCase):
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
 
+
+class ServerTransactionTests(ServerTransactionFixture):
     def assert_restored(self):
         for path, contents in self.original.items():
             self.assertEqual(path.read_bytes(), contents)
@@ -505,6 +515,165 @@ class ServerTransactionTests(unittest.TestCase):
         self.driver.up.assert_not_called()
         self.assertTrue(self.driver.pending.exists())
         self.assertEqual(self.driver.outcome, "partial")
+
+
+class RetainedWebAssetTests(ServerTransactionFixture):
+    """Files for open tabs across preflight, switch, way back and cleanup."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent
+        self.assets = self.root / "data/web-assets"
+        (self.assets / "files").mkdir(parents=True)
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        self.volumes = [
+            {"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile", "read_only": True},
+            {"type": "bind", "source": str(self.assets / "files"), "target": "/srv/retained", "read_only": True}]
+        self.driver.studio = {"images": {"api": "repo/api"}, "preflight": "preflight"}
+        self.driver.compose = Mock(side_effect=lambda *_args, **_kwargs: json.dumps({"services": {
+            "api": {"image": "repo/api:old"}, "frontend": {"volumes": self.volumes}}}))
+        self.driver.observe_switch = Mock()
+        self.bundles = {version: {f"chunk-AAAAAAA{version.upper()}.js": version, "media/font-SHAREDAA.woff2": "font",
+                                  "index.html": version, "ngsw.json": version, "favicon.ico": version}
+                        for version in "abcd"}
+
+        def docker(argv, **_kwargs):
+            if argv[1] == "create":
+                return argv[-1]
+            self.assertEqual(argv[1], "cp")
+            for name, content in self.bundles[argv[2].split(":")[1][0]].items():
+                target = Path(argv[3]) / name
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(content)
+            return ""
+
+        shared = self.namespace["stage_web_assets"].__globals__
+        for patcher in (patch.dict(shared, run=docker), patch.object(shared["subprocess"], "run"),
+                        patch.dict(self.namespace, run=Mock(return_value="healthy"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def files(self):
+        root = self.assets / "files"
+        return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+    def expected(self, versions):
+        return {f"chunk-AAAAAAA{version.upper()}.js" for version in versions} | {"media/font-SHAREDAA.woff2"}
+
+    def prepare(self, live, target):
+        self.driver.base_images["frontend"] = "sha256:" + live * 64
+        self.driver.ids["web"] = "sha256:" + target * 64
+        return self.driver.preflight()
+
+    def deploy(self, live, target):
+        self.assertIsNone(self.prepare(live, target))
+        self.driver.override()
+        return self.driver.switch()
+
+    def test_third_version_removes_the_files_of_the_first(self):
+        self.assertIsNone(self.deploy("a", "b"))
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.assertIsNone(self.prepare("b", "c"))
+        # The running frontend serves this directory, so nothing disappears before the switch.
+        self.assertEqual(self.files(), self.expected("abc"))
+        self.driver.override()
+        self.driver.switch()
+        self.assertEqual(self.files(), self.expected("bc"))
+        self.assertEqual({path.stem[0] for path in (self.assets / "releases").glob("*.json")}, {"b", "c"})
+
+    def test_files_are_complete_before_compose_replaces_a_container(self):
+        def observe(_ready):
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.assertEqual(len(list((self.assets / "releases").glob("*.json"))), 2)
+            self.assertEqual((self.assets / "files/media").stat().st_mode & 0o777, 0o755)
+
+        self.driver.observe_switch.side_effect = observe
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        self.deploy("a", "b")
+        self.driver.observe_switch.assert_called_once()
+
+    def test_way_back_serves_the_version_taken_back(self):
+        self.driver.observe_switch.side_effect = self.refusal("API health timed out")
+        with self.assertRaisesRegex(self.refusal, "API health timed out"):
+            self.deploy("a", "b")
+        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.driver.observe_switch.side_effect = None
+        self.deploy("a", "c")
+        self.assertEqual(self.files(), self.expected("ac"))
+
+    def test_different_content_stops_before_the_switch(self):
+        self.deploy("a", "b")
+        self.bundles["c"]["chunk-AAAAAAAB.js"] = "other content"
+        with self.assertRaisesRegex(self.refusal, "not switched.*chunk-AAAAAAAB.js"):
+            self.prepare("b", "c")
+        self.assertEqual((self.assets / "files/chunk-AAAAAAAB.js").read_text(), "b")
+        self.assertFalse(self.driver.pending.exists())
+        self.driver.observe_switch.assert_called_once()
+
+    def test_stop_before_the_switch_keeps_both_earlier_versions(self):
+        self.deploy("a", "b")
+        self.prepare("b", "c")
+        self.prune()
+        self.assertEqual(self.files(), self.expected("ab"))
+
+    def test_missing_mount_is_reported_and_does_not_stop(self):
+        for volumes in (self.volumes[:1], [self.volumes[1]], [self.volumes[0], self.volumes[1] | {"read_only": False}]):
+            with self.subTest(volumes=volumes):
+                self.volumes = volumes
+                self.assertEqual(self.prepare("a", "b"), self.namespace["NOT_RETAINED"])
+                self.driver.override()
+                self.assertIsNone(self.driver.switch())
+                self.assertEqual(self.files(), set())
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        self.prepare("a", "b")
+        self.driver.override()
+        with (patch.dict(self.namespace, prune_web_releases=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("read-only", self.driver.switch())
+        self.assertFalse(self.driver.pending.exists())
+
+    def prune(self):
+        config = self.root / "config.json"
+        config.write_text(json.dumps({"studio": {"stack": str(self.driver.stack)}, "journalDirectory": str(self.root)}))
+        rendered = self.driver.compose()
+        stdout = io.StringIO()
+        with (patch.object(sys, "argv", ["studio-deploy", "--prune-web-assets", "--config", str(config)]),
+              patch.dict(self.namespace, run=Mock(return_value=rendered)), redirect_stdout(stdout)):
+            self.assertEqual(self.namespace["main"](), 0)
+        return stdout.getvalue()
+
+    def test_files_go_after_seven_days(self):
+        self.deploy("a", "b")
+        for days, versions in ((6.9, "ab"), (7.1, "")):
+            for path in (self.assets / "releases").glob("*.json"):
+                manifest = json.loads(path.read_text())
+                manifest["retainedAt"] = time.time() - days * 24 * 3600
+                path.write_text(json.dumps(manifest))
+            self.driver.pending.touch()
+            self.assertIn("unfinished", self.prune())
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.driver.pending.unlink()
+            self.assertIn("pruned", self.prune())
+            self.assertEqual(self.files(), self.expected(versions) if versions else set())
+        self.assertTrue((self.assets / "files").is_dir())
+
+    def test_cleanup_leaves_files_alone_during_a_deploy(self):
+        self.deploy("a", "b")
+        with (self.root / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("a deploy or preparation is running", self.prune())
+
+    def test_only_names_with_a_content_hash_count(self):
+        hashed = self.namespace["hashed_asset"]
+        for name in ("chunk-2ABCDEF7.js", "media/inter-ABCDEFGH.woff2", "catalogue/main-ABCDEFGH.js.map"):
+            self.assertTrue(hashed(name), name)
+        for name in ("index.html", "catalogue/index.html", "ngsw.json", "worker-basic.min.js", "icons/icon-512x512.png",
+                     "chunk-abcdefgh.js", "chunk-ABCDEFGH"):
+            self.assertFalse(hashed(name), name)
 
 
 class PreparedFixtureTests(DryRunFixture):
@@ -573,7 +742,7 @@ release() {
 case "$*" in
     "info -f"*) echo "$STUB" ;;
     compose*" ps -aq "*) echo "c-$last" ;;
-    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"}}}' ;;
+    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"},"frontend":{}}}' ;;
     *"{{json .Config.Env}} c-api") echo '[]' ;;
     *"{{json .Config.Env}} c-review") echo "[\\"RUNNER_RELEASE_ID=live\\",\\"RUNNER_RELEASE_COMMIT=$LIVE\\"]" ;;
     *"{{.Image}} c-"*) echo live-image ;;
@@ -716,6 +885,7 @@ class PreparationTests(HostFixture):
         code, prepared, stderr = self.prepare()
         self.assertEqual(code, 0, stderr)
         assert_complete(self, prepared, self.commit, LIVE)
+        self.assertIn("Open tabs lose their files at this switch", prepared["steps"][-1]["note"])
         self.assertFalse((self.journal / "switch-pending").exists())
         self.assertEqual(list(self.journal.glob("*/deploy-record.json")), [])
         changes = [call for call in self.calls() if "docker" in call
