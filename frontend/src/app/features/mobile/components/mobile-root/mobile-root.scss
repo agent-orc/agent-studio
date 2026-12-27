@@ -1,0 +1,37 @@
+@use '../../kit/mobile-kit';
+
+// The phone view fills the space below any notice; only its page area scrolls.
+app-mobile-root {
+  flex: 1;
+  min-height: 0;
+  display: block;
+}
+
+.m-app {
+  --m-chrome-bottom: calc(52px + var(--studio-spacing-1) * 1.5 + max(var(--studio-spacing-2), env(safe-area-inset-bottom)));
+
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.m-app--sub { --m-chrome-bottom: 0px; }
+
+.m-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+
+  // The page component's host fills the area, so a short page keeps its action area at the bottom.
+  > * {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+  }
+}

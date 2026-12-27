@@ -82,6 +82,18 @@
   --studio-font-size-lg: 14px;
   --studio-font-size-xl: 18px;
   --studio-font-size-2xl: 20px;
+  // Phone view (AGT-5394, `docs/mobile-app/`): the phone reads larger than the
+  // desktop scale. Seven text sizes, the touch target and the card corner.
+  --studio-mobile-title: 28px;
+  --studio-mobile-question: 24px;
+  --studio-mobile-heading: 20px;
+  --studio-mobile-card: 17px;
+  --studio-mobile-body: 16px;
+  --studio-mobile-small: 14px;
+  --studio-mobile-micro: 12px;
+  --studio-mobile-tap: 48px;
+  --studio-mobile-radius: 12px;
+  --studio-mobile-shadow: none;
   // ---------------------------------------------------------------------------
   // Surfaces
   // ---------------------------------------------------------------------------
@@ -774,6 +786,7 @@
 // Light theme — overrides only Tier 2. Tier-1 primitives stay frozen.
 // =============================================================================
 [data-studio-theme='light'] {
+  --studio-mobile-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 16px rgba(15, 23, 42, 0.05);
   // Surfaces
   --studio-bg-titlebar:     #ffffff;
   --studio-bg-activitybar:  #ffffff;
