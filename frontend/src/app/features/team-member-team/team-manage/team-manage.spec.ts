@@ -5,6 +5,7 @@ import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { ReadStatus } from '../../../utils/first-load';
+import type { TeamRights, TeamRightsDuration } from '../team-rights.model';
 import { TeamManageComponent, type TeamManageAction, type TeamManageTarget } from './team-manage';
 
 const workspace = { id: 'ws', displayName: 'Studio', projects: [
@@ -12,6 +13,9 @@ const workspace = { id: 'ws', displayName: 'Studio', projects: [
   { id: 'web', displayName: 'Website', archived: false },
   { id: 'old', displayName: 'Archive', archived: true },
 ] } as unknown as RegistryWorkspaceListItem;
+
+const rights = (values: Partial<TeamRights> = {}): TeamRights =>
+  ({ endsAt: '2099-01-03T10:40:00', duration: '7-days', untilEnded: false, paused: [], ...values });
 
 function render(owner: boolean) {
   TestBed.configureTestingModule({ providers: [
@@ -23,7 +27,7 @@ function render(owner: boolean) {
   const read = new ReadStatus(() => undefined);
   read.succeed();
   const inputs = { workspace, read, owner, ready: true, memberCount: 8, roleCount: 30,
-    permissionEndsAt: '2099-01-03T10:40:00', totals: { used: 29135, allocated: 495000, pool: 1200000 } };
+    rights: rights(), totals: { used: 29135, allocated: 495000, pool: 1200000 } };
   for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
   const opened: TeamManageTarget[] = [];
   const run: TeamManageAction[] = [];
@@ -113,12 +117,45 @@ describe('TeamManageComponent', () => {
 
   it('names a permission that has ended or was never given', () => {
     const { fixture, text } = render(false);
-    fixture.componentRef.setInput('permissionEndsAt', '2020-01-03T10:40:00');
+    fixture.componentRef.setInput('rights', rights({ endsAt: '2020-01-03T10:40:00' }));
     fixture.detectChanges();
     expect(text('manage-permission-row')).toContain('Ended on 3 January, 10:40.');
-    fixture.componentRef.setInput('permissionEndsAt', null);
+    fixture.componentRef.setInput('rights', rights({ endsAt: null }));
     fixture.detectChanges();
     expect(text('manage-permission-row')).toContain('No member has a permission yet.');
+  });
+
+  it('names rights without an end date and offers to continue paused ones', () => {
+    const { fixture, root, text, press, run } = render(true);
+    fixture.componentRef.setInput('rights', rights({ endsAt: null, duration: 'until-ended', untilEnded: true }));
+    fixture.detectChanges();
+    expect(text('manage-permission-row')).toBe('Team permission Lasts until you end it. A member without a completed run for 30 days pauses.');
+    expect(root.querySelector('[data-testid="team-renew"]')!.textContent?.trim()).toBe('Renew now');
+    fixture.componentRef.setInput('rights', rights({ endsAt: null, duration: 'until-ended', untilEnded: true, paused: ['Quinn', 'Mara'] }));
+    fixture.detectChanges();
+    expect(text('manage-permission-row')).toContain('Paused for Quinn and Mara: no completed run for 30 days.');
+    press('manage-permission-row', 'Continue');
+    expect(run).toEqual(['renew']);
+  });
+
+  it('emits a chosen duration and again after the second factor', () => {
+    const { fixture, root } = render(true);
+    const chosen: TeamRightsDuration[] = [];
+    fixture.componentInstance.durationChosen.subscribe(value => chosen.push(value));
+    const select = root.querySelector<HTMLSelectElement>('[data-testid="team-rights-duration"]')!;
+    expect([...select.options].map(option => option.textContent?.trim())).toEqual(['7 days', '30 days', '90 days', 'Until I end them']);
+    expect(select.value).toBe('7-days');
+    select.value = '90-days';
+    select.dispatchEvent(new Event('change'));
+    fixture.componentRef.setInput('chosenDuration', '90-days');
+    fixture.componentRef.setInput('verifying', 'duration');
+    fixture.detectChanges();
+    fixture.debugElement.query(node => node.name === 'app-owner-step-up').triggerEventHandler('verified');
+    expect(chosen).toEqual(['90-days', '90-days']);
+    // A refused or abandoned choice shows the saved duration again.
+    fixture.componentRef.setInput('chosenDuration', null);
+    fixture.detectChanges();
+    expect(select.value).toBe('7-days');
   });
 
   it('names a skipped member with a link to the member page, only for its own workspace', () => {
@@ -143,6 +180,10 @@ describe('TeamManageComponent', () => {
     fixture.componentRef.setInput('renewal', { ...renewal, grants: renewal.grants.slice(1), skipped: [] });
     fixture.detectChanges();
     expect(lines()).toEqual(['Renewed for 1 member until 3 January, 10:40.']);
+    // Rights without an end date have only an idle deadline, which is not an end.
+    fixture.componentRef.setInput('renewal', { ...renewal, skipped: [], grants: renewal.grants.map(grant => ({ ...grant, untilEnded: true })) });
+    fixture.detectChanges();
+    expect(lines()).toEqual(['Renewed for 2 members.']);
     fixture.componentRef.setInput('renewal', { ...renewal, workspaceId: 'other' });
     fixture.detectChanges();
     expect(lines()).toEqual([]);

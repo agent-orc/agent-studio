@@ -108,6 +108,21 @@ describe('AttentionControlComponent', () => {
     expect(fixture.componentInstance.open()).toBe(false);
   });
 
+  it('opens the settings of the team whose rights end', async () => {
+    const item: OperatorAttentionItem = { id: 'team-rights.ending|ws-2|2026-12-30', type: 'team-rights.ending', project: null,
+      cardKey: null, cards: [], title: 'Team rights end on 30 December', reason: 'The rights of 8 team members end.',
+      observedAt: '2026-12-27T09:00:00Z', suggestedOperations: ['owner.decide'],
+      evidence: [{ label: 'Team page', href: '/workspace/team?tab=manage&workspace=ws-2' }] };
+    const { fixture, http, openTab } = await setup('ok', 0, [item]);
+    fixture.componentInstance.toggle();
+    http.expectOne('/api/operator/attention').flush({ items: [item], count: 1 });
+    http.expectOne('/api/operator/backups').flush({ state: 'ok', stale: false,
+      generatedAt: '2026-12-27T09:00:00Z', warnings: [], backups: [], offHost: {} });
+    await fixture.whenStable();
+    document.querySelector<HTMLButtonElement>('[data-testid="attention-row"] button')!.click();
+    expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws-2' });
+  });
+
   it('updates policy recommendations without changing the owner-item identity', async () => {
     const item: OperatorAttentionItem = { id: 'expired', type: 'post-merge.red-incident',
       project: 'alpha', cardKey: 'AGT-1', cards: ['AGT-1'], reason: 'Quarantine expired.',

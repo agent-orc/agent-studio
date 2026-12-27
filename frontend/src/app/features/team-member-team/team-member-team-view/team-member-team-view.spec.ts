@@ -136,6 +136,35 @@ describe('TeamMemberTeamViewComponent', () => {
     http.verify();
   });
 
+  it('keeps a chosen duration visible until its second factor is verified and saves it once', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/workspaces/team/team-members/grant-duration';
+    view.workspaceId.set('team');
+    const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
+
+    const refused = view.manage.saveDuration('until-ended');
+    http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await refused;
+    expect([view.manage.pending(), view.manage.verifying(), view.manage.chosenDuration(), view.error()]).toEqual([null, 'duration', 'until-ended', '']);
+
+    const saved = view.manage.saveDuration('until-ended');
+    const request = http.expectOne(url);
+    expect([request.request.method, request.request.body]).toEqual(['PUT', { duration: 'until-ended' }]);
+    const grants = [{ principalId: 'a', expiresAt: '2027-01-26T10:40:00Z', untilEnded: true }];
+    request.flush({ duration: 'until-ended', grants, skipped: [] });
+    await saved;
+    expect([view.manage.verifying(), view.manage.chosenDuration()]).toEqual([null, null]);
+    expect(view.manage.renewal()).toEqual({ workspaceId: 'team', grants, skipped: [] });
+    expect(load).toHaveBeenCalledOnce();
+    http.verify();
+  });
+
   it('keeps the chosen tab in the address and leads back from the role pages to Manage', () => {
     const tabs = { open: vi.fn() };
     const fixture = TestBed.configureTestingModule({ providers: [

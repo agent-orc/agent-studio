@@ -39,21 +39,39 @@ public static class AddAddUnionResolution
     private enum Section { Outside, Ours, Base, Theirs }
 
     public static AddAddUnionResult Resolve(string path, string diff3Text)
-        => ResolveCore(path, diff3Text, null);
+        => ResolveHunks(path, diff3Text, null, KeepBothAdditions);
 
     public static AddAddUnionResult ResolveWithin(
         string path, string diff3Text, string startMarker, string endMarker)
-        => ResolveCore(path, diff3Text, (startMarker, endMarker));
+        => ResolveHunks(path, diff3Text, (startMarker, endMarker), KeepBothAdditions);
 
-    private static AddAddUnionResult ResolveCore(
-        string path, string diff3Text, (string Start, string End)? region)
+    /// <summary>The lines that replace one conflict hunk, or the reason why it has no safe answer.</summary>
+    internal readonly record struct HunkAnswer(IReadOnlyList<string>? Lines, string? Refusal);
+
+    /// <summary>Decides one hunk from its integration, merge-base and delivery lines (line ends included).</summary>
+    internal delegate HunkAnswer HunkRule(
+        IReadOnlyList<string> ours, IReadOnlyList<string> baseLines, IReadOnlyList<string> theirs);
+
+    private static HunkAnswer KeepBothAdditions(
+        IReadOnlyList<string> ours, IReadOnlyList<string> baseLines, IReadOnlyList<string> theirs)
+    {
+        if (baseLines.Count > 0)
+            return new(null, $"both sides changed {baseLines.Count} merge-base {(baseLines.Count == 1 ? "line" : "lines")}");
+        return ours.Count == 0 || theirs.Count == 0
+            ? new(null, "one side of the conflict is empty")
+            : new([.. ours, .. theirs], null);
+    }
+
+    /// <summary>Reads the diff3 text and replaces each conflict hunk by the answer of <paramref name="rule"/>.</summary>
+    internal static AddAddUnionResult ResolveHunks(
+        string path, string diff3Text, (string Start, string End)? region, HunkRule rule)
     {
         ArgumentNullException.ThrowIfNull(diff3Text);
         var output = new StringBuilder(diff3Text.Length);
         var hunks = new List<UnionResolvedHunk>();
         var ours = new List<string>();
         var theirs = new List<string>();
-        var baseLines = 0;
+        var baseLines = new List<string>();
         var outputLine = 1;
         var section = Section.Outside;
         var insideRegion = false;
@@ -73,7 +91,7 @@ public static class AddAddUnionResolution
                     section = Section.Ours;
                     ours.Clear();
                     theirs.Clear();
-                    baseLines = 0;
+                    baseLines.Clear();
                     continue;
                 case Section.Outside:
                     if (region is { } bounds)
@@ -103,19 +121,18 @@ public static class AddAddUnionResolution
                     ours.Add(line);
                     continue;
                 case Section.Base when text == Separator:
-                    if (baseLines > 0)
-                        return Refuse(path, outputLine,
-                            $"both sides changed {baseLines} merge-base {(baseLines == 1 ? "line" : "lines")}");
                     section = Section.Theirs;
                     continue;
                 case Section.Base:
-                    baseLines++;
+                    baseLines.Add(line);
                     continue;
                 case Section.Theirs when IsMarker(text, End):
-                    if (ours.Count == 0 || theirs.Count == 0)
-                        return Refuse(path, outputLine, "one side of the conflict is empty");
-                    hunks.Add(new UnionResolvedHunk(path, outputLine, ours.Count, theirs.Count));
-                    foreach (var kept in ours.Concat(theirs))
+                    var answer = rule(ours, baseLines, theirs);
+                    if (answer.Lines is not { } keptLines)
+                        return Refuse(path, outputLine, answer.Refusal!);
+                    hunks.Add(new UnionResolvedHunk(path, outputLine,
+                        AddedLines(ours, baseLines), AddedLines(theirs, baseLines)));
+                    foreach (var kept in keptLines)
                     {
                         output.Append(kept);
                         if (!kept.EndsWith('\n')) output.Append('\n');
@@ -136,6 +153,9 @@ public static class AddAddUnionResolution
             return Refuse(path, 1, "the file has no conflict hunk");
         return new AddAddUnionResult(true, output.ToString(), hunks, null);
     }
+
+    private static int AddedLines(List<string> side, List<string> baseLines)
+        => side.Count(line => !baseLines.Contains(line));
 
     private static bool IsMarker(string text, string marker)
         => text == marker || text.StartsWith(marker + " ", StringComparison.Ordinal);
