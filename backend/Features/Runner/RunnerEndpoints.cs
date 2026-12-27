@@ -12,6 +12,12 @@ namespace AgentStudio.Runner;
 /// </summary>
 public static class RunnerEndpoints
 {
+    internal static ChatSessionSender ChatSender(HttpContext context) => new(context.Items["ClientId"] as string,
+        (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id, IsChatOwner(context));
+
+    private static bool IsChatOwner(HttpContext context) =>
+        StudioDecisionContext.Owner(context, context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null;
+
     /// <summary>
     /// Rows the workspace feed returns. Each journal contributes only its
     /// newest rows of this count, read as a bounded tail (AGT-4821).
@@ -473,18 +479,16 @@ public static class RunnerEndpoints
         // routes are strictly more specific than `{projectName}`, so routing
         // prefers them without ambiguity (same pattern as the orchestrator
         // session-turn endpoints).
-        static ChatSessionSender ChatSender(HttpContext context) => new(context.Items["ClientId"] as string,
-            (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id, IsChatOwner(context));
-
-        static bool IsChatOwner(HttpContext context) =>
-            StudioDecisionContext.Owner(context, context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null;
-
         static IReadOnlyList<OrchestratorChatTurn> PresentTurns(OrchestratorChatService chat, HttpContext context,
             IReadOnlyList<OrchestratorChatTurn> turns)
         {
             var owner = IsChatOwner(context);
             return turns.Select(turn => chat.PresentForViewer(turn, owner)).ToArray();
         }
+
+        static IReadOnlyList<ChatOpinionGroup> OpinionGroups(HttpContext context, string watchPath,
+            OrchestratorContextKey key, IReadOnlyList<OrchestratorChatTurn> turns) =>
+            context.RequestServices.GetRequiredService<ChatOpinionService>().ReadGroups(watchPath, key, turns, IsChatOwner(context));
 
         static async Task<IResult> ReadContextChat(
             string rawContextKey,
@@ -502,7 +506,8 @@ public static class RunnerEndpoints
             var executionContext = executionReadiness.Ready
                 ? chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key)
                 : null;
-            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns), executionContext, executionReadiness });
+            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns),
+                opinionGroups = OpinionGroups(ctx, entry.Path, key, turns), executionContext, executionReadiness });
         }
 
         static async Task<IResult> SendContextChat(
@@ -823,6 +828,9 @@ public static class RunnerEndpoints
         // Chat actions (CH-7, decisions CH-D2 and CH-D3 option A): approve,
         // reject and undo one proposal, and the composer's /bug directive.
         runnerGroup.MapOrchestratorChatActionEndpoints();
+
+        // AGT-5103: second opinions through the team decision coordinator.
+        runnerGroup.MapOrchestratorChatOpinionEndpoints();
 
         // Attachment upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.

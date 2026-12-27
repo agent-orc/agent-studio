@@ -574,6 +574,7 @@ AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionSt
 AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.ChatConfigurationChanges
 AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
 AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
+AgentStudio.Runner.ChatOpinionService | Singleton | factory -> AgentStudio.Runner.ChatOpinionService
 AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
 AgentStudio.Runner.ChatSessionRuntime | Singleton | AgentStudio.Runner.ChatSessionRuntime
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor

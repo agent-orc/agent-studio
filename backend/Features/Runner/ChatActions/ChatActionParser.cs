@@ -61,7 +61,8 @@ public static class ChatActionParser
 
     /// <summary>The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too.</summary>
     public static string StripForDisplay(string? reply, bool memberTurn = false)
-        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(reply, memberTurn), memberTurn).Text).Text;
+        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(
+            ChatVerdictParser.Parse(reply, memberTurn).Text, memberTurn), memberTurn).Text).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

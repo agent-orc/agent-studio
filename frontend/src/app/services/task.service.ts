@@ -73,6 +73,8 @@ import type {
   OrchestratorChatFollowUpList,
   OrchestratorChatFollowUpQueued,
   OrchestratorChatSendNowAccepted,
+  ChatOpinionAccepted,
+  ChatOpinionPreview,
   ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
@@ -3436,6 +3438,33 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/recipient`,
       { text },
     );
+  }
+
+  /** AGT-5103: giver, dispute decider, turn count and estimated cost of a second opinion, before it starts. */
+  previewChatOpinion(contextKey: string,
+    body: { turnId?: string; text?: string; recipient?: { instanceId: string | null } }) {
+    return this.http.post<ChatOpinionPreview>(this.chatOpinionsUrl(contextKey) + '/preview', body);
+  }
+
+  /** Ask for a second opinion on a stored member answer, or continue an interrupted one. */
+  startChatOpinion(contextKey: string, turnId: string, decisionId?: string) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey), { turnId, decisionId });
+  }
+
+  /** Send a new question to its member and to the second-opinion giver at the same time. */
+  askWithSecondOpinion(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey) + '/ask', body);
+  }
+
+  /** The owner's own choice for a finished exchange; the coordinator records it as an override. */
+  overrideChatOpinion(contextKey: string, decisionId: string,
+    body: { expectedSteps: number; choice: string; reason: string }) {
+    return this.http.post<ChatOpinionAccepted>(
+      `${this.chatOpinionsUrl(contextKey)}/${encodeURIComponent(decisionId)}/override`, body);
+  }
+
+  private chatOpinionsUrl(contextKey: string): string {
+    return `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/opinions`;
   }
 
   /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */

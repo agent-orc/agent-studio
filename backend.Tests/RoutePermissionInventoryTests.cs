@@ -236,6 +236,8 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("POST", "/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", IamPermissions.ProjectChatWrite)]
     [InlineData("POST", "/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/undo", IamPermissions.ProjectChatWrite)]
     [InlineData("POST", "/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/actions", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/project:{projectId}/orchestrator-chat/opinions/ask", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/{decisionId}/override", IamPermissions.ProjectChatWrite)]
     [InlineData("POST", "/api/runner/claim", IamPermissions.RunnerService)]
     [InlineData("GET", "/api/projects/{projectName}/bugs", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/develop-states", IamPermissions.WorkspaceRead)]

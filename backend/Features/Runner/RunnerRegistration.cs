@@ -46,13 +46,18 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ITeamChatDecisionCoordinator>(sp => sp.GetRequiredService<TeamDecisionCoordinator>());
         registrations.AddSingleton(sp => new ChatMemberProposals(sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
             sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
-            sp.GetRequiredService<PeoplePartnerReviews>()));
+            sp.GetRequiredService<PeoplePartnerReviews>(), sp.GetRequiredService<ChatOpinionService>));
         registrations.AddSingleton<ChatRecipientResolver>();
         registrations.AddSingleton<ChatMemberGrounds>();
         registrations.AddSingleton<ChatSessionRuntime>();
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatFollowUpStore>();
         registrations.AddSingleton<OrchestratorChatTurnService>();
+        registrations.AddSingleton(sp => new ChatOpinionService(sp.GetRequiredService<OrchestratorChatService>(),
+            sp.GetRequiredService<OrchestratorChatTurnService>(), sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
+            sp.GetRequiredService<StudioDecisionStore>(), sp.GetRequiredService<TeamMemberActivationStore>(),
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ChatActionService>(),
+            sp.GetRequiredService<ITokenPricing>(), sp.GetRequiredService<ILogger<ChatOpinionService>>()));
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(
             sp.GetRequiredService<ILogger<OrchestratorRunner>>(),
             sp.GetService<CliUsageParserRegistry>(),

@@ -5,6 +5,8 @@ import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-ch
 import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
 import { questionOptionsEvent } from '../../chat-question';
 import { turnAuthor } from '../../chat-recipient';
+import { opinionGroupEvent, placedOpinionGroups, showsInOpinionGroup } from '../../chat-opinion';
+import type { ChatOpinionGroup } from '../../models/orchestrator.model';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /**
@@ -94,6 +96,8 @@ export function sameOrchestratorChatTurns(
       && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null)
       && JSON.stringify(left.question ?? null) === JSON.stringify(right.question ?? null)
       && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null)
+      && JSON.stringify(left.verdict ?? null) === JSON.stringify(right.verdict ?? null)
+      && JSON.stringify(left.opinion ?? null) === JSON.stringify(right.opinion ?? null)
       && (['memberInstanceId', 'memberHandle', 'memberName', 'memberRole'] as const)
         .every(field => (left[field] ?? null) === (right[field] ?? null));
   });
@@ -157,6 +161,9 @@ function sameAttachments(
  * A reply's structured question (CH-9) follows it as a `question.options`
  * block. Streamed turns (CH-3) add their step rows, the answer text while it
  * streams, and a Stopped marker; see {@link placeLiveTurns}.
+ *
+ * A second opinion (AGT-5103) shows as one `opinion.group`: on a chat answer it
+ * takes the place of the first answer's message, on a proposal it follows it.
  */
 export function buildOrchestratorConversationEvents(
   serverTurns: readonly OrchestratorChatTurn[],
@@ -166,13 +173,17 @@ export function buildOrchestratorConversationEvents(
   source: string,
   metadataEnabled = true,
   liveTurns: readonly LiveChatTurn[] = [],
+  opinionGroups: readonly ChatOpinionGroup[] = [],
+  teamEditor = '',
 ): ConversationEvent[] {
   const persisted = suppressLocalDuplicates(serverTurns, localTurns);
   const turns: readonly OptimisticOrchestratorChatTurn[] = [...persisted, ...localTurns];
   const projected: { event: ConversationEvent; inputIndex: number; sortAt?: string }[] = [];
   const steeringReplies = new Map<string, string>();
+  const groups = placedOpinionGroups(turns, opinionGroups);
 
   turns.forEach((turn, index) => {
+    if (showsInOpinionGroup(turn, groups)) return;
     const localAttachments = turn.localAttachments?.map(attachment => ({
       alt: attachment.alt,
       url: attachment.previewUrl,
@@ -187,20 +198,27 @@ export function buildOrchestratorConversationEvents(
       ? `${turn.text ? `${turn.text}\n\n` : ''}**Error:** ${error}`
       : turn.text;
     const noted = turn.noted;
+    const answer = turn.opinion?.role === 'notice' && teamEditor ? `${text}\n\n[Open team editor](${teamEditor})` : text;
     const body = noted?.noteIds.length ? [
-      text,
+      answer,
       `**Noted** · [Open notes](${teamHref({
         kind: 'team', teamMemberId: noted.instanceId, workspaceId: noted.workspaceId, memberSection: 'notes',
       })})`,
       noted.noteIds.map(id => `- \`${id}\``).join('\n'),
-    ].filter(Boolean).join('\n\n') : text;
+    ].filter(Boolean).join('\n\n') : answer;
     const author = turnAuthor(turn);
     const libraryMetadata = metadataEnabled && chatMetadataLibraryEnabled()
       ? adaptChatTurnMetadata(turn.metadata, turn.configuredModel) : null;
 
+    const asked = groups.filter(group => group.answerTurnId === turn.id);
+    const replacing = asked.find(group => group.kind === 'answer');
+    asked.filter(group => group !== replacing).forEach((group, groupIndex) => projected.push({
+      inputIndex: index + 0.9991 + groupIndex / 10_000,
+      event: opinionGroupEvent(group, turn, body, rangeFor(source, index)),
+    }));
     projected.push({
       inputIndex: index,
-      event: {
+      event: replacing ? opinionGroupEvent(replacing, turn, body, rangeFor(source, index)) : {
         id: turn.id,
         kind: turn.role === 'user' ? 'message.user' : 'message.orchestrator',
         timestamp: turn.ts,
