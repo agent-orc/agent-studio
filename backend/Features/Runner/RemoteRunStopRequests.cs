@@ -117,6 +117,7 @@ public sealed class RemoteRunStopRequestStore
     private readonly Func<DateTime> _utcNow;
     private string? _path;
     private bool _loaded;
+    private readonly Dictionary<string, long> _versions = new(StringComparer.OrdinalIgnoreCase);
 
     public RemoteRunStopRequestStore(IConfiguration configuration, IAtomicJsonFileWriter? writer = null)
         : this(configuration, () => DateTime.UtcNow, writer)
@@ -201,6 +202,7 @@ public sealed class RemoteRunStopRequestStore
             next.Add(request.CommandId, request);
             Persist(next);
             _requests = next;
+            Advance(normalizedTask);
             return request;
         }
     }
@@ -244,6 +246,16 @@ public sealed class RemoteRunStopRequestStore
                 .ThenBy(request => request.CommandId, StringComparer.Ordinal)
                 .ToArray();
         }
+    }
+
+    /// <summary>
+    /// Counts the stored writes to a card's receipts since this process
+    /// started. Read it before <see cref="ListForTask"/>, so a write in between
+    /// is seen next time.
+    /// </summary>
+    internal long VersionFor(string taskKey)
+    {
+        lock (_gate) return _versions.GetValueOrDefault(taskKey);
     }
 
     public RemoteRunStopRequest? Observe(string taskKey, string? attemptId, long fencingToken)
@@ -333,7 +345,11 @@ public sealed class RemoteRunStopRequestStore
         };
         Persist(next);
         _requests = next;
+        Advance(request.TaskKey);
     }
+
+    // Caller holds _gate, after the write is durable.
+    private void Advance(string taskKey) => _versions[taskKey] = _versions.GetValueOrDefault(taskKey) + 1;
 
     private void Persist(Dictionary<string, RemoteRunStopRequest> requests)
     {

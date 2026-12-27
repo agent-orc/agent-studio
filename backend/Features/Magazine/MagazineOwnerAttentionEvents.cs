@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Diagnostics;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -164,7 +165,14 @@ public sealed record MagazineOwnerAttentionLink(
 /// <summary>One owner-attention row in the shape of the workspace Feed entries.</summary>
 public sealed record MagazineOwnerAttentionFeedEntry(
     string? Project, string? WatchPath, DateTime Ts, string Kind, string Topic, string Summary, string? Reasoning,
-    MagazineOwnerAttentionLink Magazine);
+    MagazineOwnerAttentionLink Magazine) : IFeedRow
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Truncated { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TextId { get; init; }
+
+    IFeedRow IFeedRow.Shortened(string summary, string? reasoning, string textId)
+        => this with { Summary = summary, Reasoning = reasoning, Truncated = true, TextId = textId };
+}
 
 /// <summary>
 /// Projects owner-attention events into the workspace Feed. Each scope is
