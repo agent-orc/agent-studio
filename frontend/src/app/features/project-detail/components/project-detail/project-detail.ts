@@ -1,3 +1,4 @@
+import { NotificationService } from '@studio/ui/services/notification.service';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, OnChanges, OnDestroy, OnInit, SimpleChanges, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule, type NgModel } from '@angular/forms';
@@ -154,6 +155,8 @@ export type ProjectDetailView =
 })
 export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
   readonly projectName = input.required<string>();
+  private readonly notifications = inject(NotificationService);
+  readonly settingsTopic = input<'all' | 'general' | 'agents' | 'execution' | 'review'>('all');
   readonly view = input<ProjectDetailView>('overview');
   readonly openFeed = output<string>();
   readonly openReport = output<AnalysisReport>();
@@ -573,6 +576,7 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
         // The write confirms only the fields it owns. The next read refreshes
         // derived and unrelated fields once all settings writes have settled.
         this.settings.update(saved => ({ ...DEFAULT_SETTINGS, ...saved, ...values, ...options?.confirm?.(response) }));
+        if (this.view() === 'settings') this.notifications.success(SETTINGS_LABELS[key] + ' saved.');
         finish();
       },
       error: err => {

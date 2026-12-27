@@ -14,6 +14,10 @@ import { AuthSessionState } from './auth.service';
  * back to online is immediate — the moment the hub reconnects, the warning
  * clears and {@link JobsHubClient}'s `reconnected` hook re-hydrates the board.
  *
+ * A connection that was never started, or stopped on purpose, says nothing about
+ * the backend: the phone view runs without one and must still be able to send
+ * (AGT-5396).
+ *
  * Cached data is intentionally NOT cleared while offline: views keep showing
  * what they last loaded (marked stale by the banner) so the operator can still
  * read already-fetched data, per the "backend down must be immediately visible,
@@ -41,7 +45,7 @@ export class ConnectionStatusService {
       const up = this.hub.connected() || !this.hub.started();
       untracked(() => {
         if (up) {
-          // Reconnected (or never lost): clear any pending grace timer and the
+          // Reconnected (or never lost, or not in use): clear any pending grace timer and the
           // banner immediately.
           if (this.graceHandle) {
             clearTimeout(this.graceHandle);

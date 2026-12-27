@@ -127,7 +127,8 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         {
             items = (await attention.Read(context, ct)).Items;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        // A source's own timeout is a missing part; only a caller that left ends the read.
+        catch (Exception exception) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning(exception, "operator-now-part-unavailable part=attention");
             missing.Add("attention");
@@ -163,8 +164,9 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         {
             if (read() is { } value) return value;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
         {
+            // These reads take no request token, so a cancellation here is a source's own timeout.
             logger.LogWarning(exception, "operator-now-part-unavailable part={Part}", name);
         }
         unavailable.Add(name);

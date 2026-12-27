@@ -192,13 +192,7 @@
   }
   @defer (when isSettingsRail(activeRail())) {
     @if (isSettingsRail(activeRail())) {
-      <app-project-settings-panel [projectName]="projectName()" appSettingFocus [focusSettingKey]="settingKey()" />
-      @if (activeRail() === 'settings') {
-        <!-- AGT-5019: per-project CLI permission modes, formerly in the retired Agents / CLI sidebar panel. -->
-        <section class="project-hub__cli-modes" data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
-          <app-project-detail [projectName]="projectName()" view="cli" />
-        </section>
-      }
+      <app-project-settings-panel [projectName]="projectName()" [section]="activeRail()" appSettingFocus [focusSettingKey]="settingKey()" />
     }
   }
   @defer (when activeRail() === 'orchestrator') {

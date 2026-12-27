@@ -353,7 +353,8 @@ handle when present. Human choices append to that record through the
 
 ## Team editor API
 
-In **Team**, the Owner can open the workspace team or a project team. Desktop
+In **Team**, the Owner opens **Manage** and selects **Edit** beside the
+workspace team, or chooses a project and selects **Edit** there. Desktop
 shows the hierarchy, communication and decision layers and a member panel.
 Below 600 px the indented outline takes the place of the canvas. Adding an
 existing team member changes the draft. Activating a new team member uses
@@ -362,10 +363,13 @@ second-factor check. Activation creates the instance before a team version
 is published. Removing a member from the draft clears their local relations
 and rights. The underlying instance retains its activation state.
 
-To grant Design ownership, open **Team**, edit the workspace or project team,
-and select **Check**. The check returns a `design-rights-missing` warning
+To grant Design ownership, open **Team**, then **Manage**, edit the workspace
+or project team, and select **Check**. The check returns a `design-rights-missing` warning
 with the Design lead's instance ID in `memberIds` when the team has a
 `design-lead` member and neither design decision kind appears in its rights.
+Issue messages name members ("Alex (design lead) has no rights for design
+decisions yet."); instance IDs appear in `memberIds`, and in a message only for
+an ID that matches no member of the workspace.
 Select **Add design rights** on the warning to add both rights as `alone`
 for that member in the draft. The action requires the member's adopted role
 revision to include both operations and their autonomy to be A1 or higher.
@@ -402,7 +406,7 @@ push queue.
 
 ## Team catalog
 
-The Team view opens a catalog for the selected workspace. Template versions are
+**Templates** in the Manage tab of the Team page opens a catalog for the selected workspace. Template versions are
 installation-wide. Each row shows its Agent roles and the active teams in that
 workspace associated with the version. An archived project is omitted. Changes
 made in the team editor keep the team's association until a different template

@@ -8,7 +8,6 @@
         <p class="proj-detail__hint" role="alert">{{ message }}</p>
       }
     </section>
-
     <section class="proj-detail__group">
       <h3>Active execution</h3>
       @if (activeRunner()?.activeExecution; as ex) {
@@ -23,7 +22,6 @@
         <p class="studio-empty">No active execution.</p>
       }
     </section>
-
     <section class="proj-detail__group">
       <h3>Queue health</h3>
       @if (queueHealth(); as health) {
@@ -74,15 +72,16 @@
       }
     </section>
   }
-
   @if (view() === 'settings') {
+    @if (settingsTopic() === 'all' || settingsTopic() === 'agents') {
     <app-project-cli-environment-section
       [projectName]="projectName()"
       [paths]="paths()"
       [modeRows]="cliEnvironmentModeRows()"
       [contextModeRows]="cliEnvironmentContextModeRows()" />
-
+    } @if (settingsTopic() === 'all' || settingsTopic() === 'general') {
     <app-project-workspace-section [projectName]="projectName()" [currentWatchPath]="paths().path" />
+    } @if (settingsTopic() === 'all' || settingsTopic() === 'agents') {
     <section class="proj-detail__group">
       <h3>Orchestrator model</h3>
       <div class="proj-detail__model-row">
@@ -105,6 +104,7 @@
     <section class="proj-detail__group">
       <app-autonomy-slider [projectName]="projectName()" />
     </section>
+    } @if (settingsTopic() === 'all' || settingsTopic() === 'review') {
     <section class="proj-detail__group">
       <h3>Auto-commit</h3>
       <label class="proj-detail__toggle"
@@ -124,6 +124,7 @@
         <p class="proj-detail__hint" role="alert">{{ message }}</p>
       }
     </section>
+    } @if (settingsTopic() === 'all' || settingsTopic() === 'execution') {
     <section class="proj-detail__group">
       <h3>Crash recovery</h3>
       <label class="proj-detail__toggle"
@@ -143,6 +144,7 @@
         <p class="proj-detail__hint" role="alert">{{ message }}</p>
       }
     </section>
+    } @if (settingsTopic() === 'all' || settingsTopic() === 'review') {
     <section class="proj-detail__group">
       <h3>Failure continuations</h3>
       <label class="proj-detail__toggle">
@@ -311,7 +313,7 @@
         <p class="proj-detail__hint" role="alert">{{ message }}</p>
       }
     </section>
-  }
+    } }
 
   @if (view() === 'workflow') {
     <app-project-workflow-section [projectName]="projectName()" />

@@ -282,9 +282,7 @@ public sealed partial class AccessSecurityStore
             var renewed = new List<StandingGrant>();
             foreach (var account in accounts)
             {
-                var grant = next.StandingGrants.Where(candidate => candidate.PrincipalId == account.Id
-                        && candidate.RevokedAt is null)
-                    .OrderByDescending(candidate => candidate.IssuedAt).FirstOrDefault();
+                var grant = CurrentGrantLocked(next, account.Id);
                 if (grant is null) continue;
                 if (OperatorPolicy.IsLive(grant, now))
                 {
@@ -309,6 +307,26 @@ public sealed partial class AccessSecurityStore
             return renewed;
         }
     }
+
+    /// <summary>
+    /// When the first current grant of the given members ends, over the grants a team renewal extends. A past
+    /// time means that a member already lost its permission. Null when no member holds a grant.
+    /// </summary>
+    public DateTime? TeamMemberPermissionEnd(string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds)
+    {
+        lock (_gate)
+        {
+            var state = StateLocked();
+            return state.ServiceAccounts.Where(account => account.Origin == ServiceAccountOrigins.TeamMember
+                    && account.TeamMemberWorkspaceId == workspaceId && account.DisabledAt is null
+                    && activeTeamMemberIds.Any(id => MatchesTeamMember(account, id)))
+                .Min(account => CurrentGrantLocked(state, account.Id)?.ExpiresAt);
+        }
+    }
+
+    private static StandingGrant? CurrentGrantLocked(SecurityState state, string principalId)
+        => state.StandingGrants.Where(grant => grant.PrincipalId == principalId && grant.RevokedAt is null)
+            .OrderByDescending(grant => grant.IssuedAt).FirstOrDefault();
 
     private static bool MatchesTeamMember(ServiceAccount account, string id)
         => account.TeamMemberInstanceId == id || account.TeamMemberId == id;

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.Operator;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;
@@ -97,6 +98,24 @@ public sealed class OperatorNowEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_source_that_times_out_is_a_missing_check_and_not_a_failed_route()
+    {
+        WriteCard("ALPHA-1", TaskStates.Progress, At.AddMinutes(-5));
+        using var factory = Build(configure: services =>
+            services.AddSingleton<IOperatorDecisionFactSource, TimedOutFactSource>());
+        using var http = Client(factory);
+        var now = await Body(await http.GetAsync(Route));
+        Assert.Equal(["health"], now["unavailable"]!.AsArray().Select(part => (string)part!));
+        Assert.Equal(1, (int)now["counts"]!["running"]!);
+    }
+
+    private sealed class TimedOutFactSource : IOperatorDecisionFactSource
+    {
+        public IReadOnlyList<string> Types => [OperatorDecisionTypes.HostDiskPressure];
+        public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc) => throw new TaskCanceledException("source timeout");
+    }
+
+    [Fact]
     public async Task The_route_never_builds_the_task_index_itself()
     {
         WriteCard("ALPHA-1", TaskStates.Progress, At.AddMinutes(-5));
@@ -139,7 +158,8 @@ public sealed class OperatorNowEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync(Route)).StatusCode);
     }
 
-    private WebApplicationFactory<Program> Build(bool networked = false, bool scan = true)
+    private WebApplicationFactory<Program> Build(bool networked = false, bool scan = true,
+        Action<IServiceCollection>? configure = null)
     {
         var store = Path.Combine(_root, "tasks");
         var repository = Path.Combine(_root, "repository");
@@ -163,6 +183,7 @@ public sealed class OperatorNowEndpointTests : IDisposable
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(new FakeTimeProvider(new DateTimeOffset(At))));
+                configure?.Invoke(services);
             });
         });
         var projects = factory.Services.GetRequiredService<ProjectRegistry>();

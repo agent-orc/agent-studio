@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TeamMemberEntry, TeamMemberItem, goalBudgetLine, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
+import { TeamMemberEntry, TeamMemberItem, type TeamMemberReport, goalBudgetLine, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
 const entry = (id: string, role: string): TeamMemberEntry => ({
   id, title: id, aspect: role, kind: 'team-member', revision: '1', adoptableRevision: null,
   descriptor: { charter: '', cadence: { report: 'P1D' }, budget: { tokensPerWeek: 100 },
@@ -47,6 +47,24 @@ describe('team member team projection', () => {
       expect(teamMemberItemStateTone({ ...request, state })).toBe('neutral');
     }
     expect(teamMemberItemStateTone(item('A', 'open', 50))).toBe('neutral');
+  });
+  it('starts the first report period with the activation and never calls a resting member overdue', () => {
+    const now = new Date('2026-12-27T12:00:00Z');
+    const overdue = (state: string, activatedAt: string, publishedAtUtc?: string) => {
+      const member = entry('A', 'security');
+      member.descriptor.cadence.report = 'P7D';
+      Object.assign(member.activation!, { state, activatedAt });
+      const reports = publishedAtUtc ? [{ id: 'r', teamMemberId: 'A', publishedAtUtc } as TeamMemberReport] : [];
+      return teamMemberCards([member], null, [], reports, now)[0].overdue;
+    };
+    expect(overdue('active', '2026-12-27T11:59:00Z')).toBe(false);
+    expect(overdue('active', '2026-12-19T12:00:00Z')).toBe(true);
+    expect(overdue('active', '2026-11-01T12:00:00Z', '2026-12-26T12:00:00Z')).toBe(false);
+    expect(overdue('active', '2026-11-01T12:00:00Z', '2026-12-10T12:00:00Z')).toBe(true);
+    for (const state of ['paused', 'inactive', 'retired']) {
+      expect(overdue(state, '2026-11-01T12:00:00Z', '2026-11-10T12:00:00Z')).toBe(false);
+      expect(overdue(state, '2026-11-01T12:00:00Z')).toBe(false);
+    }
   });
   it('keeps retired team members visible without marking their reports overdue', () => {
     const retired = entry('A', 'security');

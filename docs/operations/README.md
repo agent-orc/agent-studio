@@ -43,6 +43,18 @@ document in `decided` or `active` is `decided`, a guide in `decided` or
 (team member ids) name the people; the ids come from
 `backend/Policies/team-members/*.team-member.json`.
 
+**Brief list.** `GET /api/workbenches?view=brief` answers a small list for the
+phone's Read page (AGT-5396):
+`{ count, projects: [{ id, name, documents: [...] }] }`, newest document first.
+Each document has `id`, `key`, `title`, `kind`, `updatedAt`, `sentence` (one plain
+sentence of the summary, at most 160 characters), `minutes` (reading time),
+`questions` (open questions that still wait for an answer) and `current` (false
+for history). Titles and sentences carry no Markdown. Invalid documents are left
+out. 200 documents stay below 60 KB; when long sentences exceed that, those of
+history documents are shortened first. `project` and the access rules work as in
+the full list. Without `view`, or with any other value, the answer is the full
+list described next.
+
 **Derived state.** The list (`GET /api/workbenches`,
 `GET /api/projects/{project}/workbenches`) and detail
 (`GET /api/projects/{project}/workbenches/{id}`) endpoints return per document

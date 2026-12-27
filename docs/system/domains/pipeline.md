@@ -599,10 +599,27 @@ Each member's decision is stored beside the card in `post-merge-train.json`
 (train id, position, members, base, planned merged tree, the compiled tip,
 reason). Every card still integrates through its own merge, merge commit,
 receipts and push. Its gate reuses the train compile (`gate-finished`
-level `post-merge-train`, verdict source `CacheHit`) only when its merge
-commit has exactly the planned tree and merges the planned delivery. Otherwise,
-for example after develop moved or a card in front was ejected, the card runs
-its own compile-only gate. A card that turned the train red also runs its own
+level `post-merge-train`, verdict source `CacheHit`) when its merge commit has
+the planned tree, whatever its parents are, because a compile result belongs to
+a tree. It also reuses the compile when the two trees differ only in added or
+modified documents (`DocsOnlyDeliveryPolicy.IsDocsPath`); the gate reason then
+ends with `since then only documents changed (<n> files)`. A deleted document
+counts as code, because some documents are embedded in assemblies. A tree Git
+cannot read proves nothing. In every other case the card runs its own
+compile-only gate.
+
+Before each head merges, the planning lays its merge out on the current tip and
+asks the same question. While the train still proves the head, nothing is
+planned. When it no longer does, for example after another delivery landed or a
+card in front was ejected, all waiting cards get one new train, and the log has
+`post-merge-train replanned project=… train=<old id> reason=…`. A single waiting
+card gets no train.
+
+A train whose combined diff has only added or modified documents runs no build.
+Its members are `covered` with the reason `no build ran: the train changes only
+documents (<n> files)` and compile count 0.
+
+A card that turned the train red also runs its own
 compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
@@ -3725,14 +3742,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   report-validating `node scripts/run-unit-tests.mjs` wrapper. This preserves
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
-  process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
-  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
-  V8 default of a quarter of the limit is too small for the type-check worker
-  of the whole application. It defaults the child environment to
+  process cgroup and its parents. For any finite limit it sets
+  `--max-old-space-size` to 40% of that limit, rounded down to whole MiB and
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size.
+  Node uses the smaller of `memory.max` and `memory.high`, which can leave
+  too little heap for Angular's type-check worker even at a 16 GiB limit.
+  Only below 12 GiB does the wrapper add `--optimize-for-size` and default
+  the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
-  At 12 GiB or above, or when no limit is detected, it uses the standard
-  Angular invocation and inherited environment. The startup line records the
+  With no detected limit it leaves heap sizing to Node. The startup line records the
   detected limit and mode. The merge gate reserves 12 GiB initially for
   `frontend-tests`, then uses the measured `frontend-unit` peak with a
   4 GiB floor and 25% margin.

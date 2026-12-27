@@ -27,7 +27,7 @@ export function groupEscalatedJobs(jobs: readonly TaskInfo[]): LaneCardGroup[] |
       key: burst.key,
       kind: 'burst',
       label: parkedBlockerLabel(burst.cause),
-      icon: '',
+      icon: null,
       testid: 'escalation-burst',
       jobs: burst.members,
       burst: { cause: burst.cause, since: new Date(burst.firstMs).toISOString() },
@@ -35,7 +35,7 @@ export function groupEscalatedJobs(jobs: readonly TaskInfo[]): LaneCardGroup[] |
   }
   if (groups.length === 0) return null;
   if (rest.length > 0) {
-    groups.push({ key: 'rest', kind: 'rest', label: 'Other escalations', icon: '', testid: 'escalation-rest', jobs: rest });
+    groups.push({ key: 'rest', kind: 'rest', label: 'Other escalations', icon: null, testid: 'escalation-rest', jobs: rest });
   }
   return groups;
 }

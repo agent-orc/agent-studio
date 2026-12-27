@@ -937,6 +937,7 @@ AgentStudio.TeamMembers.TeamMemberManagerService | Singleton | AgentStudio.TeamM
 AgentStudio.TeamMembers.TeamMemberNamingSettings | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberNamingSettings
 AgentStudio.TeamMembers.TeamMemberNotesService | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberNotesService
 AgentStudio.TeamMembers.TeamMemberOccurrenceService | Singleton | AgentStudio.TeamMembers.TeamMemberOccurrenceService
+AgentStudio.TeamMembers.TeamMemberPlannedModel | Singleton | AgentStudio.TeamMembers.TeamMemberPlannedModel
 AgentStudio.TeamMembers.TeamMemberProposalLifecycle | Singleton | AgentStudio.TeamMembers.TeamMemberProposalLifecycle
 AgentStudio.TeamMembers.TeamMemberReportRatingStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportRatingStore
 AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportStore

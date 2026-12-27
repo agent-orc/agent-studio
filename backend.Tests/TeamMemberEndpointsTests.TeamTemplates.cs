@@ -28,6 +28,14 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
         Assert.Equal("warning", warning.Severity);
         Assert.Equal("design-rights-missing", warning.Code);
         Assert.Equal([design.InstanceId!], warning.MemberIds);
+        Assert.Equal($"{design.DisplayName} (design lead) has no rights for design decisions yet.", warning.Message);
+        Assert.DoesNotContain("prs_", warning.Message);
+
+        // Every other check of the validator names the member as well.
+        var twice = Assert.Single((await Post<TeamEditorCheck>(route + "/check", draft with { Members = [design.InstanceId!, design.InstanceId!] })).Issues,
+            issue => issue.Code == "duplicate-member");
+        Assert.Equal($"Team member '{design.DisplayName}' is listed more than once.", twice.Message);
+        Assert.Equal([design.InstanceId!], twice.MemberIds);
 
         var kinds = new[] { OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi };
         var editor = await Post<TeamEditorState>(route + "/load", null);

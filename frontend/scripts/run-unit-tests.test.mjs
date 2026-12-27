@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runAngular, runUnitTests, savingHeapArgs } from './run-unit-tests.mjs';
+import { heapArgs, runAngular, runUnitTests } from './run-unit-tests.mjs';
 
 const gib = 1024 ** 3;
 const parent = '/sys/fs/cgroup/runner';
@@ -14,7 +14,9 @@ const root = '/sys/fs/cgroup';
 for (const scenario of [
   { name: 'no limit', files: {}, limit: Infinity },
   { name: '8 GiB', files: { [leaf]: 8 * gib }, limit: 8 * gib },
-  { name: '12 GiB', files: { [leaf]: 12 * gib }, limit: 12 * gib },
+  { name: '12 GiB', files: { [leaf]: 12 * gib }, limit: 12 * gib, heap: ['--max-old-space-size=4096'] },
+  { name: '16 GiB', files: { [leaf]: 16 * gib }, limit: 16 * gib, heap: ['--max-old-space-size=4096'] },
+  { name: '16 GiB with a caller heap size', files: { [leaf]: 16 * gib }, limit: 16 * gib, env: { NODE_OPTIONS: '--max-old-space-size=6000' } },
   { name: 'max', files: { [leaf]: 'max', [parent]: 'max', [root]: 'max' }, limit: Infinity },
   { name: 'parent limit', files: { [leaf]: 'max', [parent]: 8 * gib }, limit: 8 * gib },
   { name: 'smallest ancestor limit', files: { [leaf]: 16 * gib, [root]: 8 * gib }, limit: 8 * gib },
@@ -45,7 +47,8 @@ for (const scenario of [
         spawned = true;
         assert.equal(executable, process.execPath);
         assert.deepEqual(args, [
-          ...(saving ? ['--optimize-for-size', ...(scenario.heap ?? ['--max-old-space-size=3276'])] : []),
+          ...(saving ? ['--optimize-for-size'] : []),
+          ...(scenario.heap ?? (saving ? ['--max-old-space-size=3276'] : [])),
           join(options.cwd, 'node_modules/@angular/cli/bin/ng.js'),
           'test', 'frontend', '--watch=false', '--progress=false', '--include', 'sample.spec.ts',
         ]);
@@ -69,10 +72,10 @@ for (const scenario of [
   });
 }
 
-test('the memory-saving heap leaves room for the type-check worker below the V8 default of a large host', () => {
-  assert.deepEqual(savingHeapArgs(10 * gib, {}), ['--max-old-space-size=4096']);
-  assert.deepEqual(savingHeapArgs(6 * gib, {}), ['--max-old-space-size=2457']);
-  assert.deepEqual(savingHeapArgs(6 * gib, { NODE_OPTIONS: '--max-old-space-size=1000' }), []);
+test('the heap allowance scales with the limit and respects the caller override', () => {
+  assert.deepEqual(heapArgs(10 * gib, {}), ['--max-old-space-size=4096']);
+  assert.deepEqual(heapArgs(6 * gib, {}), ['--max-old-space-size=2457']);
+  assert.deepEqual(heapArgs(6 * gib, { NODE_OPTIONS: '--max-old-space-size=1000' }), []);
 });
 
 test('a completed file report supplies a result when the runner prints no summary', async () => {

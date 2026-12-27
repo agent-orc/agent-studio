@@ -1,0 +1,19 @@
+@use '../../../../../styles/mixins' as m;
+
+.defaults {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+select {
+  @include m.form-control;
+
+  max-width: 100%;
+  min-width: 0;
+}
+h3, p { margin: 0; }

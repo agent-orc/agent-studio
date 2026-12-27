@@ -125,9 +125,7 @@ export function cliTypeIcon(t: CliType): string {
   }
 }
 
-// Single source of truth for the per-mode glyphs shown on kanban cards.
-// Kept in sync with the create-dialog mode picker so a card's badge matches
-// the icon the user chose at create time (💻 coding / 🗺️ planning / 🔍 research).
+// Per-mode glyphs for the task detail. Board cards draw their mode with `app-icon`.
 export function taskModeIcon(mode: TaskMode): string {
   switch (mode) {
     case 'planning': return '🗺️';
