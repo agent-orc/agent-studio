@@ -6,6 +6,8 @@ namespace AgentRunner;
 internal sealed class RunnerWorktreeRetention(RunnerOptions options, TaskServerClient client,
     Func<IReadOnlyCollection<string>> activeCards, SemaphoreSlim admissionGate, Action<string> log)
 {
+    internal RunnerGitDeadlines GitDeadlines { get; init; } = RunnerGitDeadlines.FromEnvironment();
+
     public static bool Eligible(string path, SalvageCardFacts? card, DateTime nowUtc,
         IReadOnlyCollection<string> active, int retentionDays)
         => card is { Lifecycle: SalvageCardLifecycle.Terminal, TerminalSince: { } terminal }
@@ -23,6 +25,8 @@ internal sealed class RunnerWorktreeRetention(RunnerOptions options, TaskServerC
             .Select(parent => (Project: parent == options.WorkDir ? (string?)null : Path.GetFileName(parent),
                 Root: Path.Combine(parent, "worktrees")))
             .Where(item => Directory.Exists(item.Root)).ToArray();
+        foreach (var root in roots)
+            await FinishSecuredRemovalsAsync(root.Root, ct);
         var entries = roots.SelectMany(root => Directory.EnumerateDirectories(root.Root)
                 .Where(path => !Path.GetFileName(path).StartsWith(".", StringComparison.Ordinal)
                     && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
@@ -84,5 +88,56 @@ internal sealed class RunnerWorktreeRetention(RunnerOptions options, TaskServerC
             }
             finally { admissionGate.Release(); }
         }
+    }
+
+    /// <summary>
+    /// Deletes the folders whose removal a run left open after its result was
+    /// verified on the remote. The card's lane and age do not matter, because
+    /// the folder holds no other copy of the work.
+    /// </summary>
+    private async Task FinishSecuredRemovalsAsync(string root, CancellationToken ct)
+    {
+        var leases = Path.Combine(root, ".leases");
+        if (!Directory.Exists(leases)) return;
+        var repository = Path.Combine(Path.GetDirectoryName(root)!, "repo");
+        foreach (var markerPath in Directory.GetFiles(leases, "*.json" + WorktreeCleanupMarker.Suffix))
+        {
+            ct.ThrowIfCancellationRequested();
+            var leasePath = markerPath[..^WorktreeCleanupMarker.Suffix.Length];
+            var card = Path.GetFileNameWithoutExtension(leasePath);
+            var path = Path.Combine(root, card);
+            await admissionGate.WaitAsync(ct);
+            try
+            {
+                if (WorktreeCleanupMarker.Read(leasePath) is not { Secured: true } marker) continue;
+                if (activeCards().Any(active => string.Equals(active, marker.TaskKey, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(active, card, StringComparison.OrdinalIgnoreCase))) continue;
+                if (Path.GetFullPath(marker.WorktreePath) != Path.GetFullPath(path))
+                {
+                    log($"runner-worktree-retention kept path={path} card={card} reason=marker-names-another-path");
+                    continue;
+                }
+                if (Directory.Exists(path) && !await IsOnRemoteBranchAsync(repository, marker.ResultSha, ct))
+                {
+                    log($"runner-worktree-retention kept path={path} card={card} reason=result-not-on-a-remote-branch sha={marker.ResultSha}");
+                    continue;
+                }
+                await SecuredWorktreeRemoval.RunAsync(repository, path, marker.Branch, GitDeadlines, log, ct);
+                SecuredWorktreeRemoval.DeleteRecords(leasePath);
+                log($"runner-worktree-retention deleted path={path} card={card} reason=secured-removal resultSha={marker.ResultSha}");
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                log($"runner-worktree-retention kept path={path} error={error.Message}");
+            }
+            finally { admissionGate.Release(); }
+        }
+    }
+
+    private async Task<bool> IsOnRemoteBranchAsync(string repository, string? sha, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sha) || !Directory.Exists(repository)) return false;
+        var branches = await GitDeadlines.RunAsync(["branch", "-r", "--contains", sha], repository, ct);
+        return branches.Success && !string.IsNullOrWhiteSpace(branches.StdOut);
     }
 }
