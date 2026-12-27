@@ -50,6 +50,15 @@ describe('Project Hub URL contract', () => {
     }
   });
 
+  it.each(['general', 'repository', 'agents', 'execution', 'review', 'deploy'] as const)('round trips the %s settings topic', topic => {
+    const section = `settings/${topic}` as const;
+    expect(parseProjectHubRoute('#' + projectHubRoute('PROJ-002', section), PROJECTS)?.section).toBe(section);
+  });
+
+  it.each([['settings-defaults', 'settings/agents'], ['settings-overrides', 'settings/review']])('opens the old %s address', (old, topic) => {
+    expect(parseProjectHubRoute(`#/projects/PROJ-002/${old}`, PROJECTS)?.section).toBe(topic);
+  });
+
   it('resolves a canonical Dossier detail under the Project Hub', () => {
     expect(parseProjectHubRoute(
       '#/projects/PROJ-002/workbenches/task-detail-usage-panel', PROJECTS,
