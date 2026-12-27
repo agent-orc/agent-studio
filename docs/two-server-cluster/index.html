@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two-server cluster | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+<style>
+body {overflow-wrap:anywhere}
+.doc-band h1 {max-width:28ch;font-size:clamp(2rem,4vw,3.55rem)}
+.doc-band {padding-block:36px 26px}
+.doc-band .figures {margin-block:20px}
+main > section {padding-block:36px}
+#recommendation {padding-block:24px}
+#recommendation figure {margin:10px 0}
+#recommendation svg {width:100%;display:block}
+#recommendation text {fill:var(--article-ink);font-weight:650;font-size:16px}
+#recommendation text.note {fill:var(--article-muted);font-size:14px;font-weight:450}
+#recommendation rect {stroke:var(--c);fill:color-mix(in srgb,var(--c) 11%,var(--article-paper));stroke-width:1.6}
+#recommendation path {fill:none;stroke:var(--article-faint);stroke-width:1.8}
+#recommendation g:hover rect {stroke-width:3}
+figcaption {font-size:.91rem;color:var(--article-muted);margin-top:12px}
+td,th {overflow-wrap:anywhere}
+p,li {text-wrap:pretty}
+summary {cursor:pointer;font-weight:650}
+details {border-bottom:1px solid var(--article-line);padding:12px 0}
+details p {max-width:72ch}
+@media(max-width:640px){.doc-band .figures{grid-template-columns:repeat(2,1fr)}.jump{gap:6px}table:not(.keep-grid) :is(td,th)[data-label]:not([scope="row"],.id){display:block}table:not(.keep-grid) td[data-label]::before{display:block}#recommendation svg{min-width:0}}
+#recommendation .phone-plan{display:none}
+#recovery table:first-of-type td:nth-child(3){font-weight:700;background:color-mix(in srgb,var(--cat-4) 14%,var(--article-paper))}
+@media(max-width:700px){#recommendation .wide-plan{display:none}#recommendation .phone-plan{display:block}.doc-band{padding-block:24px 18px}.doc-band h1{font-size:1.85rem}.doc-band .lede{font-size:1rem;line-height:1.45}.doc-band .jump a{padding:4px 8px}#recommendation{padding-top:18px}}
+</style></head><body>
+<header class="doc-band" id="top"><h1>Both servers can run cards. Studio needs one writer.</h1>
+<p class="lede">Use both servers for apps and checks. The Web-VM provides a third vote. After a failure, pause coding and prove the old writer is off before opening the other copy.</p>
+<p class="meta">27 December 2026 · AGT-5387 owner inventory and incident window · k3s VM rehearsal · Decision pending</p>
+<ul class="figures" aria-label="Owner inventory and VM observations"><li class="figure"><b>58 GB</b><span>Studio files on one disk</span></li><li class="figure"><b>42,559</b><span>MemoWikis uploads</span></li><li class="figure"><b>2.7 ms</b><span>Web-VM to runner-01</span></li><li class="figure"><b>379 s</b><span>VM loss to healthy HTTP</span></li></ul><nav class="jump" aria-label="Sections"><a href="#recommendation">Plan</a><a href="#evidence">Evidence</a><a href="#network">Network</a><a href="#capacity">Capacity</a><a href="#work">Work</a><a href="#alternatives">Alternatives</a><a href="#recovery">Failover</a><a href="#drill">Drill</a><a href="#open-decisions">Decisions</a><a href="#cards">Cards</a></nav></header><main><section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation"><h2>Normal placement</h2><p>Start on hosting-01 after its rebuild. Join runner-01 and the small voter in one maintenance window. Move MemoWikis first and Studio last. Two votes keep the cluster making decisions. The two servers also need a current copy of each other’s files.</p>
+<figure><svg class="wide-plan" viewBox="0 0 980 214" role="img" aria-labelledby="picture"><title id="picture">The two application servers copy writes to each other. Each has a private link to the third voter. Traffic can enter either server.</title>
+<path d="M288 75 L390 75 M590 75 L692 75 M288 165 L692 165"/>
+<g class="c1"><rect x="2" y="12" width="286" height="186" rx="8"/><text x="22" y="44">hosting-01 · 1 vote</text><text x="22" y="72" class="note">8 cores · 128 GB · 2 × 1 TB</text><text x="22" y="103">MemoWikis primary</text><text x="22" y="128" class="note">Studio standby · public edge</text><text x="22" y="170">Cards, reviews and checks</text></g>
+<g class="c7"><rect x="390" y="12" width="200" height="104" rx="8"/><text x="490" y="42" text-anchor="middle">Web-VM · 1 vote</text><text x="490" y="68" text-anchor="middle" class="note">2 vCPU · 4 GB</text><text x="490" y="92" text-anchor="middle" class="note">Control plane only</text></g>
+<g class="c1"><rect x="692" y="12" width="286" height="186" rx="8"/><text x="712" y="44">runner-01 · 1 vote</text><text x="712" y="72" class="note">6 cores · 64 GB · 2 × 512 GB</text><text x="712" y="103">Studio primary</text><text x="712" y="128" class="note">MemoWikis standby · public edge</text><text x="712" y="170">Cards, reviews and checks</text></g>
+<g text-anchor="middle"><text class="note" x="339" y="63">Vote ↔</text><text class="note" x="641" y="63">↔ Vote</text><text x="490" y="151">← Studio · MemoWikis →</text><text x="490" y="190" class="note">One writer per service</text></g></svg><svg class="phone-plan" viewBox="0 0 340 350" role="img" aria-label="Both servers have a vote and can run checks. They mirror files. The Web-VM has only a vote."><path d="M170 100 V146 M170 225 V253 M10 49 H2 V302 H10"/>
+<g class="c1"><rect x="10" y="2" width="328" height="98" rx="8"/><text x="24" y="27">hosting-01 · 8 cores · 128 GB</text><text x="24" y="52" class="note">MemoWikis writer · Studio copy</text><text x="24" y="78" class="note">1 vote · edge · cards and checks</text></g>
+<g class="c7"><rect x="35" y="146" width="270" height="79" rx="8"/><text x="170" y="176" text-anchor="middle">Web-VM · third vote</text><text x="170" y="201" text-anchor="middle" class="note">2 vCPU · 4 GB · control only</text></g>
+<g class="c1"><rect x="10" y="253" width="328" height="95" rx="8"/><text x="24" y="280">runner-01 · 6 cores · 64 GB</text><text x="24" y="305" class="note">Studio writer · MemoWikis copy</text><text x="24" y="331" class="note">1 vote · edge · cards and checks</text></g>
+<text x="12" y="129" class="note">↕ File copies</text><text x="182" y="129" class="note">↕ Votes</text><text x="182" y="244" class="note">↕ Votes</text></svg>
+<figcaption>Blue marks the two servers that run work. Violet marks the voter in Nuremberg. Vote links use WireGuard. The data hosts copy files directly to each other.</figcaption></figure>
+<p><b>Before a switch</b> the operator must confirm power is off and the copy is current. If either check fails, keep writes closed. The VM test recovered a web page and a polling process. The data switch and real card recovery still need a drill.</p></section><section id="evidence" data-document-section="evidence" data-concept-section="evidence"><h2>Evidence</h2><p>The owner reported that integration stopped from 23 to 26 December while KORI hibernated. Today runner-01 carries Docker, Studio, MemoWikis, full tests and coding. These are supplied observations. The rehearsal below used isolated guests only.</p>
+<h3>Disposable machines</h3><p>Three disposable QEMU guests, software emulation, 4 vCPU and 4,608 MiB each, Ubuntu kernel 6.8.0-31, temporary ext4 disks and a private socket switch. The host lacked KVM, TUN and a Docker socket. Kubelet failed on the initial RAM root. Moving the guest root to ext4 allowed it to start. A first three-node run stalled at ContainerCreating until the guest loaded veth. The table covers the clean rerun.</p><table><thead><tr><th scope="col">ID</th><th scope="col">Observed checkpoint</th><th scope="col">From boot</th><th scope="col">From power loss</th></tr></thead><tbody><tr><th scope="row">E1</th><td>lab1 initialized embedded etcd. lab2 then lab3 joined. All three reported Ready with control-plane and etcd roles.</td><td class="num">61 / 127 / 205 s</td><td class="num">Before</td></tr><tr><th scope="row">E2</th><td>Cordoned lab2. The tainted lab3 took neither Deployment. Both BusyBox pods ran on lab1. HTTP returned healthy and the runner logged poll.</td><td class="num">223 / 227 / 229 s</td><td class="num">Before</td></tr><tr><th scope="row">E3</th><td>Uncordoned lab2 and killed lab1’s QEMU process. A ConfigMap write succeeded through lab2.</td><td class="num">233 / 268.1 s</td><td class="num">0 / 35.1 s</td></tr><tr><th scope="row">E4</th><td>Both new pods ran on lab2, site at 10.76.1.3 and runner at 10.76.1.2. The old records still said Terminating.</td><td class="num">608.2 s</td><td class="num">375.2 s</td></tr><tr><th scope="row">E5</th><td>lab1 NotReady, lab2 and lab3 Ready. From the new runner, an HTTP GET returned healthy. Its log contained poll.</td><td class="num">609.2 / 612.2 / 613.2 s</td><td class="num">376.2 / 379.2 / 380.2 s</td></tr></tbody></table><p>Times are first observations on a monotonic clock with roughly 10 s polling and command latency. The write proves surviving quorum. The old pod names persisted in the API despite the hard stop. This run used k3s v1.37.3+k3s1, VXLAN, cgroupfs, private IPs 10.200.0.1 to .3, local images and no bundled ingress, DNS, policy controller, load balancer, metrics or storage add-on. All guests were destroyed.</p>
+<p>For a repeat, use <code>k3s server --cluster-init</code> then two server joins against .1:6443 with a fresh token and a NoSchedule taint on lab3. Cordon lab2. Create two single-replica Deployments from <code>rancher/mirrored-library-busybox:1.38.0</code>. Run <code>httpd -f -p 8080 -h /tmp</code> with a healthy index and a loop logging poll every five seconds. Uncordon lab2, power off lab1, write a ConfigMap through lab2, compare pod UIDs and fetch the new site pod IP from the new polling pod. Keep default eviction times. See the <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/">Kubernetes eviction rules</a>.</p>
+<div class="callout" data-tone="accent"><h3>What the polling test establishes</h3><p>After the hard stop the new runner could reach the replacement site by pod address. No enrolled Studio worker claimed an attempt in this test. The timer includes detection, default eviction and image startup from local media. It excludes DNS, an external client, provider login and result publication.</p></div><p>VM results came from a shell-driven k3s run with the pinned binary and local image bundle. The binary and bundle hashes matched the published SHA-256 list. The voter had more RAM and CPU than the planned Web-VM. The test deliberately disabled the network policy controller to minimize guest setup. Production must pass isolation tests with policy enabled.</p><h3>Repository conflicts</h3><p>Paths are relative to the project root. AGT-4731 sets the direction in <code>docs/execution-platform/index.html</code>. KORI keeps its own installation. The following production changes need their own overlay.</p><table><thead><tr><th scope="col">ID</th><th scope="col">Current contract</th><th scope="col">Required change</th></tr></thead><tbody><tr><th scope="row">B1</th><td><code>docs/operations/setup/hosting-cluster.md</code> §§1, 4, 6 and lab, <code>deploy/k8s/hosting/install</code> help, preview and follow-up. AGT-5144 starts on runner-01, then joins the rebuilt host and Web-VM.</td><td>Reverse the first two names, join through hosting-01 and change the lab, snapshot checks and bootstrap address. Preserve version pin and safe preview.</td></tr><tr><th scope="row">B2</th><td>Installer render_slice, reservations, four-CPU check and 2s assertions. Hosting <code>environment-repository/clusters/hosting/platform/namespaces.yaml</code> caps three app namespaces at 1, 0.5 and 1.5 CPUs.</td><td>Remove CPUQuota=200% and its stale drop-in under controlled change. Size each role separately. Add dedicated data and work quotas. Check actual cgroup after reboot.</td></tr><tr><th scope="row">B3</th><td>Hosting <code>platform/ingress.yaml</code>, <code>edge/hosted.caddy.example</code>, <code>lab/sample/nginx.yaml</code> and setup §4. One sample replica, ClusterIP 10.77.0.80, one runner-01 Caddy target. MemoWikis has one edge VM.</td><td>Spread Traefik and stateless apps. Add two tested public origins with individual paths into the service. Remove the single edge dependency.</td></tr><tr><th scope="row">B4</th><td>Hosting setup storage and <code>backup/copy-hosting-etcd</code>. Local-path stays on one machine. Installer uses six-hour snapshots and 14 local copies. The hourly gdrive and onedrive copies cover cluster state.</td><td>Keep the rclone script, service and timer. Escrow the matching server token. Test snapshot with server token and separate data restores.</td></tr><tr><th scope="row">B5</th><td>AGT-5030 <code>docs/operations/setup/k3s-install.md</code> §§ setup, storage and exclusions. KORI disables Traefik. <code>deploy/k8s/base/{api,frontend,operations-server,operations-agent,storage}.yaml</code> starts at one each. API uses Recreate. Three consumers share studio-data.</td><td>Preserve one active set for all writers. Spread frontend only. Replace local RWO placement with a fenced mount. Include operations components and backup keys in recovery. Account for excluded quality service separately.</td></tr><tr><th scope="row">B6</th><td><code>deploy/k8s/overlays/{dev,prod}/{settings,kustomization}.yaml</code> use local-path, KORI internal hosts, TLS, Traefik namespace and 10.42 trust. PROD frontend already has two replicas. API requests 4 GiB against 20 GiB limit and claim asks 200 GiB.</td><td>Use actual domains, secret names and kube-system ingress selectors. Replace base api.env and frontend.env proxy defaults in the new overlay. Restrict trust to authenticated ingress paths. Reserve the full API envelope.</td></tr><tr><th scope="row">B7</th><td>AGT-5033 <code>deploy/k8s/overlays/dev/runners.yaml</code> has one coding and one review Deployment, Kata, shared 100 GiB runner-state local claim, role homes, slots a/b, DEV CA and studio-dev.kori.internal twice. <code>docs/operations/agt-dev/install.md</code> §§9–10 sign in on KORI.</td><td>Enroll independent node and role identities. Keep release acknowledgement and drain. Use service discovery, separate local homes and disposable work. Existing handover needs the same state disk.</td></tr><tr><th scope="row">B8</th><td><code>docs/operations/setup/gate-host-link.md</code> binds KORI to runner-01 via 172.30.83.1:12222. <code>k3s-install.md</code> leaves SSH compatibility empty. <code>runner/RemoteGateDaemon.cs</code> supports a pull canary. Bridge is default.</td><td>Canary both project gate lanes by role and commit. Retire the tunnel dependency only after a run with KORI asleep.</td></tr><tr><th scope="row">B9</th><td>AGT-5039 <code>task-server/Execution/KubernetesJobExecutor.cs</code> and KubernetesFixturePlan.cs bind a finite grant to a pod UID. DEV <code>jobs/{quota,runner,network-policy}.yaml</code> allows one 1 CPU, 1 GiB, 64 MiB fixture with default deny.</td><td>Preserve the inactive fixture. Qualify production Jobs separately from the opt-in <code>runner/WorkContainers/KubernetesJobExecutor.cs</code> canary. Neither proves all four roles.</td></tr></tbody></table></section><section id="network" data-document-section="network" data-concept-section="network"><h2>Cluster membership and private routes</h2><p>Bootstrap <b>hosting-01</b> in Falkenstein after an approved Ubuntu 24.04 rebuild, from 2 January 2027 at the earliest. Use the existing hosting Flux root, encrypted snapshots, off-host read-back and a disposable static site. Start at one vote with local scratch only. Run a low-risk site and synthetic checks while runner-01 continues to serve. Single-node recovery is restore or repair.</p>
+<p>Prepare both joiners first. Save a verified snapshot and token. Freeze changes. Join <b>runner-01</b> as a server to .11, verify promotion, immediately add the <b>Web-VM</b> as a full embedded-etcd server. One of one, two of two, then two of three votes are required. Both members must stay online during the two-member interval. If the third join stalls, keep both online, fix it or remove the failed addition with quorum. With lost quorum stop and use the isolated restore drill. Never reset a reachable majority. <a href="https://docs.k3s.io/datastore/ha-embedded">k3s embedded HA</a></p>
+<p>The voter runs system components only. Require its vote-only taint plus positive workload affinity for the two data labels. Deny wildcard tolerations and user nodeName overrides. Audit DaemonSets and protect etcd secrets on this machine too. Check 2 vCPU and 4 GB against actual allocatable memory, disk sync latency and system pod overhead. Replace or resize before joining if saturated. Keep the existing edge separate and verify whether it shares this VM before retirement.</p><table><thead><tr><th scope="col">ID</th><th scope="col">Proposed allocation</th><th scope="col">Preflight and controls</th></tr></thead><tbody><tr><th scope="row">N1</th><td>WireGuard mesh 10.78.0.0/24. hosting-01 .11, runner-01 .12, voter .13. Reserve .14 for the existing edge if distinct.</td><td>Inventory wg-hosting peers and AllowedIPs first. Assign unique keys and /32 routes, with direct links between all voters. Keep existing application routes. Use a separate interface if incompatible.</td></tr><tr><th scope="row">N2</th><td>Keep pods 10.76.0.0/16, services 10.77.0.0/16, DNS 10.77.0.10 and ingress 10.77.0.80.</td><td>Compare all routes, VPNs and Docker IPAM on both nodes, including work 172.30.0.0/24, Studio 172.30.83.0/24 and default bridge candidates 172.17.0.0/16 onwards. Actual pools unknown. Reject overlaps before init. The lab used these pod and service ranges.</td></tr><tr><th scope="row">N3</th><td>Set node-ip and advertise-address to the private IP. Bind flannel-iface to the tunnel and include private DNS names in the API certificate. Use both private server URLs for admin failover.</td><td>Allow UDP 51820 between peer endpoints. Inside the tunnel allow TCP 6443, 2379–2380, 10250 and UDP 8472 between members only. Restrict replication by data-peer IP and volume port. Block public VXLAN, API and etcd. <a href="https://docs.k3s.io/installation/requirements">k3s ports</a></td></tr><tr><th scope="row">N4</th><td>Trial tunnel MTU 1420 over 1500, VXLAN pod MTU 1370. Keep control and storage ports off the public interface.</td><td>Verify actual CNI MTU, DF probes and sustained transfers both ways. Measure jitter, dropped packets and fsync under resync. The reported 2.7 ms to Nuremberg covers only runner-01 to the voter.</td></tr></tbody></table><p>Upgrade one member per window after snapshot and restore checks. Keep two healthy voters, drain work first, move a writer under the same fencing rule if required, respect disruption budgets and upgrade the drained data server, voter, then remaining server. Verify pinned version, three healthy endpoints, replica sync and HTTPS before each next drain. Suspend upgrades on any failure. A single-node upgrade needs downtime. <a href="https://docs.k3s.io/upgrades/manual">k3s manual upgrades</a></p></section><section id="capacity" data-document-section="capacity" data-concept-section="capacity"><h2>Capacity on one surviving server</h2><p>Both survivors fit the protected set on the proposed budget. Runner CPU peaks, Studio’s other services, disk layout and upload bytes remain unmeasured. Use zero slots on a 6-core survivor. If the 8-core server survives, reopen one coding slot only after data recovery and the load check.</p><p>Use six physical cores on the i7-8700 and eight on the Ryzen 7 7700 for admission. Their 12 and 16 threads help bursts. Charge one whole core per 1,000 millicores and give each busy thread its sibling as a pair. Round nominal GB down to 59 and 119 GiB, then confirm actual allocatable values. The Web-VM contributes zero slots.</p>
+<h3>Memory at takeover</h3><figure class="chart"><ul class="legend"><li class="c8">Host and cluster</li><li class="c2">Hosted apps</li><li class="c7">Studio</li><li class="c3">Free before work</li></ul><div class="stack-rows"><div class="stack-row"><span class="stack-label">runner-01</span><div class="stack" style="width:49.58%" role="img" aria-label="runner-01 GiB: [8, 18, 24, 9]"><span class="seg c8" style="--n:8">8</span><span class="seg c2" style="--n:18">18</span><span class="seg c7" style="--n:24">24</span><span class="seg c3" style="--n:9">9</span></div><span class="stack-total">59</span></div><div class="stack-row"><span class="stack-label">hosting-01</span><div class="stack" style="width:100.00%" role="img" aria-label="hosting-01 GiB: [8, 18, 24, 69]"><span class="seg c8" style="--n:8">8</span><span class="seg c2" style="--n:18">18</span><span class="seg c7" style="--n:24">24</span><span class="seg c3" style="--n:69">69</span></div><span class="stack-total">119</span></div></div><figcaption>GiB, same scale for both machines. Solid segments show proposed reservations. Every peak except the Studio API limit needs a load test.</figcaption></figure><table><thead><tr><th scope="col">ID</th><th scope="col">Budget per data node</th><th scope="col">Cores</th><th scope="col">GiB</th><th scope="col">Basis</th></tr></thead><tbody><tr><th scope="row">C1</th><td>System</td><td class="num">1.0</td><td class="num">8</td><td>OS 0.5/3 plus k3s, etcd, ingress, monitoring, storage and control daemons 0.5/5. Include both replica processes.</td></tr><tr><th scope="row">C2</th><td>MemoWikis</td><td class="num">1.5</td><td class="num">10</td><td>About 7.6 GB observed including MySQL. Allow for page cache and recovery.</td></tr><tr><th scope="row">C3</th><td>Other hosting</td><td class="num">1.0</td><td class="num">8</td><td>Existing three namespace memory limits total 6.5 GiB. Set a combined request budget and test site bursts against the CPU share.</td></tr><tr><th scope="row">C4</th><td>Studio</td><td class="num">2.0</td><td class="num">24</td><td>API uses 10.6 GB. Reserve its 20 GiB limit plus 4 GiB for frontend, operations and supporting services. Throttle its existing six-CPU burst under contention.</td></tr><tr><th scope="row">C5</th><td>Total protected</td><td class="num">5.5</td><td class="num">50</td><td>Both directions include all hosted data, peak placement, Kata overhead for the API and infrastructure. Confirm overhead inside these envelopes.</td></tr><tr><th scope="row">C6</th><td>runner-01 survivor</td><td class="num">0.5</td><td class="num">9</td><td>6 − 5.5 and 59 − 50. Zero coding slots. Hold expensive work until redundancy returns.</td></tr><tr><th scope="row">C7</th><td>hosting-01 survivor</td><td class="num">2.5</td><td class="num">69</td><td>8 − 5.5 and 119 − 50. One 2-core slot fits on paper. Keep zero during recovery. Permit one after checks.</td></tr></tbody></table><p>With both healthy, hosting-01 reserves 3.5 cores for system, MemoWikis and other sites. runner-01 reserves 3 for system and Studio. That leaves 4.5 and 3 cores. Admit two light slots on hosting-01 and one on runner-01, <b>three maximum</b>. A three-core test or gate replaces two light slots on hosting-01 or the one on runner-01. During a failure, allow a three-core gate on hosting-01 only if a fresh load test releases another half core. Otherwise queue. KORI may pull eligible work independently.</p>
+<p>The CPU figures are hypotheses. The temporary Compose stack, copy jobs, image unpacking and the Studio quality profile require separate metering during migration. Until their measured peaks fit in the reserved envelope, close coding and defer cutover. At 1.5 extra cores of app demand the smaller server misses by one core. Refuse the move and resize or reduce demand.</p><table><thead><tr><th scope="col">ID</th><th scope="col">Disk pool</th><th scope="col">runner-01 GiB</th><th scope="col">hosting-01 GiB</th></tr></thead><tbody><tr><th scope="row">D1</th><td>Usable estimate with a mirror, one device each, rounded down</td><td class="num">476</td><td class="num">931</td></tr><tr><th scope="row">D2</th><td>System, logs, etcd and base images</td><td class="num">80</td><td class="num">100</td></tr><tr><th scope="row">D3</th><td>Studio copy on each host</td><td class="num">200</td><td class="num">200</td></tr><tr><th scope="row">D4</th><td>MemoWikis copy on each host</td><td class="num">80</td><td class="num">80</td></tr><tr><th scope="row">D5</th><td>Worktrees and scratch</td><td class="num">48</td><td class="num">96</td></tr><tr><th scope="row">D6</th><td>Worker image and build caches</td><td class="num">24</td><td class="num">48</td></tr><tr><th scope="row">D7</th><td>Remaining for headroom and metadata</td><td class="num">44</td><td class="num">407</td></tr></tbody></table><p>Confirm disk units, mirror health, usable filesystems and free inodes before any move. The existing runner layout is unknown. A 200 GiB Studio volume allows the 58 GB set and a second working copy. Budget 20 GiB for the roughly 10 GB MySQL store and logs, 50 GiB for uploads and 10 GiB for growth. File count gives no byte size. Measure upload and database trees with <code>du -sb</code>, changed bytes per hour, sparse files and inode counts. Block migration above 80% of any allocation. Stage backups externally. Use a separate filesystem for work with XFS project quotas of 40 GiB per attempt including logs. Reap only acknowledged scratch. Prune unused cache layers at 80% to 60%. Keep cold image pulls out of the system disk budget by charging worker snapshots to the cache pool.</p>
+<h3>Worktree limits</h3><p>At the smaller survivor, 40 GiB of attempt scratch fits inside 48 GiB. Two such attempts fit inside 96 GiB on hosting-01. Set request equal to limit for CPU, memory and ephemeral storage including guest overhead. Account for the 3-core review profile before dispatch. Let a second check wait if either the project or physical reservation is in use.</p><p>Block worker launches during control-plane maintenance. The host agent measures actual free CPU and memory immediately before reserving. Charge retries to the same project pool. A 6 GiB free-memory threshold applies to measured headroom before dispatch. Retain the 9 GiB slack on runner-01 for pressure relief in single-host mode. Apply the 80% disk gate per volume to protected data and caches, and treat active scratch independently by quota. Leave replicas on separate logical devices from scratch.</p><h3>Admission under pressure</h3><p>Set per-node system and kube reservations from C1 and enforce C2–C4 with requests, high priorities and namespace budgets. Use safe system classes above data (100000), hosting (90000), gates (1000), reviews (800), coding (600) and tests (400). Only the controller may assign classes. Apply the physical-host ledger before leasing, including Kata overhead, sidecars and Docker during overlap. Pod limits and ResourceQuota alone cannot reserve the next writer’s space.</p>
+<p>On stale metrics, a lost voter, over 80% protected-disk use, memory below 6 GiB or sustained app latency above the agreed p95, close admission. Cancel full tests first, then coding, reviews and finally gates through the lease owner. Give 30 seconds for cleanup before terminating sandboxes. Kubelet pressure can bypass orderly drain, so enforce hard limits and monitor separately. Reopen after 15 healthy minutes, fresh capacity and no resync contention. Test both survivors at peak plus resync for 60 minutes. Require zero OOMs, etcd leadership churn and hosted evictions, p95 within 20% of baseline, free disk ≥ 15% on system and ≥ 6 GiB memory. Record CPU, throttling, IOPS and slots. Until then this is conditional arithmetic.</p></section><section id="work" data-document-section="work" data-concept-section="work"><h2>Work on both servers</h2><p>Keep platform work separate from each project’s source. Verify the default <code>TEST_ENVELOPE_CORES=3</code> on review and gates before enabling a lane. The three-core budget includes guest overhead only if confirmed by a load run. Otherwise reduce the guest grant or keep that host closed.</p><p>Use one trusted role controller per eligible node and role, each enrolled separately. Both servers pull from the same Task Server. Keep KORI outside the membership. Request a digest-pinned, single-use Kubernetes Job per execution with zero Job retries, a deadline, bounded cleanup and a fresh worktree. A controller holds identity. The untrusted Job receives only the attempt grant.</p><table><thead><tr><th scope="col">ID</th><th scope="col">Workload</th><th scope="col">Slot with overhead</th><th scope="col">Result boundary</th></tr></thead><tbody><tr><th scope="row">W1</th><td>Coding</td><td class="num">2 cores / 8 GiB</td><td>Fetch approved source by SHA. Upload a diff and artifacts to the attempt inbox. Platform pre/post steps own worktrees, commits and pushes.</td></tr><tr><th scope="row">W2</th><td>Review</td><td class="num">3 cores / 12 GiB</td><td>Read an immutable diff and evidence. Return a verdict for that revision only. Use separate review identity.</td></tr><tr><th scope="row">W3</th><td>Full test</td><td class="num">3 cores / 12 GiB</td><td>Run the complete pinned suite with test dependencies inside the guest, capped parallelism and a private scratch tree. Return logs and counts by input digest.</td></tr><tr><th scope="row">W4</th><td>Merge gate</td><td class="num">3 cores / 12 GiB</td><td>Use separate gate enrollment and the post-merge capability. Verify candidate and expected base SHA, image, toolchain and envelope. Publish evidence only. A changed head invalidates green.</td></tr></tbody></table><p>Match the verified review and gate envelopes, including <code>TEST_ENVELOPE_CORES</code>. Budget review at the full three-core rate including its gate. Reserve for controller overhead even when idle. Admit one heavy check per project at its existing integration lease. Hold a request if its image, account, network, CPU grant, free disk or runtime is unavailable. Use the existing pull canary for one project, compare bridge and pull results, then test both servers with KORI offline. Preserve project sequencing.</p>
+<p>Use <code>RemoteGate:Transport=canary</code> for the integration pilot. Before enabling it, register matching pre-merge and post-merge policies on both hosts, verify source-bundle access and compare a failed and a successful result against the bridge. Centralize immutable release and gate inputs so either host can pull through a stable service identity. <a href="https://kubernetes.io/docs/concepts/security/multi-tenancy/">Kubernetes tenant isolation</a></p><h3>Project boundaries</h3><p>Require hardware virtualization and a tested Kata RuntimeClass on each data node. runner-01 has /dev/kvm. Verify BIOS, device permissions and runtime on hosting-01. Reject weaker fallback. Separate project and role namespaces, sandbox per attempt, non-root, read-only image, seccomp, dropped capabilities, quota, no host network, privileged mode, host paths, Docker socket or service account token. Restrict Job creation to a validating controller with namespace RBAC and fixed templates. Keep the fixture’s grants isolated.</p>
+<p>Enforce default deny both ways with a tested policy engine and host firewall. Permit only a filtered resolver, project-scoped artifact and grant endpoints, and an authenticated outbound proxy for approved Git, packages and providers. Deny direct DNS, metadata, API, etcd, node IPs, other pods, data stores, private networks and their public aliases, including IPv6 and redirects. Probe each denial under Kata. Agent output is untrusted. Keep deploy keys, tokens and signing outside jobs. A node compromise still crosses a shared control plane. Suspend that host and rotate trust on suspected escape.</p>
+<h3>Sign-in and node loss</h3>
+<ol><li>The operator requests distinct production runner identities on each server per role. Check the enrollment code, scope and release digest. Approve with the second factor and bind only allowed projects. Verify drain and release acknowledgement. Use a unique home per host, account and role.</li>
+<li>For each provider and allowed account, run its official CLI login in that host’s trusted credential service, complete the browser or device challenge and MFA, run a small identity and quota probe, then repeat independently on the peer. Keep refresh state locally encrypted. Copy no home, cookie or provider file. Revoke lost sessions, repeat login after rebuild and test expiry alerts.</li>
+<li>Issue short-lived per-attempt credentials or use a scoped broker proxy. If the provider demands a reusable home inside the guest or forbids concurrent sessions, disable that lane and queue. Gate and test use short-lived source access only. Test a denied project and a revoked session.</li></ol>
+<p><b>Proposed lease clock.</b> Renew every 15 seconds against the authoritative store, expire after 90 seconds of server time. Lost renewal stops local work before expiry. DEV slot freshness (30 seconds and five minutes) and Kubernetes eviction are separate clocks. A restarted controller first looks up the deterministic Job and bound pod UID. An uncertain submit is reconciled before another launch.</p>
+<p>After expiry the Task Server atomically closes the old fence, revokes grants, records loss and permits one higher-fenced attempt for the same input on a qualified peer. Use the existing decision library for retry policy. Reject late heartbeats, evidence and upload finalization by attempt, lease, fence, epoch and pod UID. Unique publication key per logical stage, project, card and input revision, durable outbox and conditional branch update guard each external effect. Reconcile a lost acknowledgement against the remote ref and receipt before retry. A second loss or unclear publication holds the card. Only the platform may publish.</p>
+<p>If Studio is down, pause claims. After mounting its current ledger, reconcile pending pushes and renew authority before opening admission. A backup restore requires a fresh authority epoch, revocation of all old grants and reconciliation against durable remote receipts. Orphan Jobs can finish locally but their results fail the fence.</p></section><section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives"><h2>Alternatives</h2><h3>Network</h3><p><a href="https://www.wireguard.com/#cryptokey-routing">WireGuard</a> authenticates peers and encrypts routed IP traffic. The existing wg-hosting link makes a mesh a small first step. It costs CPU, key rotation and encapsulation. A <a href="https://docs.hetzner.com/robot/dedicated-server/network/vswitch/">Hetzner vSwitch</a> spans dedicated servers through a VLAN with recommended MTU 1400. A cloud voter needs the <a href="https://docs.hetzner.com/networking/networks/connect-dedi-vswitch/">Cloud Network connection</a> and compatible zone, routes and subnet. The VLAN still needs encryption for traffic crossing trust boundaries. Consider a vSwitch underlay if tests show sustained loss or low throughput. Recalculate both encapsulations before switching.</p>
+<p>Use WireGuard first. Confirm the Web-VM’s product and network zone with the operator. A vSwitch would connect the dedicated pair, but the third peer still needs a supported attachment or a tunnel. If the cloud connection is eligible, pilot a separate 10.79.0.0/16 underlay with 10.79.1.0/24 for the VLAN and 10.79.2.0/24 for cloud peers, recheck all routes and keep member IPs stable. Test with one tunnel withdrawn. Avoid two equal routes to one peer.</p><h3>Data protection</h3><table><thead><tr><th scope="col">ID</th><th scope="col">Mechanism</th><th scope="col">Failure and cost</th><th scope="col">Use</th></tr></thead><tbody><tr><th scope="row">A1</th><td><a href="https://dev.mysql.com/doc/refman/8.4/en/replication-semisync.html">MySQL 8.4 replication</a> with GTID and a read-only replica</td><td>Async can lose committed rows. Semisync waits for receipt, can fall back to async and still needs relay replay. Neither copies uploads.</td><td>Choose async with a lag gate, write freeze on stale evidence and explicit promotion. Add encrypted full copies and binlogs.</td></tr><tr><th scope="row">A2</th><td><a href="https://linbit.com/drbd-user-guide/drbd-guide-9_0-en/">DRBD 9 protocol C</a> with two local mirrors and one primary per volume</td><td>Wait for both durable writes while connected. Adds write latency, kernel and fencing work. A two-copy partition must suspend I/O. Block copies propagate corruption.</td><td>Choose for Studio and uploads. Mount ordinary ext4 on just one machine per resource. Keep the Web-VM out of the data path. Benchmark both directions.</td></tr><tr><th scope="row">A3</th><td>Application-aware restore from independent immutable backups</td><td>Survives deletion and corruption. Needs keys, bandwidth and replay. At 50 MB/s, 58,000 MB takes 19.3 minutes just to transfer. At 10 MB/s it takes 96.7 minutes.</td><td>Mandatory fallback for every store. Backup-only is the cheaper primary plan if the owner accepts longer downtime.</td></tr><tr><th scope="row">A4</th><td>Two automatic writable copies or local-path with extra pods</td><td>Concurrent writers violate Studio’s file contract. A local claim cannot follow a failed host. Three etcd votes do not copy blocks.</td><td>Reject. Keep node-local storage for scratch and identities only.</td></tr></tbody></table><p>Keep one k3s cluster for hosted apps and every qualified work type. Two independent clusters would require separate placement, duplicated admission and a second service discovery path while retaining the same writer problem. A third full data server would ease storage quorum at additional cost.</p></section><section id="recovery" data-document-section="recovery" data-concept-section="recovery"><h2>Failover by service</h2><p><strong>From the first dual-host release</strong> automate only majority elections, ready stateless routing, process replacement and alarms. Close admission on ambiguous state. After the corresponding drill passes, enable monitored external switching and fenced attempt retries independently. Keep certificate renewal automated with staged validation. Require operator action for DNS bypass, secret recovery, writer moves, degraded writes and return to the original owner.</p><p>Targets run from the injected fault to a passing external or business probe, including detection and human response. RPO means the maximum age of accepted data that may be missing. Each row assumes one failure, a reachable operator, healthy copies before loss and trained people. A missed condition is a failed drill even when service eventually returns.</p><table><thead><tr><th scope="col">Service</th><th scope="col">Trigger and action</th><th scope="col">Recovery target</th><th scope="col">Loss allowance</th><th scope="col">Way back</th><th scope="col">Proof</th></tr></thead><tbody><tr><th scope="row">F1 · Control plane</th><td>Member heartbeat loss. Majority elects and continues. Switch clients to healthy private API.</td><td class="num">2 min</td><td>Zero committed etcd writes lost</td><td>Resync the same member or replace once with quorum.</td><td>E3 write only</td></tr><tr><th scope="row">F2 · Stateless apps</th><td>Three failed readiness checks 5 s apart. Remove endpoint, serve the warm peer and replace the pod.</td><td class="num">60 s warm, 8 min cold</td><td>Zero stored data. Retry in-flight reads.</td><td>Restore digest, verify readiness and spread.</td><td>E4–5 cold pod IP only</td></tr><tr><th scope="row">F3 · MySQL 8.4</th><td>Failed writer probe or partition. Close edits. Fence, check GTID and replay the replica before promotion.</td><td class="num">20 min</td><td>≤ 60 s committed transactions if validated</td><td>Rebuild the old server from the new primary. Reverse replication after GTID parity.</td><td>Unproven</td></tr><tr><th scope="row">F4 · Uploads</th><td>Missing mount, checksum or origin. Stop uploads and edits, fence and mount current replica with F3.</td><td class="num">25 min</td><td>Zero synced files, ≤ 60 s of linked edits</td><td>Reseed from active, reconcile staged objects and missing references, drain before reversal.</td><td>Unproven</td></tr><tr><th scope="row">F5 · Studio files and API</th><td>Writer or disk lost. Freeze admission, fence and activate the entire 58 GB set on its peer.</td><td class="num">30 min</td><td>Zero durable acknowledged writes in sync. Scratch may vanish.</td><td>Rebuild secondary. Check tasks, leases and Git refs. Planned switch only.</td><td>Unproven</td></tr><tr><th scope="row">F6 · Coding and review</th><td>Lease expires. Revoke and issue one fresh attempt on the other server if admitted.</td><td class="num">5 min to re-lease after authority and slot return</td><td>One unfinished attempt, zero accepted results lost while ledger intact</td><td>Re-enroll or uncordon after release, identity and fixture checks.</td><td>Polling stand-in only</td></tr><tr><th scope="row">F7 · Full runs and merge gates</th><td>Lost claim, missing adapter or KORI asleep. Pull on an eligible peer, rerun the exact revision.</td><td class="num">5 min to claim after capacity returns, plus suite time</td><td>Unfinished check restarts. Zero duplicate merges allowed.</td><td>Compare receipts and reset project routing after a canary.</td><td>Unproven</td></tr><tr><th scope="row">F8 · Private ingress</th><td>Endpoint fails TLS or route probe. Exclude it and send to the other local ingress.</td><td class="num">60 s</td><td>Zero durable state</td><td>Probe both hosts and headers, then restore weight slowly.</td><td>Unproven</td></tr><tr><th scope="row">F9 · Public edge</th><td>Studio Caddy or MemoWikis edge fails. External monitor withdraws dead origin. Use alternate origin directly for health tests.</td><td class="num">2 min</td><td>Zero stored data. Connections may drop.</td><td>Restore proxy rules, certificate and origin authentication. Rejoin after five green probes.</td><td>Unproven</td></tr><tr><th scope="row">F10 · Certificates</th><td>Failed handshake, revoked issuer or less than 21 days to expiry. Use healthy edge and reissue per origin.</td><td class="num">2 min route, 4 h reissue</td><td>Zero identity changes accepted without validation</td><td>Verify SAN, chain, renewal and revocation before readmission.</td><td>Unproven</td></tr><tr><th scope="row">F11 · Service secrets</th><td>Decryption probe fails or a key leaks. Block affected writes, recover escrowed version or rotate on breach.</td><td class="num">60 min</td><td>Zero unrecoverable active key versions</td><td>Test decrypt and service identity, revoke previous version after transition.</td><td>Unproven</td></tr><tr><th scope="row">F12 · Both copies lost</th><td>Corruption or no trusted current replica. Restore isolated data and verify before redirect.</td><td class="num">4 h per app, 8 h whole cluster</td><td>≤ 15 min app checkpoint, ≤ 8 h cluster state if archives fresh</td><td>Rebuild a clean pair from verified recovery point. Invalidate stale leases.</td><td>Unproven</td></tr></tbody></table><p>During a combined outage start all clocks at the same fault. Public pages may show maintenance while writes stay closed. F6 and F7 add up to five minutes after the later of Studio recovery and capacity release. If load keeps admission closed, record the queue delay as a missed end-to-end objective. The capacity tradeoff is deliberate.</p>
+<p>Amber marks recovery targets. Every recovery time in F1–F12 is a target. Automated withdrawal requires two healthy endpoints before the fault. The 60-second allowance for database edits assumes a synchronized clock, a 30-second heartbeat guard and no further commits after the 15-second permit expires. Track the last externally acknowledged GTID. Any uncertainty moves recovery to F12 and counts as a missed F3 target.</p><h3>Writer exclusion</h3><p>k3s can lose sight of a server while that server still serves traffic and writes its local disk. A second writer would create two histories. Even a healthy two-vote side, an expired lease, a deleted pod, ReadWriteOnce or a failed ping leaves that possibility open.</p>
+<ol><li>On any suspected partition close traffic to mutations on both edges, freeze Jobs and promotions and hold replication I/O on link loss. Require a renewable majority-backed write permit checked by a local watchdog on each active resource. Mask boot-time service starts, automatic mounts and automatic storage promotion. A peer cut off from the API must stop serving writes even with public internet.</li>
+<li>Take one recovery lock for the resource by compare-and-swap in the surviving majority. Record incident ID, old boot and hardware IDs, target and new generation. Reject concurrent operators. Check independent external reachability. If both data servers are healthy and only the voter is down, keep current primaries and repair the voter.</li>
+<li>From an operator station outside the cluster run the proposed <code>cluster-recover promote --resource studio --to hosting-01 --incident ID</code> or use the memo group. The command maps the previous owner to the verified chassis. Use independent management power-off with persistent off state and read-back from a second channel. If unavailable, require a datacenter technician to isolate power and confirm the serial. Log time and evidence. A reset that can reboot, switch-port isolation alone or missing confirmation blocks promotion. Keep the failed host barred from reboot and storage until cleared.</li>
+<li>Verify the last common durable generation, replication events and peer disk state. Require UpToDate and no diverged history. Only now remove the stale attachment and override suspended two-node quorum on the survivor for this incident. Acquire the sole placement label and mount, run filesystem and application checks and reopen writes once. If stale, remain closed for F12. Record degraded mode because another failure can now lose writes.</li>
+<li>Bring the old machine up isolated with writers disabled, compare histories and preserve any divergence offline. Recreate it as a secondary from the authoritative side only. Re-enable synchronous writes after both report current. Keep the survivor primary until a planned drain, clean unmount, demotion and proof the former writer cannot resume. Reversal follows the same lock, safety checks and routing probes.</li></ol>
+<p><b>Automation boundary.</b> From first dual placement, automate endpoint removal, stateless replacement, alerting, admission closure and stale-result rejection. Enable automatic re-lease only after the partition and duplicate-publication tests. Start all writer promotions with one operator invocation and an independent power check. Only consider unattended promotion after both loss directions and an asymmetric partition pass repeatedly with a reliable power controller and a failed-fence test. Retain manual restore and failback. Without a verified power control path keep manual recovery.</p>
+<h3>Data consistency and restore</h3><p>Keep provisional write permits in a dedicated protected namespace. Bind them to the node boot ID, primary generation and incident lock. On rejoin wait for both member sync and a new authorization. </p><p>Place local mirrors below the replicated resources. Configure Protocol C, disable automatic primary selection and dual-primary mode, and suspend disconnected writes with a tested resource fencing handler. Put the hosting-01 database and runner-01 database on independent disks outside the file replication resources. In a one-copy incident either keep writes closed or explicitly accept degraded service after power proof. The zero-loss file objective covers a single fault from a synchronized pair.</p><table><thead><tr><th scope="col">ID</th><th scope="col">Normal state and trigger guard</th><th scope="col">Recovery proof</th></tr></thead><tbody><tr><th scope="row">S1</th><td>MemoWikis on hosting-01. Use durable InnoDB commit and binlog flush, unique server IDs, TLS, GTID auto-position and super_read_only on runner-01. Send a one-second timestamped transaction heartbeat. Close writes when peer receipt age exceeds 30 s, telemetry disappears or writer permit expires within 15 s.</td><td>After power proof stop receiver, apply relay log through the last received GTID set and compare external transaction markers. Halt on gaps, unknown lag or divergent GTIDs. Remove read-only only on the winner. Redirect the private writer Service and purge stale sessions.</td></tr><tr><th scope="row">S2</th><td>Write each upload to temporary storage, fsync, rename, fsync its parent, then reference it in MySQL. Keep versioned deletions through the backup horizon. Copy the file volume synchronously under its own fence.</td><td>Match the database checkpoint to the upload manifest. Compare the complete baseline manifest of 42,559 uploads with the changed files and rehash them before restart. Hold orphan files for reconciliation. Restore a missing reference from the matching version before opening edits.</td></tr><tr><th scope="row">S3</th><td>Keep Studio on runner-01 until last. Co-locate API, operations server and agent on one RWO claim with enforced same-node affinity, one API process and storage-level single primary. Fence all three together. Gate background maintenance and backups too.</td><td>Before initial seed freeze Compose, stop all writers and validate the final delta, owner, modes and manifest. Start one API, verify database integrity, decrypt a sample, compare task counts, private refs and receipts. Keep old Compose disabled. After new writes, reverse-sync before any rollback.</td></tr><tr><th scope="row">S4</th><td>Take encrypted nightly full copies, continuous binlog shipping and coordinated 10-minute checkpoints of data changes. Quiesce writes briefly, record GTID, manifests, lease ledger and Studio Git bundles. Escrow secret-store keys separately. Alert if a verified checkpoint is older than 15 minutes.</td><td>Restore a clean namespace on an isolated network. Verify read-back from both off-host stores, replay to one consistent timestamp, check file hashes, SQL and Studio references. Reconcile remote effects before unlocking. Keep 7 daily and 4 weekly immutable generations. Test key loss and deletion monthly.</td></tr><tr><th scope="row">S5</th><td>Keep six-hour etcd snapshots with token per generation escrowed separately, hourly encrypted dual upload and freshness alarms. Back up Flux identities, encryption configuration, Caddy policy and DNS inventory.</td><td>If two members disappear, isolate every old member before cluster reset. Restore one verified snapshot and token, rebuild peers without stale etcd state, rotate exposed secrets and then recover volumes. Compare live digests to the protected release history.</td></tr></tbody></table><p>At an assumed effective 50 MB/s, the initial 58 GB copy takes about 19 minutes plus verification and the 10 GB database about 3.3 minutes. Seed online then freeze only for final consistency. If full copy, replay, file checks or backup quiescence exceed the window, hold migration and revise targets. Daily copies alone miss the 15-minute allowance. <a href="https://docs.k3s.io/datastore/backup-restore">k3s restore and token</a></p>
+<h3>Public route and trust</h3><p>On initial bootstrap scale Traefik to one. At three votes constrain both replicas to the two data hosts and use hostname anti-affinity, minimum one available and maxSurge zero. Keep 10.77.0.80 as a ClusterIP with internalTrafficPolicy Local. Check local ingress from each host before advertising it. Switch domain forwarding to the healthy host on local failure. Expose a private status endpoint for health probes and keep emergency access limited to an operator tunnel.</p><p>Run a Caddy instance on each data host. During coexistence extend the existing runner listener in place. Each origin reaches its local ready Traefik over the private service, preserving Host and a sanitized client chain. Run two ingress replicas with hostname spread, local endpoint selection and one available during maintenance. Retain the old edge as rollback until both domains work on both servers.</p>
+<p>Use an external <a href="https://docs.hetzner.com/networking/load-balancers/faq/">health-checked</a> HTTPS health balancer in front of two individually addressed origins, with 10 s checks and three failures. Probe the actual application with correct SNI and Host. Keep writes behind the writer permit even on cached DNS. Set a 60 s DNS TTL ahead of migration and retain a tested manual record change to either server if the balancer itself fails. Budget 15 minutes for manual bypass plus resolver caches. Validate IPv4, IPv6 where published, redirects, Studio WebSockets, large uploads, client IP and direct-origin rejection. No public admin ports.</p>
+<p>Issue separate per-host certificates by DNS-01 with restricted challenge delegation. Stage valid keys before switching and rehearse renewal while one origin is down. Keep DNS credentials in the trusted issuer, private keys readable only by the intended proxy and encrypted recovery material off-cluster. Restore the Studio KEK, host CA, registry identity and backup key by version through the operator channel. Reissue provider sessions independently. Keep a last-known-good certificate for failed renewals. Revoke compromised keys immediately.</p></section><section id="drill" data-document-section="drill" data-concept-section="drill"><h2>Failover drill</h2><p>Restore the verified backup in an isolated tenant first. Stop the clock at the first successful business operation, including a write for a writer. Define t0 as power loss or the start of the partition. Record elapsed time separately for both directions. Use the same monotonic clock as E1–E5.</p><p>Repeat after any larger change to networking, storage, placement, identity, upgrades or ingress and at least quarterly. Start with disposable clones and synthetic identities. Require an approved window and verified restore before a production exercise. Use an outside observer with UTC timestamps and a monotonic timer. Keep serving probes every second. Save sanitized events, checksums and receipt IDs.</p><table><thead><tr><th scope="col">Step</th><th scope="col">Operator checklist</th><th scope="col">Record and stop rule</th></tr></thead><tbody><tr><th scope="row">T1</th><td>☐ Identify machines by chassis and boot ID. Check etcdctl member list and endpoint health for three promoted members. Verify no app on voter, service baselines and storage current on both sides.</td><td>Record versions, taints, free space, CPU, peak RSS, replication lag and off-site read-back age. Stop on any unknown.</td></tr><tr><th scope="row">T2</th><td>☐ Write numbered SQL transactions, upload hashed files, record a Studio marker, start all four roles in sequence, hold publication of one gate and submit an independent stateless probe.</td><td>Save last acknowledged IDs, commit and input hashes, fence, Job UID, provider session IDs without secrets and DNS TTL.</td></tr><tr><th scope="row">T3</th><td>☐ Cut hosting-01 power at t0. Record first successful quorum write, endpoint withdrawal, successful external reads and replacement placements. Run the memo recovery command with power proof.</td><td>Compare elapsed seconds to F1–F4 and F8–F11. Measure last recovered transaction age, file hashes, rejected duplicate and successful edit. Any second writer fails immediately.</td></tr><tr><th scope="row">T4</th><td>☐ Rebuild replica and recover all three voters. Repeat T2–T3 with runner-01 off, then with just the voter off. Confirm Studio single writer, gate input SHA and task history.</td><td>Record F5–F7, lease expiry, retry ID, HTTP, identity checks and lost scratch. Confirm one publication with delayed old success, same receipt on replay and no voter workload.</td></tr><tr><th scope="row">T5</th><td>☐ With KORI asleep, isolate the primary from peers while keeping public client access. Attempt writes on both sides. Deny power confirmation first, then positively fence and promote. Reconnect stale host quarantined.</td><td>Record both rejection times, failed command and power evidence. Zero overlapping successful writer windows. Lose two votes in the lab and verify promotion refusal.</td></tr><tr><th scope="row">T6</th><td>☐ Remove each public origin, old edge and ingress in turn. Rehearse expired certificate, secret rotation, balancer bypass, provider logout and constrained egress. Restore archives into empty guests.</td><td>Test external chain, renewal, DNS convergence and direct denial. Record F8–F12 and the first usable checkout. Fail if keys, restored content or network isolation differ.</td></tr><tr><th scope="row">T7</th><td>☐ Restore placement through a controlled switch. Run the peak mix on each survivor, fill the scratch quota and drain a node. Compare probes with the baseline and repeat with a cold cache.</td><td>Log resync end, readmission time, app error rate, slot count and final GTID. Stop on pressure. Roll routing back to the last verified writer only.</td></tr><tr><th scope="row">T8</th><td>☐ Archive one row per part and direction. Review missed targets, revoke test access, remove disposable guests and repeat failed cases.</td><td>Log change, UTC t0, detection, fence, promotion, first good probe, last durable marker, RTO, RPO, return time, operator, artifact and pass/fail. Leave blank times marked unproven.</td></tr></tbody></table><p><b>Measured so far</b> E1–E5 cover one abrupt VM loss. No live checks, provider call, Kata attempt, real gate, disk promotion, reverse loss, edge switch or backup restore was performed. In the next drill, force the server to lose a publication acknowledgement and compare remote receipts before allowing new claims.</p></section><section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions"><h2>Open decisions</h2><div class="decision" data-decision-id="storage" data-decision-kind="single" data-decision-label="Recovery of the two file stores"><h3>Recovery of the two file stores</h3><label data-option-id="mirror" data-option-label="Two synchronous copies"><input type="radio" name="storage" value="mirror" checked><span><b>Two synchronous copies</b> <span class="badge accent">Recommended</span><span class="d">Pay for replication traffic and operator fencing. Target 25 minutes for uploads and 30 for Studio with zero synced loss.</span></span></label><label data-option-id="backup" data-option-label="Backup-led recovery"><input type="radio" name="storage" value="backup" ><span><b>Backup-led recovery</b> <span class="d">Use independent checkpoints only. Allow four hours per store and 15 minutes of lost changes. Keep the writer fence.</span></span></label><div data-comment="Operator note"><textarea aria-label="Operator note for Recovery of the two file stores" placeholder="Operator note"></textarea></div></div><div class="decision" data-decision-id="edge" data-decision-kind="single" data-decision-label="Public traffic during a server loss"><h3>Public traffic during a server loss</h3><label data-option-id="balanced" data-option-label="Two monitored origins"><input type="radio" name="edge" value="balanced" checked><span><b>Two monitored origins</b> <span class="badge accent">Recommended</span><span class="d">Fund external health routing and independent certificate issuance. Target two minutes to remove a failed origin.</span></span></label><label data-option-id="manual" data-option-label="Manual DNS switch"><input type="radio" name="edge" value="manual" ><span><b>Manual DNS switch</b> <span class="d">Keep two prepared origins and one operator DNS switch. Allow 15 minutes plus resolver caching for an origin outage.</span></span></label><div data-comment="Operator note"><textarea aria-label="Operator note for Public traffic during a server loss" placeholder="Operator note"></textarea></div></div><p>The selected defaults are working recommendations. A recorded owner choice changes the corresponding drill target. Owner approval for restoring user data and the existing release rules still apply.</p></section><section id="cards" data-document-section="cards"><h2>Implementation cards</h2><p>Each card after the first depends on the preceding card. Expand a title for its boundary and the human step. The descriptor carries the complete brief. Operators own live changes under the existing release and restore rules.</p><details><summary>01 · Hosting installer profiles</summary><p>Prepare a first-server profile for hosting-01 and a small voter profile. The shared CPU cap would starve apps and checks. Validate on disposable machines before the first installation.</p><p>Operator supplies redacted Docker, route, wg-hosting and interface inventories and reviews conflict detection before any apply.</p></details><details><summary>02 · Single-node hosting rehearsal</summary><p>Prepare hosting-01 for a low-risk site on its own. This gives the rebuilt server useful work before the join. Keep existing services in place until the other voters are ready.</p><p>The operator verifies the old disk backup, checks routes, installs Ubuntu 24.04 at or after the date under a separate approved operation, runs the preview and stages a canary. Keep mutation commands in the runbook for the operator.</p></details><details><summary>03 · Three-voter maintenance window</summary><p>Prepare both joins in one window to avoid a lasting two-voter cluster. Confirm one member can disappear while the API still accepts writes. Keep the vote-only machine free for quorum before introducing agents.</p><p>Operator schedules one freeze after verifying the first host, snapshots and both token deliveries. Join runner-01 through hosting-01 and then immediately the tainted Web-VM, retaining the existing Docker and edge routes.</p></details><details><summary>04 · Hosting reservations and disk quotas</summary><p>Enforce protected capacity on both data servers. A full test must yield when a hosted writer needs the other node. Measure the overlap with Docker before opening any slot.</p><p>Operator supplies measured disks, upload bytes, peak CPU, virtualization inventory and app latency baseline. Close slots on unknowns.</p></details><details><summary>05 · Project sandbox admission</summary><p>Qualify isolated work on both servers. Shared kernels and broad egress can expose application data. Reject unqualified placement before enabling provider access.</p><p>Operator checks /dev/kvm and Kata runtime on both machines and supplies the authorized destination list.</p></details><details><summary>06 · Independent runner sign-ins</summary><p>Enroll separate controllers for the four roles on each server. A single role home would pin admission to the lost node. Keep identities outside attempt storage and qualify each role before claims.</p><p>Operator confirms code and role with MFA, signs in through each CLI independently per host, probes quota, revokes a test account and repeats the login. Never copy credential files.</p></details><details><summary>07 · Attempt fencing under node loss</summary><p>Make one interrupted execution safe to retry. A disconnected worker can return after its replacement. Exercise the stale result and acknowledgement paths before enabling real Jobs.</p><p>Operator injects a lab partition, delayed callback and controller restart during publication. Restore the disabled mode on failed receipts.</p></details><details><summary>08 · Coding and review canary</summary><p>Run coding and review as separate short-lived Jobs on either data server. The current two Deployments share one local disk. Start with one project before broader assignment.</p><p>Operator selects one pilot project, tests sign-in and cuts the active guest host in each direction. Disable its route on failure.</p></details><details><summary>09 · Full tests and merge gates</summary><p>Move full checks and merge gates onto either server. KORI hibernation halted integration for several days. Keep KORI as a separate fallback during a project canary.</p><p>Operator disables KORI for the rehearsal, runs a full suite and merge canary on each machine, and restores the bridge route if results differ.</p></details><details><summary>10 · Two public origins</summary><p>Prepare two health-checked paths to every hosted domain. The existing public listeners fail independently of cluster voting. Verify certificate renewal before moving any user data.</p><p>Operator provides scoped DNS authorization, confirms origin access, monitors both domains and performs any approved DNS switch. Use private test names first.</p></details><details><summary>11 · Single-writer storage and restore</summary><p>Build a recovery command for two file volumes. The old process may survive a network cut. Verify physical exclusion and restore using synthetic data before moving either application.</p><p>Operator maps serials to power controls, confirms independent read-back and restores encrypted copies offline. Keep unattended promotion disabled.</p></details><details><summary>12 · MemoWikis recovery and move</summary><p>Prepare MemoWikis on hosting-01 with a standby on runner-01. The database and uploads must recover together. Complete both loss directions before moving Studio.</p><p>Owner verifies the backup and authorizes user-data migration. Operator runs the approved window and records GTID and upload comparison before and after each switch.</p></details><details><summary>13 · Studio takeover rehearsal</summary><p>Prove Studio can restart from its second copy with one writer. The production overlay uses node-local storage and fixed ingress settings. Rehearse on restored data before the final move.</p><p>Operator supplies a sanitized application-consistent clone, temporary recovery keys and independent power simulation. Confirm the result sheet and rollback before scheduling a move.</p></details><details><summary>14 · Studio final cutover</summary><p>Move Studio last with runner-01 as its normal writer. Both machines need a tested recovery path for cards and gates. Close the migration with a timed drill and a verified return path.</p><p>Owner authorizes the outage and data restore boundary. Operator controls power, DNS, escrow and route changes, verifies both providers and checks the first real gate with KORI asleep.</p></details></section><!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>All 14 cards are proposed. Delivery records belong here after promotion.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>
