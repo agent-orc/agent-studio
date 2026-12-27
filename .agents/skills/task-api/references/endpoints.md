@@ -471,7 +471,7 @@ Settings > Access. It reaches the operator surface:
 
 | Need | Routes |
 |---|---|
-| Board, cards, decisions | `GET /api/tasks/grouped`, `GET /api/tasks/{id}`, `GET /api/runner/{project}/pending-decisions`, `GET /api/projects/{project}/review-decisions-pending`, `GET /api/watcher/*`, `GET /api/runner/orchestrator-feed` |
+| Board, cards, decisions | `GET /api/tasks/grouped`, `GET /api/tasks/{id}`, `GET /api/runner/{project}/pending-decisions`, `GET /api/projects/{project}/review-decisions-pending`, `GET /api/watcher/*`, `GET /api/runner/orchestrator-feed` (shortened texts, `ETag`), `GET /api/runner/orchestrator-feed/entry` (one full entry) |
 | Batch gate | `GET /api/projects/{project}/batch-gate/state`, `/report`, `/queue-stalls`; `POST .../batch-gate/members/{key}/eject`, `POST .../batch-gate/close-now` |
 | Continue and steer | `POST /api/tasks/{id}/continue` (`mode`: `continue` or `steer`) |
 | Lane moves and acceptance | `POST /api/tasks/{id}/move`, `POST /api/tasks/batch-move` |

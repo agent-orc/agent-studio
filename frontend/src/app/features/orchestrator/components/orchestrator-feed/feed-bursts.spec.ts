@@ -50,4 +50,10 @@ describe('feed bursts (AGT-3585)', () => {
     expect(burst.projects).toEqual(['Demo App', 'Demo Platform']);
     expect(rows.reduce((sum, row) => sum + (row.burst ? row.burst.entries.length : 1), 0)).toBe(entries.length);
   });
+
+  it('keeps one cause for shortened summaries whose card keys move the cut', () => {
+    const shorten = (entry: OrchestratorLogEntry): OrchestratorLogEntry =>
+      ({ ...entry, truncated: true, summary: `${(entry.summary + ' More detail.'.repeat(20)).slice(0, 199)}…` });
+    expect(feedCause(shorten(escalation('PLAT-7', 1)))).toBe(feedCause(shorten(escalation('PLAT-1234', 2))));
+  });
 });

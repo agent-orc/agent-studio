@@ -122,7 +122,7 @@
           <span class="orch-feed__kind">{{ kindLabel(entry.kind) }}</span>
           <span class="orch-feed__topic">{{ entry.topic }}</span>
         </header>
-        <h3>{{ displaySummary(entry) }}</h3>
+        <h3 data-testid="orchestrator-detail-summary">{{ displayText(entryTexts.text(entry).summary, entry) }}</h3>
         <dl class="orch-feed__meta">
           <div><dt>Time</dt><dd>{{ formatTime(entry.ts) }}</dd></div>
           @if (entry.project) { <div><dt>Project</dt><dd>{{ entry.project }}</dd></div> }
@@ -161,9 +161,10 @@
             } @else { <p>{{ action }}</p> }
           </section>
         }
-        @if (entry.reasoning) {
-          <section class="orch-feed__detail-section"><h4>Why</h4><p>{{ displayText(entry.reasoning, entry) }}</p></section>
+        @if (entryTexts.text(entry).reasoning; as reasoning) {
+          <section class="orch-feed__detail-section"><h4>Why</h4><p data-testid="orchestrator-detail-reasoning">{{ displayText(reasoning, entry) }}</p></section>
         }
+        @if (entryTexts.failed(entry)) { <p class="orch-feed__detail-note" role="status" data-testid="orchestrator-detail-text-error">The full text could not be loaded.</p> }
         @if (isWatcherDecision(entry)) {
           <app-watcher-decision-panel [entry]="entry" (decided)="refresh(true)" />
         } @else if (entry.kind === 'decision' && entry.jobId) {
