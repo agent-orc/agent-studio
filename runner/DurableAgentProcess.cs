@@ -90,7 +90,11 @@ internal sealed class DetachedWorkerLostException(string message) : Exception(me
 internal sealed class DurableAgentProcess
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const int OutputBufferBytes = 64 * 1024;
     private readonly string _directory;
+    // The byte behind the last complete output line, and the file length at that read.
+    private long _outputPosition;
+    private long _outputLengthSeen;
 
     private DurableAgentProcess(string directory, int processId, DateTime processStartedAtUtc)
     {
@@ -101,6 +105,8 @@ internal sealed class DurableAgentProcess
 
     public int ProcessId { get; }
     public DateTime ProcessStartedAtUtc { get; }
+    /// <summary>Bytes this instance has read from the output file.</summary>
+    internal long OutputBytesRead { get; private set; }
     public string LogPath => Path.Combine(_directory, "output.jsonl");
     public string ResultPath => Path.Combine(_directory, "result.json");
     public string IdentityPath => Path.Combine(_directory, "worker.json");
@@ -462,26 +468,57 @@ internal sealed class DurableAgentProcess
         }
     }
 
+    /// <summary>
+    /// Reads the output that is new since the last call on this instance. The
+    /// first read, and a read after the file was replaced by a shorter one,
+    /// returns the lines above <paramref name="sequence"/>. Every later read
+    /// returns each complete line behind the last one exactly once, whatever its
+    /// sequence: the worker numbers a line before it takes the write lock, so a
+    /// smaller number can stand behind a larger one. Not safe for concurrent calls.
+    /// </summary>
     public IReadOnlyList<DetachedJobLogLine> ReadAfter(long sequence)
     {
-        if (!File.Exists(LogPath)) return [];
+        var file = new FileInfo(LogPath);
+        if (!file.Exists || file.Length == _outputLengthSeen) return [];
+
+        // Bypass the FileStream buffer so the counter equals the bytes read.
+        using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+        var position = stream.Length < _outputPosition ? 0 : _outputPosition;
+        var filterBySequence = position == 0;
+        stream.Position = position;
+
         var lines = new List<DetachedJobLogLine>();
-        using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream);
-        while (reader.ReadLine() is { } raw)
+        var buffer = new byte[(int)Math.Clamp(stream.Length - position, 1, OutputBufferBytes)];
+        var filled = 0;
+        while (stream.Read(buffer, filled, buffer.Length - filled) is > 0 and var read)
         {
-            try
+            OutputBytesRead += read;
+            filled += read;
+            var consumed = 0;
+            while (buffer.AsSpan(consumed, filled - consumed).IndexOf((byte)'\n') is >= 0 and var length)
             {
-                var line = JsonSerializer.Deserialize<DetachedJobLogLine>(raw, Json);
-                if (line is not null && line.Sequence > sequence) lines.Add(line);
+                if (ParseOutputLine(buffer.AsSpan(consumed, length)) is { } line
+                    && (!filterBySequence || line.Sequence > sequence))
+                    lines.Add(line);
+                consumed += length + 1;
             }
-            catch (JsonException)
-            {
-                // The worker may currently be appending this final line. It will
-                // be complete and parseable on the next poll.
-            }
+            position += consumed;
+            filled -= consumed;
+            buffer.AsSpan(consumed, filled).CopyTo(buffer);
+            if (filled == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
         }
+
+        // Advance only after the whole read succeeded; a failed read is repeated.
+        _outputPosition = position;
+        _outputLengthSeen = position + filled;
         return lines.OrderBy(x => x.Sequence).ToList();
+    }
+
+    private static DetachedJobLogLine? ParseOutputLine(ReadOnlySpan<byte> raw)
+    {
+        try { return JsonSerializer.Deserialize<DetachedJobLogLine>(raw, Json); }
+        catch (JsonException) { return null; }
     }
 
     public DetachedJobResult? ReadResult()

@@ -2935,80 +2935,14 @@ public sealed partial class RemoteTaskRunner
         bool requireTransferAcknowledgement = false)
     {
         if (plan is null) return;
-        var issues = plan.Skipped.ToList();
-        var uploaded = 0;
-        foreach (var file in plan.Files)
-        {
-            try
-            {
-                var bytes = await File.ReadAllBytesAsync(file.FullPath, CancellationToken.None);
-                var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-                if (bytes.LongLength != file.SizeBytes
-                    || !string.Equals(sha, file.Sha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    var changed = new ArtifactTransferIssue(
-                        file.RelativePath,
-                        bytes.LongLength,
-                        "changed after artifact manifest preparation; skipped to preserve manifest integrity",
-                        ArtifactTransferOutcomes.TransferFailed);
-                    issues.Add(changed);
-                    _log(
-                        $"artifact-transfer outcome=ArtifactTransferFailed task={taskKey} "
-                        + ArtifactFact(changed));
-                    continue;
-                }
-                var upload = new RunnerArtifactUpload(file.RelativePath, Convert.ToBase64String(bytes));
-                var response = await UploadArtifactWithRetryAsync(new ArtifactIngestRequest(
-                    taskKey,
-                    [upload],
-                    RunnerId: lease.RunnerId,
-                    LeaseId: lease.LeaseId,
-                    FencingToken: lease.FencingToken,
-                    AttemptId: lease.AttemptId,
-                    Fence: lease.FencingToken,
-                    AuthorityEpoch: lease.AuthorityEpoch,
-                    IdempotencyKey: $"artifact:{lease.AttemptId}:{file.RelativePath}:{WireDigest.Hash(upload.ContentBase64)}"));
-                ValidateArtifactAcknowledgement(taskKey, [upload], response);
-                uploaded++;
-            }
-            catch (TaskServerException ex) when (ArtifactTransferPolicy.IsCapacityRejection(ex))
-            {
-                var reason = ex.StatusCode == 413
-                    ? OneLine(ex.Message)
-                    : "was refused because artifact storage is full (HTTP 507)";
-                var issue = new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    reason,
-                    ArtifactTransferOutcomes.ArtifactTooLarge);
-                issues.Add(issue);
-                var fact = ArtifactFact(issue);
-                _log($"artifact-transfer outcome=ArtifactTooLarge task={taskKey} {fact}");
-                shipper.Add("system", $"[runner] {fact}");
-            }
-            catch (ArtifactUploadFailedException ex)
-            {
-                var issue = new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    $"upload failed after {ex.Attempts} attempt(s) ({OneLine(ex.InnerException?.Message ?? ex.Message)})",
-                    ArtifactTransferOutcomes.TransferFailed,
-                    ex.Attempts);
-                issues.Add(issue);
-                _log($"artifact-transfer outcome=ArtifactTransferFailed task={taskKey} {ArtifactFact(issue)}");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                var issue = new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    $"upload failed ({OneLine(ex.Message)})",
-                    ArtifactTransferOutcomes.TransferFailed,
-                    Attempts: 1);
-                issues.Add(issue);
-                _log($"artifact-transfer outcome=ArtifactTransferFailed task={taskKey} {ArtifactFact(issue)}");
-            }
-        }
+        var transfer = await new ResultFileTransfer(_client, _log).SendAsync(
+            new ResultFileOwner(taskKey, lease.RunnerId, lease.LeaseId, lease.FencingToken, lease.AttemptId, lease.AuthorityEpoch),
+            plan.Files, plan.Limits,
+            ArtifactAcknowledgementJournal.Open(_options.WorkDir, taskKey, lease.AttemptId ?? lease.LeaseId),
+            MaxArtifactTransferAttempts, CancellationToken.None);
+        foreach (var refused in transfer.Issues.Where(issue => issue.Outcome == ArtifactTransferOutcomes.ArtifactTooLarge))
+            shipper.Add("system", $"[runner] {ArtifactFact(refused)}");
+        var issues = plan.Skipped.Concat(transfer.Issues).ToList();
 
         try
         {
@@ -3068,40 +3002,7 @@ public sealed partial class RemoteTaskRunner
         {
             outbox.RecordHandoffState("transferring");
         }
-        _log($"artifact-transfer task={taskKey} artifacts={(issues.Count == 0 ? "complete" : "partial")} uploaded={uploaded} notTransferred={issues.Count}");
-    }
-
-    private async Task<ArtifactIngestResponse?> UploadArtifactWithRetryAsync(
-        ArtifactIngestRequest request)
-    {
-        for (var attempt = 1; attempt <= MaxArtifactTransferAttempts; attempt++)
-        {
-            try
-            {
-                return await _client.UploadArtifactsAsync(request, CancellationToken.None);
-            }
-            catch (Exception ex) when (attempt < MaxArtifactTransferAttempts && IsRetryableArtifactFault(ex))
-            {
-                _log($"artifact upload retry task={request.TaskKey} attempt={attempt + 1}/{MaxArtifactTransferAttempts} reason={OneLine(ex.Message)}");
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt));
-            }
-            catch (Exception ex) when (IsRetryableArtifactFault(ex))
-            {
-                throw new ArtifactUploadFailedException(attempt, ex);
-            }
-        }
-
-        throw new InvalidOperationException("Artifact upload retry loop exited without a result.");
-    }
-
-    private static bool IsRetryableArtifactFault(Exception exception)
-        => exception is HttpRequestException or TimeoutException
-           || exception is TaskServerException { StatusCode: 408 or 429 or >= 500 };
-
-    private sealed class ArtifactUploadFailedException(int attempts, Exception innerException)
-        : Exception("Artifact upload retry budget was exhausted.", innerException)
-    {
-        public int Attempts { get; } = attempts;
+        _log($"artifact-transfer task={taskKey} artifacts={(issues.Count == 0 ? "complete" : "partial")} uploaded={transfer.Uploaded} alreadyStored={transfer.AlreadyStored} notTransferred={issues.Count}");
     }
 
     internal static List<(string FullPath, string RelativePath, long SizeBytes)> ObserveResultFiles(
@@ -3184,7 +3085,7 @@ public sealed partial class RemoteTaskRunner
         File.WriteAllText(path, updated.TrimEnd() + Environment.NewLine);
     }
 
-    private static string ArtifactFact(ArtifactTransferIssue issue)
+    internal static string ArtifactFact(ArtifactTransferIssue issue)
         => $"result artifact {Path.GetFileName(issue.Path)} "
            + $"{ArtifactTransferPolicy.FormatMb(issue.SizeBytes)} MB {issue.Reason}; not transferred";
 

@@ -9,7 +9,7 @@ import { shouldShowFailureToast } from '../../../task-detail/services/run-outcom
 import { buildThinkingLevelIndicator, type ThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { phaseStaticLabel } from '../../../../services/lifecycle-phase.util';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
-import { isCapacityWait, isTaskRunActive, resolveRunActivityKind, type StalledTaskState } from '../../../../services/run-activity.util';
+import { isCapacityWait, isTaskRunActive, resolveRunActivityKind, resultUploadHeadline, type StalledTaskState } from '../../../../services/run-activity.util';
 import { buildTokenCostTooltip, formatTokenCostDisplay } from '../../../tokens';
 import { laneName, lanePresentation } from '../../../../models/lane-presentation';
 import { laneMoveRefusal, laneMoveRefusalText } from '../../../../models/lane-move-guard';
@@ -1710,7 +1710,7 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
   }
   const label = job.waitingReason?.trim();
   if (label) return { tone: 'neutral' as const, label, detail: label };
-  return running ? { tone: 'running' as const, label: 'Running', detail: null } : null;
+  return running ? { tone: 'running' as const, label: resultUploadHeadline(job) ?? 'Running', detail: null } : null;
 }
 
 /**

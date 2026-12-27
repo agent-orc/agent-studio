@@ -1427,6 +1427,7 @@
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
       }
       /* Aligned with the label behind the 12px icon and its gap. */
       .task-card__compact-note {

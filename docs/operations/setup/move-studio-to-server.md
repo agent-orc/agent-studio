@@ -51,7 +51,7 @@ The move script does not transfer this directory. Most of it is bound to the ins
 
 | Folder below the local data directory | Holds | On a move |
 |---|---|---|
-| `agentstudio/instances/<instance id>/` | Batch gate store and leases, pull gates, batch push reservations, claimed gate canary ledger | Not carried. Let open batch gates and pull gates finish before `--apply`. |
+| `agentstudio/instances/<instance id>/` | Batch gate store and leases, pull gates, batch push reservations, claimed gate canary ledger, daily [improvement lists](../improvements.md) | Not carried. Let open batch gates and pull gates finish before `--apply`. The improvement lists start again with the first day on the server. |
 | `agentstudio/remote-gate-runs/<installation hash>/` | Remote gate run records | Not carried. They are scoped by the installation directory, which also changes. |
 | `agentstudio/post-merge/` | Post-merge run state and incidents per project | Copy it into `<data>/home/.local/share/agentstudio/post-merge` before the first server start to keep open post-merge incidents. Otherwise the server starts without them. |
 | `agentstudio/gate-results/` | Gate result cache | Optional. Without it, the first gate on each SHA runs again. |

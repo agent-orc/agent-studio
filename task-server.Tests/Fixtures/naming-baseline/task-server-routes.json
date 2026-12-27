@@ -181,6 +181,7 @@
     "POST /api/v1/runs/{runId}/artifact-chunks -> runs:write",
     "POST /api/v1/runs/{runId}/artifact-chunks/complete -> runs:write",
     "POST /api/v1/runs/{runId}/artifacts -> runs:write",
+    "POST /api/v1/runs/{runId}/artifacts/package -> runs:write",
     "POST /api/v1/runs/{runId}/completion -> runs:write",
     "POST /api/v1/runs/{runId}/credentials/capability -> runs:write",
     "POST /api/v1/runs/{runId}/credentials/deletion -> runs:write",

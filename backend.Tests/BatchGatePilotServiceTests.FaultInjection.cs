@@ -43,6 +43,27 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         public async Task Scenario_performs_its_counted_durable_writes()
             => AssertWrites(PublicationWrites, await _host.PublicationScenarioAsync(crashAt: null));
 
+        /// <summary>
+        /// AGT-5485: a tick that observed the lane after the flight was granted
+        /// its reservation and before the flight recorded it took the flight for
+        /// a waiting one and wrote an open lane idle interval, the 53rd write.
+        /// </summary>
+        [Fact]
+        [Trait("Category", "MachineBound")]
+        public async Task A_tick_between_the_reservation_grant_and_its_record_adds_no_write()
+        {
+            var observed = 0;
+            var evidence = await _host.PublicationScenarioAsync(crashAt: null, pilot =>
+                pilot.AfterReservationForTesting = async _ =>
+                {
+                    await pilot.TickAsync(CancellationToken.None);
+                    observed++;
+                });
+
+            Assert.Equal(1, observed);
+            AssertWrites(PublicationWrites, evidence);
+        }
+
         [Theory]
         [MemberData(nameof(Points))]
         public Task A_crash_after_any_write_from_formation_to_release_recovers(int crashAt)
@@ -142,7 +163,8 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     }
 
     /// <summary>Two documentation members form, gate green, publish and release in one tick.</summary>
-    private Task<CrashEvidence> PublicationScenarioAsync(int? crashAt)
+    private Task<CrashEvidence> PublicationScenarioAsync(int? crashAt,
+        Action<BatchGatePilotService>? arrangePilot = null)
     {
         SeededMember[] members = [];
         return CrashAndRecoverAsync(crashAt,
@@ -151,6 +173,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                 EnableBatchGate(factory, closeSize: 2);
                 _gate.Batch = request => Green(request.ExpectedSha);
                 _gate.Fallback = request => Green(request.ExpectedSha);
+                arrangePilot?.Invoke(factory.Services.GetRequiredService<BatchGatePilotService>());
             },
             arrange: factory => members =
             [

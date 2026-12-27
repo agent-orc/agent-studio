@@ -317,7 +317,7 @@ public sealed class DistributionRoundTests : IDisposable
         {
             At = Now, TtlSeconds = 600, Snapshots = [Claude(), Codex()],
         }), new ModelSelectionLedger(config, _clock), _clock);
-        var steps = new StepMoveService(store, settings, new StepRouteWriter(settings, _ => { }), feed, _clock,
+        var steps = new StepMoveService(store, settings, new StepRouteWriter(settings, _ => { }), feed, _clock, config,
             NullLogger<StepMoveService>.Instance);
         var allowances = new ResetTailAllowanceService(store, adapter, policy, feed, _clock,
             NullLogger<ResetTailAllowanceService>.Instance);

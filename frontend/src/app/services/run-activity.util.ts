@@ -125,6 +125,14 @@ export function deriveActiveTaskRun(job: TaskInfo): ActiveTaskRun | null {
   return null;
 }
 
+/** What a live run that delivers its result files is doing, or null when it sends none. */
+export function resultUploadHeadline(job: TaskInfo): string | null {
+  const upload = job.executionLocation?.resultUpload;
+  return upload && isTaskRunActive(job)
+    ? `Sending results: ${upload.sent} of ${upload.total} files`
+    : null;
+}
+
 function latestActivityMs(job: TaskInfo): number | null {
   const instants = [
     job.enteredLaneAt,
