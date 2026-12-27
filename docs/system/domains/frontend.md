@@ -1807,7 +1807,11 @@ occur. It is not a claim about tunnel transfer time.
   `.../{id}/approve` and `.../{id}/reject` (security model SM-5), or several
   selected requests through `.../decide`; a request at `second-factor` asks
   for the factor when the Owner confirms or denies it, and one verification
-  covers the whole selection. A `?approval=<id>` query, the target of the push
+  covers the whole selection. `ApprovalExplanationComponent` shows the
+  server's plain texts first and the request below "Show the request";
+  `ApprovalDecisionComponent` adds the decision and is what the Decision Desk
+  and its receipts mount, so an Owner decides there in place. The phone page
+  shows the same texts with its own kit (AGT-5467). A `?approval=<id>` query, the target of the push
   link, puts that request in focus. The API tokens section creates a token
   through `POST /api/auth/api-tokens`, explains each role in one line, and
   shows the secret once with a studio-op setup line that reads the token from

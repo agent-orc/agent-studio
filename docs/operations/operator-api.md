@@ -749,6 +749,12 @@ workspace operation scope can record independent passing proof at
 reports whether proof was recorded for each named card. A covering pass
 restores the delivery to the normal acceptance authority.
 
+A waiting operator approval has `personStep.kind` `approval` and no
+`surface` link. Its title is the plain sentence of the approval, and the
+Owner approves or rejects it in the desk through the routes under
+[Owner approval with step-up](security/overview.md#owner-approval-with-step-up-sm-5).
+Other people see that the Owner can act.
+
 For a combined networked Studio, configure `DecisionDesk:TeamMemberActivations`
 with `Project` (the registered project ID), `Card` (the escalated card key)
 and `TeamMemberId` (the Team catalogue ID). Studio reads the team member in the

@@ -1385,21 +1385,35 @@ with step-up; an optional push notification only links there).
   answers the same `approvalId`. One session holds at most 20 open (pending
   or approved) requests; the next answers 429 `approval-queue-full`. A body
   too large to digest in full (over 16 MB) answers 403 `approval-unbindable`.
-- **What the Owner sees.** The operation and its tier, the request line
+- **What the Owner reads first (AGT-5467).** `explanation` says in plain
+  words what the request does: `sentence` ("Delete card AGT-12"), `effect`,
+  `undo` ("Can be undone: yes, by moving the card back."), and
+  `contentNotice`. Studio writes them from the texts of the operation in
+  `OperatorApprovalTexts` and fills in names only from the bound method,
+  path, query, body, and target, never from the agent's reason or another
+  free text. A value that is no clear name (markup, a second sentence, a
+  field named twice) is left out, and a cut body lends no value at all.
+  `contentNotice` says when content is cut, hidden, or left out; the pages
+  show it next to the approve button, and it is `null` when everything is
+  shown. The agent's reason stands apart as its own words. The request
+  itself is below **Show the request**. An operation that can wait for the
+  Owner needs texts; `OperatorApprovalExplanationTests` fails without them.
+- **What the request shows.** The operation and its tier, the request line
   (method, path, query), the parameters (the JSON body indented, with the
   values of secret-like fields such as `value`, `token`, `password`, `key`,
-  or `credential` masked, other bodies through the credential redactor), the
+  or `credential` masked, reference names such as `cardKey` or
+  `idempotencyKey` readable, other bodies through the credential redactor), the
   parameter digest, the target (project and task), the session actor
   `operator-agent:<id>/session:<sid>`, the instruction source, and the
   agent's stated reason. The agent states the source in
   `X-Operator-Instruction-Source` (`owner-chat`, `card`, `repository-file`,
   `web-page`, or `log`; anything else is recorded as `unstated`) and the
-  reason in `X-Operator-Reason` (percent-encoded UTF-8, at most 500
-  characters). Every source except `owner-chat` is shown as untrusted
+  reason in `X-Operator-Reason` (percent-encoded UTF-8; a longer reason is
+  cut to 500 characters, ends with an ellipsis, and sets `contentNotice`). Every source except `owner-chat` is shown as untrusted
   content that can propose but never authorize. The masked view is for
   review only; the digest binds the exact bytes.
 - **Deciding.** Only an active Owner approves or rejects, in Settings →
-  Access → Waiting requests. Each decision consumes a fresh step-up
+  Access → Waiting requests, in the Decision Desk, or on the phone page. Each decision consumes a fresh step-up
   (`POST /api/auth/step-up` within the five minutes before, single use);
   without one the decision is refused with 403 `step-up-required`. A
   request at `click` needs no step-up (AGT-4747). Several selected requests
@@ -1446,7 +1460,7 @@ with step-up; an optional push notification only links there).
 
   | Method and route | Permission | Body and answer |
   |---|---|---|
-  | `GET /api/auth/iam/operator-approvals?principalId=<opa id>` | `access.read` | Answers every approval, newest first: `id` (`apr_*`), `principalId`, `principalName`, `sessionId`, `actor`, `delegatedBy`, `operation`, `operationTitle`, `tier`, `method`, `path`, `query`, `parameters`, `parameterDigest`, `target`, `instructionSource`, `reason`, `requestedAt`, `expiresAt`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, or `cancelled`), `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`, `usedAt`, `resultStatus`, `cancelledAt`, and `cancelReason`. |
+  | `GET /api/auth/iam/operator-approvals?principalId=<opa id>` | `access.read` | Answers every approval, newest first: `id` (`apr_*`), `principalId`, `principalName`, `sessionId`, `actor`, `delegatedBy`, `operation`, `operationTitle`, `tier`, `method`, `path`, `query`, `parameters`, `parameterDigest`, `target`, `instructionSource`, `reason`, `requestedAt`, `expiresAt`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, or `cancelled`), `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`, `usedAt`, `resultStatus`, `cancelledAt`, `cancelReason`, and `explanation` (`sentence`, `effect`, `undo`, `contentNotice`). |
   | `POST /api/auth/iam/operator-approvals/{id}/approve` | `access.manage`, active Owner, fresh step-up | Takes optional `note` (at most 500 characters). Answers the approval. Refusals: 403 `owner-required`, `step-up-required`, or `human-session-required`; 404 `approval-not-found`; 409 `approval-expired`, `approval-decided`, `approval-cancelled`, or `approval-used`; 400 `invalid-note`. |
   | `POST /api/auth/iam/operator-approvals/{id}/reject` | `access.manage`, active Owner, fresh step-up | As approve. |
   | `POST /api/auth/iam/operator-approvals/decide` | `access.manage`, active Owner's Studio session; a fresh step-up when any named request is decided at `second-factor` | Decides several waiting requests at once (AGT-4748). Takes `approve` (`true` or `false`, required) and `items` (1 to 100 `{ id, note? }`, each id at most once). A request that is no longer waiting is answered with its refusal and does not block the others. If any request to decide needs a second factor, one step-up covers them all and is spent once; without it nothing is decided (403 `step-up-required`). Each decision gets its own audit entry with `bulkSize`. Answers one outcome per item in request order: `id`, `approval` (the decided approval or `null`), `error`, and `message` (for example `approval-not-found`, `approval-decided`, `approval-expired`). Refusals: 400 `invalid-approval-decisions`, `duplicate-approval-decision`, or `invalid-note`; 403 `owner-required`, `step-up-required`, or `human-session-required`. |
