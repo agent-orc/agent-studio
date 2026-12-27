@@ -48,16 +48,19 @@ public sealed class GitHubAppHostCredentialService : BackgroundService
         _readiness.Expect();
         _storePath = storePath;
         _configPath = storePath + ".config";
-        _broker.ConnectionChanged += () =>
+        _broker.ConnectionChanged += Wake;
+        _broker.RepositoriesChanged += Wake;
+    }
+
+    private void Wake()
+    {
+        if (_wake.CurrentCount != 0) return;
+        try { _wake.Release(); }
+        catch (SemaphoreFullException exception)
         {
-            if (_wake.CurrentCount != 0) return;
-            try { _wake.Release(); }
-            catch (SemaphoreFullException exception)
-            {
-                // Two changes at once: the pending wake-up covers both.
-                SilentCatch.Note(exception, "GitHubAppHostCredentialService: wake-up already pending");
-            }
-        };
+            // Two changes at once: the pending wake-up covers both.
+            SilentCatch.Note(exception, "GitHubAppHostCredentialService: wake-up already pending");
+        }
     }
 
     private bool Applies

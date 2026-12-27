@@ -217,7 +217,7 @@ public static class RegistryEndpoints
             AgentStudio.Projects.ProjectSettingsService projectSettings,
             ClientIdentityStore clients, WikiContentCache wikiContentCache, QualityStudioRegistrationReconciler qualityReconciler,
             TaskRunnerService runners, TaskWatcherService watcher, ILoggerFactory loggerFactory,
-            IConfiguration configuration, HttpContext context) => projects.CoordinateSettingsUpdate<IResult>(projId, () =>
+            ProjectServerCheckoutService serverCheckout, IConfiguration configuration, HttpContext context) => projects.CoordinateSettingsUpdate<IResult>(projId, () =>
         {
             if (body == null) return Results.BadRequest(new { error = "body required" });
             var previous = projects.FindById(projId);
@@ -300,6 +300,8 @@ public static class RegistryEndpoints
                         "Could not persist project update; the project update was rolled back where possible.",
                         statusCode: StatusCodes.Status500InternalServerError);
                 }
+                // Before the refreshes below: if one fails, a retry sees an unchanged URL.
+                serverCheckout.RepositoryUrlSaved(RemoteProjectRepositoryResolver.ResolveRepositoryUrl(previous), result);
                 if (result.Archived != previous.Archived) qualityReconciler.Queue(result.Id);
                 // Repeated PUTs also reconcile runtime state. A retry can
                 // follow a successful persistence step and a failed refresh.
@@ -460,13 +462,15 @@ public static class RegistryEndpoints
 
         app.MapPost(@"/api/projects/{projId:regex(^PROJ-\d{{3,}}$)}/urls",
             (string projId, CreateProjectUrlRequest body, ProjectRegistry projects, ClientIdentityStore clients,
-                HttpContext context) =>
+                ProjectServerCheckoutService serverCheckout, HttpContext context) =>
         {
             if (body == null) return Results.BadRequest(new { error = "body required" });
             try
             {
                 var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User;
+                var previousUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(projects.FindById(projId));
                 var updated = projects.AddUrl(projId, body.Label, body.Url, body.StartRule, actor);
+                serverCheckout.RepositoryUrlSaved(previousUrl, updated);
                 clients.InvalidateRunnerProjectPreflights(projId);
                 return Results.Ok(updated);
             }
@@ -477,13 +481,15 @@ public static class RegistryEndpoints
 
         app.MapPut(@"/api/projects/{projId:regex(^PROJ-\d{{3,}}$)}/urls/{urlId}",
             (string projId, string urlId, UpdateProjectUrlRequest body, ProjectRegistry projects, ClientIdentityStore clients,
-                HttpContext context) =>
+                ProjectServerCheckoutService serverCheckout, HttpContext context) =>
         {
             if (body == null) return Results.BadRequest(new { error = "body required" });
             try
             {
                 var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User;
+                var previousUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(projects.FindById(projId));
                 var updated = projects.UpdateUrl(projId, urlId, body.Label, body.Url, body.StartRule, actor);
+                serverCheckout.RepositoryUrlSaved(previousUrl, updated);
                 clients.InvalidateRunnerProjectPreflights(projId);
                 return Results.Ok(updated);
             }

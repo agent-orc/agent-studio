@@ -533,6 +533,7 @@ AgentStudio.Registry.LocalFirstRunRepositoryProbe | Singleton | AgentStudio.Regi
 AgentStudio.Registry.OrchestratorDefaultsProvider | Singleton | AgentStudio.Registry.OrchestratorDefaultsProvider
 AgentStudio.Registry.ProjectCreationService | Singleton | AgentStudio.Registry.ProjectCreationService
 AgentStudio.Registry.ProjectRegistry | Singleton | AgentStudio.Registry.ProjectRegistry
+AgentStudio.Registry.ProjectRepositoryAccess | Singleton | AgentStudio.Registry.ProjectRepositoryAccess
 AgentStudio.Registry.ProjectServerCheckoutService | Singleton | AgentStudio.Registry.ProjectServerCheckoutService
 AgentStudio.Registry.WorkspaceRegistry | Singleton | AgentStudio.Registry.WorkspaceRegistry
 AgentStudio.Registry.WorkspaceSettingsService | Singleton | AgentStudio.Registry.WorkspaceSettingsService
