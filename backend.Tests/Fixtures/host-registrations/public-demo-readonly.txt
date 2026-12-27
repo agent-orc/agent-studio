@@ -197,6 +197,7 @@ AgentStudio.Gates.ClaimedBatchGateRunner | Singleton | AgentStudio.Gates.Claimed
 AgentStudio.Gates.ClaimedGateCanaryLedger | Singleton | factory -> AgentStudio.Gates.ClaimedGateCanaryLedger
 AgentStudio.Gates.ClaimedGateTransport | Singleton | AgentStudio.Gates.ClaimedGateTransport
 AgentStudio.Gates.ConventionalGateTransport | Singleton | AgentStudio.Gates.ConventionalGateTransport
+AgentStudio.Gates.FailureFingerprintStore | Singleton | AgentStudio.Gates.FailureFingerprintStore
 AgentStudio.Gates.FailureInterventionService | Singleton | AgentStudio.Gates.FailureInterventionService
 AgentStudio.Gates.GateCapacitySettings | Singleton | factory -> AgentStudio.Gates.GateCapacitySettings
 AgentStudio.Gates.GateDurationHistory | Singleton | AgentStudio.Gates.GateDurationHistory
@@ -210,10 +211,11 @@ AgentStudio.Gates.GateSlotUsageTracker | Singleton | AgentStudio.Gates.GateSlotU
 AgentStudio.Gates.GateTransportSelector | Singleton | AgentStudio.Gates.GateTransportSelector
 AgentStudio.Gates.IBatchGateSubjectAuthority | Singleton | factory -> AgentStudio.Gates.IBatchGateSubjectAuthority
 AgentStudio.Gates.IBuildTestGateRunner | Singleton | factory -> AgentStudio.Gates.IBuildTestGateRunner
-AgentStudio.Gates.IGateFailureFingerprintCounter | Singleton | AgentStudio.Gates.TaskServerGateFailureFingerprintCounter
+AgentStudio.Gates.IGateFailureFingerprintCounter | Singleton | AgentStudio.Gates.LocalGateFailureFingerprintCounter
 AgentStudio.Gates.IGateHostProbe | Singleton | factory -> AgentStudio.Gates.IGateHostProbe
 AgentStudio.Gates.ILintScssRunner | Singleton | AgentStudio.Gates.RemoteRequiredLintScssRunner
 AgentStudio.Gates.IRemoteGateTransport | Singleton | factory -> AgentStudio.Gates.IRemoteGateTransport
+AgentStudio.Gates.LocalFailureFingerprints | Singleton | AgentStudio.Gates.LocalFailureFingerprints
 AgentStudio.Gates.PreDevelopBuildGate | Singleton | AgentStudio.Gates.PreDevelopBuildGate
 AgentStudio.Gates.PreMainTestGate | Singleton | AgentStudio.Gates.PreMainTestGate
 AgentStudio.Gates.PullGateStore | Singleton | factory -> AgentStudio.Gates.PullGateStore
