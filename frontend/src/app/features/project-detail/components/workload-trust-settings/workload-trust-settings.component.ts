@@ -1,4 +1,6 @@
 import { FetchBackend, HttpClient } from '@angular/common/http';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { StatusIndicatorComponent } from '@studio/ui';
@@ -36,7 +38,7 @@ interface ProbeResult {
 @Component({
   selector: 'app-workload-trust-settings',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, StatusIndicatorComponent],
   providers: [FetchBackend],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workload-trust-settings.component.html',

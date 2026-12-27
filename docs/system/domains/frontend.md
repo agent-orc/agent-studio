@@ -863,27 +863,38 @@ the suite is independent of the workstation's operating-system locale.
 Project settings expose the batch gate's scope, planner, bounds, risk policy,
 calibration, stacking, review test level, timeout, and advisor mode. Enabling
 the gate while the scope is Documentation switches the scope to Code and says
-so; the operator can switch it back before saving. A link at the top of the
-project settings page jumps to the section (AGT-3592).
+so; the operator can switch it back before saving. The settings are on the
+Review and integration topic, `#/projects/<id>/settings/review`.
 
 ### Project settings topics
 
 The Project Hub settings overview is at `#/projects/<id>/settings`. It links
-to missing setup fields and the individual topics. The topic route suffixes
-are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
+to missing setup fields and the individual topics. From 768 px the topics are
+tabs in the tool window bar next to the page title; a strip that does not fit
+scrolls inside itself. Below 768 px the **Topic** select replaces the tabs.
+The topic route suffixes are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
 The Project Hub URL service resolves the immutable project id and accepts
 legacy name slugs. The former `settings-defaults` and `settings-overrides`
 routes resolve to Agents and models and Review and integration respectively.
 A topic may carry a `?field=<setting-key>` query. The setting-focus directive
 waits for the matching `data-setting-key` element, scrolls it into view, and
-focuses it.
+focuses it. `remedy-navigation.service.ts` maps every setup and readiness key
+to its topic and field. Its unit test table lists each key with the expected
+topic, so a new key needs an entry there.
+
+Topics share one layout from `@studio/ui`: `sui-setting-group` is a heading
+with one card below it, and `sui-setting-row` is a row with label and sentence
+on the left and the control on the right. Do not nest a group in a group or put
+a card inside a row. The overview shows **Finish project setup** only while
+something is missing, then one row per topic with its most important value.
 
 Project basics uses the existing registry form on General, Repository and
 Agents and models, with only the corresponding form section visible.
 Repository contains the checkout notice, paths, URL, visibility, integration
 branch and human co-author. Its save bar stages the registry fields and
-repository metadata and applies their existing writes in sequence. Failed
-writes remain in the draft for retry or discard. Workspace default agent and usage caps are
+repository metadata and applies their existing writes in sequence. The success
+message appears after the last write. A failed write names the field that was
+not saved and remains in the draft for retry or discard. Workspace default agent and usage caps are
 summarised under Agents and models and Execution and quota. Workspace
 orchestrator model and autonomy are read-only on the project and editable
 under Workspace settings / Workspaces, using the existing workspace settings

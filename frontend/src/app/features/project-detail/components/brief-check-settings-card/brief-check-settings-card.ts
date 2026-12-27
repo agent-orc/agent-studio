@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { CliModelSelectorComponent } from '../../../../components/cli-model-selector';
 import type { CliType } from '../../../../models/task.model';
 import { TaskService, type BriefCheckSettings } from '../../../../services/task.service';
@@ -12,7 +14,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 @Component({
   selector: 'app-brief-check-settings-card',
   standalone: true,
-  imports: [CliModelSelectorComponent, StatusIndicatorComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, CliModelSelectorComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './brief-check-settings-card.html',
   styleUrl: './brief-check-settings-card.scss',

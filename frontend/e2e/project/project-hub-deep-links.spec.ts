@@ -209,7 +209,7 @@ test('an id-based Project Hub URL survives reload and rail history', async ({ pa
 
   await page.reload();
   await expectRail(page, 'settings');
-  await page.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/execution');
+  await page.getByRole('tab', { name: 'Execution and quota' }).click();
   const noVerifyNotice = page.getByTestId('project-settings-no-verify-commands');
   await expect(noVerifyNotice).toBeVisible();
   await expect(noVerifyNotice).toContainText('No BuildProfile is declared');

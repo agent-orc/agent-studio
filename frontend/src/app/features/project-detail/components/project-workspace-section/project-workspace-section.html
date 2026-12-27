@@ -1,41 +1,40 @@
-<section class="pws" data-testid="project-detail-workspace">
-  <h3>Workspace</h3>
-  <div class="pws__row">
-    <select class="pws__select"
-            data-testid="project-detail-workspace-select"
-            [(ngModel)]="draft"
-            [disabled]="saving() || watchPaths().length === 0">
-      @for (wp of watchPaths(); track wp.path) {
-        <option [value]="wp.path">{{ wp.name }}</option>
-      }
-    </select>
+<sui-setting-group heading="Workspace" data-testid="project-detail-workspace">
+  <sui-setting-row label="Move to another workspace" controlId="project-detail-workspace-select"
+                   [hint]="'Save moves every task of this project, ' + jobsInProject().length + ' at the moment, to the selected workspace.'">
+    <div class="setting-row__fields">
+      <select id="project-detail-workspace-select"
+              data-testid="project-detail-workspace-select"
+              [(ngModel)]="draft"
+              [disabled]="saving() || watchPaths().length === 0">
+        @for (wp of watchPaths(); track wp.path) {
+          <option [value]="wp.path">{{ wp.name }}</option>
+        }
+      </select>
+      <div class="setting-row__actions">
+        <button type="button"
+                class="studio-button studio-button--secondary"
+                data-testid="project-detail-workspace-save"
+                [cacTooltip]="'Move all tasks in this project to the selected workspace via the change-project endpoint (mirrors cross-project drag and drop).'"
+                [disabled]="!canSave()"
+                (click)="onSave()">
+          {{ saving() ? 'Moving...' : 'Save' }}
+        </button>
+      </div>
+    </div>
+    @if (errorMsg(); as err) {
+      <p class="setting-row__error" data-testid="project-detail-workspace-error">{{ err }}</p>
+    }
+  </sui-setting-row>
+  <sui-setting-row label="Delete workspace" [hint]="deleteTooltip()">
     <button type="button"
-            class="pws__save"
-            data-testid="project-detail-workspace-save"
-            [cacTooltip]="'Move all tasks in this project to the selected workspace via the change-project endpoint (mirrors cross-project drag and drop).'"
-            [disabled]="!canSave()"
-            (click)="onSave()">
-      {{ saving() ? 'Moving...' : 'Save' }}
-    </button>
-  </div>
-  <p class="pws__hint">
-    Reassign this project to another workspace. Save moves every job ({{ jobsInProject().length }} currently) using the per-job change-project path the cross-project drag-and-drop uses.
-  </p>
-  @if (errorMsg(); as err) {
-    <p class="pws__hint pws__error" data-testid="project-detail-workspace-error">{{ err }}</p>
-  }
-
-  <div class="pws__danger">
-    <button type="button"
-            class="pws__delete"
+            class="studio-button pws__delete"
             data-testid="project-detail-workspace-delete"
-            [cacTooltip]="deleteTooltip()"
             [disabled]="!canDelete()"
             (click)="onDelete()">
       {{ deleting() ? 'Deleting...' : 'Delete this workspace' }}
     </button>
     @if (deleteErrorMsg(); as err) {
-      <p class="pws__hint pws__error" data-testid="project-detail-workspace-delete-error">{{ err }}</p>
+      <p class="setting-row__error" data-testid="project-detail-workspace-delete-error">{{ err }}</p>
     }
-  </div>
-</section>
+  </sui-setting-row>
+</sui-setting-group>

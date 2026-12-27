@@ -1,6 +1,9 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, model, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { CliModelSelectorComponent } from '../cli-model-selector';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import type { CliModelInfo } from '../../features/cli';
 import type { CliType, RegistryProjectSummary, RegistryWorkspaceListItem } from '../../models/task.model';
 import { AuthService } from '../../services/auth.service';
@@ -16,7 +19,7 @@ import {
 @Component({
   selector: 'app-project-basics-form',
   standalone: true,
-  imports: [FormsModule, CliModelSelectorComponent],
+  imports: [FormsModule, NgTemplateOutlet, CliModelSelectorComponent, SettingGroupComponent, SettingRowComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-basics-form.component.html',
   styleUrl: './project-basics-form.component.scss',
@@ -25,6 +28,8 @@ export class ProjectBasicsFormComponent {
   private readonly auth = inject(AuthService);
   readonly networked = computed(() => this.auth.status()?.profile === 'networked');
   readonly topic = input<'all' | 'general' | 'repository' | 'agents'>('all');
+  /** Shown beside the group heading of a settings topic. */
+  readonly projectId = input<string | null>(null);
   readonly mode = input<'create' | 'edit'>('create');
   readonly testidPrefix = input('project-basics');
   readonly disabled = input(false);

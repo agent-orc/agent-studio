@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { FormsModule } from '@angular/forms';
 import { TaskService } from '../../../../services/task.service';
 
-import { TooltipDirective } from 'coding-agent-chat/shared';
 import { AUTONOMY_STOPS } from '../../../../models/autonomy-stops';
 
 /**
@@ -14,7 +14,7 @@ import { AUTONOMY_STOPS } from '../../../../models/autonomy-stops';
 @Component({
   selector: 'app-autonomy-slider',
   standalone: true,
-  imports: [FormsModule, TooltipDirective],
+  imports: [SettingRowComponent, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './autonomy-slider.html',
   styleUrl: './autonomy-slider.scss'

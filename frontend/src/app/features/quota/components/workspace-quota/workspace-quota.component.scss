@@ -22,4 +22,10 @@
 .workspace-quota__editor label, .workspace-quota__override label { display: grid; gap: var(--studio-spacing-1); }
 .workspace-quota input { width: 10rem; }
 
+.workspace-quota__usage {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  font-size: var(--studio-font-size-sm);
+}
+.workspace-quota__usage.workspace-quota__usage p { margin: 0; color: var(--studio-fg-muted); }
 .workspace-quota input[type='checkbox'] { width: auto; justify-self: start; }
