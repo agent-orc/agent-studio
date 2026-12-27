@@ -267,6 +267,16 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get(url);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
+        Scenario("Brief decision list: cold and published catalogue", "R13",
+            ["/api/operator/attention/brief"],
+            async host =>
+            {
+                await host.GetCold("/api/operator/attention/brief");
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get("/api/operator/attention/brief");
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
         Scenario("R13 Wiki pinned to a fixed branch commit", "R13",
             [Wiki + "/wiki/recent", Wiki + "/wiki/history/{**relPath}", Wiki + "/wiki/revisions/{sha}/{**relPath}"],
             async host =>

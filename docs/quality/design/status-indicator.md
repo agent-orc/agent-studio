@@ -32,7 +32,12 @@ views, usage and the project hub onto the indicator.
 | `label` | `string` (required) | The visible state text. Sentence case, never uppercase. |
 | `detail` | `string \| null` | Longer explanation shown as a tooltip. A blank detail shows none. With a detail, the indicator becomes focusable so keyboard users reach the tooltip, which is linked by `aria-describedby`. |
 | `compact` | `boolean` | Drops the tinted chip and keeps icon plus text, for dense rows, table cells and running text. |
+| `wrap` | `boolean` | Lets a long label use several lines. Without it the label stays on one line, ends with "…" where the place is too narrow, and shows its full text first in the tooltip on hover. Table cells and cards use the one-line form. |
 | `testId` | `string` | `data-testid` of the indicator, default `status-indicator`. |
+
+The frame, the icon and the text share one vertical middle in every form, within
+0.5 px. `frontend/e2e/studio-shell/increment3-status-labels.spec.ts` measures this on the
+Style system page. Fix an alignment fault in the component, never on a page.
 
 The rendered element carries `data-tone` and `data-icon` so specs and
 Playwright can assert the tone without reading colours.

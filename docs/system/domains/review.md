@@ -2306,7 +2306,12 @@ so the replay ladder and the board agree with the triage.
 **Fleet-wide fingerprint.** For a class with failing items, the fingerprint
 depends only on the sorted item names. The router records each observation in
 the Task Server failure-fingerprint store (source `gate-triage`), the same
-counter the AGT-2917 cause breaker reads. When a product fingerprint has
+counter the AGT-2917 cause breaker reads. Without a standalone Task Server the
+router and the runner use the
+[local store of the backend](tasks.md#without-a-standalone-task-server)
+(AGT-5420). The gate worker cannot open that store: the backend sends the gate
+failures of the last 24 hours with the request (`failureHistory`) and records
+the diagnosed failure when the result returns. When a product fingerprint has
 already failed on another card within seven days, the card does not get its
 own fix round: `FailureInterventionService` opens or joins one cause card
 (`gate/shared-cause`), records it in the card's `BlockedBy`, and the card parks

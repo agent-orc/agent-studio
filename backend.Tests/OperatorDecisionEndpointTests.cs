@@ -113,6 +113,37 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_pending_release_is_offered_to_a_person_with_the_right_and_leaves_the_list_once_released()
+    {
+        // The archived card can still be released, so it counts as well.
+        WriteCard("alpha", "ALPHA-1", TaskStates.Archive);
+        WriteCard("alpha", "ALPHA-2", TaskStates.Ready, waitsForReleaseOf: "ALPHA-1");
+        using var factory = BuildFactory();
+        using var owner = Client(factory, Login(factory));
+        using var viewer = Client(factory, ViewerLogin(factory, "alpha"));
+        using var token = BearerClient(factory, Token(factory, "alpha operator", StudioRoles.Operator, "alpha"));
+        static bool Pending(OperatorAttentionItem item) => item.Type == OperatorDecisionTypes.ReleasePending;
+        await WaitUntilAttention(factory, owner, list => list.Items.Any(Pending));
+
+        var offered = Assert.Single((await Attention(owner)).Items, Pending);
+        Assert.Equal("ALPHA-1", offered.CardKey);
+        Assert.True(offered.PendingRelease!.CanRelease);
+        Assert.Equal("ALPHA-2", Assert.Single(offered.PendingRelease.WaitingCards).Key);
+        var route = $"/api/tasks/{offered.PendingRelease.JobId}/release?watchPath={Uri.EscapeDataString(offered.PendingRelease.WatchPath)}";
+        foreach (var refused in new[] { viewer, token })
+        {
+            Assert.False(Assert.Single((await Attention(refused)).Items, Pending).PendingRelease!.CanRelease);
+            Assert.Equal(HttpStatusCode.Forbidden, (await refused.PutAsJsonAsync(route, new { released = true })).StatusCode);
+        }
+        Assert.Single((await Attention(owner)).Items, Pending);
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(route, new { released = true })).StatusCode);
+
+        // No sweep in between: the cached facts still hold the item.
+        Assert.DoesNotContain((await Attention(owner)).Items, Pending);
+    }
+
+    [Fact]
     public async Task Dismissal_checks_each_project_and_audits_the_operator_token_and_reason()
     {
         using var factory = BuildFactory();
@@ -555,13 +586,27 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         return factory;
     }
 
-    private void WriteCard(string project, string id, string state)
+    private static (string Session, string Csrf) ViewerLogin(WebApplicationFactory<Program> factory, string project)
+    {
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ownerId = store.ListUsers().Single(user => user.Username == "first.owner").Id;
+        var invite = store.InviteUser(new InviteUserRequest("alpha.viewer", "alpha.viewer", "", null,
+            [new IamGrantRequest(IamRoles.Viewer, IamScope.ForProject(project))]), ownerId);
+        var accepted = store.AcceptInvitation(new AcceptInvitationRequest(invite.Token, Password));
+        return (accepted.SessionToken, accepted.CsrfToken);
+    }
+
+    private void WriteCard(string project, string id, string state, string? waitsForReleaseOf = null)
     {
         var card = Path.Combine(ProjectPath(project), state, id);
         Directory.CreateDirectory(card);
         File.WriteAllText(Path.Combine(card, "task.json"), JsonSerializer.Serialize(new
         {
             id, key = id, title = id, state, order = 1, agent = "codex", kind = "task",
+            references = new
+            {
+                dependsOn = waitsForReleaseOf is null ? Array.Empty<object>() : [new { key = waitsForReleaseOf, releaseGate = true }],
+            },
         }));
         File.WriteAllText(Path.Combine(card, "prompt.md"), "Fixture card.");
     }

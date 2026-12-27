@@ -3,3 +3,7 @@ app-task-defaults-control .model-selector { min-height: var(--studio-row-min-h-i
 @media (width < 768px) {
   app-task-defaults-control .model-selector { min-height: var(--studio-target-coarse-min); }
 }
+// AGT-5402: on the desktop header the default model is its own group without a frame.
+@media (width >= 768px) {
+  .studio-topbar app-task-defaults-control .model-selector:not(:hover, .model-selector--open) { border-color: transparent; }
+}

@@ -1,0 +1,56 @@
+import { attentionAge } from '../../operator-attention';
+
+export const DECIDE_GROUPS = ['questions', 'accept', 'stuck'] as const;
+export type DecideGroup = (typeof DECIDE_GROUPS)[number];
+
+/** One waiting item of `GET /api/operator/attention/brief`. */
+export interface DecideItem {
+  readonly occurrenceId: string;
+  /** `record` names a decision record; the other kinds select a detail of the attention list. */
+  readonly subjectKind: 'card' | 'attention' | 'dossier' | 'record';
+  readonly subjectKey: string;
+  readonly group: DecideGroup;
+  readonly title: string;
+  readonly shortText: string;
+  readonly waitingSince: string;
+  readonly project?: string;
+  readonly projectName?: string;
+  readonly cardKey?: string;
+  readonly decisionId?: string;
+  readonly heldCards?: number;
+  readonly choices?: number;
+  readonly recommended?: string;
+}
+
+export interface DecideAnswer {
+  readonly items: readonly DecideItem[];
+  /** Projects and documents the server could not read for this answer. */
+  readonly unread: number;
+}
+
+/** The answer of the server, or null when it is not a list of waiting items. */
+export function readDecideAnswer(value: unknown): DecideAnswer | null {
+  const answer = value as Partial<DecideAnswer> | null;
+  if (!answer || !Array.isArray(answer.items)) return null;
+  return { items: answer.items as DecideItem[], unread: answer.unread ?? 0 };
+}
+
+/** "waiting 2 h", or "new" in the first minute. */
+export function waitingText(item: DecideItem, nowMs: number): string {
+  const age = attentionAge(item.waitingSince, nowMs);
+  return !age ? '' : age === 'just now' ? 'new' : 'waiting ' + age;
+}
+
+/** "holds 3 cards", or an empty text when no other card waits. */
+export function heldText(item: DecideItem): string {
+  const held = item.heldCards ?? 0;
+  return held === 0 ? '' : held === 1 ? 'holds 1 card' : `holds ${held} cards`;
+}
+
+export function countText(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export function sentenceStart(text: string): string {
+  return text && text[0].toUpperCase() + text.slice(1);
+}

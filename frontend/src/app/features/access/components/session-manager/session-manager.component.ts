@@ -22,6 +22,8 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
   readonly userId = input<string | null>(null);
   readonly recoveryMode = input(false);
   readonly watchNotices = input(false);
+  /** False when another control (the desktop account menu) opens the panel. */
+  readonly showToggle = input(true);
   readonly open = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');

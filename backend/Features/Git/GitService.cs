@@ -778,7 +778,8 @@ public partial class GitService : IApiBudgetedCache
     /// Builds the service on an explicit Git command transport. Tests pass a
     /// scripted transport (GitServiceTestBuilder); production uses
     /// <see cref="GitProcessBoundaryTransport"/>. <paramref name="timeProvider"/>
-    /// is the clock of the read caches; tests pass a fake clock to expire them.
+    /// is the clock of the read caches and the checkout check; tests pass a fake
+    /// clock to expire them.
     /// </summary>
     internal GitService(
         IGitCommandTransport commandTransport,
@@ -798,7 +799,8 @@ public partial class GitService : IApiBudgetedCache
         // Reads run on their own runner. Every command of the facade itself
         // passes InvalidateReadsAfterWrite, so a write through GitService drops
         // the short-lived reads it may have changed (AGT-4853 slice git-read).
-        _readCache = new GitReadCache(ApiCacheBudgets.From(config), timeProvider ?? TimeProvider.System);
+        _integrityClock = timeProvider ?? TimeProvider.System;
+        _readCache = new GitReadCache(ApiCacheBudgets.From(config), _integrityClock);
         _commands = new GitCommandRunner(config, commandTransport, InvalidateReadsAfterWrite);
         IntegrationFetchForTesting = (start, timeout, ct) => _commands.Run(start, stdin: null, timeout, ct);
         _logger = logger;

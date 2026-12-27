@@ -5,9 +5,10 @@
       [attr.data-icon]="icon()"
       [attr.data-testid]="testId()"
       [attr.tabindex]="tooltip() ? 0 : null"
-      [appTooltip]="tooltip()">
+      [appTooltip]="tooltip()"
+      [appTooltipOverflow]="labelElement">
   <span class="status-indicator__icon" aria-hidden="true">
     <app-studio-icon [name]="icon()" [size]="compact() ? 12 : 13" [strokeWidth]="2.25" />
   </span>
-  <span class="status-indicator__label">{{ label() }}</span>
+  <span #labelElement class="status-indicator__label">{{ label() }}</span>
 </span>

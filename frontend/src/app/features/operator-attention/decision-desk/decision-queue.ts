@@ -21,6 +21,7 @@ export function decisionQueue(items: readonly OperatorAttentionItem[]): Decision
 }
 
 function blockedCards(item: OperatorAttentionItem): number | null {
+  if (item.pendingRelease) return item.pendingRelease.readyCount || null;
   // Other sources can attach cards as context, such as a repair card for a host
   // or a receipt for a branch. Those links do not enumerate work on hold.
   if (!['escalation.opened', 'human-review.ready', 'push.blocked', 'decision-card.opened'].includes(item.type)) {

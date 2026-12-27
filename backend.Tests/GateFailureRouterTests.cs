@@ -473,6 +473,25 @@ public sealed partial class GateFailureRouterTests : IDisposable
     }
 
     [Fact]
+    public async Task LocalCounter_GivesTheFirstCardAFixRound_AndAttachesTheSecondToTheCause()
+    {
+        var stack = Build(fixRoundStarter: (_, _, _) => Task.CompletedTask, localFingerprints: true);
+        var firstId = SeedRedGate(stack, "first", "shared-cause.AGT-2677.log", TaskStates.AutoReview);
+        await stack.Reconciler.RunOnceAsync();
+
+        var first = GateFailureRouter.ReadReceipt(Card(stack, firstId).FolderPath)!;
+        Assert.Equal(GateFailureRouteAction.FixRound, first.Route!.Action);
+
+        var secondId = SeedRedGate(stack, "second", "shared-cause.AGT-2752.log", TaskStates.AutoReview);
+        await stack.Reconciler.RunOnceAsync();
+
+        var second = GateFailureRouter.ReadReceipt(Card(stack, secondId).FolderPath)!;
+        Assert.Equal(first.Triage!.Fingerprint, second.Triage!.Fingerprint);
+        Assert.Equal(GateFailureRouteAction.AttachToCause, second.Route!.Action);
+        Assert.Equal("fingerprint-seen-on-other-cards", second.Route.Reason);
+    }
+
+    [Fact]
     public async Task IntegrationBranchClass_AttachesToTheCauseCard_InsteadOfChargingTheCard()
     {
         var stack = Build();
@@ -693,7 +712,8 @@ public sealed partial class GateFailureRouterTests : IDisposable
         bool withoutInterventions = false,
         ILogger<DeliveryChainReconciler>? reconcileLogger = null,
         (string Name, string WatchPath, string Repository)? secondProject = null,
-        GateHostOutageMonitor? hostHealth = null, TimeProvider? time = null)
+        GateHostOutageMonitor? hostHealth = null, TimeProvider? time = null,
+        bool localFingerprints = false)
     {
         var values = new Dictionary<string, string?>
         {
@@ -740,7 +760,7 @@ public sealed partial class GateFailureRouterTests : IDisposable
             pipelineLog: pipeline, states: states);
         var counter = new InMemoryFingerprintCounter();
         var router = new GateFailureRouter(integration, pipeline, settings, timeline, configuration,
-            NullLogger<GateFailureRouter>.Instance, counter,
+            NullLogger<GateFailureRouter>.Instance, localFingerprints ? LocalCounter() : counter,
             withoutInterventions ? null : interventions, fixRoundStarter: fixRoundStarter,
             time: time, hostHealth: hostHealth);
         var reconciler = new DeliveryChainReconciler(scanner, integration, transitions, configuration,
@@ -748,6 +768,14 @@ public sealed partial class GateFailureRouterTests : IDisposable
         var merge = new BoardMergeStatusService(git, settings, NullLogger<BoardMergeStatusService>.Instance, integration);
         return new Stack(scanner, mutations, timeline, pipeline, integration, interventions, counter, router, reconciler,
             transitions, merge, configuration);
+
+        LocalGateFailureFingerprintCounter LocalCounter()
+        {
+            var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now);
+            return new(new LocalFailureFingerprints(new FailureFingerprintStore(configuration, clock), scanner,
+                    registry, clock, NullLogger<LocalFailureFingerprints>.Instance),
+                NullLogger<LocalGateFailureFingerprintCounter>.Instance);
+        }
     }
 
     private static object Commit(string sha) => new

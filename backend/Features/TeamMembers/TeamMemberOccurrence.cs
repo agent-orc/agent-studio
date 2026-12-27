@@ -488,7 +488,8 @@ public sealed partial class TeamMemberOccurrenceService
     }
 
     private TeamMemberLeaseV1? Claim(RunnerCapabilitySnapshotDto host, DateTime now, TeamMemberLeaseClaimRequest request,
-        IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, TeamMemberSweepCoordinator? sweeps)
+        IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, TeamMemberSweepCoordinator? sweeps,
+        List<TeamMemberOccurrenceReceipt> ended)
     {
         if (_root is null) return null;
         lock (_gate)
@@ -510,6 +511,12 @@ public sealed partial class TeamMemberOccurrenceService
             return null;
         }
 
+        void Skip(TeamMemberOccurrenceReceipt receipt, string code)
+        {
+            if (_scheduling.RecordClaimSkip(receipt, code, now) is { State: TeamMemberOccurrenceStates.Failed } failed)
+                ended.Add(failed);
+        }
+
         TeamMemberLeaseV1? ClaimAdmitted(IReadOnlyList<string> workspaces)
         {
             foreach (var workspace in workspaces)
@@ -519,37 +526,65 @@ public sealed partial class TeamMemberOccurrenceService
             {
                 var activation = _activations.FindByRecordKey(workspace, receipt.TeamMemberId);
                 var fleet = receipt.RoleId == FleetOperatorPolicy.RoleId;
-                if (fleet && !request.FleetDiagnosisSupported) continue;
+                if (fleet && !request.FleetDiagnosisSupported)
+                {
+                    Skip(receipt, TeamMemberClaimSkip.FleetDiagnosisNotSupported);
+                    continue;
+                }
                 if (fleet && FleetClaimRefusal(receipt, activation) is { } refusal)
                 {
                     DeclineFleet(receipt, now, refusal);
                     continue;
                 }
-                if (activation is not { State: TeamMemberStates.Active or TeamMemberStates.Shadow }
-                    || activation.DescriptorRevision != receipt.DescriptorRevision || activation.Hiring is { Onboarded: false }) continue;
+                var memberSkip = TeamMemberClaimSkip.Member(activation, receipt);
+                if (activation is null || memberSkip is not null)
+                {
+                    Skip(receipt, memberSkip!);
+                    continue;
+                }
                 var hiringShadow = TeamMemberActivationStore.IsHiringShadow(activation);
                 var scopedProjects = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
                     && TeamMemberGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
-                if (activation.Place?.Kind == TeamMemberPlaces.Project && scopedProjects.Length == 0) continue;
+                if (activation.Place?.Kind == TeamMemberPlaces.Project && scopedProjects.Length == 0)
+                {
+                    Skip(receipt, TeamMemberClaimSkip.NoProjectInScope);
+                    continue;
+                }
                 var platform = PlatformRole.Is(activation);
                 var investigation = !platform && !hiringShadow && activation.Descriptor.Kind != "manager"
                     && TeamMemberSchedulingService.IsInvestigation(receipt)
                     && (fleet || TeamMemberGroundsPolicy.CanCloneRepository(activation));
                 if (!fleet && investigation && activation.Attributes.Thoroughness < 4 &&
-                    (activation.RoleId ?? activation.Descriptor.Id) != "improvement-scout") continue;
+                    (activation.RoleId ?? activation.Descriptor.Id) != "improvement-scout")
+                {
+                    Skip(receipt, TeamMemberClaimSkip.InvestigationNotAllowed);
+                    continue;
+                }
                 var project = scopedProjects.FirstOrDefault();
                 var selection = TeamMemberSweepCoordinator.SelectOccurrenceRoute(
                     _selection, activation, project?.DisplayName, (cli, model) =>
                         CodexExecutionModelCatalogue.AcceptsTeamMemberModel(host, cli, model, now, request.RoutedProviderSupported));
                 var route = selection.Result.Route;
-                if (!selection.Result.ShouldLaunch || route.Model is not { } model) continue;
+                if (!selection.Result.ShouldLaunch || route.Model is not { } model)
+                {
+                    Skip(receipt, TeamMemberClaimSkip.NoModelRoute);
+                    continue;
+                }
                 var scopedNames = scopedProjects.SelectMany(p => new[] { p.Id, p.DisplayName })
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
                 var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
-                if (GoalOccurrence.IsGoal(receipt.WakeCause) && grounds.GoalOccurrence is null) continue;
+                if (GoalOccurrence.IsGoal(receipt.WakeCause) && grounds.GoalOccurrence is null)
+                {
+                    Skip(receipt, _goals?.OccurrenceSkip(receipt, activation) ?? TeamMemberClaimSkip.GoalNotOpen);
+                    continue;
+                }
                 if (grounds.CardPlanning is not null && (!request.CardPlanningSupported
-                    || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now))) continue;
+                    || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now)))
+                {
+                    Skip(receipt, TeamMemberClaimSkip.CardPlanningNotSupported);
+                    continue;
+                }
                 if (fleet && grounds.Sources.Count == 0)
                 {
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
@@ -572,14 +607,22 @@ public sealed partial class TeamMemberOccurrenceService
                              TeamMemberSchedulingService.IsActiveClaim(prior, now))))
                     {
                         if (!request.DesignWalkSupported ||
-                            !HasWalkGrant(activation, workspace, OperatorOperationIds.TeamMemberReportPublish)) continue;
+                            !HasWalkGrant(activation, workspace, OperatorOperationIds.TeamMemberReportPublish))
+                        {
+                            Skip(receipt, TeamMemberClaimSkip.DesignWalkNotSupported);
+                            continue;
+                        }
                         DesignWalkInput? walkInput = null;
                         try { walkInput = _designCapture.Read(id); }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
                         {
                             SilentCatch.Warn(ex, "Design walk evidence could not be loaded.");
                         }
-                        if (walkInput is null) continue;
+                        if (walkInput is null)
+                        {
+                            Skip(receipt, TeamMemberClaimSkip.DesignWalkMaterialMissing);
+                            continue;
+                        }
                         input = input with { TriggerRefs = [.. input.TriggerRefs, id] };
                         var source = _cards.FindJob(DesignWalkCapture.Dossier);
                         var proposalProject = source is not null && TaskModes.IsConcept(source.Mode)
@@ -599,6 +642,7 @@ public sealed partial class TeamMemberOccurrenceService
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
                             SilentCatch.Warn(ex, "Design walk prompt could not be loaded.");
+                            Skip(receipt, TeamMemberClaimSkip.DesignWalkMaterialMissing);
                             continue;
                         }
                         var sources = walk.Views.SelectMany(view => DesignWalkCapture.Themes.SelectMany(theme =>
@@ -923,10 +967,16 @@ public sealed partial class TeamMemberOccurrenceService
         var hosts = await CodexExecutionModelCatalogue.ReadHostsAsync(_configuration, _httpClients, _executionHosts, ct);
         var host = hosts?.FirstOrDefault(item => item.RunnerId == request.RunnerId
             && (request.InstanceId is null || item.InstanceId == request.InstanceId));
-        var lease = host is null ? null : Claim(host, now, request, hosts!, sweeps);
+        var ended = new List<TeamMemberOccurrenceReceipt>();
+        var lease = host is null ? null : Claim(host, now, request, hosts!, sweeps, ended);
         if (lease is not null)
             try { await PublishLifecycleAsync(lease.TeamMemberId, lease.Key, "started", null, ct); }
             catch (IOException ex) { SilentCatch.Warn(ex, "team member lease lifecycle bus append failed"); }
+        // A session that ends here leaves the sweep's view, so its stub report is published here.
+        if (ended.Count > 0)
+            try { await PublishRefusalsAsync(ended, now, ct); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            { SilentCatch.Warn(ex, "Ended team member session could not be reported."); }
         return lease;
     }
 
@@ -1157,7 +1207,8 @@ public sealed partial class TeamMemberOccurrenceService
                     await PublishFleetCompletionAsync(receipt, ct);
                 else if (!reports.Contains(receipt.Key) &&
                     (receipt.State is TeamMemberOccurrenceStates.Waiting or TeamMemberOccurrenceStates.Failed ||
-                     receipt.NoCalls.Count > 0 && receipt.State != TeamMemberOccurrenceStates.Completed))
+                     // A skipped claim leaves the session admitted, so it is no refusal yet.
+                     receipt.NoCalls.Any(attempt => !TeamMemberClaimSkip.IsCode(attempt.Reason)) && receipt.State != TeamMemberOccurrenceStates.Completed))
                 {
                     var reason = receipt.NoCalls.FirstOrDefault()?.Reason ?? receipt.Reason;
                     var report = _reports.SaveFleetStub(receipt with { Reason = reason }, receipts, now);

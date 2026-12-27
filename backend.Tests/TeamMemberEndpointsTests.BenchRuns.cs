@@ -394,6 +394,9 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             project.DisplayName, (cli, model) => CodexExecutionModelCatalogue.AcceptsTeamMemberModel(host, cli, model, now));
         Assert.True(route.Result.ShouldLaunch, route.Result.Reason);
         Assert.Null(await occurrences.ClaimAsync(new(runnerId, instance, RoutedProviderSupported: true), now, default));
+        var skipped = Assert.Single(scheduling.Receipts(workspace.Id), row => row.Key == admitted.Key);
+        Assert.Equal((TeamMemberOccurrenceStates.Admitted, "card-planning-not-supported"),
+            (skipped.State, Assert.Single(skipped.NoCalls).Reason));
         var lease = Assert.IsType<TeamMemberLeaseV1>(await occurrences.ClaimAsync(new(runnerId, instance,
             RoutedProviderSupported: true, CardPlanningSupported: true), now, default));
         Assert.True(lease.CardPlanning);

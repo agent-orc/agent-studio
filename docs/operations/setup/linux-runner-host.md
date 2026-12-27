@@ -63,7 +63,12 @@ role images on execution hosts. Both adapters in `agent-host` can claim one quot
 probe lease per provider subscription from the Task Server. It reads Claude
 `/usage` and Codex `/status` under its own service account and reports parsed
 windows only. A successful reading counts as fresh for admission for 600 seconds
-from its observation by default. Other hosts with a healthy sign-in take over
+from its observation by default, and for 2,700 seconds when every window reports
+a percentage below 70. A failed probe leaves that reading valid until its own
+end; `GET /api/v1/quota/readings` reports the failed try in `probeFailedAt`,
+`probeError` and `probeFailedHostId`, and `error` is set only without a good
+reading. The host logs one line per successful reading, for example
+`host quota claude (CLI 2.1.354): week 12 %, five hours 31 %`. Other hosts with a healthy sign-in take over
 when the lease expires or a probe fails.
 Gate, post, and integration role images do not need this change.
 
@@ -1418,7 +1423,7 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_PARENT_MACHINE` | `--parent-machine` | unset | Enclosing machines of this host as a slash-separated path, outermost first (`home-lab/linux-vm`). The Structure view nests the host under them without a manifest. See [structure-placement.md](./structure-placement.md#machine-kind-and-nesting-from-the-hosts). |
 | `RUNNER_CONTAINER_NAME` | `--container-name` | unset | Name of the container the daemon runs in, for the Structure view. |
 | `RUNNER_SALVAGE_DIR` | `--salvage-dir` | `~/salvage` | Host salvage store owned by the coding daemon's retention sweep. See [Salvage store retention](#salvage-store-retention). |
-| `RUNNER_SALVAGE_RETENTION` | `--salvage-retention` | `apply` | `apply` deletes what the policy selects, `report` only logs `would-delete` lines, `off` only measures the store for the host report. |
+| `RUNNER_SALVAGE_RETENTION` | `--salvage-retention` | `apply` | `apply` deletes what the policy selects, `report` only logs `would-delete` lines, `off` only measures the store for the host report. Worktree retention and [shared repository maintenance](../temp-and-cache-hygiene.md#5-shared-project-repositories-one-pack-no-interrupted-transfers) run only in `apply`. |
 | `RUNNER_SALVAGE_RETENTION_DAYS` | none | `14` | Days a salvage entry survives after its card became completed or archived. |
 | `RUNNER_SALVAGE_MAX_PER_CARD` | none | `3` | Newest tarballs kept per card regardless of card state; for refs, applies only to eligible refs. |
 | `RUNNER_SALVAGE_SWEEP_HOURS` | none | `6` | Hours between retention sweeps. The first sweep runs five minutes after the daemon starts. |

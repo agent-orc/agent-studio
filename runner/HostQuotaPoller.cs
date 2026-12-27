@@ -169,7 +169,7 @@ public static class HostQuotaReader
     private static readonly Regex CodexStatus = new(@"5h\s*limit|Weekly\s*limit|Account:", RegexOptions.IgnoreCase);
 
     public static async Task<HostQuotaRead> ReadAsync(string provider, string binary,
-        CancellationToken cancellationToken, Action<string>? warn = null)
+        CancellationToken cancellationToken, Action<string>? log = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(65));
@@ -181,7 +181,7 @@ public static class HostQuotaReader
         {
             var detail = provider == "claude" && terminal is not null
                 ? ClaudeInteractiveStartup.DescribeFailure(reason, terminal.Screen()) : reason;
-            warn?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {detail}");
+            log?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {detail}");
             return new(DateTime.UtcNow, version, plan, [], reason, TimeZoneInfo.Local.Id);
         }
 
@@ -266,6 +266,7 @@ public static class HostQuotaReader
                     : "Quota panel did not contain a parseable window."
                 : null;
             if (error is not null) return Failure(error);
+            log?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {HostQuotaText.Windows(windows)}");
             return new(observed, version, plan, windows, null, TimeZoneInfo.Local.Id);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

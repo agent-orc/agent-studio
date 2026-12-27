@@ -27,7 +27,9 @@ public sealed class HostQuotaCoordinatorTests
         Assert.Equal(Now, reading.ObservedAt);
         Assert.Equal(later, reading.ProbeFailedAt);
         Assert.Equal(30, Assert.Single(reading.Windows).UsedPct);
-        Assert.Equal("A codex host quota probe failed.", reading.Error);
+        Assert.Null(reading.Error);
+        Assert.Equal("A codex host quota probe failed.", reading.ProbeError);
+        Assert.Equal("host-a", reading.ProbeFailedHostId);
     }
 
     [Fact]
@@ -192,5 +194,33 @@ public sealed class HostQuotaCoordinatorTests
             [new("Current session (5h)", 25, null, "3:40am (America/New_York)")], null),
             Now, true));
         Assert.Single(coordinator.Readings());
+    }
+
+    [Theory]
+    [InlineData(new[] { 12d, 31d }, 600, false, 2700)]
+    [InlineData(new[] { 69.9d }, 600, false, 2700)]
+    [InlineData(new[] { 70d }, 600, false, 600)]
+    [InlineData(new[] { 12d, 85d }, 600, false, 600)]
+    [InlineData(new[] { 12d, double.NaN }, 600, false, 600)]
+    [InlineData(new double[0], 600, false, 600)]
+    [InlineData(new[] { 12d }, 600, true, 600)]
+    [InlineData(new[] { 12d }, 3600, false, 3600)]
+    public void AdmissionTimeDependsOnEveryWindow(double[] used, int ttlSeconds, bool suspicious, int expectedSeconds)
+        => Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), HostQuotaCoordinator.AdmissionTtl(
+            used.Select(value => (double?)value), TimeSpan.FromSeconds(ttlSeconds), suspicious));
+
+    [Fact]
+    public void AWindowWithoutAPercentageKeepsTheConfiguredTime()
+        => Assert.Equal(TimeSpan.FromSeconds(600),
+            HostQuotaCoordinator.AdmissionTtl([12, null], TimeSpan.FromSeconds(600)));
+
+    [Fact]
+    public void ReadingTextNamesTheWeekFirstAndKeepsUnknownValuesVisible()
+    {
+        HostQuotaWindowDto[] windows = [new("Current session (5h)", null, null, null),
+            new("Spark Weekly", 3, null, null), new("Weekly (Fable)", 7.5, null, null), new("Weekly (all models)", 12, null, null)];
+        Assert.Equal("week (Fable) 7.5 %, week 12 %, five hours unknown, Spark Weekly 3 %", HostQuotaText.Windows(windows));
+        Assert.Equal("week 12 %", HostQuotaText.Headline(windows));
+        Assert.Equal("five hours unknown", HostQuotaText.Headline([windows[0]]));
     }
 }

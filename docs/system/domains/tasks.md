@@ -1154,6 +1154,29 @@ Each summary has `fingerprint`, `firstSeen`, `lastSeen`, `count`, distinct
 before aggregation, so all summary fields describe that window. The POST
 source identifies the reporter, currently `gate` or `review`.
 
+### Without a standalone Task Server
+
+When `TaskServer:BaseUrl` is not set, the live Studio backend answers the two
+reporter routes itself (AGT-5420) with the same contracts; the management route
+stays Task Server only. The events are in
+`<TaskRepository>/.metadata/failure-fingerprints/events.sqlite`. The first new
+event of a day deletes events older than 30 days. The differences are:
+
+- `GET` needs the runner scope `runner.claim` or a session with
+  `workspace.operate`; `POST` needs the runner scope `runner.events`.
+- A card has one name in the store, `key`, or `id` for a card without a key.
+  `POST` accepts both forms. A runner reads card ids, because it compares them
+  with `ReviewSubjectDto.TaskId`; a signed-in person reads the stored names. A
+  card that no longer exists keeps its stored name.
+- A runner credential bound to projects reads only the events of cards in these
+  projects, and `count` and `executors` cover only these events. `POST` for
+  another card, or for a card that does not exist, returns `403`
+  `runner-project-denied`. Only a credential for all projects reads the events
+  of a card that no longer exists.
+- Reusing a report key with different evidence returns `409`
+  `failure-fingerprint-conflict`, an empty or too long field `400`
+  `invalid-request`, and a backend without `TaskRepository` `503` `not-ready`.
+
 ## Result history
 
 `status.md` is the current Result. Lane moves, review requeues, runner
@@ -2456,6 +2479,48 @@ blocking card. `studio-op watch --decisions` gets it from the decision stream as
 an `other` event. Studio does not act on the head itself. Follow-up rounds after
 a blocker clears belong to AGT-5160.
 
+#### Pending releases (AGT-5389)
+
+A dependency with `releaseGate: true` stays closed until a person releases the
+finished card. Needs you shows one `release.pending` item for each card that is
+in Completed or Archive, is not released, and holds back at least one open card.
+Completion still releases nothing, and who may release has not changed.
+
+A waiting card counts when every dependency it still waits for is a finished
+card without its release. It does not count while it also waits for unfinished
+work or sits on a dependency cycle. A card behind two missing releases appears
+on both items, and neither release alone frees it. The check uses the same
+waits-on evaluation as pickup (`WaitingForRelease`), read from the published
+board by `PendingReleaseFactSource`.
+
+`GET /api/operator/attention` returns the finished card as `cardKey` and `title`,
+the start of the longest wait as `observedAt`, and `pendingRelease` with:
+
+- `jobId` and `watchPath`: the address for `PUT /api/tasks/{jobId}/release`.
+- `summary`: the summary of the finished card, or `null`.
+- `waitingCards[]`: `key`, `title`, `project`, `state`, `waitingSince`, and
+  `freed`, which is true when this release is the last thing the card waits for.
+  Cards of projects the reader cannot see are left out.
+- `waitingCount`, `freedCount` and `readyCount`: all waiting cards, those the
+  release frees directly, and those in Ready. They include left-out cards.
+- `canRelease`: whether the reader may release. It is always false for tokens.
+  The release route checks the right again.
+
+A wait starts at the later of two times: when the waiting card entered its lane,
+or when the finished card was completed. For an archived card the completion
+comes from its timeline. If the timeline has none, the archive time is used.
+
+Pending releases form the first panel of Needs you and count in its total. They
+sort by `readyCount`, highest first. `Release` calls the existing release route.
+On success the item disappears and the board refreshes; a failed call keeps the
+item and shows the reason. A person without the production approval right sees
+the reason in place of the button. The item also disappears when the card is
+reopened or when no open card waits for the release any more.
+
+A waiting card in Ready names the finished card, and **Show release of KEY**
+opens the item. If the session has no such item, the finished card opens
+instead. The release controls in the Relations tab are unchanged.
+
 #### Acceptance candidates (AGT-4290)
 
 Send `includeCandidates: true` to the same readiness POST for a scoped
@@ -2625,7 +2690,9 @@ records the Owner's decisions for PT-14.
   request. Omit `before` for the newest page. A non-positive cursor or limit
   outside 1 to 100 returns `400 invalid-team-member-log-page`. Each entry includes
   its schema version, instance ID, sequence, previous digest, event metadata
-  and digest. The newest page also returns `nameHistory` in recorded order.
+  and digest. An entry of kind `no-call` carries in `event.reason` the
+  [code](runner.md#team-member-occurrences-pt-4) of a claim that passed over the
+  session or of a goal that got a new lead. The newest page also returns `nameHistory` in recorded order.
   Each entry includes `at`, `actor`, `action` (`rename` or `backfill`),
   `oldName`, `newName`, `oldHandle` and `newHandle`. Requests with `before`
   return an empty `nameHistory` array. The run log cursor and verification
@@ -2989,7 +3056,10 @@ records the Owner's decisions for PT-14.
   reports. `nextWake` is null for team members outside the standard workspace
   scheduler or with no scheduled wake. Otherwise it supplies `atUtc` and
   `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
-  admission can show a time in the past. Rates include denominators and hide below five decided items;
+  admission can show a time in the past. `sessions` holds the ten newest
+  occurrence receipts of the member with `key`, `wakeCause`, `state`, `reason`,
+  `createdAtUtc`, `lastNoCallAtUtc` and `noCalls` (`atUtc`, `reason`); the
+  [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
   with a matching scoped area and incident-tagged cards with an explicit
@@ -3242,7 +3312,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   feed by design) needs no navigation. The board filter panel carries a
   **Waiting for release** facet, shareable as the `release:waiting` segment of
   the `filters=` URL hash, that keeps the blocked dependents plus the targets
-  they are waiting for.
+  they are waiting for. Needs you lists every pending release with its waiting
+  cards; see [Pending releases](#pending-releases-agt-5389).
 - Every release decision appends one `task_released` timeline event carrying the
   deciding actor, the new flag value, and the release-gated dependents it moves.
   Withdrawing a release writes its own row rather than rewriting the grant.

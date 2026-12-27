@@ -419,6 +419,33 @@ categories respectively. The receipt records the selected `cliType`,
 price and reason) in the same write as the claim token. Older receipts can
 load with these evidence fields absent.
 
+A claim that passes over an admitted session stores the condition as a code
+in `noCalls` of the receipt (AGT-5416) and appends a `no-call` entry with
+`reason` to the member's log. A repeat of the last code moves only
+`lastNoCallAtUtc`.
+
+| Code | Condition | Ends the session |
+|---|---|---|
+| `member-not-running` | The member is neither active nor in shadow. | yes |
+| `member-version-changed` | The member has a newer revision than the session. | yes |
+| `no-project-in-scope` | No project is left in the scope of the member. | yes |
+| `investigation-not-allowed` | The member may not investigate. | yes |
+| `goal-not-open` | The goal is gone, paused or finished. | yes |
+| `goal-lead-changed` | Another member leads the goal; the [sweep](../../operations/goals.md#journal) also sets it. | yes |
+| `member-not-onboarded` | The hiring is not finished. | no |
+| `no-model-route` | The host offers no model that the member may use. | no |
+| `card-planning-not-supported` | The host cannot plan cards. | no |
+| `fleet-diagnosis-not-supported` | The host cannot run fleet diagnoses. | no |
+| `design-walk-not-supported` | The host cannot run a design walk or the member lacks the right. | no |
+| `design-walk-material-missing` | Pictures or prompt of the walk are missing. | no |
+| `goal-not-readable` | The goal store could not be read. | no |
+
+A code with "yes" sets the session to `failed` with the code as `reason` and
+frees its place and reserved tokens in the same write; the claim then offers
+the next admitted session. A code with "no" leaves the session admitted.
+After 30 minutes it fails with `runner-lease-unclaimed` and keeps the code as
+its last `noCalls` entry.
+
 PT-18 adds `decisions` to runner grounds when entries fit. The builder
 selects open decisions belonging to this team member and within its scope first,
 then up to ten decided entries in descending decision time. Each entry
@@ -1776,6 +1803,10 @@ unreported claim expires with its lease and is queued again.
   active run protects its card. The sweep runs on its own daemon timer and
   reports `telemetry.salvageStore` in the remote-hosts report. See
   [Salvage store retention](../../operations/setup/linux-runner-host.md#salvage-store-retention).
+- `runner/SharedRepositoryMaintenance.cs`: removes interrupted transfers from
+  the shared project repositories and runs `git gc` at most once in 24 hours,
+  on the salvage retention timer (AGT-5445). See
+  [Shared project repositories](../../operations/temp-and-cache-hygiene.md#5-shared-project-repositories-one-pack-no-interrupted-transfers).
 - `runner/TaskServerConnectivityMonitor.cs`, `DaemonIdleWatchdog.cs`,
   `RemoteRunnerDaemon.cs`, and `RemoteReviewDaemon.cs`: host-side Task Server
   route and loop liveness. Poll failures use bounded backoff and transition
