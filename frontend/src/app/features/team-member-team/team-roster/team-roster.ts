@@ -7,7 +7,7 @@ import { TeamMemberSettingsComponent } from '../team-member-settings/team-member
 import { catchError, from, map, mergeMap, of } from 'rxjs';
 import { holdsRight, TEAM_RELATIONS, TEAM_RIGHTS, type TeamEditorState, type TeamRelation } from '../team-editor.model';
 import type { TeamMemberProfile } from '../team-member-profile/team-member-profile';
-import { matchesMemberName, shortMemberName, type TeamMemberCard } from '../team-member-team-view/team-member-team.model';
+import { goalBudgetLine, matchesMemberName, shortMemberName, type TeamMemberCard } from '../team-member-team-view/team-member-team.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { MEMBER_STATES, rosterMembers, rosterTiers, type RosterMember } from './team-roster.model';
 
@@ -39,6 +39,7 @@ export class TeamRosterComponent {
   readonly saved = output<void>();
   readonly failed = output<unknown>();
 
+  protected readonly goalBudgetLine = goalBudgetLine;
   protected readonly selectedId = signal<string | null>(null);
   protected readonly editing = signal(false);
   protected readonly search = signal('');
