@@ -155,13 +155,7 @@ public sealed class RunTargetRenderingTests
             throw new PlatformNotSupportedException("The Docker stub requires a POSIX shell.");
 
         var command = Path.Combine(root, "docker-fake");
-        // Finish every write and close the handle before making the stub executable.
-        using (var stream = new FileStream(command, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            stream.Write(System.Text.Encoding.UTF8.GetBytes(script));
-            stream.Flush(flushToDisk: true);
-        }
-        File.SetUnixFileMode(command, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(command, script);
         return command;
     }
 
