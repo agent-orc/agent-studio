@@ -70,6 +70,8 @@ export class JobsHubClient {
   private readonly buildUpdateNotice = inject(BuildUpdateNoticeService);
   /** True while the hub socket is up. The poll cadence does not depend on this — it is exposed for diagnostics / tests. */
   readonly connected = signal(false);
+  /** True between {@link start} and {@link stop}; a connection nobody asked for is not a lost one. */
+  readonly started = signal(false);
   /** ISO timestamp of the latest connected/disconnected transition. */
   readonly connectionChangedAtUtc = signal<string | null>(null);
   /** Latest Dossier change on the same shared hub connection. */
@@ -100,6 +102,7 @@ export class JobsHubClient {
 
     this.handlers = handlers;
     this.stopped = false;
+    this.started.set(true);
 
     const builder = new HubConnectionBuilder();
     // The one-box BFF forwards HTTP requests, including SignalR long polls.
@@ -177,6 +180,7 @@ export class JobsHubClient {
   /** Tears down the connection and cancels any pending cold-retry. */
   stop(): void {
     this.stopped = true;
+    this.started.set(false);
     if (this.coldRetryHandle) {
       clearTimeout(this.coldRetryHandle);
       this.coldRetryHandle = null;

@@ -10,11 +10,14 @@ describe('ConnectionStatusService', () => {
     id: 'usr-1', username: 'dana', displayName: 'Dana', role, projects, disabled: false, mustChangePassword: false,
   });
 
+  const started = signal(true);
+
   beforeEach(() => {
+    started.set(true);
     vi.useFakeTimers();
     TestBed.configureTestingModule({ providers: [
       provideZonelessChangeDetection(),
-      { provide: JobsHubClient, useValue: { connected: signal(false) } },
+      { provide: JobsHubClient, useValue: { connected: signal(false), started } },
     ] });
   });
   afterEach(() => vi.useRealTimers());
@@ -29,6 +32,21 @@ describe('ConnectionStatusService', () => {
 
   it('declares a refused socket offline for an account with a project', () => {
     expect(offlineAfterGraceFor(user('contributor', ['PROJ-1']))).toBe(true);
+  });
+
+  it('does not take a connection nobody started for an outage, as in the phone view (AGT-5396)', () => {
+    started.set(false);
+    expect(offlineAfterGraceFor(user('contributor', ['PROJ-1']))).toBe(false);
+    const status = TestBed.inject(ConnectionStatusService);
+
+    // The desktop starts it, loses it, and leaves for the phone view again.
+    started.set(true);
+    TestBed.tick();
+    vi.advanceTimersByTime(5_000);
+    expect(status.offline()).toBe(true);
+    started.set(false);
+    TestBed.tick();
+    expect(status.offline()).toBe(false);
   });
 
   it('does not report an outage to an account without a project (AGT-3668)', () => {
