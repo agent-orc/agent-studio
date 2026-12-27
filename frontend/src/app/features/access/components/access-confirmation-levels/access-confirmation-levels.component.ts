@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { formatAccessTime } from '../../models/access.model';
 import {
   CONFIRMATION_LEVELS,
@@ -52,6 +53,13 @@ export class AccessConfirmationLevelsComponent implements OnInit {
 
   readonly groups = computed(() => groupConfirmationLevels(this.service.levels()));
   readonly changes = computed(() => pendingLevelChanges(this.service.levels(), this.draft()));
+  readonly purpose = computed<StepUpTarget | null>(() => {
+    const changes = this.changes();
+    if (!changes.length) return null;
+    const labels = new Map(this.service.levels().map(view => [view.operation, operationLabel(view)]));
+    const list = changes.map(change => `${labels.get(change.operation) ?? change.operation} to ${confirmationLevelLabel(change.level)}`).join(', ');
+    return { ...this.service.request(changes, this.note().trim()), action: STEP_UP_ACTIONS.confirmationLevelChange, sentence: `You confirm: set ${list}.` };
+  });
   readonly recent = computed(() => recentLevelChanges(this.service.levels()));
 
   ngOnInit(): void {

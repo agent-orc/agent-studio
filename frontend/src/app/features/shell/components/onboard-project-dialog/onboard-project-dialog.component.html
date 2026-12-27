@@ -11,9 +11,8 @@
     <div class="opd__content">
       @if (pendingTeam(); as pending) {
         <p class="opd__hint">{{ pending.project.displayName }} was created.</p>
-        @if (teamStepUp()) {
-          <p>Verify to place {{ pending.entry.name }}.</p>
-          <app-owner-step-up [disabled]="submitting()" (verified)="placeTeam()" />
+        @if (teamStepUp(); as purpose) {
+          <app-owner-step-up [purpose]="purpose" [disabled]="submitting()" (verified)="placeTeam()" />
         } @else if (submitting()) {
           <p role="status">Placing {{ pending.entry.name }}…</p>
         }

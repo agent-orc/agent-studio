@@ -1,7 +1,7 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { AuthService } from '../../../services/auth.service';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
 import { TeamMemberTeamViewComponent } from './team-member-team-view';
@@ -38,9 +38,9 @@ describe('TeamMemberTeamViewComponent', () => {
     expect(view.sections.selection()).toBe('feed');
   });
 
-  it('uses the current session for each activation until the server asks for another factor', async () => {
+  it('asks for a second factor for exactly the change the server refused', async () => {
     TestBed.configureTestingModule({ providers: [
-      provideHttpClient(), provideHttpClientTesting(),
+      provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting(),
       { provide: StudioTabStateService, useValue: {} },
       { provide: OrchestratorPanelStateService, useValue: {} },
     ] });
@@ -48,13 +48,9 @@ describe('TeamMemberTeamViewComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     view.workspaceId.set('team');
     vi.spyOn(view, 'load').mockImplementation(() => undefined);
-    const proof = TestBed.inject(AuthService).verifyStepUp({ code: '123456' });
-    http.expectOne('/api/v1/studio/auth/step-up').flush({});
-    await proof;
-    view.verificationCompleted();
     for (const id of ['first', 'second', 'third']) {
-      expect(view.showVerification()).toBe(false);
-      view.change({ id } as TeamMemberEntry, 'activate');
+      expect(view.verification()).toBeNull();
+      view.change({ id, title: 'Quality' } as TeamMemberEntry, 'activate');
       http.expectNone(request => request.url.includes('/auth/'));
       const activation = http.expectOne('/api/workspaces/team/team-members/' + id + '/activate');
       if (id === 'third') {
@@ -62,8 +58,19 @@ describe('TeamMemberTeamViewComponent', () => {
       } else activation.flush({});
       await Promise.resolve();
     }
-    expect(view.showVerification()).toBe(true);
+    expect(view.verification()).toEqual({
+      action: 'team-member.change', method: 'POST', url: '/api/workspaces/team/team-members/third/activate', body: {}, sentence: 'You confirm: activate Quality.',
+    });
     expect(view.error()).toContain('Verify again');
+
+    const renewal = view.renewGrants();
+    expect(view.verification()).toBeNull();
+    http.expectOne('/api/workspaces/team/team-members/renew-grants')
+      .flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await renewal;
+    expect(view.verification()).toMatchObject({ action: 'team-grants.renew', sentence: 'You confirm: renew the team grants of this workspace.' });
+    view.verificationCompleted();
+    expect(view.verification()).toBeNull();
     http.verify();
   });
 });

@@ -11,3 +11,8 @@
 
 label { @include m.form-field; }
 input { @include m.form-control('sm'); }
+
+.factor-action {
+  margin: 0 0 var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}

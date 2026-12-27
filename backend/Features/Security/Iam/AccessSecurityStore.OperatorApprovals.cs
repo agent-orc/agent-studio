@@ -91,7 +91,7 @@ public sealed partial class AccessSecurityStore
             // whose operation the Owner has since raised to second-factor, needs a fresh step-up.
             var level = DecisionLevelLocked(next, approval);
             if (level == OperatorConfirmationLevels.SecondFactor)
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before deciding an approval request.");
+                ConsumeStepUpLocked(next, owner, StepUpActions.OperatorApprovalDecide, "Verify a second factor before deciding an approval request.");
             var decided = DecideLocked(next, approval, approve, note, owner, now);
             SaveLocked(next);
             AuditDecision(owner, decided, approve, level, bulkSize: null);
@@ -144,7 +144,7 @@ public sealed partial class AccessSecurityStore
             }
             if (decidable.Count == 0) return outcomes;
             if (decidable.Any(item => item.Level == OperatorConfirmationLevels.SecondFactor))
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before deciding these approval requests.");
+                ConsumeStepUpLocked(next, owner, StepUpActions.OperatorApprovalDecide, "Verify a second factor before deciding these approval requests.");
             var decided = decidable.Select(item =>
                 (item.Index, Approval: DecideLocked(next, item.Approval, approve, notes[item.Approval.Id], owner, now), item.Level)).ToList();
             SaveLocked(next);

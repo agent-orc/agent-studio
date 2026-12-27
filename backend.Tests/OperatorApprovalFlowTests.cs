@@ -557,8 +557,7 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
 
     private async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        var client = factory.CreateStepUpClient();
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         var response = await client.PostAsJsonAsync("/api/auth/login", new
         {

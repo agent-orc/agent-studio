@@ -31,11 +31,18 @@ function isAccessRefusal(error) {
 }
 
 function ownerGuidance(error) {
-  if (error.code === 'step-up-required')
-    error.message += ' In the same Owner browser session, verify a second factor in Studio and retry within five minutes.';
+  if (error.code === 'step-up-required' || error.code === 'step-up-other-action')
+    error.message += ' A confirmation admits only the exact request it was given for. Repeat member create with --code and a new second-factor code, or perform the action in Studio.';
   else if (isAccessRefusal(error) && error.code !== 'approval-required')
     error.message += ' Use an active Owner browser session with --owner-session-file, or perform the action in Studio.';
   return error;
+}
+
+/** Gives the Owner's second factor for exactly this create request; Studio admits no other one with it. */
+async function confirmCreate(client, code, path, body) {
+  await client.request('POST', '/api/auth/step-up', { body: {
+    code, purpose: { action: 'team-member.change', method: 'POST', path, query: '', body: JSON.stringify(body) },
+  } });
 }
 
 async function projectOf(client, reference) {
@@ -165,10 +172,10 @@ const operations = {
     },
   },
   'member create': {
-    summary: 'Create a team member --role R (--project P | --workspace | --installation) [--name N] [--from @handle].',
-    spec: { role: 'string', project: 'string', workspace: 'boolean', installation: 'boolean', name: 'string', from: 'string' },
+    summary: 'Create a team member --role R (--project P | --workspace | --installation) [--name N] [--from @handle] [--code C].',
+    spec: { role: 'string', project: 'string', workspace: 'boolean', installation: 'boolean', name: 'string', from: 'string', code: 'string' },
     async run({ client }, args, options) {
-      argumentsFor(args, 0, 'create --role R (--project P | --workspace | --installation) [--name N] [--from @handle]');
+      argumentsFor(args, 0, 'create --role R (--project P | --workspace | --installation) [--name N] [--from @handle] [--code C]');
       if ([options.project !== undefined, options.workspace, options.installation].filter(Boolean).length !== 1)
         throw usage('invalid-team-member-place', 'Choose exactly one of --project, --workspace or --installation.');
       const roleId = required(options, 'role');
@@ -190,9 +197,9 @@ const operations = {
       const source = sourceHandle ? (await findTeamMember(client, sourceHandle, [path])).teamMember : null;
       if (source && source.roleId !== roleId)
         throw usage('team-member-copy-role-mismatch', '--role must match the source team member’s Agent role.');
-      const teamMember = await client.request('POST', path, { body: {
-        roleId, place, displayName, copyFromInstanceId: source?.instanceId,
-      } });
+      const body = { roleId, place, displayName, copyFromInstanceId: source?.instanceId };
+      if (options.code !== undefined) await confirmCreate(client, required(options, 'code'), path, body);
+      const teamMember = await client.request('POST', path, { body });
       return instanceResult(teamMember);
     },
   },

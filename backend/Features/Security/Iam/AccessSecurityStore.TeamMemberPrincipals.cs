@@ -277,7 +277,7 @@ public sealed partial class AccessSecurityStore
             RequireActiveOwnerLocked(next, owner.User.Id);
             var accounts = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
                 .Select(id => ActiveTeamMemberLocked(next, workspaceId, id)).ToList();
-            ConsumeStepUpLocked(next, owner);
+            ConsumeStepUpLocked(next, owner, StepUpActions.TeamGrantsRenew, "Verify a second factor before renewing the team grants.");
             var now = Now;
             var renewed = new List<StandingGrant>();
             foreach (var account in accounts)

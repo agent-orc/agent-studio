@@ -333,7 +333,7 @@ public abstract partial class TeamMemberEndpointsTests
         var security = fixture.Factory.Services.GetRequiredService<AccessSecurityStore>();
         var session = security.Login("first.owner", Password, "steering-renewal", CurrentCode(), requireSecondFactor: true);
         var owner = security.AuthenticateSession(session.SessionToken)!;
-        security.VerifyStepUp(owner, CurrentCode());
+        owner = security.ConfirmStepUp(owner, StepUpActions.TeamGrantsRenew, CurrentCode());
         Assert.Single(security.RenewTeamMemberTeamGrants(fixture.Project.WorkspaceId, [SteeringPolicy.Id], owner));
     }
 

@@ -22,12 +22,12 @@
       <textarea maxlength="1600" rows="2" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
     </label>
     <div class="actions">
-      <button type="button" class="btn btn--primary" [appPendingButton]="saving()" [disabled]="saving() || verification()"
+      <button type="button" class="btn btn--primary" [appPendingButton]="saving()" [disabled]="saving() || !!verification()"
         (click)="decide('revert')">Revert the change</button>
-      <button type="button" class="btn btn--secondary" [disabled]="saving() || verification()"
+      <button type="button" class="btn btn--secondary" [disabled]="saving() || !!verification()"
         (click)="decide('keep')">Keep the change</button>
     </div>
     @if (error()) { <p role="alert">{{ error() }}</p> }
-    @if (verification()) { <app-owner-step-up [disabled]="saving()" (verified)="verification.set(false)" /> }
+    @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null)" /> }
   }
 </section>

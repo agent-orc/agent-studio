@@ -19,4 +19,4 @@ export type {
 } from './models/operator-attention.model';
 export { decisionTaskLink, evidenceValue } from './decision-desk/decision-detail';
 export type { DecisionDelivery, DecisionDetail, DecisionDetailQuery, DecisionTaskLink } from './decision-desk/decision-detail';
-export { DecisionActionService, decisionErrorCode, staleDecision } from './decision-desk/decision-action.service';
+export { DecisionActionService, staleDecision } from './decision-desk/decision-action.service';

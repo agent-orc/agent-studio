@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import type { DecisionDetail } from '../../operator-attention';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
 import { TaskService } from '../../../services/task.service';
 import type { DecideItem } from '../models/decide-item';
 import type { DecideKind, DecideQuestion } from '../models/decide-question';
@@ -29,7 +30,7 @@ describe('DecideQuestionService', () => {
   const tasks = { continueJob: vi.fn(), decideCard: vi.fn() };
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting(),
       { provide: TaskService, useValue: tasks }] });
     service = TestBed.inject(DecideQuestionService);
     http = TestBed.inject(HttpTestingController);
@@ -84,7 +85,9 @@ describe('DecideQuestionService', () => {
     const reply = { optionIds: ['approve'], instruction: '' };
     let sending = service.send(hire, reply);
     (await next(url)).flush({ error: 'step-up-required', message: 'Verify again.' }, { status: 403, statusText: 'Forbidden' });
-    expect(await sending).toEqual({ kind: 'step-up' });
+    expect(await sending).toEqual({ kind: 'step-up', target: {
+      action: 'team-member.change', method: 'POST', url, body: null, sentence: 'You confirm the answer “approve” to “Which path?”.',
+    } });
     sending = service.send(hire, reply);
     (await next(url)).flush({ error: 'broken', message: 'run_4f2a9c81 failed at a1b2c3d4e5' }, { status: 500, statusText: 'Error' });
     expect(await sending).toEqual({ kind: 'failed', message: 'Your answer was not saved. Please try again.' });

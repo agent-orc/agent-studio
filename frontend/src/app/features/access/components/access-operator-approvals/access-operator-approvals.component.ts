@@ -1,8 +1,8 @@
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { formatAccessTime } from '../../models/access.model';
 import {
   approvalIdFromHash,
@@ -17,7 +17,6 @@ import {
   type OperatorApproval,
 } from '../../models/operator-approval.model';
 import { tierLabel } from '../../models/standing-grant.model';
-import { AuthSessionState } from '../../../../services/auth.service';
 import { AccessService } from '../../services/access.service';
 import { OperatorApprovalsService, type ApprovalDecision } from '../../services/operator-approvals.service';
 
@@ -45,6 +44,7 @@ import { OperatorApprovalsService, type ApprovalDecision } from '../../services/
 export class AccessOperatorApprovalsComponent {
   readonly approvalsService = inject(OperatorApprovalsService);
   private readonly access = inject(AccessService);
+  private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly time = formatAccessTime;
@@ -58,8 +58,6 @@ export class AccessOperatorApprovalsComponent {
 
   readonly notes = signal<Readonly<Record<string, string>>>({});
   readonly selected = signal<ReadonlySet<string>>(new Set());
-  /** A verified second factor this list has not spent yet; the server keeps it for five minutes. */
-  readonly factorFresh = signal(false);
   /** A decision that waits for the second factor the Owner is asked for. */
   readonly awaiting = signal<{ ids: readonly string[]; decision: ApprovalDecision } | null>(null);
   /** The request a push or feed link points at; the shell routes by hash, so the hash is the source. */
@@ -97,21 +95,26 @@ export class AccessOperatorApprovalsComponent {
       ? `${ids.length} selected. One second factor confirms or denies all of them.`
       : `${ids.length} selected, all at level Click: no second factor is needed.`;
   });
-  readonly awaitingText = computed(() => {
+  /** The waiting decision as one action: the shown requests with their notes, for one confirmation. */
+  readonly purpose = computed<StepUpTarget | null>(() => {
     const waiting = this.awaiting();
-    if (!waiting) return '';
-    const first = this.pending().find(approval => approval.id === waiting.ids[0]);
-    const verb = waiting.decision === 'approve' ? 'confirm' : 'deny';
-    const what = waiting.ids.length === 1 ? (first?.operationTitle ?? 'this request') : `${waiting.ids.length} requests`;
-    return `Enter your second factor below to ${verb} ${what}.`;
+    if (!waiting) return null;
+    const targets = this.pending().filter(approval => waiting.ids.includes(approval.id));
+    if (!targets.length) return null;
+    const verb = waiting.decision === 'approve' ? 'approve' : 'deny';
+    const titles = targets.map(approval => approval.operationTitle).join(', ');
+    return {
+      ...this.approvalsService.request(this.decisions(targets), waiting.decision), action: STEP_UP_ACTIONS.operatorApprovalDecide,
+      sentence: targets.length === 1
+        ? `You confirm: ${verb} ${titles} for ${targets[0].principalName ?? targets[0].principalId}, ${requestLine(targets[0])}.`
+        : `You confirm: ${verb} these ${targets.length} requests: ${titles}.`,
+    };
   });
 
   constructor() {
     const follow = () => this.focused.set(approvalIdFromHash(window.location.hash));
     window.addEventListener('hashchange', follow);
     inject(DestroyRef).onDestroy(() => window.removeEventListener('hashchange', follow));
-    // A refused or expired step-up is gone; the next second-factor decision asks again.
-    inject(AuthSessionState).stepUpRequired.pipe(takeUntilDestroyed()).subscribe(() => this.factorFresh.set(false));
     effect(() => {
       const id = this.focused();
       if (!id || !this.approvalsService.approvals().some(approval => approval.id === id)) return;
@@ -171,7 +174,6 @@ export class AccessOperatorApprovalsComponent {
 
   /** The second factor was verified: a decision that waited for it runs now. */
   onVerified(): void {
-    this.factorFresh.set(true);
     const waiting = this.awaiting();
     if (!waiting) return;
     this.awaiting.set(null);
@@ -181,23 +183,27 @@ export class AccessOperatorApprovalsComponent {
   private async request(ids: readonly string[], decision: ApprovalDecision): Promise<void> {
     if (!this.approvalsService.canDecide() || !ids.length) return;
     const factor = this.pending().some(approval => ids.includes(approval.id) && needsSecondFactor(approval));
-    if (factor && !this.factorFresh()) {
+    if (factor) {
       this.awaiting.set({ ids, decision });
-      queueMicrotask(() => this.host.nativeElement.querySelector<HTMLInputElement>('[data-testid="access-approval-code"]')?.focus());
+      afterNextRender(() => this.host.nativeElement.querySelector<HTMLInputElement>('[data-testid="access-approval-code"]')?.focus(),
+        { injector: this.injector });
       return;
     }
     await this.run(ids, decision);
+  }
+
+  private decisions(targets: readonly OperatorApproval[]): { id: string; note: string }[] {
+    return targets.map(approval => ({ id: approval.id, note: this.note(approval).trim() }));
   }
 
   private async run(ids: readonly string[], decision: ApprovalDecision): Promise<void> {
     if (!this.approvalsService.canDecide()) return;
     const targets = this.pending().filter(approval => ids.includes(approval.id));
     if (!targets.length) return;
-    // The server spends the step-up on a decision that needs it, whatever the outcome.
-    if (targets.some(needsSecondFactor)) this.factorFresh.set(false);
-    const decided = targets.length === 1
-      ? [await this.approvalsService.decide(targets[0].id, decision, this.note(targets[0]).trim())].filter(approval => !!approval)
-      : await this.approvalsService.decideMany(targets.map(approval => ({ id: approval.id, note: this.note(approval).trim() })), decision);
+    const items = this.decisions(targets);
+    const decided = items.length === 1
+      ? [await this.approvalsService.decide(items[0].id, decision, items[0].note)].filter(approval => !!approval)
+      : await this.approvalsService.decideMany(items, decision);
     const done = new Set(decided.map(approval => approval!.id));
     if (!done.size) return;
     this.notes.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => !done.has(id))));

@@ -74,6 +74,7 @@ test('the Owner lifts an environment-fault stop after a reason and a second fact
   await expect(page.getByTestId('develop-stop-lift-step-up')).toBeDisabled();
   await page.getByTestId('develop-stop-lift-reason').fill('kori-coding ran without the reference envelope');
   await page.getByTestId('develop-stop-lift-step-up').fill('123456');
+  await expect(page.getByTestId('step-up-action')).toContainText('You confirm: lift the develop stop');
   await capture(page);
   await verify.click();
 

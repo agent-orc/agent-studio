@@ -1,7 +1,8 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { templateLabel, versionKey, type TemplateEntry, type TemplateVersion } from '../../../models/team-template.model';
 import { TeamTemplateApi } from '../../../services/team-template-api';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -64,7 +65,7 @@ export class TeamEditorComponent {
   protected readonly templateChoice = signal('');
   protected readonly templateLabel = templateLabel;
   protected readonly versionKey = versionKey;
-  protected readonly verification = signal(false);
+  protected readonly verification = signal<StepUpTarget | null>(null);
   /** AGT-4977: the draft's consequences, shown before it is published. */
   protected readonly publishPreview = signal<ChangePreviewRequest | null>(null);
   private readonly templateDraft = signal<{ template: TemplateVersion; preview: TemplatePreview } | null>(null);
@@ -131,7 +132,6 @@ export class TeamEditorComponent {
       this.definition.set(null);
       this.templateDraft.set(null);
       this.templatePanel.set(null);
-      this.verification.set(false);
       this.select(null);
       this.invalidateCheck();
       this.stale.set(false);
@@ -160,7 +160,6 @@ export class TeamEditorComponent {
     if (!definition || this.busy()) return;
     this.definition.set(definition);
     this.templateDraft.set(null);
-    this.verification.set(false);
     this.select(definition.members[0] ?? null);
     this.invalidateCheck();
   }
@@ -400,7 +399,9 @@ export class TeamEditorComponent {
           return;
         }
         if (action === 'check') this.result.set(null);
-        if (action === 'publish') this.verification.set(stepUpErrorCode(failure) === 'step-up-required');
+        if (action === 'publish') {
+          this.verification.set(refusedStepUp(failure, STEP_UP_ACTIONS.teamMemberChange, `You confirm: publish the team of ${this.scopeLabel()}.`));
+        }
         if (failure instanceof HttpErrorResponse && failure.error?.error === 'team-version-changed') {
           this.stale.set(true);
         }
@@ -423,6 +424,8 @@ export class TeamEditorComponent {
   }
 
   private invalidateCheck(): void {
+    // A changed draft is another publication, so a waiting confirmation is dropped.
+    this.verification.set(null);
     this.publishPreview.set(null);
     this.result.set(null);
     this.published.set(false);

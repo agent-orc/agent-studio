@@ -10,6 +10,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { AuthService } from '../../../services/auth.service';
+import { STEP_UP_ACTIONS, sendConfirmed, type StepUpRequestContent, type StepUpTarget } from '../../../models/step-up.model';
 import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import { TaskReferenceNavigationService } from '../../../services/task-reference-navigation.service';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
@@ -64,6 +65,13 @@ export class InstallationTeamComponent {
   readonly actionError = signal('');
   readonly pending = signal('');
   readonly verification = signal(false);
+  readonly activation = computed<StepUpTarget>(() => {
+    const role = this.data()?.detail.role;
+    return {
+      ...this.authorityRequest('activate'), action: STEP_UP_ACTIONS.teamMemberChange,
+      sentence: `You confirm: activate ${role ? this.longName(role) : this.selected()} in shadow.`,
+    };
+  });
   readonly reload = signal(0);
   readonly sections = [{ value: 'overview', label: 'Overview' }, { value: 'decisions', label: 'Decisions' },
     { value: 'log', label: 'Log' }] as const;
@@ -134,11 +142,10 @@ export class InstallationTeamComponent {
       this.verification.set(true);
       return;
     }
-    const role = this.selected();
     this.pending.set(action);
     this.actionError.set('');
     try {
-      await firstValueFrom(this.http.post(this.roleEndpoint(role) + '/' + action, {}));
+      await firstValueFrom(sendConfirmed(this.http, this.authorityRequest(action)));
       this.verification.set(false);
       this.retry();
     } catch (error) {
@@ -166,6 +173,10 @@ export class InstallationTeamComponent {
   }
   receipt(key: string): string {
     return this.roleEndpoint(this.selected()) + '/receipt?' + new HttpParams().set('key', key).toString();
+  }
+
+  private authorityRequest(action: string): StepUpRequestContent {
+    return { method: 'POST', url: this.roleEndpoint(this.selected()) + '/' + action, body: {} };
   }
 
   private roleEndpoint(role: string): string { return endpoint + '/' + encodeURIComponent(role); }

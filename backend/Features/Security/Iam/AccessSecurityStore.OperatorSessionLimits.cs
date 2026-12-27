@@ -27,7 +27,7 @@ public sealed partial class AccessSecurityStore
         {
             var next = Copy(StateLocked());
             RequireSignInOwnerLocked(next, owner);
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before changing session limits.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.SessionLimitsChange, "Verify a second factor before changing session limits.");
             var before = next.OperatorSessionLimits;
             next.OperatorSessionLimits = limits;
             SaveLocked(next);
@@ -43,7 +43,7 @@ public sealed partial class AccessSecurityStore
         {
             var next = Copy(StateLocked());
             RequireSignInOwnerLocked(next, owner);
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before changing an agent lifetime limit.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.AgentLifetimeLimitChange, "Verify a second factor before changing an agent lifetime limit.");
             var agent = ActiveOperatorAgentLocked(next, agentId);
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with { OperatorLifetimeLimitHours = hours };
             SaveLocked(next);

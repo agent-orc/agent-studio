@@ -3,12 +3,13 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { PrepareWorkbenchDecisionRequest } from '../../../models/project-docs.model';
 import { AuthSessionState } from '../../../services/auth.service';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
 import type { OperatorApproval } from '../../access';
 import {
-  DecisionActionService, decisionErrorCode, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
+  DecisionActionService, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
 } from '../../operator-attention';
 import type { DecideItem } from '../models/decide-item';
 import {
@@ -20,7 +21,8 @@ export type DecideOutcome =
   | { readonly kind: 'sent' }
   /** The question changed since the person read it; nothing was sent or recorded. */
   | { readonly kind: 'changed' }
-  | { readonly kind: 'step-up' }
+  /** The answer needs a second factor given for exactly this request. */
+  | { readonly kind: 'step-up'; readonly target: StepUpTarget }
   | { readonly kind: 'failed'; readonly message: string };
 
 const DETAIL = '/api/operator/attention/detail';
@@ -83,7 +85,10 @@ export class DecideQuestionService {
     } catch (error: unknown) {
       // The server answered, so the next attempt is a new request.
       if (!(error instanceof HttpErrorResponse && error.status === 0)) this.keys.delete(keyId);
-      if (stepUpErrorCode(error) === 'step-up-required' || decisionErrorCode(error) === 'step-up-required') return { kind: 'step-up' };
+      const label = question.options.find(option => option.id === reply.optionIds[0])?.label ?? reply.optionIds[0];
+      const target = refusedStepUp(error, question.kind === 'approval' ? STEP_UP_ACTIONS.operatorApprovalDecide : STEP_UP_ACTIONS.teamMemberChange,
+        `You confirm the answer “${label}” to “${question.title}”.`);
+      if (target) return { kind: 'step-up', target };
       return this.changed(question, error) ? { kind: 'changed' } : { kind: 'failed', message: failureText(error) };
     }
   }

@@ -101,9 +101,9 @@
 </app-mobile-sheet>
 
 <app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
-  @if (factor()) {
+  @if (factor(); as waiting) {
     <h2 class="m-question">Confirm it is you</h2>
     <p>This answer needs your second factor. It is sent right after that.</p>
-    <app-owner-step-up class="decide-factor" codeLabel="Confirm" inputTestId="decide-factor-code" (verified)="verified()" />
+    <app-owner-step-up class="decide-factor" [purpose]="waiting.target" codeLabel="Confirm" inputTestId="decide-factor-code" (verified)="verified()" />
   }
 </app-mobile-sheet>

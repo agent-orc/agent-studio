@@ -38,7 +38,11 @@ describe('DevelopStopLiftComponent', () => {
     reason.dispatchEvent(new Event('input'));
     fixture.detectChanges();
     verify().click();
-    http.expectOne('/api/v1/studio/auth/step-up').flush({});
+    expect(host.querySelector('[data-testid="step-up-action"]')?.textContent).toContain('You confirm: lift the develop stop');
+    const factor = http.expectOne('/api/v1/studio/auth/step-up');
+    expect(factor.request.body.purpose).toEqual({ action: 'develop-stop.lift', method: 'POST', path: route.href, query: '',
+      body: '{"reason":"kori-coding ran without the reference envelope"}' });
+    factor.flush({});
     await fixture.whenStable();
     const lift = http.expectOne(route.href);
     expect(lift.request.method).toBe('POST');

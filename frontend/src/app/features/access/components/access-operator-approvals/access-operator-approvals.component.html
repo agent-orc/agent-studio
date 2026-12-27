@@ -30,15 +30,15 @@
               (click)="decideSelected('reject')">Deny {{ selectedIds().length || '' }} selected</button>
       <p class="access-hint approvals__bar-hint" data-testid="access-approvals-bar-hint" aria-live="polite">{{ barHint() }}</p>
     </div>
-    @if (awaiting()) {
+    @if (purpose(); as target) {
       <div class="approvals__awaiting" role="status" data-testid="access-approvals-awaiting">
-        <p>{{ awaitingText() }}</p>
-        <button type="button" class="access-secondary" data-testid="access-approvals-awaiting-cancel" (click)="awaiting.set(null)">Not now</button>
+        <app-owner-step-up [purpose]="target" [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" (verified)="onVerified()">
+          <button type="button" class="access-secondary" data-testid="access-approvals-awaiting-cancel" (click)="awaiting.set(null)">Not now</button>
+        </app-owner-step-up>
       </div>
     }
     <div class="access-row">
-      <app-owner-step-up [disabled]="!approvalsService.canDecide()" inputTestId="access-approval-code" (verified)="onVerified()" />
-      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for your second factor when you confirm or deny it; one verification covers every selected request. A confirmation runs this exact request once, within 15 minutes.</p>
+      <p class="access-hint approvals__code-hint">A Click request is decided with a click. A Second factor request asks for your second factor when you confirm or deny it; one verification covers exactly the selected requests. A confirmation runs this exact request once, within 15 minutes.</p>
     </div>
     <ul class="approvals__pending" aria-label="Waiting approval requests">
       @for (approval of pending(); track approval.id) {

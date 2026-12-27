@@ -792,7 +792,8 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
     ],
   } }));
   await page.route('**/api/auth/step-up', route => {
-    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    expect(route.request().postDataJSON()).toMatchObject({ code: '123456', purpose: { action: 'team-member.change',
+      path: `/api/workspaces/${workspace.id}/team-members/steering/activate`, body: '{"steeringConfirmation":"scope-confirmation"}' } });
     verified = true;
     return route.fulfill({ status: 204 });
   });
@@ -829,6 +830,7 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
   const confirm = preview.getByRole('button', { name: 'Confirm Steering activation' });
   await confirm.click();
   await expect(page.getByRole('alert')).toContainText('Verify again');
+  await expect(page.getByTestId('step-up-action')).toContainText('You confirm: activate Steering in');
   await page.getByLabel('Authenticator or recovery code').fill('123456');
   await page.getByRole('button', { name: 'Verify code' }).click();
   await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
@@ -853,7 +855,7 @@ test('Owner verification for team member activation follows the server response'
     return route.fulfill({ status: 400, json: {} });
   });
   await page.route('**/api/auth/step-up', route => {
-    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    expect(route.request().postDataJSON()).toMatchObject({ code: '123456', purpose: { action: 'team-member.change', method: 'POST', body: '{}' } });
     verified = true;
     verifications++;
     return route.fulfill({ status: 204 });
@@ -869,9 +871,11 @@ test('Owner verification for team member activation follows the server response'
   const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Agent roles', exact: true }) });
   const activate = catalogue.getByRole('button', { name: 'Activate in workspace', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
-  await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
+  // The dialog opens for the refused action and names it; there is none before.
+  await expect(catalogue.getByTestId('step-up-action')).toHaveCount(0);
   await activate.first().click();
   await expect(page.getByRole('alert')).toContainText('Verify again');
+  await expect(catalogue.getByTestId('step-up-action')).toContainText('You confirm: activate ');
   expect(passkeyRequests).toBe(0);
   mkdirSync(resultDir, { recursive: true });
   for (const theme of ['light', 'dark'] as const) {
@@ -1364,7 +1368,8 @@ test('Team overview shows the saved chart, selects members, and opens existing T
   const lastTier = await chart.getByTestId('team-node-jules').boundingBox();
   expect(lastTier!.y + lastTier!.height).toBeLessThan(870);
   await expect(details.getByRole('link', { name: 'Decision records' })).toHaveAttribute('href', '#/decisions/log');
-  await expect(administration.getByLabel('Authenticator or recovery code')).toBeVisible();
+  // A confirmation belongs to one named action, so the code field appears with the refused action.
+  await expect(administration.getByLabel('Authenticator or recovery code')).toHaveCount(0);
   await expect(administration.getByRole('button', { name: 'Renew team grants' })).toBeVisible();
   await expect(administration.getByRole('button', { name: 'Stop all team members' })).toBeVisible();
   expect((await administration.boundingBox())!.y).toBeGreaterThan((await chart.boundingBox())!.y);

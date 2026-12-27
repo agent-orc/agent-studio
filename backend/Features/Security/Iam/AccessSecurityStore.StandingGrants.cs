@@ -41,7 +41,7 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             RequireActiveGrantOwnerLocked(next, owner.User.Id);
             var agent = ActiveOperatorAgentLocked(next, request.PrincipalId);
-            ConsumeStepUpLocked(next, owner);
+            ConsumeStepUpLocked(next, owner, StepUpActions.StandingGrantIssue, "Verify a second factor before issuing a standing grant.");
             var now = Now;
             var grant = new StandingGrant
             {
@@ -73,7 +73,7 @@ public sealed partial class AccessSecurityStore
                 throw new SecurityOperationException(409, "standing-grant-ended",
                     "This grant has ended. Issue a new grant instead.");
             ActiveOperatorAgentLocked(next, grant.PrincipalId);
-            ConsumeStepUpLocked(next, owner);
+            ConsumeStepUpLocked(next, owner, StepUpActions.StandingGrantRenew, "Verify a second factor before renewing a standing grant.");
             var renewed = grant with { ExpiresAt = now + lifetime, RenewedAt = now, RenewedBy = owner.User.Id };
             next.StandingGrants[next.StandingGrants.IndexOf(grant)] = renewed;
             SaveLocked(next);

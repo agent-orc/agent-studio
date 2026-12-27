@@ -84,6 +84,7 @@ describe('AccessStandingGrantsComponent', () => {
   it('issues a grant with a fresh second factor code', async () => {
     const issue = byTestId<HTMLButtonElement>('access-grant-issue')!;
     expect(issue.disabled).toBe(true);
+    expect(byTestId('step-up-action')?.textContent).toContain('Complete the grant first.');
     check('access-grant-operation-card.requeue');
     type('access-grant-project', 'PROJ-001');
     type('access-grant-rate', '4');
@@ -92,6 +93,7 @@ describe('AccessStandingGrantsComponent', () => {
     choose('access-grant-lifetime', '14');
     type('access-grant-reason', 'Requeue stalled cards overnight');
     expect(issue.disabled).toBe(false);
+    expect(byTestId('step-up-action')?.textContent).toContain('Requeue a card in Project PROJ-001 for 14 days.');
     issue.click();
     await fixture.whenStable();
     expect(grants.issue).toHaveBeenCalledWith({
@@ -120,7 +122,13 @@ describe('AccessStandingGrantsComponent', () => {
   it('renews using the selected lifetime and revokes after confirmation', async () => {
     byTestId<HTMLButtonElement>('access-grant-renew-sgr_live')!.click();
     await fixture.whenStable();
-    expect(grants.renew).toHaveBeenCalledWith('sgr_live', 7);
+    fixture.detectChanges();
+    expect(grants.renew).not.toHaveBeenCalled();
+    expect(byTestId('access-grant-renewal')?.textContent).toContain("for Requeue a card, Steer a card's run by 7 days.");
+    await fixture.componentInstance.renew();
+    expect(grants.renew).toHaveBeenCalledExactlyOnceWith('sgr_live', 7);
+    fixture.detectChanges();
+    expect(byTestId('access-grant-renewal')).toBeNull();
 
     byTestId<HTMLButtonElement>('access-grant-revoke-sgr_live')!.click();
     await fixture.whenStable();

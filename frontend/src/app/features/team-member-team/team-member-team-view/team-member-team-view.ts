@@ -17,7 +17,8 @@ import { AuthService } from '../../../services/auth.service';
 import { InstallationTeamComponent } from '../installation-team/installation-team';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpAction, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp, stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
@@ -82,6 +83,7 @@ export class TeamMemberTeamViewComponent {
     return id?.startsWith('installation:') ? id.slice('installation:'.length) : null;
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
+  private readonly workspaceName = computed(() => this.selectedWorkspaces()[0]?.displayName ?? 'this workspace');
   readonly teamMemberId = input<string | null>(null);
   readonly memberSection = input<'notes' | null>(null);
   readonly reportId = input<string>();
@@ -107,7 +109,7 @@ export class TeamMemberTeamViewComponent {
   readonly loading = signal(false);
   readonly error = signal('');
   readonly busy = signal('');
-  readonly showVerification = signal(true);
+  readonly verification = signal<StepUpTarget | null>(null);
   readonly entries = signal<TeamMemberEntry[]>([]);
   readonly agentRoles = signal<TeamMemberEntry[]>([]);
   readonly items = signal<TeamMemberItem[]>([]);
@@ -270,10 +272,10 @@ export class TeamMemberTeamViewComponent {
     return this.workspaces().find(workspace => workspace.id === place.id)?.displayName ?? place.id;
   }
 
+  private projectName(id: string): string { return this.guardianProjects().find(project => project.id === id)?.displayName ?? id; }
   teamMemberPlace(instance: TeamMemberInstance | null): string {
     if (!instance?.place) return '';
-    if (instance.place.kind === 'project')
-      return 'Project ' + (this.guardianProjects().find(project => project.id === instance.place?.id)?.displayName ?? instance.place.id);
+    if (instance.place.kind === 'project') return 'Project ' + this.projectName(instance.place.id);
     return 'Workspace ' + (this.workspaces().find(workspace => workspace.id === instance.place?.id)?.displayName ?? instance.place.id);
   }
 
@@ -281,11 +283,10 @@ export class TeamMemberTeamViewComponent {
     this.busy.set('Create Team member'); this.error.set('');
     try {
       await firstValueFrom(this.http.post<TeamMemberInstance>(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/team-members/instances`, {
-        roleId: selection.roleId, place: { kind: 'project', id: selection.projectId },
-        copyFromInstanceId: selection.copyFromInstanceId,
+        roleId: selection.roleId, place: { kind: 'project', id: selection.projectId }, copyFromInstanceId: selection.copyFromInstanceId,
       }));
       this.load();
-    } catch (failure) { this.actionFailed(failure, 'The Team member could not be created.'); }
+    } catch (failure) { this.actionFailed(failure, 'The Team member could not be created.', `add a ${this.roleLabel(selection.roleId)} to ${this.projectName(selection.projectId)}`); }
     finally { this.busy.set(''); }
   }
 
@@ -305,7 +306,7 @@ export class TeamMemberTeamViewComponent {
         { displayName }));
       this.load();
     } catch (failure) { this.actionFailed(failure, stepUpErrorCode(failure) === 'team-member-name-taken'
-      ? 'This name has already been used in this team.' : 'The team member could not be renamed.'); }
+      ? 'This name has already been used in this team.' : 'The team member could not be renamed.', `rename the team member to ${displayName}`); }
     finally { this.busy.set(''); }
   }
 
@@ -346,10 +347,13 @@ export class TeamMemberTeamViewComponent {
     }
   }
   open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
-  async action(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {}): Promise<void> {
+  readonly renewGrants = () =>
+    this.action('renew-grants', 'Renew team grants', undefined, undefined, {}, `renew the team grants of ${this.workspaceName()}`, STEP_UP_ACTIONS.teamGrantsRenew);
+  /** `what` completes "You confirm: …" when the change needs a second factor. */
+  async action(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {}, what = key, stepUp: StepUpAction = STEP_UP_ACTIONS.teamMemberChange): Promise<void> {
     const workspace = this.workspaceId();
     if (!workspace) return;
-    this.busy.set(key); this.error.set('');
+    this.busy.set(key); this.error.set(''); this.verification.set(null);
     try {
       await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`, body,
         { headers: changePreviewHeaders(previewId) }));
@@ -359,17 +363,14 @@ export class TeamMemberTeamViewComponent {
     } catch (failure) {
       if (workspace !== this.workspaceId()) return;
       rollback?.();
-      this.actionFailed(failure, rollback ? `${key} failed. The previous state has been restored.` : `${key} failed. Try again.`);
+      this.actionFailed(failure, rollback ? `${key} failed. The previous state has been restored.` : `${key} failed. Try again.`, what, stepUp);
     } finally { this.busy.set(''); }
   }
-  actionFailed(failure: unknown, fallback: string): void {
-    if (stepUpErrorCode(failure) === 'step-up-required') this.showVerification.set(true);
+  actionFailed(failure: unknown, fallback: string, what: string, stepUp: StepUpAction = STEP_UP_ACTIONS.teamMemberChange): void {
+    this.verification.set(refusedStepUp(failure, stepUp, `You confirm: ${what}.`));
     this.error.set(stepUpMessage(failure, fallback));
   }
-  verificationCompleted(): void {
-    this.showVerification.set(false);
-    this.error.set('');
-  }
+  verificationCompleted(): void { this.verification.set(null); this.error.set(''); }
   async decide(item: TeamMemberItem, outcome: 'accepted' | 'rejected' | 'deferred' | 'resolved' | 'changed', reason?: string): Promise<void> {
     const before = this.items();
     this.items.set(before.map(row => row.id === item.id ? { ...row, state: outcome } : row));
@@ -383,8 +384,7 @@ export class TeamMemberTeamViewComponent {
   }
   stopAll(): void {
     const before = this.entries();
-    this.entries.set(before.map(entry => entry.activation && entry.activation.state !== 'inactive'
-      && entry.activation.state !== 'retired'
+    this.entries.set(before.map(entry => entry.activation && !['inactive', 'retired'].includes(entry.activation.state)
       ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry));
     void this.action('stop-all', 'Stop all team members', () => this.entries.set(before));
   }
@@ -398,7 +398,7 @@ export class TeamMemberTeamViewComponent {
         `/api/workspaces/${encodeURIComponent(workspace)}/team-members/steering/activation-preview`));
       if (workspace === this.workspaceId()) this.steeringPreview.set(preview);
     } catch (failure) {
-      this.actionFailed(failure, 'The Steering preview could not be loaded.');
+      this.actionFailed(failure, 'The Steering preview could not be loaded.', 'preview the Steering activation');
     } finally { this.busy.set(''); }
   }
 
@@ -412,11 +412,10 @@ export class TeamMemberTeamViewComponent {
         `/api/workspaces/${encodeURIComponent(preview.workspaceId)}/team-members/steering/activate`,
         { steeringConfirmation: preview.confirmation }));
       this.steeringPreview.set(null);
-      this.showVerification.set(true);
       this.load();
     } catch (failure) {
       if (stepUpErrorCode(failure) === 'steering-preview-required') this.steeringPreview.set(null);
-      this.actionFailed(failure, 'Steering could not be activated.');
+      this.actionFailed(failure, 'Steering could not be activated.', `activate Steering in ${this.workspaceName()}`);
     } finally { this.busy.set(''); }
   }
 
@@ -425,12 +424,13 @@ export class TeamMemberTeamViewComponent {
     const path = verb === 'activate' && instance?.instanceId && entry.id === instance.instanceId
       ? `instances/${encodeURIComponent(instance.instanceId)}`
       : encodeURIComponent(entry.id);
-    void this.action(`${path}/${verb}`, verb, undefined, previewId);
+    const revision = verb === 'adopt' ? `revision ${entry.adoptableRevision} of ` : '';
+    void this.action(`${path}/${verb}`, verb, undefined, previewId, {}, `${verb} ${revision}${entry.title}`);
   }
   /** AGT-4984: a retirement hands over notes, goals and relations as chosen, after its consequences are shown. */
   retire(entry: TeamMemberEntry, handover: Handover): void {
     void this.action(`${encodeURIComponent(entry.id)}/retire`, 'retire', undefined, handover.previewId,
-      { successor: handover.successor, relations: handover.relations });
+      { successor: handover.successor, relations: handover.relations }, `retire ${entry.title}`);
   }
   /** AGT-4977: adopting a new Agent role revision shows its consequences first. */
   reviewChange(entry: TeamMemberEntry, verb: 'adopt'): void {

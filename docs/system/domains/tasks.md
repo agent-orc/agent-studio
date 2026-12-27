@@ -2867,7 +2867,7 @@ records the Owner's decisions for PT-14.
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
   `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
-  Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
+  Owner and a fresh, single-use step-up (`403 step-up-required` without one, `403 step-up-other-action` for another request),
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants. The built-in Deployment and hosting role enters `active`
   on direct activation. Other roles use their existing shadow periods.

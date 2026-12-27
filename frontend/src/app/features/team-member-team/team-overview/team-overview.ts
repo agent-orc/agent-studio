@@ -39,7 +39,7 @@ export class TeamOverviewComponent {
   readonly workspaceChanged = output<string>();
   readonly openView = output<string>();
   readonly saved = output<void>();
-  readonly failed = output<unknown>();
+  readonly failed = output<{ failure: unknown; member: string }>();
 
   readonly tab = signal<OverviewTab>('chart');
   protected readonly hiring = signal(false);

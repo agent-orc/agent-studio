@@ -12,6 +12,8 @@ import type {
 } from '../models/operator-agent.model';
 
 /** One-time session tokens are assembled at runtime so no credential-shaped literal lands in source. */
+import { OperatorAgentsService } from '../services/operator-agents.service';
+
 export function operatorSessionToken(agentId = 'opa_ops', sessionId = 'ses_new'): string {
   return ['oas', agentId, sessionId, Math.random().toString(36).slice(2)].join('.');
 }
@@ -154,6 +156,7 @@ export function fakeOperatorAgentsService(agents: OperatorAgent[] = operatorAgen
     agentFilter: signal<string | null>(null),
     elevatedOnly: signal(false),
     focusElevatedList: signal(false),
+    rearmRequest: OperatorAgentsService.prototype.rearmRequest,
     rearm: vi.fn(() => Promise.resolve(true)),
     verifying: signal(false),
     load: vi.fn(() => Promise.resolve()),

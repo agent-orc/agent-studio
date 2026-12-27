@@ -6,6 +6,7 @@ import {
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
+import type { StepUpTarget } from '../../../../../models/step-up.model';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MOBILE_MENU } from '../../../kit/mobile-menu';
 import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
@@ -78,7 +79,7 @@ export class DecideQuestionComponent {
   protected readonly busy = signal(false);
   protected readonly detailsOpen = signal(false);
   protected readonly proofOpen = signal(false);
-  protected readonly factor = signal<Answer | null>(null);
+  protected readonly factor = signal<{ answer: Answer; target: StepUpTarget } | null>(null);
   protected readonly proofText = proofText;
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;
@@ -155,7 +156,7 @@ export class DecideQuestionComponent {
   }
 
   protected async verified(): Promise<void> {
-    const answer = this.factor();
+    const answer = this.factor()?.answer;
     if (!answer) return;
     this.factor.set(null);
     this.busy.set(true);
@@ -227,7 +228,7 @@ export class DecideQuestionComponent {
     if (outcome.kind === 'changed') {
       void this.list.reload();
       await this.open(CHANGED);
-    } else if (outcome.kind === 'step-up' && !verified) this.factor.set(answer);
+    } else if (outcome.kind === 'step-up' && !verified) this.factor.set({ answer, target: outcome.target });
     else this.notice.set(message);
   }
 }

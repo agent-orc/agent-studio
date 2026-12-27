@@ -37,7 +37,7 @@ export class TeamRosterComponent {
   readonly disabled = input(false);
   readonly openMember = output<string>();
   readonly saved = output<void>();
-  readonly failed = output<unknown>();
+  readonly failed = output<{ failure: unknown; member: string }>();
 
   protected readonly goalBudgetLine = goalBudgetLine;
   protected readonly selectedId = signal<string | null>(null);

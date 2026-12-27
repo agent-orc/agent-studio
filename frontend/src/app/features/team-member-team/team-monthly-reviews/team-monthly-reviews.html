@@ -20,14 +20,19 @@
             <div class="reviews__proposal" [attr.data-testid]="'proposal-' + proposal.decisionId">
               <p><strong>{{ proposal.question }}.</strong> {{ proposal.summary }}</p>
               <p class="reviews__note">Decided by {{ decider(proposal) }} · {{ proposal.decisionId }}</p>
+              @if (stepUp(); as waiting) {
+                @if (waiting.decisionId === proposal.decisionId) {
+                  <app-owner-step-up [purpose]="waiting.target" [disabled]="!!busy()" acceptedText="Verification completed. Confirm your choice to continue."
+                    (verified)="error.set('')" />
+                }
+              }
               @if (isPending(proposal)) {
                 @if (proposal.kind === 'retire') {
                   <app-team-member-handover [workspaceId]="workspaceId()" [memberId]="line.memberId" [holders]="holders()"
                     confirmLabel="Accept and retire" [busy]="busy() === proposal.decisionId"
                     (confirmed)="accept(line, proposal, $event.previewId, $event)" (cancelled)="pending.set(null)" />
-                } @else {
-                  @if (verification(); as template) { <ng-container *ngTemplateOutlet="template" /> }
-                  <app-change-preview [request]="settingsRequest(line, proposal)" confirmLabel="Accept proposal"
+                } @else if (settingsRequest(); as request) {
+                  <app-change-preview [request]="request" confirmLabel="Accept proposal"
                     [busy]="busy() === proposal.decisionId" (confirmed)="accept(line, proposal, $event)" (cancelled)="pending.set(null)" />
                 }
               } @else {

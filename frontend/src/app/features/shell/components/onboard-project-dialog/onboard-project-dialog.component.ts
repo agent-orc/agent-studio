@@ -21,7 +21,8 @@ import { StudioTabStateService } from '../../../../core/navigation/studio-tab-st
 import { ServerCheckoutStore } from '../../../server-checkout';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { AuthSessionState } from '../../../../services/auth.service';
-import { stepUpErrorCode } from '../../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
+import { refusedStepUp } from '../../../../services/step-up-error';
 import { TeamTemplateApi } from '../../../../services/team-template-api';
 import { templateLabel, versionKey, type TemplateEntry } from '../../../../models/team-template.model';
 
@@ -89,7 +90,7 @@ export class OnboardProjectDialogComponent {
   protected readonly pendingTeam = signal<{
     project: CreatedProject; workspaceId: string; entry: TemplateEntry; placementId: string;
   } | null>(null);
-  protected readonly teamStepUp = signal(false);
+  protected readonly teamStepUp = signal<StepUpTarget | null>(null);
   /** AGT-3809: a local URL project gets its server checkout in the create flow. */
   readonly createCheckout = signal(true);
   readonly offerCheckout = computed(() => !this.standaloneRegistry() && this.auth.status()?.profile !== 'networked' && this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
@@ -296,7 +297,8 @@ export class OnboardProjectDialogComponent {
       },
       error: (failure: HttpErrorResponse) => {
         this.submitting.set(false);
-        const verification = stepUpErrorCode(failure) === 'step-up-required';
+        const verification = refusedStepUp(failure, STEP_UP_ACTIONS.teamMemberChange,
+          `You confirm: place the team ${pending.entry.name} in ${pending.project.displayName}.`);
         this.teamStepUp.set(verification);
         if (!verification) {
           const issue = failure.error?.issues?.find((item: { severity: string }) => item.severity === 'error');
@@ -340,7 +342,7 @@ export class OnboardProjectDialogComponent {
     this.repositoryTemplate.set('static-web');
     this.errorMsg.set(null);
     this.pendingTeam.set(null);
-    this.teamStepUp.set(false);
+    this.teamStepUp.set(null);
     this.templateKey.set('');
     this.teamTemplates.set([]);
     this.templateLoad.set(null);

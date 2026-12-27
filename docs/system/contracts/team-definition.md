@@ -520,7 +520,7 @@ HTTP 404. Bad JSON or an ambiguous comparison returns HTTP 400. Placement at an
 occupied destination or a preference path already in use returns HTTP 409.
 Policy check errors return HTTP 422 with
 the publication issues. A missing step-up returns HTTP 403 with
-`step-up-required`. Repository failures return HTTP 503 and can be retried
+`step-up-required`, one given for another request or draft `step-up-other-action`. Repository failures return HTTP 503 and can be retried
 using the same placement ID.
 
 ### Template drafts in the editor

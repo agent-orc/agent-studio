@@ -102,7 +102,7 @@ public sealed partial class AccessSecurityStore
             // AGT-4747: a batch waits at the level of its class's operation, or the stricter level it was submitted at.
             var level = OperatorConfirmationLevels.Stricter(batch.Level, BatchLevelLocked(next, batch.Class));
             if (level == OperatorConfirmationLevels.SecondFactor)
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before deciding a batch.");
+                ConsumeStepUpLocked(next, owner, StepUpActions.OperatorBatchDecide, "Verify a second factor before deciding a batch.");
             var decided = batch with { State = request.Approve ? "executing" : "rejected", ApprovedBy = owner.User.Id, DecidedAt = Now,
                 Items = batch.Items.Select(item => item with
                 {
