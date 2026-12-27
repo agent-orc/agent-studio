@@ -5,7 +5,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { UpdateClientService } from '../../../../services/update.service';
 import { UpdateVersionBadgeComponent } from '../../../update';
-import { developDetail, developLabel, developStateKnown, developTone, developWaitReason, readDevelopState } from '../develop-state-indicator/develop-state';
+import { LINE_STOP_LABEL, developDetail, developFailedCommands, developLabel, developStateKnown, developTone, developWaitReason, readDevelopState } from '../develop-state-indicator/develop-state';
 
 /** The fields of `GET /api/system/version` the header reads. */
 export interface LiveBuild {
@@ -49,6 +49,7 @@ export class LiveStateControlComponent {
   readonly developLabel = computed(() => developLabel(this.develop()));
   readonly developTone = computed(() => developTone(this.develop()));
   readonly developDetail = computed(() => developDetail(this.develop()));
+  readonly developFailedCommands = computed(() => developFailedCommands(this.develop()));
   readonly developWaitReason = computed(() => developWaitReason(this.develop()));
 
   /** A build only counts as live when it reports a commit. */
@@ -68,7 +69,7 @@ export class LiveStateControlComponent {
     const expected = this.expectedVersion();
     return !!running && !!expected && running !== expected;
   });
-  readonly alert = computed(() => this.develop()?.lineStop ? 'Develop stopped'
+  readonly alert = computed(() => this.develop()?.lineStop ? LINE_STOP_LABEL
     : this.versionDiffers() ? 'Version differs' : null);
   readonly label = computed(() => {
     const live = this.live();

@@ -143,6 +143,24 @@ historical stop recovery.
 recorded reason. A planning tick clears a stored stop whose supporting
 incidents have only this evidence, so the tip can be measured again.
 
+`GET /api/develop-states` returns `lastRed` for each project. It is an object
+while `lineStop` is set and the project has a run with status `red`, and null
+otherwise. It describes the latest such run:
+
+| Field | Value |
+|---|---|
+| `runId` | ID of the run. |
+| `tipSha` | Full commit the run measured. |
+| `finishedAtUtc` | End of the run, or null when the receipt has none. |
+| `failedCommands` | Commands whose verdict has an exit code other than 0, in verdict order, at most three. |
+| `failedCommandCount` | Number of all such commands, also above three. |
+
+A run reported as `inconclusive`, including one without a reference envelope,
+is never `lastRed`. The field is informational and changes no stop or release
+rule. The live state panel shows the first failed command, the run time and
+the commit. Servers before AGT-5562 omit the field, and the panel then shows
+only the label and the effect on releases.
+
 ## Bounded coding execution
 
 The checkout owner reports its run, step and elapsed age in the admission
