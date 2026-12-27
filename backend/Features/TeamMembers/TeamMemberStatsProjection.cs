@@ -16,7 +16,17 @@ public sealed record TeamMemberSheetV1(double Experience, string Rank, string El
 {
     public TeamMemberValueV1? Value { get; init; }
     public TeamMemberWake? NextWake { get; init; }
+    /// <summary>The newest sessions with the reasons why no host ran them (AGT-5416).</summary>
+    public IReadOnlyList<TeamMemberSheetSessionV1> Sessions { get; init; } = [];
 }
+public sealed record TeamMemberSheetSessionV1(string Key, string? WakeCause, string State, string? Reason,
+    DateTime CreatedAtUtc, DateTime? LastNoCallAtUtc, IReadOnlyList<TeamMemberNoCallAttempt> NoCalls)
+{
+    /// <summary>The answers with a wrong format (AGT-5408).</summary>
+    public IReadOnlyList<TeamMemberSheetRefusedAnswerV1> RefusedAnswers { get; init; } = [];
+}
+/// <summary><see cref="Url"/> opens the stored text. It is null when the text could not be stored.</summary>
+public sealed record TeamMemberSheetRefusedAnswerV1(string Id, DateTime AtUtc, string Detail, string? Url);
 
 /// <summary>A read-only record from items, reports and durable occurrence receipts. Rank never writes authority.</summary>
 public static class TeamMemberStatsProjection
@@ -62,7 +72,18 @@ public static class TeamMemberStatsProjection
                 misses.Count(m => m.Revision == revision))).ToArray();
         return new TeamMemberSheetV1(Math.Round(experience, 1), rank,
             rank == "Senior" ? "Eligible for owner review of higher autonomy or allowance" :
-                "Rank does not change grants or allowance", [recent, lifetime], revisions);
+                "Rank does not change grants or allowance", [recent, lifetime], revisions)
+        {
+            Sessions = receipts.OrderByDescending(r => r.CreatedAtUtc).Take(10)
+                .Select(r => new TeamMemberSheetSessionV1(r.Key, r.WakeCause, r.State, r.Reason,
+                    r.CreatedAtUtc, r.LastNoCallAtUtc, r.NoCalls)
+                {
+                    RefusedAnswers = (r.RefusedAnswers ?? []).Select(answer => new TeamMemberSheetRefusedAnswerV1(
+                        answer.Id, answer.AtUtc, answer.Detail, answer.Stored
+                            ? $"/api/workspaces/{Uri.EscapeDataString(r.WorkspaceId)}/team-members/{Uri.EscapeDataString(r.TeamMemberId)}/refused-answers/{answer.Id}"
+                            : null)).ToArray(),
+                }).ToArray(),
+        };
     }
 
     private static TeamMemberStatsWindowV1 Window(string name, int? revision,

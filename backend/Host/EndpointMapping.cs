@@ -91,6 +91,7 @@ public static class EndpointMapping
         app.MapWatcherEndpoints();
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
+        app.MapOperatorNowEndpoints();
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
@@ -116,6 +117,7 @@ public static class EndpointMapping
             app.MapReviewPackagePlaneEndpoints();
             app.MapMonolithOrchestrationEndpoints();
             app.MapMonolithGateEndpoints();
+            app.MapFailureFingerprintEndpoints();
             app.MapGitHubAppEndpoints();
             app.MapHostSetupEndpoints();
         }

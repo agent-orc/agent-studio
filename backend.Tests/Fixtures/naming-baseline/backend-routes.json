@@ -118,6 +118,7 @@
     "GET /api/runner/global/orchestrator-session -> workspace.read",
     "GET /api/runner/orchestrator-chat/model-allow-list -> workspace.read",
     "GET /api/runner/orchestrator-feed -> workspace.read",
+    "GET /api/runner/orchestrator-feed/entry -> workspace.read",
     "GET /api/runner/project:{projectId}/orchestrator-chat -> project.read",
     "GET /api/runner/project:{projectId}/orchestrator-chat/follow-ups -> project.read",
     "GET /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/events -> project.read",

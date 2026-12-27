@@ -25,6 +25,21 @@ export interface OperatorAttentionItem {
   conceptReview?: boolean;
   /** AGT-5229: the kind of step a held chain head needs. */
   stepCategory?: 'credential-or-login' | 'permission' | 'decision' | 'export-or-data' | 'other' | null;
+  /** AGT-5389: what a missing release holds back. */
+  pendingRelease?: PendingRelease | null;
+}
+
+/** A finished card that is not released, and the cards waiting for it. The counts include cards the reader cannot see. */
+export interface PendingRelease {
+  jobId: string;
+  watchPath: string;
+  summary?: string | null;
+  waitingCards: { key: string; title: string; project: string; state: string; waitingSince: string; freed: boolean }[];
+  waitingCount: number;
+  /** Cards that wait for nothing but this release. */
+  freedCount: number;
+  readyCount: number;
+  canRelease: boolean;
 }
 
 export interface OperatorAttentionResponse {
@@ -38,7 +53,8 @@ export interface OperatorAttentionResponse {
 export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
-    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
+    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending',
+    'provider.sign-in-required',
   ].includes(item.type));
 }
 
@@ -47,11 +63,11 @@ export type AttentionClass =
   | 'incident' | 'decision' | 'concept-review' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
-  | 'chain-head' | 'capacity' | 'quota'
-  | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
+  | 'release' | 'chain-head' | 'capacity' | 'quota'
+  | 'sign-in' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
 
 /** Where a row's primary action leads. */
-export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access';
+export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release';
 
 export interface AttentionClassSpec {
   readonly key: AttentionClass;
@@ -63,6 +79,8 @@ export interface AttentionClassSpec {
 const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'host-enrollment', label: 'Host enrollment', action: 'Review enrollment', target: 'access' },
   { key: 'approval', label: 'Operator approvals', action: 'Review approval', target: 'access' },
+  // AGT-5480: only the Owner can sign in to a provider again; the row opens the first machine it names.
+  { key: 'sign-in', label: 'Provider sign-in', action: 'Open host', target: 'hosts' },
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
   { key: 'decision', label: 'Decision cards', action: 'Decide', target: 'card' },
@@ -83,6 +101,8 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'batch', label: 'Batch needs attention', action: 'Open batch panel', target: 'batch-gate' },
   { key: 'batch-record', label: 'Batch record unreadable', action: 'Open batch gate', target: 'batch-gate' },
   { key: 'push', label: 'Overdue pending push', action: 'Open batch gate', target: 'batch-gate' },
+  // AGT-5389: a finished card without its explicit release holds back other cards.
+  { key: 'release', label: 'Pending releases', action: 'Review release', target: 'release' },
   // AGT-5229: an escalated or parked card has held Ready cards for over 24 hours; the head needs a step.
   { key: 'chain-head', label: 'Ready cards held by a blocked card', action: 'Open blocking card', target: 'card' },
   { key: 'capacity', label: 'Unused coding capacity', action: 'Open CLI usage', target: 'cli-usage' },
@@ -118,6 +138,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'batch-gate.stuck': 'batch',
   'push.pending-overdue': 'push',
   'push.blocked': 'push-blocked',
+  'release.pending': 'release',
   'chain-head.holding-ready': 'chain-head',
   'capacity.underused': 'capacity',
   'quota.exhausted': 'quota',
@@ -126,6 +147,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'progress.idle-with-ready': 'host',
   'host.disk-pressure': 'disk',
   'review-host.drift': 'review-host',
+  'provider.sign-in-required': 'sign-in',
 };
 
 /** The class of an event type; a type this build does not know yet lands in `other`. */

@@ -391,6 +391,37 @@ uncreatable root stops the daemon with the path and cause. Source materializatio
 failures during an attempt report `ReviewInfra/SourceUnavailable` with the
 repository and cache paths, rather than being mistaken for a lost worker.
 
+### Host source cache maintenance
+
+A warm copy is fast only when the cache entry has a reachability bitmap;
+without one Git enumerates the whole history for every review. After a copy has
+been handed out, the host therefore runs
+`git repack -a -d --write-bitmap-index` on the entry when it has no bitmap (every
+newly created entry) or at least 8 packs. Each later load adds one pack. The
+review that triggers the repack does not wait for it.
+
+- **Leases.** `<entry>.lock` is held shared by copies, so copies of one entry run
+  together. Load, repack and eviction hold it exclusively. A repack waits for
+  running copies, and copies that start during a repack wait for it.
+- **Proof.** A repack changes the object generation. The host rewrites the
+  `source-verified` proofs that were valid before it, so verified commits are not
+  checked again. Commits without a valid proof keep the full object check.
+- **Failure.** A repack ends after 30 minutes, on an error, or when the review or
+  gate daemon stops. The entry stays usable, the next copy asks again, and the
+  next repack first removes the temporary files. An entry whose copy fails and
+  that `git fsck` finds damaged is still discarded and loaded again.
+
+The daemon writes these lines to standard error:
+
+| Line | Fields |
+|---|---|
+| `host_source_cache_ready` | `bytes`, `ready_ms`, `cache_wait_ms`, `validation_ms`, `copy_import_ms` and `checkout_ms`, then `enumerate_ms` (time Git spent on the object enumeration of this copy, `-1` when Git reported none), `packs` and `bitmap` (`true` or `false`), the state of the entry the copy was made from |
+| `host_source_cache_repacked` | `packs_before`, `ms`, then `packs` after the repack and `entry` |
+| `host_source_cache_repack_failed` | `entry` and `reason` |
+
+A repeated `bitmap=false` for the same repository means that the repack does not
+finish; look for `host_source_cache_repack_failed`.
+
 ## Concept brief and Dossier evidence
 
 Concept-fit review records the authored brief version from
@@ -743,7 +774,9 @@ idle, the same host claims immediately.
 
 **Idle means it can start soon (AGT-4803).** In the monolith a host counts as
 an idle alternative only when its heartbeat is fresh, its admission is open,
-its active review leases are below its parallelism, *and* no fresh telemetry
+its active review leases are below its parallelism, the
+[start memory rule](pipeline.md#host-capacity-memory-for-run-starts-agt-5431)
+admits another run on it, *and* no fresh telemetry
 reading (at most three minutes old) of any identity on that host says it is
 loaded. A host is loaded when its claim load gate is `closed`, or when its CPU
 is above the target load that `HostCapacityPolicy` applies to coding on that
@@ -1918,8 +1951,10 @@ green results of identical commands and runs the rest
 Agent aspects always run again. The per-host `.verify-cache` store is gone.
 Workspace retention still removes old directories of it. Dependency
 preparation keeps its separate cache contract, and is skipped only when every
-pending tool step is reused. Reattachment within the same live attempt keeps
-its checkpoint.
+pending tool step is reused. The report then carries no preparation evidence
+and may still end as `Pass`
+([rule](../contracts/review-plane.md#verification-receipts-agt-4753)).
+Reattachment within the same live attempt keeps its checkpoint.
 
 Before that per-card retry runs, the fleet-wide cause breaker
 (`backend/Features/Runner/CauseBreaker/`, AGT-W57) counts the failure by its
@@ -2306,7 +2341,12 @@ so the replay ladder and the board agree with the triage.
 **Fleet-wide fingerprint.** For a class with failing items, the fingerprint
 depends only on the sorted item names. The router records each observation in
 the Task Server failure-fingerprint store (source `gate-triage`), the same
-counter the AGT-2917 cause breaker reads. When a product fingerprint has
+counter the AGT-2917 cause breaker reads. Without a standalone Task Server the
+router and the runner use the
+[local store of the backend](tasks.md#without-a-standalone-task-server)
+(AGT-5420). The gate worker cannot open that store: the backend sends the gate
+failures of the last 24 hours with the request (`failureHistory`) and records
+the diagnosed failure when the result returns. When a product fingerprint has
 already failed on another card within seven days, the card does not get its
 own fix round: `FailureInterventionService` opens or joins one cause card
 (`gate/shared-cause`), records it in the card's `BlockedBy`, and the card parks
@@ -2432,6 +2472,18 @@ can resume a persisted wait. Once `RemoteGate:HostOutageEscalateMinutes`
 card with `gate-environment-exhausted` and the outage start. The existing
 transport escalation recovery continues to apply to those cards and to
 failures routed when no outage was open.
+
+AGT-5438: after the host answers, the sweep can refuse the replay of a waiting
+card. `GateEnvironmentRetryPolicy.RefusalKind` splits the refusal codes.
+`acceptance-integration-in-flight`, `gate-host-quarantined` and
+`review-admission-pending` can change: the route stays `WaitForGateHost`, and
+the detail reads "Waiting for the gate host to answer. Last retry refused: ...".
+Every other code, an unknown one included, is final. The sweep then replaces
+the receipt once by route `ParkExhausted` with reason
+`transport-gate-retry-spent` and the detail "The integration check cannot be
+repeated: ...", and the delivery chain escalates the card with that reason.
+With `GateEnvironmentRetry:Enabled = false` the sweep still runs to end these
+waits (code `gate-environment-retry-disabled`), but it replays nothing.
 
 A transport failure is a gate environment failure on every gate path
 (AGT-3792 follow-up). `RemoteBuildTestGateRunner` types an exhausted transport

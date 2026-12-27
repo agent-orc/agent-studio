@@ -38,9 +38,7 @@ async function build(job: TaskInfo) {
   }).compileComponents();
   const fixture = TestBed.createComponent(OverviewTitleBlockComponent);
   fixture.componentRef.setInput('job', job);
-  try { fixture.detectChanges(); } catch (e) {
-    console.warn('[smoke] OverviewTitleBlockComponent initial render skipped:', (e as Error).message);
-  }
+  fixture.detectChanges();
   return fixture;
 }
 
@@ -49,13 +47,18 @@ afterEach(() => {
 });
 
 describe('OverviewTitleBlockComponent', () => {
-  it.each([null, 'A **plain-text** summary.'])('makes the agent brief disclosure match the summary (%s)', async summary => {
+  it.each([null, 'A **plain-text** summary.'])('starts with both reading levels closed (%s)', async summary => {
     const fixture = await build(baseJob({ summary }));
     fixture.componentRef.setInput('promptMarkdown', '## Run the focused checks');
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
     const disclosure = host.querySelector<HTMLButtonElement>('[data-testid="overview-agent-brief"]')!;
-    expect(disclosure.getAttribute('aria-expanded')).toBe(summary ? 'false' : 'true');
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="overview-summary-toggle"]')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('[data-testid="overview-summary"]')).toBeNull();
+    toggle.click();
+    fixture.detectChanges();
     const summaryNode = host.querySelector('[data-testid="overview-summary"]');
     expect(summaryNode?.textContent ?? null).toBe(summary);
     if (summaryNode) {
@@ -64,8 +67,33 @@ describe('OverviewTitleBlockComponent', () => {
     }
     disclosure.click();
     fixture.detectChanges();
-    expect(disclosure.getAttribute('aria-expanded')).toBe(summary ? 'true' : 'false');
-    expect(!!host.querySelector('[data-testid="overview-agent-brief-body"]')).toBe(!!summary);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(!!host.querySelector('[data-testid="overview-agent-brief-body"]')).toBe(true);
+  });
+
+  it('keeps independent disclosures across a refresh and resets them for the next card', async () => {
+    const fixture = await build(baseJob({ summary: 'Plan for the first card.' }));
+    fixture.componentRef.setInput('promptMarkdown', 'Full instructions.');
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="overview-summary-toggle"]')!;
+    const brief = host.querySelector<HTMLButtonElement>('[data-testid="overview-agent-brief"]')!;
+    toggle.click();
+    brief.click();
+    fixture.componentRef.setInput('job', baseJob({ summary: 'Updated plan.' }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="overview-summary"]')?.textContent).toBe('Updated plan.');
+    expect(brief.getAttribute('aria-expanded')).toBe('true');
+    toggle.click();
+    fixture.detectChanges();
+    expect(brief.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[data-testid="overview-summary"]')).toBeNull();
+    toggle.click();
+    fixture.componentRef.setInput('job', baseJob({ taskKey: 'wp::next', summary: 'Next plan.' }));
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(brief.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('[data-testid="overview-agent-brief-body"]')).toBeNull();
   });
 
   it('keeps the server waiting reason visible in the loaded Overview title', async () => {

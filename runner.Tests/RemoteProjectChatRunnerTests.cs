@@ -67,6 +67,50 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
         Assert.Equal("codex-thread-1", parsed.ProviderThreadId);
     }
 
+    [Theory]
+    [InlineData(new[] { "First.", "Answer." }, false, "Answer.")]
+    [InlineData(new[] { "{}", "Here is the report: {}" }, false, "Here is the report: {}")]
+    [InlineData(new[] { "Answer.", "  " }, false, "Answer.")]
+    [InlineData(new string[0], false, "")]
+    [InlineData(new[] { "First.", "Partial." }, true, "Partial.")]
+    public void Codex_last_message_only_takes_the_last_non_empty_message(string[] messages, bool failed, string expected)
+    {
+        var lines = messages.Select(text => JsonSerializer.Serialize(
+            new { type = "item.completed", item = new { type = "agent_message", text } }));
+        if (failed) lines = lines.Append("""{"type":"turn.failed","error":{"message":"stream lost"}}""");
+
+        var parsed = RemoteProjectChatRunner.ParseCodex(
+            new ProcessResult(0, string.Join('\n', lines), ""), "gpt-6-sol", lastMessageOnly: true);
+
+        Assert.Equal(expected, parsed.ReplyText);
+        Assert.Equal(!failed, parsed.Success);
+        Assert.Equal(failed ? "stream lost" : null, parsed.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Codex_chat_turn_reports_every_message_joined_with_a_line_break()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var cli = await WriteFixtureAsync("fake-codex-two-messages", """
+            cat >/dev/null
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"I will look first."}}'
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"All is well."}}'
+            printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
+            """);
+        var options = Options(cli);
+        var handler = new CompletionHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+
+        Assert.Equal(0, await new RemoteProjectChatRunner(options, client, _output.WriteLine)
+            .RunAsync(Work(origin, "claude") with { CliType = "codex", Model = "gpt-5.5" }, CancellationToken.None));
+
+        using var completion = JsonDocument.Parse(handler.CompletionJson!);
+        Assert.Equal("I will look first.\nAll is well.", completion.RootElement.GetProperty("replyText").GetString());
+    }
+
     [Fact]
     public async Task Concurrent_chat_checkouts_are_isolated_and_idle_checkout_is_cleaned_for_reuse()
     {
@@ -229,8 +273,7 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
     private async Task<string> WriteFixtureAsync(string name, string body)
     {
         var path = Path.Combine(_root, name);
-        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + body + "\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(path, "#!/bin/sh\n" + body + "\n");
         return path;
     }
 
@@ -258,7 +301,7 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var path = Path.Combine(_root, "fake-codex");
-        await File.WriteAllTextAsync(path, """
+        ExecutableScript.Write(path, """
             #!/bin/sh
             cat >/dev/null
             printf '{"type":"thread.started","thread_id":"thread-fixture"}\n'
@@ -267,8 +310,6 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
             printf '{"type":"item.completed","item":{"type":"agent_message","text":"tool-output cwd=%s"}}\n' "$PWD"
             printf '{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2,"cached_input_tokens":1}}\n'
             """);
-        var chmod = await ProcessRunner.RunAsync("chmod", ["u+x", path], workingDirectory: _root);
-        Assert.True(chmod.Success, $"chmod failed ({chmod.ExitCode}): {chmod.StdErr}");
         return path;
     }
 

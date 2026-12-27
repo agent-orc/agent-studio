@@ -25,10 +25,14 @@ internal static class IntegrationCompilePlan
         foreach (var path in paths)
         {
             // Every path needs a repository-owned scope; unknown/shared inputs keep the full build.
+            // A document outside every row selects no build. A deleted one keeps the full build,
+            // because some documents are embedded in assemblies.
             var matches = rows.Where(row => row.Paths.Any(prefix => ProjectTestSelectionPolicy.Matches(path, prefix))).ToArray();
-            if (matches.Length == 0) return null;
+            if (matches.Length == 0
+                && !(DocsOnlyDeliveryPolicy.IsDocsPath(path) && File.Exists(Path.Combine(repository, path)))) return null;
             selected.AddRange(matches);
         }
+        if (selected.Count == 0) return null;
         var builds = selected.SelectMany(row => row.Build).Distinct()
             .Select(index => definition.Commands.Build[index]).ToHashSet(StringComparer.Ordinal);
         var selection = new StagedVerifyPlan(plan.Commands.Where(command => command.Kind == VerifyCommandKind.Build

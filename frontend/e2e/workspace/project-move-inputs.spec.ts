@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const EMPTY_GROUPED = {
@@ -72,6 +71,14 @@ async function installRoutes(
   await page.route('**/api/v1/workspaces**', route => json(route, workspaces));
   await page.route('**/api/v1/projects', route => json(route, registryProjects));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, route => json(route, { projects: {} }));
+  // Per-project reads the shell starts for every registered project; the
+  // catch-all's [] would raise the application error dialog over the list.
+  await page.route('**/api/projects/*/milestones*', route => json(route, {
+    milestones: [], days: [], summary: { unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
+      teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  }));
+  await page.route('**/api/projects/*/goals', route => json(route, { projectName: '', folder: '', count: 0, items: [], invalid: [] }));
+  await page.route('**/api/projects/*/deploy/lanes', route => json(route, { projectId: '', releaseDepth: 0, columns: [] }));
   await page.route('**/api/environment**', route => json(route, {
     isDev: false, devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false },
   }));
@@ -110,14 +117,13 @@ async function installRoutes(
 
 async function openApp(page: Page): Promise<void> {
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  // The former Explorer tree is the Projects page (AGT-5019).
-  await openProjectDirectory(page);
-  await expect(page.getByTestId('studio-explorer-workspace-head')).toBeVisible();
+  await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 20_000 });
 }
 
+/** Settings > Workspaces by its deep link; the catch-all leaves the other settings sections without data. */
 async function openWorkspaces(page: Page): Promise<void> {
-  await openWorkspaceSettings(page);
-  await selectWorkspaceSettingsSection(page, 'security', 'workspaces');
+  await page.evaluate(() => { window.location.hash = '#/workspace/settings/workspaces'; });
+  await expect(page.getByTestId('workspace-management')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('settings-workspaces')).toBeVisible();
 }
 
@@ -134,6 +140,11 @@ async function mouseDrag(page: Page, source: Locator, target: Locator): Promise<
   await page.mouse.down();
   await page.mouse.move(from!.x + from!.width / 2 + 12, from!.y + from!.height / 2 + 12, { steps: 3 });
   await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 });
+  // A workspace passed on the way can take the drag placeholder and grow,
+  // shifting the target; aim again where the target sits now.
+  const settled = await target.boundingBox();
+  expect(settled).not.toBeNull();
+  await page.mouse.move(settled!.x + settled!.width / 2, settled!.y + settled!.height / 2, { steps: 2 });
 }
 
 async function touchDrag(page: Page, source: Locator, target: Locator): Promise<void> {
@@ -162,27 +173,6 @@ async function touchDrag(page: Page, source: Locator, target: Locator): Promise<
 }
 
 test.describe('project move input paths', () => {
-  test('a registered project with no workspace moves out of Unassigned', async ({ page }) => {
-    const observations = await installRoutes(page, '');
-    await openApp(page);
-
-    const unassigned = page.getByTestId('studio-explorer-ws-drop-__unassigned__');
-    const projectRow = page.getByTestId('studio-explorer-project-row-Pointer Project');
-    const target = page.getByTestId('studio-explorer-ws-drop-WS-A');
-    await expect(unassigned.getByTestId('studio-explorer-project-Pointer Project')).toBeVisible();
-    await expect(projectRow).not.toHaveAttribute('aria-disabled', 'true');
-
-    await mouseDrag(page, projectRow, target);
-    await expect(target).toHaveClass(/drop-target/);
-    await page.mouse.up();
-
-    await expect.poll(() => observations).toEqual([
-      { projectId: 'PROJ-POINTER', workspaceId: 'WS-A' },
-    ]);
-    await expect(target.getByTestId('studio-explorer-project-row-Pointer Project')).toBeVisible();
-    await expect(page.getByTestId('studio-explorer-ws-drop-__unassigned__')).toHaveCount(0);
-  });
-
   test('Settings can move a registered project out of Unassigned without making the bucket a target', async ({ page }) => {
     const observations = await installRoutes(page, '');
     await openApp(page);
@@ -239,28 +229,28 @@ test.describe('project move input paths', () => {
     await expect(unassigned.getByTestId('settings-project-row')).toBeVisible();
   });
 
-  test('mouse pointer moves in Explorer and Settings, and the menu path remains available', async ({ page }, testInfo) => {
+  test('mouse pointer moves in Settings, and the menu path remains available', async ({ page }, testInfo) => {
     const observations = await installRoutes(page);
     await openApp(page);
-    const explorerSource = page.getByTestId('studio-explorer-project-row-Pointer Project');
-    const explorerSourceWorkspace = page.getByTestId('studio-explorer-ws-drop-WS-A');
-    const explorerTarget = page.getByTestId('studio-explorer-ws-drop-WS-B');
-    await expect(explorerSource).toBeVisible();
-    await mouseDrag(page, explorerSource, explorerSourceWorkspace);
-    await expect(explorerSourceWorkspace).not.toHaveClass(/drop-target/);
+    await openWorkspaces(page);
+    const alpha = settingsWorkspace(page, 'Alpha Workspace');
+    const beta = settingsWorkspace(page, 'Beta Workspace');
+    const source = alpha.getByTestId('settings-project-row');
+    await expect(source).toBeVisible();
+
+    // The project's own workspace is not a drop target.
+    await mouseDrag(page, source, alpha);
+    await expect(alpha).not.toHaveClass(/drop-target/);
     await page.mouse.up();
     expect(observations).toHaveLength(0);
-    await expect(explorerSourceWorkspace.getByTestId('studio-explorer-project-row-Pointer Project')).toBeVisible();
+    await expect(alpha.getByTestId('settings-project-row')).toBeVisible();
 
-    await mouseDrag(page, explorerSource, explorerTarget);
-    await expect(explorerTarget).toHaveClass(/drop-target/);
+    await mouseDrag(page, alpha.getByTestId('settings-project-row'), beta);
+    await expect(beta).toHaveClass(/drop-target/);
     await page.mouse.up();
     await expect.poll(() => observations.length).toBe(1);
-    await expect(explorerTarget.getByTestId('studio-explorer-project-row-Pointer Project')).toBeVisible();
+    await expect(beta.getByTestId('settings-project-row')).toBeVisible();
 
-    await openWorkspaces(page);
-    const beta = settingsWorkspace(page, 'Beta Workspace');
-    const alpha = settingsWorkspace(page, 'Alpha Workspace');
     await mouseDrag(page, beta.getByTestId('settings-project-row'), alpha);
     await expect(alpha).toHaveClass(/drop-target/);
     await page.mouse.up();
@@ -315,17 +305,16 @@ test.describe('project move input paths', () => {
 test.describe('project move touch emulation', () => {
   test.use({ hasTouch: true, viewport: { width: 1440, height: 900 } });
 
-  test('touch moves a project in both Explorer and Settings', async ({ page }) => {
+  test('touch moves a project between workspaces in Settings', async ({ page }) => {
     const observations = await installRoutes(page);
     await openApp(page);
-    const explorerTarget = page.getByTestId('studio-explorer-ws-drop-WS-B');
-    await touchDrag(page, page.getByTestId('studio-explorer-project-row-Pointer Project'), explorerTarget);
-    await expect.poll(() => observations.length).toBe(1);
-    await expect(explorerTarget.getByTestId('studio-explorer-project-row-Pointer Project')).toBeVisible();
-
     await openWorkspaces(page);
     const beta = settingsWorkspace(page, 'Beta Workspace');
     const alpha = settingsWorkspace(page, 'Alpha Workspace');
+    await touchDrag(page, alpha.getByTestId('settings-project-row'), beta);
+    await expect.poll(() => observations.length).toBe(1);
+    await expect(beta.getByTestId('settings-project-row')).toBeVisible();
+
     await touchDrag(page, beta.getByTestId('settings-project-row'), alpha);
     await expect.poll(() => observations.length).toBe(2);
     expect(observations.map(item => item.workspaceId)).toEqual(['WS-B', 'WS-A']);

@@ -42,16 +42,17 @@ public sealed class HostQuotaReaderTests
             startup = startup.Replace("REDRAW", form == "partial"
                 ? """printf '\033(B\017\033[?2004h\033[1D\033[4B\r\033[1C\033[4A \r\033[1C\033[1B❯\r\r\n\r\n\r\n\033[1C\033[3A'"""
                 : """printf '%s\r\n' '  No, exit' '❯ Yes, I trust this folder'""");
-            await File.WriteAllTextAsync(executable, "#!/bin/sh\nstty raw -echo\n" + startup + "\n" + $$"""
+            ExecutableScript.Write(executable, "#!/bin/sh\nstty raw -echo\n" + startup + "\n" + $$"""
                 printf '%s\r\n' 'Claude Code v{{version}}' '{{footer}}'
                 [ "$(dd bs=1 count=7 2>/dev/null | od -An -tx1 | tr -d ' \n')" = '2f75736167650d' ] || exit 25
                 printf '%s\r\n' 'Current session 12% used' 'Current week (all models) 27% used'
                 sleep 2
                 """);
-            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token);
+            var lines = new List<string>();
+            var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token, lines.Add);
             Assert.Null(reading.Error);
+            Assert.Equal($"host quota claude (CLI {version}): week 27 %, five hours 12 %", Assert.Single(lines));
             Assert.Equal(version, reading.CliVersion);
             Assert.Equal(2, reading.Windows.Count);
             Assert.Equal(12, reading.Windows[0].UsedPct);
@@ -71,7 +72,7 @@ public sealed class HostQuotaReaderTests
         try
         {
             var executable = Path.Combine(directory.FullName, "claude");
-            await File.WriteAllTextAsync(executable, """
+            ExecutableScript.Write(executable, """
                 #!/bin/sh
                 stty raw -echo
                 printf '%s\r\n' 'Claude Code v2.1.354' '? for shortcuts'
@@ -79,7 +80,6 @@ public sealed class HostQuotaReaderTests
                 printf '%s\r\n' 'Current session private account information'
                 sleep 2
                 """);
-            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             var warnings = new List<string>();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token, warnings.Add);
@@ -102,12 +102,11 @@ public sealed class HostQuotaReaderTests
         try
         {
             var executable = Path.Combine(directory.FullName, "claude");
-            await File.WriteAllTextAsync(executable, """
+            ExecutableScript.Write(executable, """
                 #!/bin/sh
                 echo 'private account information'
                 exit 23
                 """);
-            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             var warnings = new List<string>();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token, warnings.Add);
@@ -152,7 +151,7 @@ public sealed class HostQuotaReaderPanelTests
         AssertRecordedWindows(reading);
         Assert.Equal("2.1.354", reading.CliVersion);
         Assert.Equal("Max", reading.Plan);
-        Assert.Empty(warnings);
+        Assert.Equal("host quota claude (CLI 2.1.354): week 27 %, five hours 12 %", Assert.Single(warnings));
     }
 
     [Fact]
@@ -187,7 +186,7 @@ public sealed class HostQuotaReaderPanelTests
             sleep 20
             """);
         AssertRecordedWindows(reading);
-        Assert.Empty(warnings);
+        Assert.Equal("host quota claude (CLI 2.1.354): week 27 %, five hours 12 %", Assert.Single(warnings));
     }
 
     [Fact]
@@ -299,9 +298,8 @@ public sealed class HostQuotaReaderPanelTests
             foreach (var (name, output) in Recording)
                 await File.WriteAllTextAsync(Path.Combine(directory.FullName, name), output);
             var executable = Path.Combine(directory.FullName, "claude");
-            await File.WriteAllTextAsync(executable,
+            ExecutableScript.Write(executable,
                 $"#!/bin/sh\nstty raw -echo\ncd '{directory.FullName}'\n{script}\n");
-            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             var warnings = new List<string>();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token, warnings.Add);

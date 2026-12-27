@@ -1,5 +1,5 @@
 import { test, Page } from '@playwright/test';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectsPage, openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * Layout review sweep — drives the app through its primary surfaces in
@@ -36,12 +36,14 @@ async function takeShot(page: Page, name: string): Promise<void> {
 }
 
 async function openProject(page: Page): Promise<boolean> {
-  // The Projects page lists projects as collapsible tree-rows. A double
-  // click on the first one opens its board.
-  const directory = await openProjectDirectory(page);
-  const treeRows = directory.locator('button[data-testid^="studio-explorer-project-"]').first();
-  if (await treeRows.count() === 0) return false;
-  await treeRows.dblclick();
+  // The Projects page portfolio opens the first project's page; the sidebar
+  // Taskboard then opens the board scoped to that project.
+  const directory = await openProjectsPage(page);
+  const firstProject = directory.getByTestId('work-project-open').first();
+  if (await firstProject.count() === 0) return false;
+  await firstProject.click();
+  await page.getByTestId('project-shell').waitFor();
+  await openSidebarItem(page, 'taskboard');
   await page.waitForTimeout(300);
   return true;
 }

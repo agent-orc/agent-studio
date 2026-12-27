@@ -42,6 +42,8 @@ describe('CreateTaskFormService', () => {
     });
     const form = TestBed.inject(CreateTaskFormService);
     form.newTitle = 'Draft';
+    form.newShortVersion.set('  Please check the receipt.  ');
+    form.newSummary = 'The full plan stays separate.';
     form.newModel.set('prefilled-model');
     form.newThinkingLevel.set('high');
     form.modelSelectionExplicit.set(explicit);
@@ -49,6 +51,10 @@ describe('CreateTaskFormService', () => {
     form.submit();
 
     const request = createJob.mock.calls[0][0] as CreateTaskRequest;
+    expect(request.shortVersion).toBe('Please check the receipt.');
+    expect(request.summary).toBe('The full plan stays separate.');
+    form.cancel();
+    expect(form.newShortVersion()).toBe('');
     expect(request.model).toBe('prefilled-model');
     expect(request.thinkingLevel).toBe('high');
     expect(request.modelExplicit).toBe(expected);

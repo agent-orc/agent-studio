@@ -23,15 +23,16 @@ async function render(group: LaneCardGroup) {
 
 describe('LaneGroupHeadComponent', () => {
   it('shows a review split as label and count without actions', async () => {
-    const root = await render({ key: 'human', kind: 'human', label: 'Human review', icon: '👤', testid: 'review-subsection-human', jobs: [card('a')] });
+    const root = await render({ key: 'human', kind: 'human', label: 'Human review', icon: 'user', testid: 'review-subsection-human', jobs: [card('a')] });
     expect(root.querySelector('[data-testid="lane-group-label"]')?.textContent?.trim()).toBe('Human review');
     expect(root.querySelector('[data-testid="lane-group-count"]')?.textContent?.trim()).toBe('1');
+    expect(root.querySelector('app-icon')?.getAttribute('data-icon')).toBe('user');
     expect(root.querySelector('app-bulk-lane-actions')).toBeNull();
   });
 
   it('shows an escalation burst with its cause, start time and bulk actions (AGT-3585)', async () => {
     const root = await render({
-      key: 'k', kind: 'burst', label: 'Missing Delivery', icon: '', testid: 'escalation-burst', jobs: [card('a'), card('b')],
+      key: 'k', kind: 'burst', label: 'Missing Delivery', icon: null, testid: 'escalation-burst', jobs: [card('a'), card('b')],
       burst: { cause: 'missing-delivery', since: '2026-11-09T09:23:00.000Z' },
     });
     const head = root.querySelector<HTMLElement>('[data-testid="lane-group-head"]')!;

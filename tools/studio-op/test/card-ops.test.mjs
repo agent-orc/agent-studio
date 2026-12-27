@@ -334,6 +334,22 @@ test('delete needs --yes, refuses a started card, and prints what Studio deleted
   assert.equal((await run(['card', 'AGT-4755'])).code, 5);
 });
 
+test('short-version reads and writes one card and travels with creation', async t => {
+  const entry = { card: card('AGT-4782', { state: '2-ready' }) };
+  const { run, studio } = await fixture(t, { 'AGT-4782': entry });
+  const text = 'Find your receipts faster.';
+  const set = await run(['short-version', 'AGT-4782', text]);
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal((await run(['short-version', 'AGT-4782'])).data.shortVersion, text);
+  entry.card.shortVersionGenerated = true;
+  assert.equal((await run(['short-version', 'AGT-4782'])).data.shortVersionGenerated, true);
+  const created = await run(['create', '--project', 'Demo App', '--title', 'Receipts', '--short-version', text]);
+  assert.equal(created.code, 0, created.stderr);
+  assert.equal(studio.requests.find(r => r.method === 'POST' && r.path === '/api/tasks/').body.shortVersion, text);
+  assert.equal((await run(['short-version', 'AGT-4782', 'x'.repeat(281)])).code, 2);
+  assert.equal((await run(['short-version', 'AGT-4782', 'One. Two. Three. Four.'])).code, 2);
+});
+
 test('summary sets the short summary; create --summary sends it; long or empty summaries are refused', async t => {
   const entry = { card: card('AGT-4782', { state: '2-ready' }) };
   const { run, studio } = await fixture(t, { 'AGT-4782': entry, 'AGT-4783': { card: card('AGT-4783', { state: '3-progress' }), liveRuns: 1 } });

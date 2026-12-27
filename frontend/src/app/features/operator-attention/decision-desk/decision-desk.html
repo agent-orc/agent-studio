@@ -98,9 +98,13 @@
           @if (row.item.decisionId; as decisionId) { <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a> }
           @if (row.item.enrollmentRequest; as request) {
             <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
+          } @else if (row.item.pendingRelease; as release) {
+            <app-pending-release [item]="row.item" [release]="release" (released)="refresh()" />
           } @else if (data) {
-            <p class="question-context">{{ data.whyNow }}</p>
-            @if (data.personStep; as step) {
+            @if (!approvalId()) { <p class="question-context">{{ data.whyNow }}</p> }
+            @if (approvalId(); as approval) {
+              <app-approval-decision [approvalId]="approval" [headline]="false" (decided)="refresh()" />
+            } @else if (data.personStep; as step) {
               <app-person-required-step [step]="step" (recheck)="refresh()" />
             } @else {
               <section class="desk-recommendation" aria-labelledby="desk-recommendation">

@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { HttpClient } from '@angular/common/http';
 import { AuthSessionState } from '../../../../services/auth.service';
 import { QualityStudioService } from '../../../../services/quality-studio.service';
@@ -8,6 +10,7 @@ interface Connection { internalBaseUrl: string; publicUrl: string; serviceClient
 @Component({
   selector: 'app-quality-studio-connection-settings',
   standalone: true,
+  imports: [SettingGroupComponent, SettingRowComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './quality-studio-connection-settings.component.html',
   styleUrl: './quality-studio-connection-settings.component.scss',

@@ -113,6 +113,7 @@ Create a job. Body:
   "agent": "codex",
   "cliType": "codex",
   "watchPath": "C:\\Projects\\agent-taskboard-workspace\\projects\\agent-taskboard",
+  "shortVersion": "People can see what changed before they open the full card.",
   "summary": "Optional plain-text summary for people.",
   "promptMarkdown": "..."
 }
@@ -140,6 +141,16 @@ Move a job to another lane. Body:
 ```
 
 Returns `200` (empty body). 404 if slug not found at the resolved watchPath.
+
+### `PUT /api/tasks/{jobId}/short-version?watchPath=...`
+
+Send `{ "shortVersion": "…" }` to replace the first text readers see. The same
+optional string works on create and each batch entry. Use at most 280 characters
+and three short sentences. The field is required on update. Invalid text returns 400 with `invalid-short-version`.
+Null or blank clears the manual text. The response includes `shortVersion`,
+`shortVersionGenerated: false` and `revision`. Read the text and generation flag
+from the card's `info` on detail or from a board row. An omitted field on an
+older card lets Studio show the first sentence of the summary.
 
 ### `PUT /api/tasks/{jobId}/summary?watchPath=...`
 
@@ -460,7 +471,7 @@ Settings > Access. It reaches the operator surface:
 
 | Need | Routes |
 |---|---|
-| Board, cards, decisions | `GET /api/tasks/grouped`, `GET /api/tasks/{id}`, `GET /api/runner/{project}/pending-decisions`, `GET /api/projects/{project}/review-decisions-pending`, `GET /api/watcher/*`, `GET /api/runner/orchestrator-feed` |
+| Board, cards, decisions | `GET /api/tasks/grouped`, `GET /api/tasks/{id}`, `GET /api/runner/{project}/pending-decisions`, `GET /api/projects/{project}/review-decisions-pending`, `GET /api/watcher/*`, `GET /api/runner/orchestrator-feed` (shortened texts, `ETag`), `GET /api/runner/orchestrator-feed/entry` (one full entry) |
 | Batch gate | `GET /api/projects/{project}/batch-gate/state`, `/report`, `/queue-stalls`; `POST .../batch-gate/members/{key}/eject`, `POST .../batch-gate/close-now` |
 | Continue and steer | `POST /api/tasks/{id}/continue` (`mode`: `continue` or `steer`) |
 | Lane moves and acceptance | `POST /api/tasks/{id}/move`, `POST /api/tasks/batch-move` |

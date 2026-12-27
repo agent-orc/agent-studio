@@ -1,0 +1,13 @@
+<div class="setting-row__text">
+  @if (label() && controlId()) {
+    <label class="setting-row__label" [attr.for]="controlId()">{{ label() }}</label>
+  } @else if (label()) {
+    <span class="setting-row__label">{{ label() }}</span>
+  }
+  @if (hint()) { <p class="setting-row__hint">{{ hint() }}</p> }
+  <ng-content select="[settingHint]" />
+</div>
+<div class="setting-row__control">
+  <ng-content />
+  @if (source()) { <small class="setting-row__source">{{ source() }}</small> }
+</div>

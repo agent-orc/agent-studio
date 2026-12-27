@@ -2,13 +2,14 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
-import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 /**
  * End-to-end coverage for the "create + delete workspace" flow using the
  * F45b workspace registry (POST /api/workspaces):
- *   - The "+ Add workspace" button in the Explorer header opens the
- *     create dialog.
+ *   - The "+ New workspace" button in Settings > Workspaces opens the
+ *     create dialog (the Projects page workspace tree was removed in
+ *     AGT-5388).
  *   - Empty / duplicate names are rejected client-side; valid names
  *     POST to /api/workspaces and the new entry appears in the
  *     settings workspace list without a page reload.
@@ -66,7 +67,7 @@ async function purgeWatchPath(name: string): Promise<void> {
   } catch { /* not present, ignore */ }
 }
 
-test('create workspace via "+" button persists to registry and shows in settings', async ({ page }) => {
+test('create workspace via "+ New workspace" persists to registry and shows in settings', async ({ page }) => {
   const newName = uniqueName('e2e-ws');
   const expectedId = `ws-${slugFor(newName)}`;
   test.info().annotations.push({ type: 'workspace-name', description: newName });
@@ -75,9 +76,8 @@ test('create workspace via "+" button persists to registry and shows in settings
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
 
-    await openProjectDirectory(page);
-    const addButton = page.getByTestId('studio-projects-add-workspace');
-    await addButton.click();
+    const management = await openWorkspaceManagement(page);
+    await management.getByTestId('settings-workspace-create').click();
 
     const dialog = page.getByTestId('workspace-create-dialog');
     await expect(dialog).toBeVisible();
@@ -103,14 +103,10 @@ test('create workspace via "+" button persists to registry and shows in settings
     expect(created).toBeTruthy();
     expect(created!.isDefault).toBe(false);
 
-    // Open the Settings panel and verify the workspace row appears.
-    // The new workspace sorts after the default (which has inline
-    // project rows and can be tall), so scroll it into view first.
-    await openWorkspaceSettings(page);
-    // AGT-2035: workspace management moved into the Workspaces section of the
-    // consolidated Settings view.
-    await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
-    const wsList = page.getByTestId('settings-workspaces-list');
+    // The workspace row appears in the list without a reload. The new
+    // workspace sorts after the default (which has inline project rows and
+    // can be tall), so scroll it into view first.
+    const wsList = management.getByTestId('settings-workspaces-list');
     await expect(wsList).toBeVisible({ timeout: 5_000 });
     const wsRow = wsList.getByTestId('settings-workspace-rename').filter({ hasText: newName });
     await wsRow.scrollIntoViewIfNeeded();
@@ -121,9 +117,8 @@ test('create workspace via "+" button persists to registry and shows in settings
     // Reload and verify persistence survives a page refresh.
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
-    await openWorkspaceSettings(page);
-    await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
-    const wsListAfter = page.getByTestId('settings-workspaces-list');
+    const managementAfter = await openWorkspaceManagement(page);
+    const wsListAfter = managementAfter.getByTestId('settings-workspaces-list');
     await expect(wsListAfter).toBeVisible({ timeout: 5_000 });
     const wsRowAfter = wsListAfter.getByTestId('settings-workspace-rename').filter({ hasText: newName });
     await wsRowAfter.scrollIntoViewIfNeeded();
@@ -147,8 +142,8 @@ test('create dialog rejects empty + duplicate names client-side', async ({ page 
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
 
-    await openProjectDirectory(page);
-    await page.getByTestId('studio-projects-add-workspace').click();
+    const management = await openWorkspaceManagement(page);
+    await management.getByTestId('settings-workspace-create').click();
     const dialog = page.getByTestId('workspace-create-dialog');
     await expect(dialog).toBeVisible();
 
@@ -189,7 +184,7 @@ test('delete is blocked + tooltipped while the workspace still has jobs', async 
   test.skip(busyName === null, 'No populated workspace available to exercise the busy-delete guard.');
 
   const slug = slugFor(busyName!);
-  await page.goto(`/#/projects/${slug}/settings`);
+  await page.goto(`/#/projects/${slug}/settings/general`);
   await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('project-detail-workspace')).toBeVisible();
 

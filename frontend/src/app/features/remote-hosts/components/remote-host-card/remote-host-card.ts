@@ -42,6 +42,7 @@ import {
   type RemoteChatUsage,
 } from '../../models/remote-host.model';
 import { freshHostTelemetry, latestHostTelemetry } from '../../models/running-truth';
+import { HostCodingPauseComponent } from '../host-coding-pause/host-coding-pause';
 import { claimLoadGateLabel } from '../../models/claim-load-gate';
 import { reviewImageComparison, shortImageDigest, type ReviewImageComparison, type StableReleaseIdentity } from '../../models/host-release-drift';
 import { reviewUpdateTarget } from '../../models/review-host-update';
@@ -79,6 +80,7 @@ interface Meter {
   selector: 'app-remote-host-card',
   standalone: true,
   imports: [
+    HostCodingPauseComponent,
     HostNameEditorComponent,
     DatePipe,
     AppTooltipDirective,

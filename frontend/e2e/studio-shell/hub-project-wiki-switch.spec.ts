@@ -2,7 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme, type Theme } from '../helpers/theme';
-import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { openProjectDestination, openProjectPage, openSidebarItem } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -18,9 +18,9 @@ import { stubMockedStudioSession } from '../helpers/mocked-shell';
  *
  * This spec is fully MOCKED (no backend): it stubs `/api/**` + `/hubs/**`
  * so it reproduces the surface deterministically and captures labelled
- * `--mocked` screenshots for review. In the Increment 3 shell (AGT-5019) the
- * project rows live on the Projects page and the sidebar Overview and Wiki
- * items reach the same Hub sections. The strict unit assertions live in
+ * `--mocked` screenshots for review. In the Increment 3 shell the project
+ * page opens from the Projects page portfolio (AGT-5388) and the sidebar
+ * Overview and Wiki items reach the same Hub sections. The strict unit assertions live in
  * `studio-tab-state.service.spec.ts` and `project-hub-view.component.spec.ts`.
  *
  * Screenshots land in HUB_SWITCH_SHOT_DIR (the job folder's results/ when
@@ -260,22 +260,11 @@ async function gotoStudio(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded');
   await page.evaluate(() => {
     try { localStorage.removeItem('atp.studio.tabs.v1'); } catch { /* ignore */ }
-    try { localStorage.removeItem('atp.studio.explorer.expanded'); } catch { /* ignore */ }
   });
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
   if (screenshotTheme) await setTheme(page, screenshotTheme);
-}
-
-/** Open the Projects page and expand the seeded project so its Board / Hub / Wiki rows show. */
-async function expandProject(page: Page): Promise<void> {
-  await openProjectDirectory(page);
-  const row = hubRow(page);
-  if (!(await row.count()) || !(await row.isVisible())) {
-    await page.getByTestId(`studio-explorer-project-${PROJECT}`).first().click();
-  }
-  await expect(row).toBeVisible({ timeout: 5_000 });
 }
 
 /** Keys of the views the shell keeps, read from its persisted state. */
@@ -289,8 +278,6 @@ async function storedViewKeys(page: Page): Promise<string[]> {
   });
 }
 
-const hubRow = (page: Page) => page.getByTestId(`studio-explorer-project-hub-${PROJECT}`);
-const wikiRow = (page: Page) => page.getByTestId(`studio-explorer-project-wiki-${PROJECT}`);
 const rail = (page: Page, key: string) => page.getByTestId(`project-shell-rail-${key}`);
 /** AGT-5022: the Wiki is a page of its own, without the project hub rail. */
 const wikiPage = (page: Page) => page.getByTestId('project-shell-panel-wiki');
@@ -334,23 +321,20 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
   test('Wiki open → click Project → lands on Overview; then → Wiki again', async ({ page }) => {
     fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
     await gotoStudio(page);
-    await expandProject(page);
 
-    // 1) Open the Wiki first: the Hub opens deep-linked to the Wiki rail.
-    await wikiRow(page).click();
+    // 1) Open the Wiki first: the project page from the Projects portfolio, then its Wiki rail.
+    await openProjectDestination(page, PROJECT, 'wiki');
     await expect(wikiPage(page)).toBeVisible({ timeout: 15_000 });
     await shot(page, '01-wiki-open--mocked.png');
 
-    // 2) The bug: with the Hub already open, clicking "Deck" used to do
-    //    nothing. It must now move the rail to Overview.
-    await expandProject(page);
-    await hubRow(page).click();
+    // 2) The bug: with the Hub already open on the Wiki, opening the project
+    //    used to do nothing. It must now move the rail to Overview.
+    await openProjectPage(page, PROJECT);
     await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
     await shot(page, '02-clicked-project-now-overview--mocked.png');
 
     // 3) And the reverse direction: from Overview, "Wiki" moves back.
-    await expandProject(page);
-    await wikiRow(page).click();
+    await openProjectDestination(page, PROJECT, 'wiki');
     await expect(wikiPage(page)).toBeVisible({ timeout: 5_000 });
     await shot(page, '03-clicked-wiki-back-to-wiki--mocked.png');
 
@@ -360,8 +344,7 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
 
   test('Hub rail Wiki click opens a distinct Wiki view', async ({ page }) => {
     await gotoStudio(page);
-    await expandProject(page);
-    await hubRow(page).click();
+    await openProjectPage(page, PROJECT);
     await expect(rail(page, 'overview')).toHaveAttribute('aria-current', 'page');
 
     await rail(page, 'wiki').click();

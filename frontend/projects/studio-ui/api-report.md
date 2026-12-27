@@ -855,6 +855,8 @@ export interface PaneTabDef {
     readonly modifier?: string;
 }
 export type PaneTabsVariant = 'header' | 'pill';
+/** What a header strip does with tabs that do not fit: collect them in a menu, or scroll inside itself. */
+export type PaneTabsOverflow = 'menu' | 'scroll';
 /**
  * Shared tab control used by panes that surface multiple sub-views in a
  * single header. Two visual variants:
@@ -886,6 +888,8 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     readonly panelId: import("@angular/core").InputSignal<string>;
     /** Minimum readable width reserved for each inline tab. */
     readonly minimumTabWidth: import("@angular/core").InputSignal<number>;
+    /** Handling of header tabs that do not fit the strip. */
+    readonly overflow: import("@angular/core").InputSignal<PaneTabsOverflow>;
     readonly tabChange: import("@angular/core").OutputEmitterRef<string>;
     readonly overflowOpen: import("@angular/core").WritableSignal<boolean>;
     readonly overflowAnchor: import("@angular/core").WritableSignal<HTMLElement | null>;
@@ -903,6 +907,8 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     ngOnDestroy(): void;
     private scheduleMeasurement;
     private measureTabs;
+    /** Bring the active tab into the scrolling strip without moving any outer scroller. */
+    private revealActiveTab;
     trackTab(_index: number, tab: PaneTabDef): string;
     tabClass(tab: PaneTabDef): Record<string, boolean>;
     onClick(tab: PaneTabDef): void;
@@ -1181,6 +1187,43 @@ export declare class SegmentedControlComponent<T extends string | number = strin
 }
 ```
 
+## components/setting-group/setting-group.component.d.ts
+
+```ts
+/**
+ * AGT-5459: one group of the project settings, a heading and one card below it.
+ * The card holds `<sui-setting-row>` elements with a thin line between them.
+ * An element marked `settingGroupAside` sits at the end of the heading line.
+ */
+export declare class SettingGroupComponent {
+    readonly heading: import("@angular/core").InputSignal<string>;
+    /** One sentence for the whole group; a single setting explains itself in its row. */
+    readonly description: import("@angular/core").InputSignal<string>;
+    readonly headingId: string;
+}
+```
+
+## components/setting-row/setting-row.component.d.ts
+
+```ts
+/**
+ * AGT-5459: one row in the card of a `<sui-setting-group>`. The label and one
+ * muted sentence stand left, the projected control right; below 768 px the
+ * control follows the sentence over the full width. `block` keeps the content
+ * below the label at every width, for tables, code and lists. Text that needs
+ * markup or a live region goes into an element marked `settingHint`.
+ */
+export declare class SettingRowComponent {
+    readonly label: import("@angular/core").InputSignal<string>;
+    readonly hint: import("@angular/core").InputSignal<string>;
+    /** Id of the projected control; the label then names it. */
+    readonly controlId: import("@angular/core").InputSignal<string>;
+    /** Where an inherited value comes from. */
+    readonly source: import("@angular/core").InputSignal<string>;
+    readonly block: import("@angular/core").InputSignal<boolean>;
+}
+```
+
 ## components/sidesheet/sidesheet.component.d.ts
 
 ```ts
@@ -1242,7 +1285,8 @@ export declare const STATUS_TONE_ICONS: Readonly<Record<StatusTone, StudioIconNa
  * tinted from the `--studio-status-*` tokens. The icon is decorative
  * (`aria-hidden`); the label is the accessible text. An optional `detail`
  * becomes a tooltip and makes the indicator focusable so keyboard users can
- * read it too. `compact` drops the tinted chip for dense rows and tables.
+ * read it too. Without `wrap` the label stays on one line; when it is cut off,
+ * the tooltip shows the full text. `compact` drops the tinted chip for dense rows and tables.
  *
  *   <app-status-indicator tone="success" label="Connected" />
  *
@@ -1307,6 +1351,8 @@ export declare class AppTooltipDirective implements OnDestroy {
     readonly appTooltip: import("@angular/core").InputSignal<string | null>;
     readonly appTooltipTestId: import("@angular/core").InputSignal<string | null>;
     readonly appTooltipDelay: import("@angular/core").InputSignal<number>;
+    /** Element whose text the tooltip shows first while that text is cut off. */
+    readonly appTooltipOverflow: import("@angular/core").InputSignal<HTMLElement | null>;
     readonly appTooltipLinks: import("@angular/core").InputSignal<readonly {
         label: string;
         href: string;
@@ -1321,6 +1367,8 @@ export declare class AppTooltipDirective implements OnDestroy {
     onFocusOut(event: FocusEvent): void;
     hide(): void;
     ngOnDestroy(): void;
+    /** Measured on demand, so a label needs no observer to follow its width. */
+    private content;
     private show;
     private readonly position;
     private addDescription;
@@ -1723,6 +1771,8 @@ export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';
 export * from './components/segmented-control/segmented-control.component';
+export * from './components/setting-group/setting-group.component';
+export * from './components/setting-row/setting-row.component';
 export * from './components/sidesheet/sidesheet.component';
 export * from './components/status-indicator/status-indicator.component';
 export * from './components/studio-icon/studio-icon.component';

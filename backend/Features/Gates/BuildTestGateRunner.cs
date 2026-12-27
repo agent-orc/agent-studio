@@ -96,6 +96,13 @@ public sealed record BuildTestGateRequest(
     /// <summary>Recent median slot-hold duration from the dispatcher, for preflight reporting.</summary>
     public double? EstimatedDurationSeconds { get; init; }
 
+    /// <summary>
+    /// AGT-5420: recent gate failures of the installation, set by a dispatcher
+    /// without a standalone Task Server. That dispatcher also records the
+    /// result, because the worker process cannot reach its store.
+    /// </summary>
+    public IReadOnlyList<FailureFingerprintHistoryDto>? FailureHistory { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public Action? OnMachineGateWaiting { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -1087,6 +1094,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                                 VerifyEcosystem.Custom, "", command, VerifyCommandShell.Bash, [])).ToArray()
                             : GatePreparationPlanner.Plan(workspace!, profile, commands);
                     IReadOnlyList<VerifyCommand> executionCommands = useTrainArtifact ? [IntegrationBackendGuardCheck.Command] : commands;
+                    var phaseRules = GateFullSuiteSchedule.PhaseRules(staged.Audit.Level,
+                        narrowCheck: request.NarrowCheck is not null,
+                        hostPart: request.Sharding?.Part is not null, executionCommands);
                     if (completed is null && executionCommands.Count > 0) deadline.Enter(GateRunPhases.Verification);
                     completed ??= executionCommands.Count == 0
                         ? Skipped(request.NarrowCheck is { } empty
@@ -1102,9 +1112,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                             [], projectPreparation, ct, ShardContext(request),
                             guardFirst: request.NarrowCheck is null, serverQuarantines: request.Quarantines,
                             stageContext: StageContext(request, plan),
-                            accelerateFullSuite: staged.Audit.Level == TestExecutionLevels.Full
-                                && request.NarrowCheck is null && request.Sharding?.Part is null
-                                && executionCommands.Any(command => command.Stage?.ParallelGroup is not null))
+                            parallelPhases: phaseRules.ParallelGroups,
+                            fullSuiteRules: phaseRules.FullSuiteRules)
                             .ConfigureAwait(false);
                     if (completed.VerdictSource != GateVerdictSource.CacheHit)
                     {
@@ -1476,21 +1485,26 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var prior = 0;
         var otherCards = 0;
         HttpClient? client = null;
+        void UseHistory(IEnumerable<FailureFingerprintHistoryDto> entries)
+        {
+            var history = entries.FirstOrDefault(entry =>
+                string.Equals(entry.Fingerprint, fingerprint, StringComparison.Ordinal));
+            prior = history?.Count ?? 0;
+            otherCards = history?.CardKeys.Count(card =>
+                !string.Equals(card, request.JobId, StringComparison.Ordinal)) ?? 0;
+            historyAvailable = true;
+        }
         try
         {
-            client = _failureHistoryClients?.CreateClient(TaskServerPlaneProxy.ClientName);
-            if (client is not null)
+            if (request.FailureHistory is { } supplied)
+                UseHistory(supplied);
+            else if ((client = _failureHistoryClients?.CreateClient(TaskServerPlaneProxy.ClientName)) is not null)
             {
                 var path = "/api/v1/failure-fingerprints?fingerprint=" +
                            Uri.EscapeDataString(fingerprint) + "&sinceUtc=" +
                            Uri.EscapeDataString(DateTime.UtcNow.AddHours(-24).ToString("O"));
-                var entries = await client.GetFromJsonAsync<FailureFingerprintHistoryDto[]>(path, ct)
-                    .ConfigureAwait(false) ?? [];
-                var history = entries.FirstOrDefault();
-                prior = history?.Count ?? 0;
-                otherCards = history?.CardKeys.Count(card =>
-                    !string.Equals(card, request.JobId, StringComparison.Ordinal)) ?? 0;
-                historyAvailable = true;
+                UseHistory(await client.GetFromJsonAsync<FailureFingerprintHistoryDto[]>(path, ct)
+                    .ConfigureAwait(false) ?? []);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -1564,7 +1578,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 using var response = await client.PostAsJsonAsync("/api/v1/failure-fingerprints",
                     new RecordFailureFingerprintRequest(
                         fingerprint, request.JobId!, request.Executor, "gate",
-                        $"gate:{request.GateId}:{request.JobId}:{original.GateRunId ?? Guid.NewGuid().ToString("N")}"), ct)
+                        FailureReportKey(request, original)), ct)
                     .ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
             }
@@ -1592,6 +1606,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                      $" confidence={diagnosis.Confidence:0.00}; " + string.Join("; ", diagnosis.Evidence),
         };
     }
+
+    internal static string FailureReportKey(BuildTestGateRequest request, BuildTestGateResult result)
+        => $"gate:{request.GateId}:{request.JobId}:{result.GateRunId ?? Guid.NewGuid().ToString("N")}";
 
     internal static bool ConfirmedTargetedFailure(BuildTestGateResult result)
         => ConfirmedTargetedChecks(result).Count > 0;
@@ -1962,6 +1979,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             $"{failed.Phase}\n{FailureOutputNormalizer.ReplaceRoots(failed.Command, roots)}\nexit={failed.ExitCode}\n{normalized}");
     }
 
+    /// <summary>What every <see cref="DiagnosticFingerprint"/> starts with.</summary>
+    internal const string DiagnosticFingerprintPrefix = "code:";
+
     /// <summary>
     /// The exact-subject lease and the clean-repeat clone are one directory
     /// below <see cref="ReviewWorkspaceRoot"/>; a diagnostic side restores into
@@ -2056,7 +2076,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         bool guardFirst = true,
         IReadOnlyList<ProjectTestQuarantine>? serverQuarantines = null,
         GateStageContext? stageContext = null,
-        bool accelerateFullSuite = false,
+        bool parallelPhases = false,
+        bool fullSuiteRules = false,
         bool compareFailedTests = false,
         bool diagnostic = false)
     {
@@ -2067,7 +2088,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var budget = new GateContentionBudget(timeout, runDeadline)
         {
             Stages = stageContext,
-            AllowExtension = !accelerateFullSuite && !diagnostic,
+            AllowExtension = !fullSuiteRules && !diagnostic,
             Extended = runDeadline is null ? null : runDeadline.Extend,
         };
         var output = new RingOutput(MaxOutputLines);
@@ -2085,11 +2106,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var quarantined = new List<TestQuarantineHit>();
         foreach (var issue in quarantine.Issues) output.AppendLine($"# test quarantine issue: {issue}");
         // A narrow check is already exactly the steps it repeats.
-        if (guardFirst) commands = GuardFirstGatePlan.Apply(commands, omitCoveredGuards: accelerateFullSuite);
+        if (guardFirst) commands = GuardFirstGatePlan.Apply(commands, omitCoveredGuards: fullSuiteRules);
         var shardSuites = sharding is null ? [] : stageContext?.Plan.Definition?.TestSuites ?? [];
         var testShards = new List<GateShardSuiteEvidence>();
         int? grantedProcessors = null;
-        var suiteHistory = accelerateFullSuite && stageContext is not null
+        var suiteHistory = fullSuiteRules && stageContext is not null
             ? _suiteDurations.Read(stageContext.Project)
             : null;
 
@@ -2183,9 +2204,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
         }
 
-        foreach (var group in GateFullSuiteSchedule.Groups(commands, accelerateFullSuite))
+        foreach (var group in GateFullSuiteSchedule.Groups(commands, parallelPhases, buildsOnly: !fullSuiteRules))
         {
-            using var capacity = accelerateFullSuite && sharding is not null
+            // Outside the full level only build phases take the host share;
+            // lint and tests keep the processors they had.
+            using var capacity = parallelPhases && sharding is not null
+                && (fullSuiteRules || group[0].Kind == VerifyCommandKind.Build)
                 ? await sharding.AcquireFullGateCapacity(ct).ConfigureAwait(false)
                 : null;
             if (capacity?.Processors is { } granted)
@@ -2208,7 +2232,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 .ConfigureAwait(false);
             var timeline = runs.SelectMany(run => run).OrderBy(item => item.Index).ToArray();
             var steps = timeline.Select(item => item.Step).ToArray();
-            if (accelerateFullSuite && sharding?.Part is null && suiteHistory is not null)
+            if (fullSuiteRules && sharding?.Part is null && suiteHistory is not null)
             {
                 var green = timeline
                     .Where(item => item.Step.FailureKind == BuildTestGateFailureKind.None && item.Step.Findings.Count == 0)

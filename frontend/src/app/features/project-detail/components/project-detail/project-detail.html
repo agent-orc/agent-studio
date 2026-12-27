@@ -1,4 +1,4 @@
-<section class="proj-detail" [attr.data-testid]="'project-detail-' + view()">
+<section class="proj-detail" [class.setting-stack]="view() === 'settings' || view() === 'cli'" [attr.data-testid]="'project-detail-' + view()">
   @if (view() === 'jobs') {
     <section class="proj-detail__group">
       <h3>Runner mode</h3>
@@ -8,7 +8,6 @@
         <p class="proj-detail__hint" role="alert">{{ message }}</p>
       }
     </section>
-
     <section class="proj-detail__group">
       <h3>Active execution</h3>
       @if (activeRunner()?.activeExecution; as ex) {
@@ -23,7 +22,6 @@
         <p class="studio-empty">No active execution.</p>
       }
     </section>
-
     <section class="proj-detail__group">
       <h3>Queue health</h3>
       @if (queueHealth(); as health) {
@@ -74,243 +72,170 @@
       }
     </section>
   }
-
   @if (view() === 'settings') {
-    <app-project-cli-environment-section
-      [projectName]="projectName()"
-      [paths]="paths()"
-      [modeRows]="cliEnvironmentModeRows()"
-      [contextModeRows]="cliEnvironmentContextModeRows()" />
-
-    <app-project-workspace-section [projectName]="projectName()" [currentWatchPath]="paths().path" />
-    <section class="proj-detail__group">
-      <h3>Orchestrator model</h3>
-      <div class="proj-detail__model-row">
-        <select class="proj-detail__model-select"
-                data-testid="project-detail-orch-model"
-                #orchModel="ngModel"
-                [ngModel]="displayedSettings().orchestratorModel ?? ''"
-                [disabled]="settingsDisabled('orchestratorModel')"
-                (ngModelChange)="onOrchModelChange($event, orchModel)">
-          @for (opt of orchModelOptions(); track opt.id) {
-            <option [value]="opt.id">{{ opt.label }}</option>
-          }
-        </select>
-        <span class="proj-detail__hint proj-detail__hint--inline">Used when the orchestrator decides on your behalf in auto mode.</span>
-      </div>
-      @if (settingsError('orchestratorModel'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
-    <section class="proj-detail__group">
-      <app-autonomy-slider [projectName]="projectName()" />
-    </section>
-    <section class="proj-detail__group">
-      <h3>Auto-commit</h3>
-      <label class="proj-detail__toggle"
-             [cacTooltip]="'Auto-Commit: when on, the orchestrator commits after each 3-progress -> 4-auto-review transition and stamps the SHA on TaskInfo.Commit. Changes apply immediately to the next job transition.'">
-        <input type="checkbox"
-               data-testid="project-detail-auto-commit"
-               #autoCommit="ngModel"
-               [ngModel]="displayedSettings().autoCommit"
-               [disabled]="settingsDisabled('autoCommit')"
-               (ngModelChange)="onAutoCommitChange($event, autoCommit)">
-        <span>Auto-commit on transition <code>3-progress -> 4-auto-review</code></span>
-      </label>
-      <p class="proj-detail__hint">
-        When enabled, the orchestrator commits after each transition and stamps the SHA on <code>TaskInfo.Commit</code>. Changes apply immediately to the next job transition.
-      </p>
-      @if (settingsError('autoCommit'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
-    <section class="proj-detail__group">
-      <h3>Crash recovery</h3>
-      <label class="proj-detail__toggle"
-             [cacTooltip]="'Crash recovery scans this project on backend startup. Orphan working-tree commits never happen automatically; the startup modal asks for confirmation before committing.'">
-        <input type="checkbox"
-               data-testid="project-detail-crash-recovery"
-               #crashRecovery="ngModel"
-               [ngModel]="displayedSettings().crashRecoveryEnabled"
-               [disabled]="settingsDisabled('crashRecoveryEnabled')"
-               (ngModelChange)="onCrashRecoveryChange($event, crashRecovery)">
-        <span>Scan this project on startup recovery</span>
-      </label>
-      <p class="proj-detail__hint">
-        Enabled by default. When orphan changes are found, the app opens a confirmation dialog and commits only after approval.
-      </p>
-      @if (settingsError('crashRecoveryEnabled'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
-    <section class="proj-detail__group">
-      <h3>Failure continuations</h3>
-      <label class="proj-detail__toggle">
-        <input type="checkbox"
-               data-testid="project-detail-automatic-failure-continuations"
-               #failureContinuations="ngModel"
-               [ngModel]="displayedSettings().automaticFailureContinuationsEnabled"
-               [disabled]="settingsDisabled('automaticFailureContinuationsEnabled')"
-               (ngModelChange)="onAutomaticFailureContinuationsChange($event, failureContinuations)">
-        <span>Continue classified integration and review failures automatically</span>
-      </label>
-      <p class="proj-detail__hint">
-        Bounded automatic rounds use the recorded failure context. When off or the budget is spent, the task stays for review with a continuation action.
-      </p>
-      <div class="proj-detail__model-row">
-        <label for="review-round-limit">Delivered review rounds per card</label>
-        <input id="review-round-limit"
-               class="proj-detail__model-select studio-measure studio-measure--tabular"
-               data-testid="project-detail-review-round-limit"
-               type="number" min="1" max="20"
-               #reviewRounds="ngModel"
-               [readOnly]="settingsDisabled('reviewRoundBudgets')"
-               [ngModel]="numberDraft('maxDeliveredReviewRounds')"
-               (ngModelChange)="editNumber('maxDeliveredReviewRounds', $event)"
-               (change)="saveNumber('maxDeliveredReviewRounds', $event, reviewRounds)"
-               (blur)="discardUnchangedNumber('maxDeliveredReviewRounds')" />
-        <span class="proj-detail__hint proj-detail__hint--inline">Default 4. Operator continuations use the same lifetime budget.</span>
-      </div>
-      <div class="proj-detail__model-row">
-        <label for="review-reissue-limit">Automatic reissues per card</label>
-        <input id="review-reissue-limit"
-               class="proj-detail__model-select studio-measure studio-measure--tabular"
-               data-testid="project-detail-review-reissue-limit"
-               type="number" min="0" max="20"
-               #reviewReissues="ngModel"
-               [readOnly]="settingsDisabled('reviewRoundBudgets')"
-               [ngModel]="numberDraft('maxAutoReissueAttempts')"
-               (ngModelChange)="editNumber('maxAutoReissueAttempts', $event)"
-               (change)="saveNumber('maxAutoReissueAttempts', $event, reviewReissues)"
-               (blur)="discardUnchangedNumber('maxAutoReissueAttempts')" />
-        <span class="proj-detail__hint proj-detail__hint--inline">Default 2 across operator epochs.</span>
-      </div>
-      @if (settingsError('automaticFailureContinuationsEnabled'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-      @if (settingsError('reviewRoundBudgets'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
-    <section class="proj-detail__group">
-      <h3>Auto-push</h3>
-      <app-segmented-control data-testid="project-detail-auto-push" [options]="segmentedAutoPushOptions" [value]="displayedSettings().autoPushStrategy" [disabled]="settingsDisabled('autoPushStrategy')" ariaLabel="Auto-push" (valueChange)="setAutoPushStrategy($event)" />
-      <p class="proj-detail__hint" data-testid="project-detail-auto-push-hint">
-        Accepted work integrates into {{ integrationBranch() || 'the repository default branch' }}. Completed auto-push targets main and never force-pushes. Immediate mode also pushes after auto-commit, before final review.
-      </p>
-      @if (settingsError('autoPushStrategy'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
-    <section class="proj-detail__group">
-      <h3>Integration gate</h3>
-      <div class="proj-detail__model-row">
-        <select class="proj-detail__model-select"
-                data-testid="project-detail-integration-gate-reuse"
-                aria-label="Reuse the remote review verdict in the local integration gate"
-                [cacTooltip]="'Reuse requires the same integration tip and tested tree recorded by the remote review. A moved tip, changed tree, conflict resolution, replayed delivery, or missing proof runs the full gate.'"
-                #gateReuse="ngModel"
-                [ngModel]="integrationGateReuseDraft()"
-                [disabled]="settingsDisabled('integrationGateReviewReuse')"
-                (ngModelChange)="onIntegrationGateReuseChange($event, gateReuse)">
-          <option value="inherit">
-            Default ({{ settings()?.integrationGateReviewReuseEffective ? 'reuse on' : 'reuse off' }})
-          </option>
-          <option value="enabled">Reuse on unchanged integration tip</option>
-          <option value="disabled">Always run the full gate</option>
-        </select>
-        <span class="proj-detail__hint proj-detail__hint--inline">
-          Reuses the remote review verdict for the test and lint commands.
-        </span>
-      </div>
-      <p class="proj-detail__hint">
-        The default is on for projects that run remote review and off for projects that do not.
-        The integration tip and tested tree must match. The gate always compiles the merge result.
-      </p>
-      @if (settingsError('integrationGateReviewReuse'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
-    <section class="proj-detail__group" data-testid="project-detail-testing-strategy">
-      <h3>Testing strategy</h3>
-      <app-segmented-control data-testid="project-detail-testing-strategy-control"
-                             [options]="segmentedTestingStrategyOptions()"
-                             [value]="displayedSettings().testingStrategy"
-                             [disabled]="settingsDisabled('testingStrategy')"
-                             ariaLabel="Testing strategy"
-                             (valueChange)="setTestingStrategy($event)" />
-      <ul class="proj-detail__strategy-list">
-        @for (option of testingStrategies(); track option.id) {
-          <li [attr.data-testid]="'project-detail-testing-strategy-sentence-' + option.id"
-              [class.proj-detail__strategy-list__item--active]="option.id === settings()?.testingStrategy">
-            <strong>{{ testingStrategyLabel(option.id) }}</strong>{{ option.sentence ? ': ' + option.sentence : '' }}
-          </li>
-        }
-      </ul>
-      <p class="proj-detail__hint">
-        The model review aspects run before integration in every strategy. The Owner and project Admins can change it.
-      </p>
-      @if (settingsError('testingStrategy'); as message) {
-        <p class="proj-detail__hint" role="alert" data-testid="project-detail-testing-strategy-error">{{ message }}</p>
-      }
-      @if (settings()?.postMergeCoverage; as coverage) {
-        @if (coverage.missing) {
-          <div class="proj-detail__coverage-warning" role="alert" data-testid="project-detail-post-merge-warning">
-            <strong>Post-merge runs missing</strong>
-            <p>{{ coverage.message }}</p>
-          </div>
-        } @else if (coverage.state === 'unknown') {
-          <p class="proj-detail__hint" role="status" data-testid="project-detail-post-merge-unknown">{{ coverage.message }}</p>
-        }
-      }
-    </section>
-    <section class="proj-detail__group">
-      <h3>Review follow-up</h3>
-      <div class="proj-detail__model-row">
-        <label for="review-concern-rounds">Automatic concern rounds</label>
-        <input id="review-concern-rounds"
-               class="proj-detail__model-select studio-measure studio-measure--tabular"
-               data-testid="project-detail-review-concern-rounds"
-               type="number" min="0" max="10"
-               #concernRounds="ngModel"
-               [readOnly]="settingsDisabled('reviewFollowUp')"
-               [ngModel]="numberDraft('maxReviewConcernRounds')"
-               (ngModelChange)="editNumber('maxReviewConcernRounds', $event)"
-               (change)="saveNumber('maxReviewConcernRounds', $event, concernRounds)"
-               (blur)="discardUnchangedNumber('maxReviewConcernRounds')" />
-        <span class="proj-detail__hint proj-detail__hint--inline">0 disables; default 1.</span>
-      </div>
-      <div class="proj-detail__model-row">
-        <label>
-          <input type="checkbox"
-                 data-testid="project-detail-scoped-review"
+    @if (settingsTopic() === 'all' || settingsTopic() === 'agents') {
+      <sui-setting-group heading="Orchestrator of this project">
+        <sui-setting-row label="Orchestrator model" hint="Used when the orchestrator decides on your behalf in auto mode." controlId="project-detail-orch-model">
+          <select id="project-detail-orch-model" data-testid="project-detail-orch-model"
+                  #orchModel="ngModel"
+                  [ngModel]="displayedSettings().orchestratorModel ?? ''"
+                  [disabled]="settingsDisabled('orchestratorModel')"
+                  (ngModelChange)="onOrchModelChange($event, orchModel)">
+            @for (opt of orchModelOptions(); track opt.id) {
+              <option [value]="opt.id">{{ opt.label }}</option>
+            }
+          </select>
+          @if (settingsError('orchestratorModel'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+        <app-autonomy-slider [projectName]="projectName()" />
+      </sui-setting-group>
+      <app-project-cli-environment-section
+        [projectName]="projectName()"
+        [paths]="paths()"
+        [modeRows]="cliEnvironmentModeRows()"
+        [contextModeRows]="cliEnvironmentContextModeRows()" />
+    }
+    @if (settingsTopic() === 'all' || settingsTopic() === 'general') {
+      <app-project-workspace-section [projectName]="projectName()" [currentWatchPath]="paths().path" />
+    }
+    @if (settingsTopic() === 'all' || settingsTopic() === 'execution') {
+      <sui-setting-group heading="Crash recovery">
+        <sui-setting-row label="Scan this project on startup recovery" controlId="project-detail-crash-recovery"
+                         hint="Enabled by default. When orphan changes are found, the app opens a confirmation dialog and commits only after approval.">
+          <input type="checkbox" id="project-detail-crash-recovery" data-testid="project-detail-crash-recovery"
+                 #crashRecovery="ngModel"
+                 [ngModel]="displayedSettings().crashRecoveryEnabled"
+                 [disabled]="settingsDisabled('crashRecoveryEnabled')"
+                 (ngModelChange)="onCrashRecoveryChange($event, crashRecovery)">
+          @if (settingsError('crashRecoveryEnabled'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+      </sui-setting-group>
+    }
+    @if (settingsTopic() === 'all' || settingsTopic() === 'review') {
+      <sui-setting-group heading="Failure continuations">
+        <sui-setting-row label="Continue classified integration and review failures automatically" controlId="project-detail-automatic-failure-continuations"
+                         hint="Bounded automatic rounds use the recorded failure context. When off or the budget is spent, the task stays for review with a continuation action.">
+          <input type="checkbox" id="project-detail-automatic-failure-continuations" data-testid="project-detail-automatic-failure-continuations"
+                 #failureContinuations="ngModel"
+                 [ngModel]="displayedSettings().automaticFailureContinuationsEnabled"
+                 [disabled]="settingsDisabled('automaticFailureContinuationsEnabled')"
+                 (ngModelChange)="onAutomaticFailureContinuationsChange($event, failureContinuations)">
+          @if (settingsError('automaticFailureContinuationsEnabled'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+        <sui-setting-row label="Delivered review rounds per card" hint="Default 4. Operator continuations use the same lifetime budget." controlId="review-round-limit">
+          <input id="review-round-limit" type="number" min="1" max="20" data-testid="project-detail-review-round-limit"
+                 #reviewRounds="ngModel"
+                 [readOnly]="settingsDisabled('reviewRoundBudgets')"
+                 [ngModel]="numberDraft('maxDeliveredReviewRounds')"
+                 (ngModelChange)="editNumber('maxDeliveredReviewRounds', $event)"
+                 (change)="saveNumber('maxDeliveredReviewRounds', $event, reviewRounds)"
+                 (blur)="discardUnchangedNumber('maxDeliveredReviewRounds')" />
+        </sui-setting-row>
+        <sui-setting-row label="Automatic reissues per card" hint="Default 2 across operator epochs." controlId="review-reissue-limit">
+          <input id="review-reissue-limit" type="number" min="0" max="20" data-testid="project-detail-review-reissue-limit"
+                 #reviewReissues="ngModel"
+                 [readOnly]="settingsDisabled('reviewRoundBudgets')"
+                 [ngModel]="numberDraft('maxAutoReissueAttempts')"
+                 (ngModelChange)="editNumber('maxAutoReissueAttempts', $event)"
+                 (change)="saveNumber('maxAutoReissueAttempts', $event, reviewReissues)"
+                 (blur)="discardUnchangedNumber('maxAutoReissueAttempts')" />
+          @if (settingsError('reviewRoundBudgets'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+      </sui-setting-group>
+      <sui-setting-group heading="Review follow-up">
+        <sui-setting-row label="Automatic concern rounds" hint="0 disables; default 1." controlId="review-concern-rounds">
+          <input id="review-concern-rounds" type="number" min="0" max="10" data-testid="project-detail-review-concern-rounds"
+                 #concernRounds="ngModel"
+                 [readOnly]="settingsDisabled('reviewFollowUp')"
+                 [ngModel]="numberDraft('maxReviewConcernRounds')"
+                 (ngModelChange)="editNumber('maxReviewConcernRounds', $event)"
+                 (change)="saveNumber('maxReviewConcernRounds', $event, concernRounds)"
+                 (blur)="discardUnchangedNumber('maxReviewConcernRounds')" />
+        </sui-setting-row>
+        <sui-setting-row label="Carry over unaffected aspects" controlId="project-detail-scoped-review"
+                         hint="Build, tests, lint and the finding aspect always run again; other aspects are carried over while the reviewed tree and evidence rules still match.">
+          <input type="checkbox" id="project-detail-scoped-review" data-testid="project-detail-scoped-review"
                  #scopedReview="ngModel"
                  [ngModel]="displayedSettings().scopedReviewAfterFinding"
                  [disabled]="settingsDisabled('reviewFollowUp')"
                  (ngModelChange)="onScopedReviewChange($event, scopedReview)" />
-          Carry over unaffected aspects
-        </label>
-      </div>
-      <div class="proj-detail__model-row">
-        <label for="scoped-review-delta">Maximum scoped delta files</label>
-        <input id="scoped-review-delta"
-               class="proj-detail__model-select studio-measure studio-measure--tabular"
-               data-testid="project-detail-scoped-review-delta"
-               type="number" min="0" max="1000"
-               #scopedDelta="ngModel"
-               [readOnly]="settingsDisabled('reviewFollowUp')"
-               [ngModel]="numberDraft('scopedReviewMaximumDeltaFiles')"
-               (ngModelChange)="editNumber('scopedReviewMaximumDeltaFiles', $event)"
-               (change)="saveNumber('scopedReviewMaximumDeltaFiles', $event, scopedDelta)"
-               (blur)="discardUnchangedNumber('scopedReviewMaximumDeltaFiles')" />
-      </div>
-      <p class="proj-detail__hint">
-        Build, tests, and lint always run again. The finding aspect always reruns; unaffected semantic aspects can be carried over only while the reviewed tree identity and evidence rules still match.
-      </p>
-      @if (settingsError('reviewFollowUp'); as message) {
-        <p class="proj-detail__hint" role="alert">{{ message }}</p>
-      }
-    </section>
+        </sui-setting-row>
+        <sui-setting-row label="Maximum scoped delta files" hint="The largest change, in files, that a scoped review may cover." controlId="scoped-review-delta">
+          <input id="scoped-review-delta" type="number" min="0" max="1000" data-testid="project-detail-scoped-review-delta"
+                 #scopedDelta="ngModel"
+                 [readOnly]="settingsDisabled('reviewFollowUp')"
+                 [ngModel]="numberDraft('scopedReviewMaximumDeltaFiles')"
+                 (ngModelChange)="editNumber('scopedReviewMaximumDeltaFiles', $event)"
+                 (change)="saveNumber('scopedReviewMaximumDeltaFiles', $event, scopedDelta)"
+                 (blur)="discardUnchangedNumber('scopedReviewMaximumDeltaFiles')" />
+          @if (settingsError('reviewFollowUp'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+      </sui-setting-group>
+      <sui-setting-group heading="Testing strategy" data-testid="project-detail-testing-strategy">
+        <sui-setting-row label="Strategy" hint="The model review aspects run before integration in every strategy. The Owner and project Admins can change it.">
+          <app-segmented-control data-testid="project-detail-testing-strategy-control"
+                                 [options]="segmentedTestingStrategyOptions()"
+                                 [value]="displayedSettings().testingStrategy"
+                                 [disabled]="settingsDisabled('testingStrategy')"
+                                 ariaLabel="Testing strategy"
+                                 (valueChange)="setTestingStrategy($event)" />
+          @if (settingsError('testingStrategy'); as message) { <p class="setting-row__error" role="alert" data-testid="project-detail-testing-strategy-error">{{ message }}</p> }
+        </sui-setting-row>
+        <sui-setting-row [block]="true">
+          <ul class="proj-detail__strategy-list">
+            @for (option of testingStrategies(); track option.id) {
+              <li [attr.data-testid]="'project-detail-testing-strategy-sentence-' + option.id"
+                  [class.proj-detail__strategy-list__item--active]="option.id === settings()?.testingStrategy">
+                <strong>{{ testingStrategyLabel(option.id) }}</strong>{{ option.sentence ? ': ' + option.sentence : '' }}
+              </li>
+            }
+          </ul>
+        </sui-setting-row>
+        @if (settings()?.postMergeCoverage; as coverage) {
+          @if (coverage.missing) {
+            <sui-setting-row role="alert" data-testid="project-detail-post-merge-warning">
+              <app-status-indicator settingHint tone="warning" label="Post-merge runs missing" />
+              <p settingHint>{{ coverage.message }}</p>
+            </sui-setting-row>
+          } @else if (coverage.state === 'unknown') {
+            <sui-setting-row role="status" data-testid="project-detail-post-merge-unknown" [hint]="coverage.message" />
+          }
+        }
+      </sui-setting-group>
+      <sui-setting-group heading="Commit and integration">
+        <sui-setting-row label="Auto-commit on transition 3-progress -> 4-auto-review" controlId="project-detail-auto-commit"
+                         hint="The orchestrator commits after each transition and stamps the SHA on TaskInfo.Commit. Changes apply immediately to the next job transition.">
+          <input type="checkbox" id="project-detail-auto-commit" data-testid="project-detail-auto-commit"
+                 #autoCommit="ngModel"
+                 [ngModel]="displayedSettings().autoCommit"
+                 [disabled]="settingsDisabled('autoCommit')"
+                 (ngModelChange)="onAutoCommitChange($event, autoCommit)">
+          @if (settingsError('autoCommit'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+        <sui-setting-row label="Auto-push">
+          <p settingHint data-testid="project-detail-auto-push-hint">
+            Accepted work integrates into {{ integrationBranch() || 'the repository default branch' }}. Completed auto-push targets main and never force-pushes. Immediate mode also pushes after auto-commit, before final review.
+          </p>
+          <app-segmented-control data-testid="project-detail-auto-push" [options]="segmentedAutoPushOptions" [value]="displayedSettings().autoPushStrategy" [disabled]="settingsDisabled('autoPushStrategy')" ariaLabel="Auto-push" (valueChange)="setAutoPushStrategy($event)" />
+          @if (settingsError('autoPushStrategy'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+        <sui-setting-row label="Integration gate" hint="Reuses the remote review verdict for the test and lint commands while the integration tip and tested tree match. The gate always compiles the merge result.">
+          <select data-testid="project-detail-integration-gate-reuse"
+                  aria-label="Reuse the remote review verdict in the local integration gate"
+                  [cacTooltip]="'Reuse requires the same integration tip and tested tree recorded by the remote review. A moved tip, changed tree, conflict resolution, replayed delivery, or missing proof runs the full gate.'"
+                  #gateReuse="ngModel"
+                  [ngModel]="integrationGateReuseDraft()"
+                  [disabled]="settingsDisabled('integrationGateReviewReuse')"
+                  (ngModelChange)="onIntegrationGateReuseChange($event, gateReuse)">
+            <option value="inherit">Default ({{ settings()?.integrationGateReviewReuseEffective ? 'reuse on' : 'reuse off' }})</option>
+            <option value="enabled">Reuse on unchanged integration tip</option>
+            <option value="disabled">Always run the full gate</option>
+          </select>
+          @if (integrationGateReuseDraft() === 'inherit') { <small class="setting-row__source">The default is on for projects that run remote review.</small> }
+          @if (settingsError('integrationGateReviewReuse'); as message) { <p class="setting-row__error" role="alert">{{ message }}</p> }
+        </sui-setting-row>
+      </sui-setting-group>
+    }
   }
 
   @if (view() === 'workflow') {
@@ -318,109 +243,73 @@
   }
 
   @if (view() === 'cli') {
-    <section class="proj-detail__group">
-      <h3>CLI permission modes</h3>
-      <p class="proj-detail__warn" data-testid="project-detail-cli-mode-warning">
-        <span class="proj-detail__warn-icon" aria-hidden="true">⚠</span>
-        <span><strong>YOLO is the default for agent-orchestrated operation.</strong> It skips every
-        permission and sandbox prompt so unattended pipeline runs never hang. Only pick a more
-        restrictive mode if you understand the implications — a sandboxed agent may stall waiting
-        for approval that no human is watching for.</span>
-      </p>
-      <div class="proj-detail__cli-modes" data-testid="project-detail-cli-modes">
-        @for (row of cliModeRows(); track row.cliType) {
-          <div class="proj-detail__cli-row"
-               [attr.data-testid]="'cli-mode-row-' + row.cliType">
-            <span class="proj-detail__cli-name">
-              <span class="proj-detail__cli-icon" aria-hidden="true">{{ row.icon }}</span>
-              {{ row.label }}
-            </span>
-            <span class="proj-detail__cli-source"
-                  [attr.data-testid]="'cli-mode-source-' + row.cliType"
-                  [class.proj-detail__cli-source--project]="row.source === 'project'"
-                  [cacTooltip]="cliSourceHint(row.source)">{{ cliSourceLabel(row.source) }}</span>
-            <select class="proj-detail__cli-select"
-                    [attr.data-testid]="'cli-mode-select-' + row.cliType"
-                    [cacTooltip]="cliModeHint(cliModeDraft[row.cliType])"
-                    [disabled]="cliModeBusy[row.cliType]"
-                    [(ngModel)]="cliModeDraft[row.cliType]"
-                    (ngModelChange)="onCliModeChange(row.cliType)">
-              @for (mode of cliModeAvailable(); track mode) {
-                <option [value]="mode">{{ cliModeLabel(mode) }}</option>
-              }
-            </select>
+    <sui-setting-group heading="CLI permission modes" data-testid="project-detail-cli-modes"
+                       description="The mode each CLI spawns with and where it comes from. Changes take effect on the next task run without a backend restart.">
+      <sui-setting-row data-testid="project-detail-cli-mode-warning" label="YOLO is the default for agent-orchestrated operation."
+                       hint="It skips every permission and sandbox prompt so unattended pipeline runs never hang. A more restrictive mode may stall waiting for approval that no human is watching for." />
+      @for (row of cliModeRows(); track row.cliType) {
+        <sui-setting-row [label]="row.label" [controlId]="'cli-mode-select-' + row.cliType" [attr.data-testid]="'cli-mode-row-' + row.cliType">
+          <code settingHint class="proj-detail__cli-args" [attr.data-testid]="'cli-mode-args-' + row.cliType">{{ row.args.length ? row.args.join(' ') : '(no flags)' }}</code>
+          <select [id]="'cli-mode-select-' + row.cliType"
+                  [attr.data-testid]="'cli-mode-select-' + row.cliType"
+                  [cacTooltip]="cliModeHint(cliModeDraft[row.cliType])"
+                  [disabled]="cliModeBusy[row.cliType]"
+                  [(ngModel)]="cliModeDraft[row.cliType]"
+                  (ngModelChange)="onCliModeChange(row.cliType)">
+            @for (mode of cliModeAvailable(); track mode) {
+              <option [value]="mode">{{ cliModeLabel(mode) }}</option>
+            }
+          </select>
+          <div class="setting-row__actions">
+            <small class="setting-row__source">Source: <span [attr.data-testid]="'cli-mode-source-' + row.cliType"
+                   [cacTooltip]="cliSourceHint(row.source)">{{ cliSourceLabel(row.source) }}</span></small>
             @if (row.source === 'project') {
-              <button type="button"
-                      class="proj-detail__cli-reset"
+              <button type="button" class="studio-button studio-button--ghost"
                       [attr.data-testid]="'cli-mode-reset-' + row.cliType"
                       [disabled]="cliModeBusy[row.cliType]"
                       [cacTooltip]="'Clear this project override and revert to the CLI’s global config / platform default.'"
                       (click)="resetCliMode(row.cliType)">Reset</button>
             }
-            <code class="proj-detail__cli-args"
-                  [attr.data-testid]="'cli-mode-args-' + row.cliType">{{ row.args.length ? row.args.join(' ') : '(no flags)' }}</code>
           </div>
-        }
-      </div>
-      <p class="proj-detail__hint">
-        Shows the effective permission mode each CLI spawns with and where it came from
-        (<strong>project</strong> override, the CLI’s <strong>global</strong> config, or the
-        <strong>default</strong>). Changes take effect on the next task run without a backend restart.
-      </p>
-    </section>
+        </sui-setting-row>
+      }
+    </sui-setting-group>
 
-    <section class="proj-detail__group">
-      <h3>CLI context modes</h3>
-      <p class="proj-detail__hint" data-testid="project-detail-cli-context-mode-recommendation">
-        Empfehlung: clean - der Run sieht nur Prompt + versionierte Repo-Dateien; reproduzierbar. shared nur bewusst waehlen.
-      </p>
-      <div class="proj-detail__cli-modes" data-testid="project-detail-cli-context-modes">
-        @for (row of cliContextModeRows(); track row.cliType) {
-          <div class="proj-detail__cli-row"
-               [attr.data-testid]="'cli-context-mode-row-' + row.cliType">
-            <span class="proj-detail__cli-name">
-              <span class="proj-detail__cli-icon" aria-hidden="true">{{ row.icon }}</span>
-              {{ row.label }}
-            </span>
-            <span class="proj-detail__cli-source"
-                  [attr.data-testid]="'cli-context-mode-source-' + row.cliType"
-                  [class.proj-detail__cli-source--project]="row.source === 'project'"
-                  [cacTooltip]="cliContextSourceHint(row.source)">{{ cliContextSourceLabel(row.source) }}</span>
-            @if (row.supported) {
-              <select class="proj-detail__cli-select"
-                      [attr.data-testid]="'cli-context-mode-select-' + row.cliType"
-                      [cacTooltip]="cliContextModeHint(cliContextModeDraft[row.cliType])"
-                      [disabled]="cliContextModeBusy[row.cliType]"
-                      [(ngModel)]="cliContextModeDraft[row.cliType]"
-                      (ngModelChange)="onCliContextModeChange(row.cliType)">
-                @for (mode of cliContextModeAvailable(); track mode) {
-                  <option [value]="mode">{{ cliContextModeLabel(mode) }}</option>
-                }
-              </select>
-              @if (row.source === 'project') {
-                <button type="button"
-                        class="proj-detail__cli-reset"
-                        [attr.data-testid]="'cli-context-mode-reset-' + row.cliType"
-                        [disabled]="cliContextModeBusy[row.cliType]"
-                        [cacTooltip]="'Projekt-Override loeschen und auf den Plattform-Default (clean) zuruecksetzen.'"
-                        (click)="resetCliContextMode(row.cliType)">Reset</button>
+    <sui-setting-group heading="CLI context modes" data-testid="project-detail-cli-context-modes"
+                       description="Repository instruction files (AGENTS.md / CLAUDE.md) stay active in both modes. Changes take effect on the next task run without a backend restart.">
+      <sui-setting-row data-testid="project-detail-cli-context-mode-recommendation"
+                       hint="Recommended: clean. The run sees only the prompt and versioned repository files, so it is reproducible. Shared also exposes the operator's session history and memory." />
+      @for (row of cliContextModeRows(); track row.cliType) {
+        <sui-setting-row [label]="row.label" [controlId]="row.supported ? 'cli-context-mode-select-' + row.cliType : ''" [attr.data-testid]="'cli-context-mode-row-' + row.cliType">
+          @if (row.supported) {
+            <select [id]="'cli-context-mode-select-' + row.cliType"
+                    [attr.data-testid]="'cli-context-mode-select-' + row.cliType"
+                    [cacTooltip]="cliContextModeHint(cliContextModeDraft[row.cliType])"
+                    [disabled]="cliContextModeBusy[row.cliType]"
+                    [(ngModel)]="cliContextModeDraft[row.cliType]"
+                    (ngModelChange)="onCliContextModeChange(row.cliType)">
+              @for (mode of cliContextModeAvailable(); track mode) {
+                <option [value]="mode">{{ cliContextModeLabel(mode) }}</option>
               }
-            } @else {
-              <span class="proj-detail__cli-shared-only"
-                    [attr.data-testid]="'cli-context-mode-shared-only-' + row.cliType"
-                    [cacTooltip]="'Dieses CLI bietet keine Home-Umleitung — laeuft immer shared (im T1a-Panel sichtbar).'">shared-only</span>
+            </select>
+          } @else {
+            <span [attr.data-testid]="'cli-context-mode-shared-only-' + row.cliType"
+                  [cacTooltip]="'This CLI cannot redirect its home folder, so it always runs shared.'">shared-only</span>
+          }
+          <div class="setting-row__actions">
+            <small class="setting-row__source">Source: <span [attr.data-testid]="'cli-context-mode-source-' + row.cliType"
+                   [cacTooltip]="cliContextSourceHint(row.source)">{{ cliContextSourceLabel(row.source) }}</span></small>
+            @if (row.supported && row.source === 'project') {
+              <button type="button" class="studio-button studio-button--ghost"
+                      [attr.data-testid]="'cli-context-mode-reset-' + row.cliType"
+                      [disabled]="cliContextModeBusy[row.cliType]"
+                      [cacTooltip]="'Clear this project override and revert to the platform default (clean).'"
+                      (click)="resetCliContextMode(row.cliType)">Reset</button>
             }
           </div>
-        }
-      </div>
-      <p class="proj-detail__hint">
-        Steuert, ob ein Run den isolierten <strong>clean</strong>-Home (nur Prompt + versionierte
-        Repo-Dateien, reproduzierbar) oder den <strong>shared</strong>-Zustand des Operators
-        (Session-Historie, Memory) sieht. Repo-Anweisungsdateien (AGENTS.md / CLAUDE.md) bleiben in
-        beiden Modi aktiv. CLIs ohne Home-Umleitung sind shared-only. Aenderungen greifen beim
-        naechsten Task-Run ohne Backend-Neustart.
-      </p>
-    </section>
+        </sui-setting-row>
+      }
+    </sui-setting-group>
   }
 
   @if (view() === 'orchestrator') {

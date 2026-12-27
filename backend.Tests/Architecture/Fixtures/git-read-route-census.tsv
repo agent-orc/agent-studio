@@ -76,6 +76,7 @@
 /api/cli/quota/caps	free	-	-	-
 /api/cli/quota/changes/restore-requests	free	-	-	-
 /api/cli/quota/changes/{id:guid}	free	-	-	-
+/api/cli/quota/claude-parallel-limit	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
 /api/cli/quota/outlook	free	-	-	-
@@ -181,6 +182,7 @@
 /api/operator/access	free	-	-	-
 /api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
+/api/operator/attention/brief	reachable	measured-zero	-	-
 /api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
@@ -191,6 +193,7 @@
 /api/operator/decisions/stream	free	-	-	-
 /api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
+/api/operator/now	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
@@ -475,6 +478,7 @@
 /api/runner/lease/{taskKey}	free	-	-	-
 /api/runner/orchestrator-chat/model-allow-list	free	-	-	-
 /api/runner/orchestrator-feed	reachable	measured-zero	-	-
+/api/runner/orchestrator-feed/entry	reachable	measured-zero	-	-
 /api/runner/post-merge/projects	free	-	-	-
 /api/runner/post-merge/projects/{project}	free	-	-	-
 /api/runner/release-candidates/{project}/{commit}	reachable	gap	Deploy and environments	Release candidate plan from Task Server source facts
@@ -595,6 +599,7 @@
 /api/update-service/token	free	-	-	-
 /api/usage-reader-tokens/	free	-	-	-
 /api/usage/cockpit	free	-	-	-
+/api/v1/failure-fingerprints	free	-	-	-
 /api/v1/gates/subjects/{subjectId}	free	-	-	-
 /api/v1/management/backups	free	-	-	-
 /api/v1/management/backups/{id}/contents	free	-	-	-
@@ -684,6 +689,7 @@
 /api/workspaces/{id}/team-members/issues	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
+/api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/sheet	free	-	-	-
 /api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/	free	-	-	-

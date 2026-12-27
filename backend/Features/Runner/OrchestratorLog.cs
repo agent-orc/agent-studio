@@ -177,6 +177,33 @@ public class OrchestratorLog
         return rows.Count > count ? rows.GetRange(rows.Count - count, count) : rows;
     }
 
+    /// <summary>
+    /// Version of the published journal: its last segment number and the
+    /// length and write time of the file that receives the next entry. The
+    /// journal is append-only, so every published entry changes it, also one
+    /// written by another process. Read it before the entries.
+    /// </summary>
+    internal string ReadVersion(string watchPath)
+    {
+        if (string.IsNullOrWhiteSpace(watchPath)) return "";
+        lock (JournalGates[GateIndex(watchPath)])
+        {
+            var directory = Path.Combine(watchPath, JournalDirectory);
+            var legacy = new FileInfo(Path.Combine(watchPath, LegacyRelativePath));
+            var last = 0;
+            try { last = ReadIndex(directory).Last; }
+            catch (Exception ex) when (legacy.Exists && ex is FileNotFoundException or InvalidDataException)
+            {
+                // Read falls back to the legacy file in this case.
+                SilentCatch.Note(ex, "OrchestratorLog: version of an incomplete journal index");
+            }
+            var file = last == 0 ? legacy : new FileInfo(SegmentPath(directory, last));
+            return file.Exists
+                ? string.Create(CultureInfo.InvariantCulture, $"{last}:{file.Length}:{file.LastWriteTimeUtc.Ticks}:{legacy.Exists}")
+                : string.Create(CultureInfo.InvariantCulture, $"{last}:missing:{legacy.Exists}");
+        }
+    }
+
     private LogRows<OrchestratorLogEntry> Read(string watchPath, long windowBytes)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return new([], false);
@@ -678,4 +705,8 @@ public static class OrchestratorLogTopics
     public const string DistributionStepMove = "distribution_step_move";
     /// <summary>AGT-5244: a reset-tail cap allowance was applied, restored or failed.</summary>
     public const string DistributionAllowance = "distribution_allowance";
+    /// <summary>AGT-5478: a host is paused for new coding work after failed environment preparations.</summary>
+    public const string HostPauseBegan = "host-pause-began";
+    /// <summary>AGT-5478: that pause ended.</summary>
+    public const string HostPauseEnded = "host-pause-ended";
 }

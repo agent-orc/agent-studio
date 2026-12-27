@@ -43,6 +43,10 @@ public sealed partial class GitWorkspace
     private bool _startedFromSalvage;
     private SalvageReconciliationResult? _pickupReconciliation;
     private PushProtectionCause? _pushProtectionRecovery;
+    // What the current salvage has committed and verified, for the report when
+    // its budget ends in between.
+    private string? _salvageLocalSha;
+    private string? _salvageRemoteSha;
 
     private const int MaxSalvagePublishAttempts = 3;
     private const string IntegrationPreparationFileName = "agent-studio-integration-preparation.json";
@@ -52,7 +56,7 @@ public sealed partial class GitWorkspace
     };
     /// <summary>The bounded wait between transient remote push failures.</summary>
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
-    internal RunnerGitDeadlines GitDeadlines { get; init; } = RunnerGitDeadlines.FromEnvironment();
+    internal RunnerGitDeadlines GitDeadlines { get; set; } = RunnerGitDeadlines.FromEnvironment();
     internal Action<string>? PushRefusalRecorded { get; set; }
     internal Func<ResultPushReceipt, Task>? ResultPushRecorded { get; set; }
     internal bool HasUnretainedResultPushReceipt { get; private set; }
@@ -156,7 +160,6 @@ public sealed partial class GitWorkspace
 
     private string PushProtectionMarkerPath => WorktreeLeasePath + ".push-protection.json";
     private string RetainedWorktreeMarkerPath => WorktreeLeasePath + ".retained.json";
-    private string CleanupPendingPath => WorktreeLeasePath + ".cleanup-pending.json";
 
     private sealed record PushProtectionMarker(
         string TaskKey, string? ProjectId, string? RunAttemptId, string Branch, string BaseSha,
@@ -395,13 +398,14 @@ public sealed partial class GitWorkspace
     internal Task<string> ReplaceRetainedAfterPreparationFailureAsync(CancellationToken ct)
         => PrepareAsync(ct, replaceRetained: true);
 
-    private async Task<string> PrepareAsync(CancellationToken ct, bool replaceRetained)
+    private async Task<string> PrepareWorktreeAsync(CancellationToken ct, bool replaceRetained)
     {
         if (string.IsNullOrWhiteSpace(_gitRemote))
             throw MissingRepositoryUrl();
 
         Directory.CreateDirectory(ProjectCachePath);
         Directory.CreateDirectory(Path.Combine(ProjectCachePath, "worktrees"));
+        await FinishSecuredRemovalAsync(ct);
 
         var gate = await EnterRepositoryAsync(SharedRepoPath, GitDeadlines, ct);
         try
@@ -453,8 +457,7 @@ public sealed partial class GitWorkspace
                         }
                         if (!_requiresFreshContinuationPreparation && await TryResumeRetainedWorktreeAsync(ct))
                             return _workBranch;
-                        var retained = await SecureAndRemoveAsync(
-                            "Unknown", sourceRunAttemptId: null, quarantine: HasFencedGeneration, ct);
+                        var retained = await SecureAndRemoveAsync(quarantine: HasFencedGeneration, ct);
                         _pickupReconciliation = retained.Reconciliation;
                     }
                 }
@@ -501,7 +504,7 @@ public sealed partial class GitWorkspace
             await UpdateStableCheckoutAsync(requestedBase, ct);
             _log($"worktree-authoritative-base branch=refs/heads/{branch} sha={authoritativeBase} path={RepoPath}");
             _log($"git worktree add {RepoPath} on {_workBranch} from refs/heads/{branch} at {ShortSha(authoritativeBase)}");
-            await Git(["worktree", "add", "-B", _workBranch, RepoPath, authoritativeBase], SharedRepoPath, ct);
+            await CreateWorktreeAsync(authoritativeBase, ct);
 
             if (continuation is not null)
             {
@@ -1003,10 +1006,10 @@ public sealed partial class GitWorkspace
         Action<WorktreeTeardownResult>? beforeRemoval = null)
         => WithSalvageGateAsync(async token =>
         {
-            var secured = await SecureAsync(outcome, sourceRunAttemptId, removeAfterSecure: true,
+            var secured = await SecureAsync(outcome, sourceRunAttemptId,
                 immutableRefRequired: false, quarantine: false, token, beforeRemoval);
             return secured with { Reconciliation = _pickupReconciliation ?? secured.Reconciliation };
-        }, retainForResume: true, ct);
+        }, retainForResume: true, removeAfterSecure: true, ct);
 
     /// <summary>
     /// Preserves a fenced-out generation without publishing a delivery ref.
@@ -1018,8 +1021,9 @@ public sealed partial class GitWorkspace
         string? sourceRunAttemptId,
         CancellationToken ct)
         => WithSalvageGateAsync(token =>
-            SecureAndRemoveAsync(outcome, sourceRunAttemptId, quarantine: true, token),
-            retainForResume: false, ct);
+            SecureAsync(outcome, sourceRunAttemptId,
+                immutableRefRequired: false, quarantine: true, token),
+            retainForResume: false, removeAfterSecure: true, ct);
 
     internal async Task ImportContainerChangesAsync(WorkContainers.WorkResultPayload payload, CancellationToken ct)
     {
@@ -1085,15 +1089,36 @@ public sealed partial class GitWorkspace
         string sourceRunAttemptId,
         CancellationToken ct)
         => WithSalvageGateAsync(token =>
-            SecureAsync(outcome, sourceRunAttemptId, removeAfterSecure: false,
+            SecureAsync(outcome, sourceRunAttemptId,
                 immutableRefRequired: true, quarantine: false, token),
-            retainForResume: true, ct);
+            retainForResume: true, removeAfterSecure: false, ct);
 
     private async Task<WorktreeTeardownResult> WithSalvageGateAsync(
         Func<CancellationToken, Task<WorktreeTeardownResult>> secure,
         bool retainForResume,
+        bool removeAfterSecure,
         CancellationToken ct)
     {
+        // The folder of a deferred removal can be half deleted. Securing it again
+        // would publish the missing files as deletions.
+        if (WorktreeCleanupMarker.Read(WorktreeLeasePath) is { Secured: true } deferred)
+        {
+            _log($"worktree-already-secured path={RepoPath} resultSha={deferred.ResultSha} attempt={deferred.RunAttemptId ?? "legacy"}");
+            return deferred.RunAttemptId == _sourceRunAttemptId && deferred.Teardown is { } recorded
+                ? recorded
+                : WorktreeTeardownResult.NoResult;
+        }
+
+        // A partial checkout of an unfinished creation has no work to save, and
+        // securing it would publish its missing files as deletions.
+        if (IncompleteCreation() is not null)
+        {
+            _log($"worktree-create-incomplete-not-salvaged task={_safeTaskKey} path={RepoPath}");
+            return WorktreeTeardownResult.NoResult;
+        }
+
+        WorktreeTeardownResult result;
+        _salvageLocalSha = _salvageRemoteSha = null;
         // Stop and shutdown callers deliberately pass an independent token.
         // Bound the whole operation, including time spent waiting for the gate.
         using var cleanup = ct.CanBeCanceled ? null : GitDeadlines.BeginCleanup();
@@ -1102,13 +1127,13 @@ public sealed partial class GitWorkspace
         try
         {
             gate = await EnterRepositoryAsync(SharedRepoPath, GitDeadlines, token);
-            return await secure(token);
+            result = await secure(token);
         }
         catch (OperationCanceledException ex) when (cleanup?.IsCancellationRequested == true)
         {
             var timeout = GitDeadlines.CleanupTimeout("worktree salvage", ex);
             RecordPendingCleanup(timeout);
-            throw new WorktreeSalvageException(RepoPath, _workBranch, timeout);
+            throw new WorktreeSalvageException(RepoPath, _workBranch, timeout, _salvageLocalSha, _salvageRemoteSha);
         }
         catch (WorktreeSalvageException ex)
         {
@@ -1124,35 +1149,82 @@ public sealed partial class GitWorkspace
             if (ex is RunnerGitTimeoutException timeout)
                 RecordPendingCleanup(timeout);
             _log($"worktree-salvage-failed branch={_workBranch} path={RepoPath} error={OneLine(ex.Message)}");
-            throw new WorktreeSalvageException(RepoPath, _workBranch, ex);
+            throw new WorktreeSalvageException(RepoPath, _workBranch, ex, _salvageLocalSha, _salvageRemoteSha);
         }
         finally
         {
             gate?.Release();
         }
+
+        if (result.ResultSha is null) return result;
+        if (removeAfterSecure)
+            await RemoveOrDeferAsync(result, ct);
+        else
+            _log($"worktree-handoff-secured path={RepoPath} resultSha={result.ResultSha} immutableRef={result.ImmutableResultRef}");
+        return result;
+    }
+
+    /// <summary>
+    /// Removes the folder of a result that is verified on the remote. The result
+    /// no longer depends on the folder, so no failure here reaches the caller:
+    /// the marker hands the folder to the next preparation of this card or to
+    /// <see cref="RunnerWorktreeRetention"/>. Runs without the repository gate,
+    /// because a slow deletion would use up the gate wait of other cards.
+    /// </summary>
+    private async Task RemoveOrDeferAsync(WorktreeTeardownResult secured, CancellationToken ct)
+    {
+        // Written first, so a runner that dies during the deletion leaves a
+        // folder that is known to be secured.
+        RecordSecuredRemoval(secured, failure: null);
+        try
+        {
+            await RemoveSecuredWorktreeAsync(secured.SecuredWork, GitDeadlines, ct);
+        }
+        catch (Exception ex)
+        {
+            RecordSecuredRemoval(secured, ex);
+            _log($"worktree-removal-deferred path={RepoPath} reason={OneLine(ex.Message)}");
+        }
+    }
+
+    /// <summary>
+    /// Completes an open removal of this card before a new worktree is created.
+    /// The marker must be gone afterwards: left beside a new checkout it would
+    /// declare unsaved work as secured.
+    /// </summary>
+    private async Task FinishSecuredRemovalAsync(CancellationToken ct)
+    {
+        if (WorktreeCleanupMarker.Read(WorktreeLeasePath) is not { Secured: true } marker) return;
+        await SecuredWorktreeRemoval.RunAsync(SharedRepoPath, RepoPath, _workBranch, GitDeadlines, _log, ct);
+        SecuredWorktreeRemoval.DeleteRecords(WorktreeLeasePath);
+        _log($"worktree-deferred-removal-completed path={RepoPath} resultSha={marker.ResultSha}");
     }
 
     private void RecordPendingCleanup(RunnerGitTimeoutException timeout)
     {
         if (!Directory.Exists(RepoPath)) return;
 
+        WriteCleanupMarker(CleanupMarker(timeout));
+    }
+
+    private void RecordSecuredRemoval(WorktreeTeardownResult secured, Exception? failure)
+        => WriteCleanupMarker(CleanupMarker(failure as RunnerGitTimeoutException) with
+        {
+            Secured = true,
+            ResultSha = secured.ResultSha,
+            ResultRef = secured.ImmutableResultRef ?? secured.DeliveryProof?.Ref,
+            Teardown = secured,
+        });
+
+    private WorktreeCleanupMarker CleanupMarker(RunnerGitTimeoutException? timeout)
+        => new(_taskKey, _projectId, _sourceRunAttemptId, _fencingToken, RepoPath, _workBranch,
+            timeout?.FailureCode, timeout?.Operation.ToString(), timeout?.Command);
+
+    private void WriteCleanupMarker(WorktreeCleanupMarker marker)
+    {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(CleanupPendingPath)!);
-            var temporary = CleanupPendingPath + ".tmp-" + Guid.NewGuid().ToString("N");
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new
-            {
-                taskKey = _taskKey,
-                projectId = _projectId,
-                runAttemptId = _sourceRunAttemptId,
-                fencingToken = _fencingToken,
-                worktreePath = RepoPath,
-                branch = _workBranch,
-                failureCode = timeout.FailureCode,
-                operation = timeout.Operation.ToString(),
-                command = timeout.Command,
-            }));
-            File.Move(temporary, CleanupPendingPath, overwrite: true);
+            marker.Write(WorktreeLeasePath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1175,6 +1247,11 @@ public sealed partial class GitWorkspace
 
     internal async Task RemovePersistedResultWorktreeAsync(WorktreeTeardownResult secured, CancellationToken ct)
     {
+        // An earlier delivery attempt of this result already left the removal to
+        // the sweep. Its folder can be half deleted and has nothing to check.
+        if (WorktreeCleanupMarker.Read(WorktreeLeasePath) is { Secured: true } deferred
+            && string.Equals(deferred.ResultSha, secured.ResultSha, StringComparison.OrdinalIgnoreCase))
+            return;
         var gate = await EnterRepositoryAsync(SharedRepoPath, GitDeadlines, ct);
         try
         {
@@ -1194,12 +1271,12 @@ public sealed partial class GitWorkspace
                 throw new InvalidOperationException(
                     "Worktree changed after handoff acknowledgement; cleanup is blocked so the unjournaled work remains recoverable.");
             }
-            await RemoveSecuredWorktreeAsync(secured.SecuredWork, ct);
         }
         finally
         {
             gate.Release();
         }
+        await RemoveOrDeferAsync(secured, ct);
     }
 
     public async Task<WorkspaceDependencyIdentities> ReadDependencyIdentitiesAsync(
@@ -1262,28 +1339,21 @@ public sealed partial class GitWorkspace
         return new WorkspaceDependencyIdentities(submodules, lfsObjects);
     }
 
-    private async Task<WorktreeTeardownResult> SecureAndRemoveAsync(
-        string outcome,
-        string? sourceRunAttemptId,
-        CancellationToken ct)
-        => await SecureAndRemoveAsync(
-            outcome,
-            sourceRunAttemptId,
-            quarantine: false,
-            ct);
-
-    private async Task<WorktreeTeardownResult> SecureAndRemoveAsync(
-        string outcome,
-        string? sourceRunAttemptId,
-        bool quarantine,
-        CancellationToken ct)
-        => await SecureAsync(
-            outcome,
-            sourceRunAttemptId,
-            removeAfterSecure: true,
-            immutableRefRequired: false,
-            quarantine,
-            ct);
+    /// <summary>
+    /// Secures and removes debris during a preparation. The new checkout needs
+    /// the path, so a failed removal fails the preparation; the marker lets the
+    /// next one finish it. The caller holds the repository gate, so the removal
+    /// keeps the limit of a local Git command.
+    /// </summary>
+    private async Task<WorktreeTeardownResult> SecureAndRemoveAsync(bool quarantine, CancellationToken ct)
+    {
+        var secured = await SecureAsync("Unknown", sourceRunAttemptId: null,
+            immutableRefRequired: false, quarantine, ct);
+        RecordSecuredRemoval(secured, failure: null);
+        await RemoveSecuredWorktreeAsync(secured.SecuredWork,
+            GitDeadlines with { Removal = GitDeadlines.Local }, ct);
+        return secured;
+    }
 
     /// <summary>Preserves legacy repository reports in the card artifact folder.</summary>
     public async Task CaptureLegacyRepositoryReportsAsync(CancellationToken ct)
@@ -1338,7 +1408,8 @@ public sealed partial class GitWorkspace
     }
 
     private bool UsesLegacyRepositoryReports()
-        => File.Exists(Path.Combine(RepoPath, ".agent-studio", "legacy-status-reports"));
+        => File.Exists(Path.Combine(RepoPath, ".agent-studio", "legacy-status-reports"))
+            && WorktreeCleanupMarker.Read(WorktreeLeasePath) is not { Secured: true };
 
     private async Task RestoreLegacyRepositoryReportsAsync(CancellationToken ct)
     {
@@ -1362,7 +1433,6 @@ public sealed partial class GitWorkspace
     private async Task<WorktreeTeardownResult> SecureAsync(
         string outcome,
         string? sourceRunAttemptId,
-        bool removeAfterSecure,
         bool immutableRefRequired,
         bool quarantine,
         CancellationToken ct,
@@ -1438,6 +1508,7 @@ public sealed partial class GitWorkspace
             await RestoreLegacyRepositoryReportsAsync(ct);
 
         var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        _salvageLocalSha = head;
         var resolvedConflict = await IsCommittedConflictResolutionAsync(head, ct);
         var salvageBranch = quarantine
             ? QuarantineBranch(head, sourceRunAttemptId)
@@ -1493,6 +1564,7 @@ public sealed partial class GitWorkspace
                     RegisteredRepositoryUrl(),
                     $"refs/heads/{verifiedBranch}",
                     verifiedCommit);
+                _salvageRemoteSha = verifiedCommit;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1517,6 +1589,7 @@ public sealed partial class GitWorkspace
                 await PushImmutableResultAndVerifyAsync(candidateRef, head,
                     string.Equals(deliveryProof?.CommitSha, head, StringComparison.OrdinalIgnoreCase), ct);
                 immutableResultRef = candidateRef;
+                _salvageRemoteSha = head;
                 deliveryProof = new RemoteDeliveryProof(
                     RegisteredRepositoryUrl(),
                     candidateRef,
@@ -1559,10 +1632,6 @@ public sealed partial class GitWorkspace
                 DeliveryProof: deliveryProof,
                 ResultRefFailure: immutableResultFailure);
         beforeRemoval?.Invoke(result with { Reconciliation = _pickupReconciliation ?? result.Reconciliation });
-        if (removeAfterSecure)
-            await RemoveSecuredWorktreeAsync(hasWork, ct);
-        else
-            _log($"worktree-handoff-secured path={RepoPath} resultSha={head} immutableRef={immutableResultRef}");
         return result;
     }
 
@@ -1662,12 +1731,9 @@ public sealed partial class GitWorkspace
         return result;
     }
 
-    private async Task RemoveSecuredWorktreeAsync(bool securedWork, CancellationToken ct)
+    private async Task RemoveSecuredWorktreeAsync(bool securedWork, RunnerGitDeadlines deadlines, CancellationToken ct)
     {
-        await WorktreeProcessReaper.ReapAsync(RepoPath, _log, ct);
-        await Git(["worktree", "remove", "--force", RepoPath], SharedRepoPath, ct);
-        await TryGit(["worktree", "prune"], SharedRepoPath, ct);
-        await TryGit(["branch", "-D", _workBranch], SharedRepoPath, ct);
+        await SecuredWorktreeRemoval.RunAsync(SharedRepoPath, RepoPath, _workBranch, deadlines, _log, ct);
         DeleteWorktreeLease();
         _log($"worktree-teardown-completed path={RepoPath} secured={securedWork} branch={(securedWork ? _workBranch : "none")}");
     }
@@ -1720,10 +1786,7 @@ public sealed partial class GitWorkspace
     {
         try
         {
-            if (File.Exists(WorktreeLeasePath)) File.Delete(WorktreeLeasePath);
-            if (File.Exists(PushProtectionMarkerPath)) File.Delete(PushProtectionMarkerPath);
-            if (File.Exists(RetainedWorktreeMarkerPath)) File.Delete(RetainedWorktreeMarkerPath);
-            File.Delete(CleanupPendingPath);
+            SecuredWorktreeRemoval.DeleteRecords(WorktreeLeasePath);
             _log($"worktree-lease-released task={_safeTaskKey} lease={WorktreeLeasePath}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -2212,14 +2275,6 @@ public sealed partial class GitWorkspace
             repository: SharedRepoPath);
     }
 
-    internal async Task<IReadOnlyList<string>> ReadSkillDeliveryPathsAsync(string baseSha, CancellationToken ct)
-    {
-        var changed = await Git(["diff", "--name-only", "--no-renames", "-z", baseSha, "--"], RepoPath, ct);
-        var untracked = await Git(["ls-files", "--others", "--exclude-standard", "-z"], RepoPath, ct);
-        return changed.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Concat(untracked.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)).ToArray();
-    }
-
     private async Task<ProcessResult> Git(IReadOnlyList<string> args, string workingDirectory, CancellationToken ct)
     {
         if (args.Count > 0 && args[0] == "fetch")
@@ -2341,7 +2396,7 @@ public sealed partial class GitWorkspace
         return ResolveDirectory(new DirectoryInfo(git));
     }
 
-    private static string ResolveDirectory(DirectoryInfo directory)
+    internal static string ResolveDirectory(DirectoryInfo directory)
     {
         if (directory.Parent is not { } parent) return directory.FullName;
         var candidate = new DirectoryInfo(Path.Combine(ResolveDirectory(parent), directory.Name));
@@ -2374,6 +2429,9 @@ public sealed class RunnerGitTimeoutException(
 
 internal sealed record RunnerGitDeadlines(TimeSpan Network, TimeSpan Local, TimeSpan Cleanup, TimeSpan Termination)
 {
+    /// <summary>Budget to delete a folder without unsaved work: a secured result or an unfinished creation.</summary>
+    internal TimeSpan Removal { get; init; } = TimeSpan.FromMinutes(5);
+
     // Leave part of the total cleanup budget for killing and draining the last command.
     private TimeSpan StopBudget => TimeSpan.FromTicks(Math.Min(Termination.Ticks, Cleanup.Ticks / 4));
 

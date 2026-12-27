@@ -385,6 +385,12 @@ intended action. The reader supplies the latest 20 journal entries, with
 excerpts for long texts when the occurrence input grows large. The report's
 UTC time supplies the computed state policy's last team-lead run.
 
+When a goal gets a new lead, the next sweep ends the waiting and admitted goal
+sessions of the former lead as `failed` with the reason `goal-lead-changed`.
+They do not count for the hourly debounce, so the new lead starts in the same
+sweep. A session that already runs is not stopped. While a goal has no
+resolved lead, nothing is ended.
+
 #### Goal session limits
 
 Goal occurrences (`goal.daily` and `goal.event`, AGT-5407) do not count
@@ -639,8 +645,8 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 ## Goals page
 
-Studio shows the goals of a project in the Team view under "Goals by
-project", at `#/workspace/team/goals:<project>`. The **Goals, decisions and
+Studio shows the goals of a project under **Goals** in the main navigation, at
+`#/workspace/team/goals:<project>`. The **Goals, decisions and
 cards** table shows each goal's owner, linked decisions and task cards, latest
 reported trend and status. Select a goal to read its threshold and linked
 work and reports. The table counts decisions that name the goal as a

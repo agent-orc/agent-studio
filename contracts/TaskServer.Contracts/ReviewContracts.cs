@@ -429,6 +429,8 @@ public static class ReviewClaimEmptyReasons
     public const string NoAvailableSlot = "no-available-slot";
     public const string ExecutorPaused = "executor-paused";
     public const string QuotaDeferred = "quota-deferred";
+    /// <summary>AGT-5225: the Claude sign-in already carries its limit of heavy attempts across all hosts.</summary>
+    public const string ClaudeParallelCap = "claude-parallel-cap";
     public const string HostCapabilityMissing = "host-capability-missing";
     public const string HostModelUnavailable = "host-model-unavailable";
     public const string CapabilityAdmission = "capability-admission";
@@ -442,6 +444,8 @@ public static class ReviewClaimEmptyReasons
     public const string CodingPrincipalExcluded = "coding-principal-excluded";
     /// <summary>AGT-3647: the executor is drained for a deploy and admits no new review.</summary>
     public const string ExecutorDraining = "executor-draining";
+    /// <summary>AGT-5431: runs the machine just received reserve the memory the next review needs.</summary>
+    public const string HostStartMemory = "host-start-memory";
 }
 
 public enum ReviewHostPlacementDecision

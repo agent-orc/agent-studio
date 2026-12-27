@@ -17,4 +17,6 @@ export type {
   OperatorAttentionItem,
   OperatorAttentionResponse,
 } from './models/operator-attention.model';
-export type { DecisionTaskLink } from './decision-desk/decision-detail';
+export { decisionTaskLink, evidenceHref, evidenceValue } from './decision-desk/decision-detail';
+export type { DecisionDelivery, DecisionDetail, DecisionDetailQuery, DecisionTaskLink } from './decision-desk/decision-detail';
+export { DecisionActionService, decisionErrorCode, staleDecision } from './decision-desk/decision-action.service';

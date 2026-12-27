@@ -1,21 +1,10 @@
-<section class="autonomy" data-testid="autonomy-slider">
-  <header>
-    <h3>Orchestrator autonomy</h3>
-    <span class="autonomy__current" [attr.data-testid]="'autonomy-level-current'">
-      {{ currentStop().level }}: {{ currentStop().name }}
-    </span>
-  </header>
+<sui-setting-row label="Orchestrator autonomy" [hint]="currentStop().desc" controlId="autonomy-range" data-testid="autonomy-slider">
   <input type="range"
-         class="autonomy__range"
+         id="autonomy-range"
          min="0" max="4" step="1"
          data-testid="autonomy-range"
+         [attr.aria-valuetext]="currentStop().name"
          [ngModel]="level()"
          (ngModelChange)="onChange($event)" />
-  <div class="autonomy__stops">
-    @for (s of stops; track s.level) {
-      <span [class.autonomy__stop--active]="s.level === level()" [cacTooltip]="s.desc">{{ s.name }}</span>
-    }
-  </div>
-  <p class="autonomy__desc">{{ currentStop().desc }}</p>
-</section>
-  
+  <span class="autonomy__current" data-testid="autonomy-level-current">{{ currentStop().level }}: {{ currentStop().name }}</span>
+</sui-setting-row>

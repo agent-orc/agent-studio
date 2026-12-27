@@ -48,7 +48,7 @@ public sealed class DurableAgentProcessTests
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
             var hostOutput = Path.Combine(output.FullName, "runner", "bin", configuration, "net10.0");
             foreach (var file in Directory.EnumerateFiles(hostOutput))
-                File.Copy(file, Path.Combine(old.FullName, Path.GetFileName(file)));
+                ExecutableScript.Copy(file, Path.Combine(old.FullName, Path.GetFileName(file)));
             var current = Path.Combine(root.FullName, "current");
             Directory.CreateSymbolicLink(current, old.FullName);
             var done = Path.Combine(root.FullName, "continue");
@@ -303,14 +303,12 @@ public sealed class DurableAgentProcessTests
             Directory.CreateDirectory(Path.Combine(_root, "bin"));
             foreach (var cache in CachePaths) Directory.CreateDirectory(cache);
             var tool = Path.Combine(_root, "bin", "worker-tool");
-            File.WriteAllText(tool, """
+            ExecutableScript.Write(tool, """
                 #!/bin/sh
                 for cache in "$NUGET_PACKAGES" "$NPM_CONFIG_CACHE" "$PLAYWRIGHT_BROWSERS_PATH"; do
                     printf 'cache-ok' > "$cache/probe" || exit 11
                 done
                 """);
-            if (OperatingSystem.IsLinux())
-                File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
         internal void ApplyTo(IDictionary<string, string?> environment)

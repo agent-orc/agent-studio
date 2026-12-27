@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test, expect, type Page, type Response } from '../fixtures/dev-backend';
 import { api, BACKEND } from '../helpers/api';
 import { createJob, moveJob } from '../helpers/jobs';
+import { setThemeThroughControl } from '../helpers/theme';
 
 interface WatchPath {
   name: string;
@@ -231,8 +232,7 @@ test.describe('Search result task detail loading', () => {
       await expect(page.getByText('Loading task details…')).toHaveCount(0);
       await persistScreenshot(page, 'task-detail-error-retry.png');
 
-      await page.getByTestId('studio-titlebar-theme').click();
-      await expect(page.locator('html')).toHaveAttribute('data-studio-theme', 'dark');
+      await setThemeThroughControl(page, 'dark');
       await expect(error).toBeVisible();
       await persistScreenshot(page, 'task-detail-error-retry-dark.png');
 

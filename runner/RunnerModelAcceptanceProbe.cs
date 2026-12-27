@@ -197,7 +197,8 @@ internal sealed class RunnerModelAcceptanceProbe
             DateTimeOffset? reset = evidence.ResetTimeReported ? evidence.LimitedUntil : null;
             if (reset is null && _usage.TryGetValue(provider, out var reading)
                 && HostQuotaCoordinator.IsFreshForAdmission(reading.At, null, now.UtcDateTime,
-                    TimeSpan.FromSeconds(HostQuotaCoordinator.DefaultTtlSeconds)))
+                    HostQuotaCoordinator.AdmissionTtl(reading.Windows.Select(window => window.UsedPct),
+                        TimeSpan.FromSeconds(HostQuotaCoordinator.DefaultTtlSeconds))))
                 reset = reading.Windows.Where(window => window.UsedPct >= 100 && window.ResetAt > now.UtcDateTime)
                     .Max(window => window.ResetAt);
             var until = reset ?? now.Add(ProviderAccessClassifier.UnknownLimitRetry);
@@ -250,6 +251,19 @@ internal sealed class RunnerModelAcceptanceProbe
             _usage.Remove(provider);
             _invalidationSequences[provider] = ++_sequence;
         }
+    }
+
+    /// <summary>
+    /// Sends one request with the configured launch function and returns its raw
+    /// result. It records no model verdict; the caller sets the time limit.
+    /// </summary>
+    internal Task<ProcessResult> SendRequestAsync(string provider, string model, CancellationToken ct)
+    {
+        Func<string, string, CancellationToken, Task<ProcessResult>>? launch;
+        lock (_sync) launch = _launch;
+        return launch is null
+            ? Task.FromResult(new ProcessResult(1, "", "model request launch is not configured"))
+            : launch(provider, model, ct);
     }
 
     internal async Task RefreshAsync(

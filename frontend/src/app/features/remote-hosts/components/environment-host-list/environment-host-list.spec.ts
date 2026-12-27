@@ -45,6 +45,20 @@ describe('EnvironmentHostListComponent', () => {
     }
   });
 
+  it('marks the paused coding role, not its machine, with an icon and text', () => {
+    const fixture = mount();
+    expect(fixture.nativeElement.querySelector('[data-testid="remote-host-coding-paused"]')).toBeNull();
+    fixture.componentRef.setInput('groups', groupPhysicalHosts([{ ...ROLE, codingPause: { host: 'agent-runner-01',
+      state: 'paused', reason: '3 different cards failed.', startedAt: '2026-12-27T11:20:00Z',
+      endsAt: '2026-12-27T11:30:00Z', durationMinutes: 10, cards: [] } }], false));
+    fixture.detectChanges();
+    const marks = fixture.nativeElement.querySelectorAll('[data-testid="remote-host-coding-paused"]') as NodeListOf<HTMLElement>;
+    expect(marks.length).toBe(1);
+    expect(marks[0].closest('[data-testid="remote-host-role-row"]')).not.toBeNull();
+    expect(marks[0].textContent).toContain('Paused');
+    expect(marks[0].querySelector('[aria-hidden="true"]')).not.toBeNull();
+  });
+
   it('browses rows with the arrow keys and activates the chosen row on click', () => {
     const fixture = mount();
     const rows = fixture.nativeElement.querySelectorAll('[data-host-row]') as NodeListOf<HTMLButtonElement>;

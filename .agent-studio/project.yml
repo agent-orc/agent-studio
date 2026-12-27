@@ -149,6 +149,7 @@ stages:
       GOMEMLIMIT: 8GiB
   - id: release-build
     kind: build
+    parallelGroup: build
     command: bash scripts/check-release-build.sh
     memory: 1 GiB
   - id: tools-contract

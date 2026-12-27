@@ -4,45 +4,43 @@
       <section aria-label="Team chart" data-testid="team-chart">
         @if (members().length) {
           <div class="chart-legend">
-            @if (relations().length) {
+            @if (relations().length && !stacked()) {
               <span><i class="reporting-key" aria-hidden="true"></i>Reports to</span>
               <span><i class="relation-key" aria-hidden="true"></i>Relations of the selected member</span>
             }
             <span><sui-status-indicator tone="info" label="Shadow" /> acts without effect</span>
           </div>
-          <div class="chart" #chart>
+          <div class="chart" [class.chart--stacked]="stacked()" #chart>
             <svg class="connections" aria-hidden="true">
-              @for (connection of connections(); track connection.relation) {
-                <svg:path [attr.d]="connection.path" [class.related]="connection.relation.kind !== 'reports-to'">
-                  <svg:title>{{ connection.label }}</svg:title>
-                </svg:path>
+              @for (connection of connections(); track $index) {
+                <svg:path data-testid="team-chart-line" [attr.d]="connection.path" [class.related]="connection.related" />
               }
             </svg>
-            @for (tier of tiers(); track tier.label) {
-              <section class="tier" [attr.aria-label]="tier.label">
-                <h2 class="studio-label">{{ tier.label }}</h2>
-                <div class="tier-members">
-                  @for (member of tier.members; track member.id) {
-                    <button #node type="button" class="member-node" [attr.data-member-id]="member.id"
-                      [attr.data-testid]="'team-node-' + (member.card?.entry?.id ?? member.id)"
-                      [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
-                      <span class="node-identity">
-                        <span class="initials" aria-hidden="true">{{ initials(member.name) }}</span>
-                        <span><strong>{{ member.name }}</strong><small>{{ member.role }}@if (place(member, true); as location) { · {{ location }} }</small></span>
-                      </span>
-                      @if (member.card?.entry?.activation; as active) {
+            @for (row of rows(); track row.key) {
+              <section class="tier" [attr.aria-label]="row.label">
+                <h2 class="studio-label">{{ row.label }}</h2>
+                <div class="tier-members" [class.tier-members--framed]="row.framed" [style.--lanes]="row.lanes">
+                  @for (group of row.groups; track group.key) {
+                    @if (row.grouped) { <h3>{{ group.label }}</h3> }
+                    @for (member of group.members; track member.id) {
+                      <button type="button" class="member-node" [attr.data-member-id]="member.id"
+                        [attr.data-testid]="'team-node-' + (member.card?.entry?.id ?? member.id)"
+                        [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
+                        <span class="node-identity">
+                          <span class="initials" aria-hidden="true">{{ initials(member.name) }}</span>
+                          <strong class="node-text" [title]="member.name">{{ member.name }}</strong>
+                        </span>
+                        <small class="node-text" [title]="cardRole(member)">{{ cardRole(member) }}</small>
                         <span class="node-meta">
-                          <span>{{ model(member)?.model ?? modelCategory(member) ?? 'Model not recorded' }}</span>
-                          <span>v{{ active.activationRevision }}</span>
+                          @if (member.card) {
+                            <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" [compact]="true" />
+                            @if (profiles().get(member.id); as profile) {
+                              <span [title]="profile.costs.thisWeekUnknownPriceSessions ? 'Priced sessions only' : 'Cost this week'">{{ profile.costs.thisWeekPricedUsd | currency:'USD' }} / wk</span>
+                            }
+                          } @else { <span>Human</span> }
                         </span>
-                        <span class="node-meta node-state">
-                          <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" [compact]="true" />
-                          @if (profiles().get(member.id); as profile) {
-                            <span [title]="profile.costs.thisWeekUnknownPriceSessions ? 'Priced sessions only' : 'Cost this week'">{{ profile.costs.thisWeekPricedUsd | currency:'USD' }} / wk</span>
-                          }
-                        </span>
-                      } @else { <small>Human</small> }
-                    </button>
+                      </button>
+                    }
                   }
                 </div>
               </section>
@@ -74,7 +72,7 @@
                     @if (member.card?.entry?.activation?.handle; as handle) { <small>{{ handle }}</small> }
                   </th>
                   <td>{{ place(member) || '–' }}</td>
-                  <td>{{ member.card ? (model(member)?.model ?? modelCategory(member) ?? '–') : 'Human' }}</td>
+                  <td>{{ member.card ? (modelLine(member) ?? '–') : 'Human' }}</td>
                   <td>{{ member.card ? 'v' + member.card.entry.activation?.activationRevision : '–' }}</td>
                   <td class="number">{{ (profile?.decisions?.count | number) ?? '–' }}</td>
                   <td class="number">@if (profile && profile.decisions.acceptancePercent !== null) { {{ profile.decisions.acceptancePercent | number:'1.0-1' }}% } @else { – }</td>
@@ -129,6 +127,8 @@
             }
             @if (model(member); as latest) {
               <dt>Last used model</dt><dd>{{ latest.model }}@if (latest.thinkingLevel) { · {{ latest.thinkingLevel }} }</dd>
+            } @else if (profile?.plannedModel; as planned) {
+              <dt>Model</dt><dd>{{ planned.model }}@if (planned.thinkingLevel) { · {{ planned.thinkingLevel }} } planned</dd>
             }
             @if (modelCategory(member); as category) {
               <dt>Model category</dt><dd>{{ category }}</dd>

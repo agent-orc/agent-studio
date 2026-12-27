@@ -131,6 +131,8 @@ public sealed record OperatorApprovalResponse(
 {
     /// <summary>The level the Owner decides at: <c>click</c> without, <c>second-factor</c> with a fresh step-up.</summary>
     public string Level { get; init; } = OperatorConfirmationLevels.SecondFactor;
+    /// <summary>What the request does in plain words (AGT-5467), from its bound parameters; clients show it before the request.</summary>
+    public required OperatorApprovalExplanation Explanation { get; init; }
     /// <summary>The Studio page that shows this request, relative to the Studio origin.</summary>
     public string Link => OperatorApprovalLinks.Relative(Id);
 }

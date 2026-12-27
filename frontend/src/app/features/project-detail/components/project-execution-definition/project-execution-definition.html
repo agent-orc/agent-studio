@@ -1,145 +1,148 @@
-<section class="execution" aria-labelledby="execution-title" data-testid="project-execution-definition">
-  <header class="execution__head">
-    <div>
-      <h3 id="execution-title">Execution</h3>
-      <p>Repository-owned preparation, version manifests, and executor caches for the exact subject commit.</p>
-    </div>
-    <button type="button"
-            class="execution__button execution__button--quiet"
-            data-testid="execution-preview-definition"
-            [appPendingButton]="previewing()"
-            pendingLabel="Detecting stack"
-            (click)="previewDefinition()">{{ data()?.repositoryDefinition ? 'Preview build profile' : 'Set a build profile' }}</button>
-  </header>
-
-  @if (preview(); as proposal) {
-    <section class="execution__preview" aria-label="Build profile preview" data-testid="execution-definition-preview">
-      <h4>Build profile for {{ proposal.detectedStacks.join(', ') }}</h4>
-      <p>{{ proposal.reasoning }}</p>
-      <p>Review commands from the proposed repository definition:</p>
-      <ul>
-        @for (command of proposal.reviewCommands.build; track command) { <li><strong>Build</strong> <code>{{ command }}</code></li> }
-        @for (command of proposal.reviewCommands.test; track command) { <li><strong>Test</strong> <code>{{ command }}</code></li> }
-        @for (command of proposal.reviewCommands.lint; track command) { <li><strong>Lint</strong> <code>{{ command }}</code></li> }
-      </ul>
-      <details class="execution__details">
-        <summary>Proposed files</summary>
-        <p><code>.agent-studio/project.yml</code></p>
-        <pre><code>{{ proposal.definition }}</code></pre>
-        <p><code>.agent-studio/prepare</code></p>
-        <pre><code>{{ proposal.prepareScript }}</code></pre>
-      </details>
-      <button type="button" class="execution__button" data-testid="execution-create-proposal"
-              [appPendingButton]="proposing()" pendingLabel="Creating proposal"
-              (click)="createProposal()">Create proposal card</button>
-    </section>
-  }
-
-  @if (loading()) {
-    <p class="execution__muted">Loading execution definition…</p>
-  } @else if (data(); as execution) {
-    <div class="execution__summary">
-      @let validity = definitionValidity(execution.valid);
-      <app-status-indicator [compact]="true" [tone]="validity.tone" [label]="validity.label"
-                            testId="execution-definition-status" />
-      @if (execution.definitionSha256) {
-        <code data-testid="execution-definition-sha">{{ execution.definitionSha256.slice(0, 12) }}</code>
+<div class="setting-stack">
+  <sui-setting-group heading="Build profile" data-testid="project-execution-definition"
+                     description="Repository-owned preparation, version manifests, and executor caches for the exact subject commit.">
+    <sui-setting-row label="Repository definition" data-setting-key="verify-definition">
+      @if (loading()) { <p settingHint>Loading execution definition…</p> }
+      @if (data(); as execution) {
+        <p settingHint>
+          @if (!execution.repositoryDefinition) { No <code>.agent-studio/project.yml</code> is present on {{ execution.branch || 'the integration branch' }}. }
+          Source: {{ execution.branch ? execution.branch + ' tip' : 'integration branch' }}
+          @if (execution.definitionSha256) { · <code data-testid="execution-definition-sha">{{ execution.definitionSha256.slice(0, 12) }}</code> }
+        </p>
       }
-      <span>Source: {{ execution.branch ? execution.branch + ' tip' : 'integration branch' }}</span>
-    </div>
-
-    @if (execution.repositoryDefinition) {
-      <details class="execution__details">
-        <summary>Repository definition</summary>
-        <pre data-testid="execution-repository-definition"><code>{{ execution.repositoryDefinition }}</code></pre>
-      </details>
-    } @else {
-      <p class="execution__muted">No <code>.agent-studio/project.yml</code> is present on {{ execution.branch || 'the integration branch' }}.</p>
+      @if (data(); as execution) {
+        @let validity = definitionValidity(execution.valid);
+        <app-status-indicator [compact]="true" [tone]="validity.tone" [label]="validity.label"
+                              testId="execution-definition-status" />
+      }
+      <button type="button"
+              class="studio-button studio-button--secondary"
+              data-testid="execution-preview-definition"
+              [appPendingButton]="previewing()"
+              pendingLabel="Detecting stack"
+              (click)="previewDefinition()">{{ data()?.repositoryDefinition ? 'Preview build profile' : 'Set a build profile' }}</button>
+    </sui-setting-row>
+    @if (preview(); as proposal) {
+      <sui-setting-row [block]="true">
+        <section class="execution__preview" aria-label="Build profile preview" data-testid="execution-definition-preview">
+          <h4>Build profile for {{ proposal.detectedStacks.join(', ') }}</h4>
+          <p>{{ proposal.reasoning }}</p>
+          <p>Review commands from the proposed repository definition:</p>
+          <ul>
+            @for (command of proposal.reviewCommands.build; track command) { <li><strong>Build</strong> <code>{{ command }}</code></li> }
+            @for (command of proposal.reviewCommands.test; track command) { <li><strong>Test</strong> <code>{{ command }}</code></li> }
+            @for (command of proposal.reviewCommands.lint; track command) { <li><strong>Lint</strong> <code>{{ command }}</code></li> }
+          </ul>
+          <details class="execution__details">
+            <summary>Proposed files</summary>
+            <p><code>.agent-studio/project.yml</code></p>
+            <pre><code>{{ proposal.definition }}</code></pre>
+            <p><code>.agent-studio/prepare</code></p>
+            <pre><code>{{ proposal.prepareScript }}</code></pre>
+          </details>
+          <button type="button" class="studio-button studio-button--primary" data-testid="execution-create-proposal"
+                  [appPendingButton]="proposing()" pendingLabel="Creating proposal"
+                  (click)="createProposal()">Create proposal card</button>
+        </section>
+      </sui-setting-row>
     }
-
-    @if (execution.issues.length > 0) {
-      <ul class="execution__issues" data-testid="execution-definition-issues">
-        @for (issue of execution.issues; track issue.path + ':' + issue.code) {
-          <li>@if (issue.line) {Line {{ issue.line }}, }<code>{{ issue.path }}</code> {{ issue.message }}</li>
-        }
-      </ul>
+    @if (data(); as execution) {
+      @if (execution.repositoryDefinition) {
+        <sui-setting-row [block]="true">
+          <details class="execution__details">
+            <summary>Show the repository definition</summary>
+            <pre data-testid="execution-repository-definition"><code>{{ execution.repositoryDefinition }}</code></pre>
+          </details>
+        </sui-setting-row>
+      }
+      @if (execution.issues.length > 0) {
+        <sui-setting-row [block]="true">
+          <ul class="execution__issues" data-testid="execution-definition-issues">
+            @for (issue of execution.issues; track issue.path + ':' + issue.code) {
+              <li>@if (issue.line) {Line {{ issue.line }}, }<code>{{ issue.path }}</code> {{ issue.message }}</li>
+            }
+          </ul>
+        </sui-setting-row>
+      }
+      @if ((execution.preparationWarnings?.length ?? 0) > 0) {
+        <sui-setting-row [block]="true">
+          <ul class="execution__warnings" data-testid="execution-preparation-warnings" aria-label="Preparation definition warnings">
+            @for (warning of execution.preparationWarnings ?? []; track warning.code + ':' + warning.block) {
+              <li>
+                <strong>{{ warning.block }}</strong>
+                <span>{{ warning.message }}</span>
+              </li>
+            }
+          </ul>
+        </sui-setting-row>
+      }
+      @if (execution.lastManifest; as manifest) {
+        <sui-setting-row [block]="true">
+          <section class="execution__manifest" aria-label="Last preparation manifest">
+            <div class="execution__manifest-head">
+              <strong>Last manifest</strong>
+              <span class="execution__metric">{{ manifest.durationMs }} ms</span>
+              @let outcome = manifestOutcome(manifest.succeeded);
+              <app-status-indicator [compact]="true" [tone]="outcome.tone" [label]="outcome.label"
+                                    testId="execution-manifest-outcome" />
+            </div>
+            <ul>
+              @for (cache of manifest.caches; track cacheIdentity(cache)) {
+                <li>
+                  <span>{{ cache.block }}</span>
+                  <app-status-indicator [compact]="true" [tone]="cacheTone(cache.state)" [label]="cache.state"
+                                        testId="execution-cache-state" />
+                  <code>{{ cache.key.slice(0, 12) }}</code>
+                </li>
+              }
+            </ul>
+          </section>
+        </sui-setting-row>
+      } @else {
+        <sui-setting-row label="Last manifest" hint="No preparation manifest has been recorded yet." />
+      }
+      <sui-setting-row [block]="true">
+        <details class="execution__details" [open]="!!execution.override">
+          <summary>Justified operator override</summary>
+          <p class="execution__muted">
+            This records an exceptional operator choice. The repository definition remains the run-time source of truth.
+          </p>
+          <label>
+            <span>Definition</span>
+            <textarea data-testid="execution-override-definition"
+                      rows="12"
+                      [value]="overrideDefinition()"
+                      (input)="overrideDefinition.set($any($event.target).value)"></textarea>
+          </label>
+          <label>
+            <span>Justification (required)</span>
+            <textarea data-testid="execution-override-justification"
+                      rows="3"
+                      [value]="justification()"
+                      (input)="justification.set($any($event.target).value)"></textarea>
+          </label>
+          <div class="execution__actions">
+            <button type="button"
+                    class="studio-button studio-button--secondary"
+                    data-testid="execution-save-override"
+                    [disabled]="!overrideDefinition().trim() || !justification().trim()"
+                    [appPendingButton]="saving()"
+                    pendingLabel="Saving override"
+                    (click)="saveOverride()">Save override</button>
+            @if (execution.override) {
+              <button type="button"
+                      class="studio-button studio-button--ghost"
+                      data-testid="execution-clear-override"
+                      [appPendingButton]="saving()"
+                      pendingLabel="Clearing override"
+                      (click)="clearOverride()">Clear override</button>
+            }
+          </div>
+        </details>
+      </sui-setting-row>
     }
-
-    @if ((execution.preparationWarnings?.length ?? 0) > 0) {
-      <ul class="execution__warnings" data-testid="execution-preparation-warnings" aria-label="Preparation definition warnings">
-        @for (warning of execution.preparationWarnings ?? []; track warning.code + ':' + warning.block) {
-          <li>
-            <strong>{{ warning.block }}</strong>
-            <span>{{ warning.message }}</span>
-          </li>
-        }
-      </ul>
-    }
-
-    @if (execution.lastManifest; as manifest) {
-      <section class="execution__manifest" aria-label="Last preparation manifest">
-        <div class="execution__manifest-head">
-          <strong>Last manifest</strong>
-          <span class="execution__metric">{{ manifest.durationMs }} ms</span>
-          @let outcome = manifestOutcome(manifest.succeeded);
-          <app-status-indicator [compact]="true" [tone]="outcome.tone" [label]="outcome.label"
-                                testId="execution-manifest-outcome" />
-        </div>
-        <ul>
-          @for (cache of manifest.caches; track cacheIdentity(cache)) {
-            <li>
-              <span>{{ cache.block }}</span>
-              <app-status-indicator [compact]="true" [tone]="cacheTone(cache.state)" [label]="cache.state"
-                                    testId="execution-cache-state" />
-              <code>{{ cache.key.slice(0, 12) }}</code>
-            </li>
-          }
-        </ul>
-      </section>
-    } @else {
-      <p class="execution__muted">No preparation manifest has been recorded yet.</p>
-    }
-
-    <details class="execution__details" [open]="!!execution.override">
-      <summary>Justified operator override</summary>
-      <p class="execution__muted">
-        This records an exceptional operator choice. The repository definition remains the run-time source of truth.
-      </p>
-      <label>
-        <span>Definition</span>
-        <textarea data-testid="execution-override-definition"
-                  rows="12"
-                  [value]="overrideDefinition()"
-                  (input)="overrideDefinition.set($any($event.target).value)"></textarea>
-      </label>
-      <label>
-        <span>Justification (required)</span>
-        <textarea data-testid="execution-override-justification"
-                  rows="3"
-                  [value]="justification()"
-                  (input)="justification.set($any($event.target).value)"></textarea>
-      </label>
-      <div class="execution__actions">
-        <button type="button"
-                class="execution__button"
-                data-testid="execution-save-override"
-                [disabled]="!overrideDefinition().trim() || !justification().trim()"
-                [appPendingButton]="saving()"
-                pendingLabel="Saving override"
-                (click)="saveOverride()">Save override</button>
-        @if (execution.override) {
-          <button type="button"
-                  class="execution__button execution__button--quiet"
-                  data-testid="execution-clear-override"
-                  [appPendingButton]="saving()"
-                  pendingLabel="Clearing override"
-                  (click)="clearOverride()">Clear override</button>
-        }
-      </div>
-    </details>
-  }
-
-  @if (message()) { <p class="execution__message" role="status">{{ message() }}</p> }
-  @if (error()) { <p class="execution__error" role="alert">{{ error() }}</p> }
-</section>
-<app-project-pipeline-definition [projectName]="projectName()" />
+    @if (message()) { <sui-setting-row><p settingHint class="setting-row__success" role="status">{{ message() }}</p></sui-setting-row> }
+    @if (error()) { <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row> }
+  </sui-setting-group>
+  <app-project-pipeline-definition [projectName]="projectName()" />
+</div>

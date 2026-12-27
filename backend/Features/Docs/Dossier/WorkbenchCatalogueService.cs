@@ -43,6 +43,8 @@ public sealed class WorkbenchCatalogueService
     // AGT-4761: a draft is a current Dossier that has not been proposed yet.
     private static readonly HashSet<string> CurrentStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided" };
+    /// <summary>True for a current document, false for history.</summary>
+    internal static bool IsCurrent(WorkbenchListItem item) => CurrentStatuses.Contains(item.Status);
     private static readonly HashSet<string> AllowedStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided", "documented", "archived" };
     private static readonly string[] AllowedPhaseNames = ["informational", "shaping", "testing", "decision-ready"];

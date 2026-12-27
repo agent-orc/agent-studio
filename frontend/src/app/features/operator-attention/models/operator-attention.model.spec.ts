@@ -42,12 +42,14 @@ describe('operator attention model', () => {
     expect(attentionClassOf('push.pending-overdue')).toBe('push');
     expect(attentionClassOf('push.blocked')).toBe('push-blocked');
     expect(attentionClassOf('chain-head.holding-ready')).toBe('chain-head');
+    expect(attentionClassOf('release.pending')).toBe('release');
     expect(attentionClassOf('capacity.underused')).toBe('capacity');
     expect(attentionClassOf('quota.exhausted')).toBe('quota');
     expect(attentionClassOf('quota.fallback-active')).toBe('quota');
     expect(attentionClassOf('host.disk-pressure')).toBe('disk');
     expect(attentionClassOf('backend.stalled')).toBe('host');
     expect(attentionClassOf('progress.idle-with-ready')).toBe('host');
+    expect(attentionClassOf('provider.sign-in-required')).toBe('sign-in');
     expect(attentionClassOf('something.new')).toBe('other');
   });
 

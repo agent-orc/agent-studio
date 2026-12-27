@@ -236,5 +236,14 @@
     }
   ],
   "key": "AGT-W3504",
-  "editedBy": "AGT-5157"
+  "editedBy": "AGT-5157",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision",
+    "evidence",
+    "ui-ux",
+    "accessibility",
+    "docs"
+  ],
+  "taggingStatus": "tagged"
 }

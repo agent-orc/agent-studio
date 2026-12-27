@@ -242,6 +242,6 @@ public static class UsageCockpitEndpoints
             limitSourceAvailable ? limited is not null : null, limited?.Reason,
             new UsageSourceState(available,
                 !hasObservation || snapshot.FetchedAt == default ? null : snapshot.FetchedAt,
-                ttl, snapshot.Error), snapshot.SubscriptionKey);
+                ttl, snapshot.Error ?? snapshot.ProbeError), snapshot.SubscriptionKey);
     }
 }

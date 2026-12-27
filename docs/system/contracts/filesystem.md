@@ -36,6 +36,8 @@ canonical layout:
     move-follow-ups/
       <sequence>-<id>.json
       failed/
+    failure-fingerprints/
+      events.sqlite
   projects/
     PROJ-023/
       tasks/
@@ -171,6 +173,15 @@ that fails eight times, or a file that is unreadable or names an unknown kind,
 moves to `failed/` for diagnosis. The files are runtime
 state: workspace commits exclude the directory. Without a configured
 `TaskRepository` the move runs this work in the request, as before.
+
+`<TaskRepository>/.metadata/failure-fingerprints/events.sqlite` holds the gate
+and review failures of the last 30 days when no standalone Task Server is
+configured (AGT-5420). The table `failure_fingerprint_events(report_key,
+fingerprint, seen_at, executor, card_key, source)` equals the Task Server's.
+The file is runtime state: workspace commits exclude the directory, and a
+deleted file only loses the history. Writers use
+`POST /api/v1/failure-fingerprints`; see
+[the API](../domains/tasks.md#without-a-standalone-task-server).
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round

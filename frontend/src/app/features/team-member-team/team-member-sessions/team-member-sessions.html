@@ -1,0 +1,25 @@
+@if (rows().length) {
+  <section class="sessions" data-testid="team-member-sessions">
+    <h3>Recent sessions</h3>
+    <ul>
+      @for (session of rows(); track session.key) {
+        <li>
+          <div class="sessions__head">
+            <time [attr.datetime]="session.createdAtUtc">{{ session.createdAtUtc | date:'MMM d, y, HH:mm':'UTC' }} UTC</time>
+            <app-status-indicator [tone]="tone(session.state)" [label]="session.state | titlecase" [compact]="true" />
+          </div>
+          @for (answer of session.refusedAnswers; track answer.id) {
+            <p class="sessions__refused"><time [attr.datetime]="answer.atUtc">{{ answer.atUtc | date:'HH:mm':'UTC' }}</time> The answer had the wrong format: {{ answer.detail }}
+              @if (answer.url) { <a [href]="answer.url" target="_blank" rel="noopener" data-testid="team-member-refused-answer">Open answer</a> }</p>
+          }
+          @if (session.endReason; as reason) {
+            <p>{{ reasonLabel(reason) }}</p>
+          }
+          @for (attempt of session.noCalls; track attempt.atUtc + attempt.reason) {
+            <p><time [attr.datetime]="attempt.atUtc">{{ attempt.atUtc | date:'HH:mm':'UTC' }}</time> {{ reasonLabel(attempt.reason) }}</p>
+          }
+        </li>
+      }
+    </ul>
+  </section>
+}

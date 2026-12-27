@@ -2059,6 +2059,36 @@ public partial class TaskMutationService
     internal TaskTextMutationResult WriteJobSummary(string jobId, string? summary, string? watchPath)
         => WriteTaskText(jobId, watchPath, "summary", TaskSummaryText.Normalize(summary));
 
+    internal void PublishShortVersion(TaskInfo card, string language, string hash, string? answer)
+    {
+        // A rejected answer consumes this input. Only an unavailable model (null) should retry.
+        var normalized = CardShortVersion.Normalize(answer);
+        var text = CardShortVersion.Valid(normalized) ? normalized : null;
+        object value = answer is null ? JsonSerializer.SerializeToElement<string?>(null) : new { text, hash };
+        using var lane = _laneMutex.Acquire(card.WatchPath);
+        var current = _scanner.FindJob(card.Id, card.WatchPath);
+        if (current is null || current.TaskKey != card.TaskKey || !CardShortVersion.Eligible(current)
+            || !string.Equals(current.FolderPath, card.FolderPath, StringComparison.Ordinal)
+            || CardShortVersion.Digest(CardShortVersion.Input(current, language)) != hash) return;
+
+        lock (TaskJsonFile.SyncRoot(current.FolderPath))
+        {
+            using var document = JsonDocument.Parse(TaskIndexWork.ReadText(Path.Combine(current.FolderPath, "task.json")));
+            var raw = document.RootElement;
+            var previousHash = CardShortVersion.Hash(raw);
+            if (previousHash == hash || previousHash != card.ShortVersionHash
+                || CardShortVersion.Text(raw) is not null && previousHash is null
+                || BriefCheckEntry.ReadString(raw, "summary") != current.Summary
+                || (BriefCheckEntry.ReadString(raw, "title") ?? "") != current.Title) return;
+            var receipt = TaskJsonFile.UpdateFieldWithReceipt(current.FolderPath, "shortVersion", value, _logger, _keyFileWriter);
+            if (receipt.Status == TaskJsonWriteStatus.Persisted) Updated(current);
+            else InvalidateUnconfirmedWrite(current, receipt.Status);
+        }
+    }
+
+    internal TaskTextMutationResult WriteShortVersion(string jobId, string? text, string? watchPath)
+        => WriteTaskText(jobId, watchPath, "shortVersion", CardShortVersion.Normalize(text));
+
     private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string? value)
     {
         var info = _scanner.FindJob(jobId, watchPath);
@@ -2816,7 +2846,7 @@ public partial class TaskMutationService
         bool authenticatedTeamMember = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
         bool createExact = false)
     {
-        if (TaskSummaryText.IsTooLong(req.Summary)) return null;
+        if (TaskSummaryText.IsTooLong(req.Summary) || !CardShortVersion.Valid(req.ShortVersion)) return null;
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         var storedSource = req.CreationSource is { } source ? TeamMemberDataNames.LegacyToken(source.Trim()) : null;
@@ -3049,6 +3079,8 @@ public partial class TaskMutationService
             jobJson["triggeredBy"] = triggeredBy;
         if (TaskSummaryText.Normalize(req.Summary) is { } summary)
             jobJson["summary"] = summary;
+        if (CardShortVersion.Normalize(req.ShortVersion) is { } shortVersion)
+            jobJson["shortVersion"] = shortVersion;
         if (initialReferences is not null)
             jobJson["references"] = initialReferences;
         if (acceptanceScope is not null)

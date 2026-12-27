@@ -1293,8 +1293,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = CredentialRedactor.Redact(decoded.Trim());
-        return decoded.Length <= 500 ? decoded : decoded[..500];
+        return OperatorApprovalParameters.LimitReason(CredentialRedactor.Redact(decoded.Trim()));
     }
 
     /// <summary>Access administration and the versioned Task Server plane: no bearer principal reaches them.</summary>
@@ -1919,6 +1918,7 @@ public sealed class AccessSecurityMiddleware
             // These existing collections filter projects in their handlers.
             if (path.Equals("/api/runner/status", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/orchestrator-feed", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/api/runner/orchestrator-feed/entry", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate/cached", StringComparison.OrdinalIgnoreCase))
                 return ProjectRouteAddress.DeferredToHandler;

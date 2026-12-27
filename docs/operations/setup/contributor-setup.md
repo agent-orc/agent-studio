@@ -156,10 +156,10 @@ Only needed if you want the in-app Update Center to work. `./update-service.sh s
 
 Recommended: the in-app **Create a project** dialog, not hand-editing config files.
 
-1. In the Explorer, hover the workspace row and choose its **+** button
-   (tooltip "Create project in this workspace"). Create a workspace first if
-   there is none. The first-run checklist's **Create project** button opens the
-   same dialog.
+1. Open **Workspace settings > Workspaces** and choose **Add project** on the
+   workspace row. Create a workspace first with **+ New workspace** if there is
+   none. The first-run checklist's **Create project** button opens the same
+   dialog.
 2. Under **Identity**, enter the display name (the short code is derived and
    editable). Under **Code location**, set **Repository checkout path** to the
    target project's Git checkout and, if the CLI should start elsewhere,

@@ -29,12 +29,15 @@
 
   <section aria-labelledby="style-indicators-title">
     <h2 id="style-indicators-title">Badge grammar</h2>
-    <ul class="style-examples">
-      @for (badge of badges; track badge.tone) {
-        <li><sui-status-indicator [tone]="badge.tone" [label]="badge.label" /></li>
-      }
-      <li><sui-status-indicator tone="running" label="Running" /></li>
-    </ul>
+    @for (form of badgeForms; track form.id) {
+      <h3 class="studio-label">{{ form.name }}</h3>
+      <ul class="style-examples">
+        @for (badge of badges; track badge.tone) {
+          <li><sui-status-indicator [tone]="badge.tone" [label]="badge.label" [compact]="form.compact" [wrap]="form.wrap"
+                                    [testId]="'style-status-' + form.id + '-' + badge.tone" /></li>
+        }
+      </ul>
+    }
     <h3 class="studio-label">Document types</h3>
     <ul class="style-examples style-document-types">
       @for (type of documentTypes; track type) {
@@ -48,6 +51,15 @@
     </ul>
   </section>
 </div>
+
+<section class="style-icon-section" aria-labelledby="style-icons-title">
+  <h2 id="style-icons-title">Icons</h2>
+  <ul class="style-icons" data-testid="style-icons">
+    @for (icon of iconNames; track icon) {
+      <li><app-icon [name]="icon" /><code>{{ icon }}</code></li>
+    }
+  </ul>
+</section>
 
 <section aria-labelledby="style-audit-title">
   <h2 id="style-audit-title">Hard rules audit (R1–R9)</h2>

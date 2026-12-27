@@ -93,6 +93,13 @@
   outline-offset: 1px;
 }
 
+.create-dialog__prompt-actions .create-dialog__enhance-btn,
+.create-dialog__prompt-actions .create-dialog__attach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+}
+
 .create-dialog__prompt-actions .create-dialog__generate-btn {
   padding: var(--studio-spacing-1) var(--studio-spacing-3);
 }

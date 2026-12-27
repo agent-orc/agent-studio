@@ -129,7 +129,7 @@ public static class NeedsInputArtifact
 
     private static string EscapeCode(string value) => value.Replace("`", "\\`");
 
-    private static string TruncateUtf8(string value, int maximumBytes)
+    internal static string TruncateUtf8(string value, int maximumBytes)
     {
         if (Encoding.UTF8.GetByteCount(value) <= maximumBytes) return value;
         var end = Math.Min(value.Length, maximumBytes);

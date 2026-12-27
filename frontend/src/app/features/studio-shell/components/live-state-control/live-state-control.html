@@ -1,0 +1,49 @@
+@if (label(); as text) {
+  <button #trigger type="button" class="live-state__trigger" data-testid="studio-live-deploy"
+          aria-haspopup="dialog" aria-controls="studio-live-panel" [attr.aria-expanded]="open()"
+          [attr.aria-label]="accessibleName()" (click)="toggle()">
+    <app-status-indicator [tone]="tone()" [label]="text" [compact]="true" testId="studio-live-state" />
+  </button>
+  @if (open()) {
+    <div class="live-state__backdrop" aria-hidden="true" (mousedown)="close(false)"></div>
+    <section class="live-state__panel" id="studio-live-panel" data-testid="studio-live-panel"
+             role="dialog" aria-label="Live state" tabindex="-1">
+      <dl class="live-state__facts">
+        <dt>Version</dt>
+        <dd data-testid="studio-live-version">{{ live()?.version || 'Not reported' }}</dd>
+        @if (versionDiffers()) {
+          <dt>Expected</dt>
+          <dd data-testid="studio-live-expected">{{ expectedVersion() }}</dd>
+        }
+        <dt>Commit</dt>
+        <dd class="live-state__mono" data-testid="studio-live-commit" [attr.title]="live()?.commit">{{ live()?.commit?.slice(0, 12) || 'Not reported' }}</dd>
+        <dt>Last switch</dt>
+        <dd data-testid="studio-live-switched">{{ live()?.deployedAt ? (live()?.deployedAt | date:'medium':undefined:'en-US') : 'Not reported' }}</dd>
+        <dt>Develop</dt>
+        <dd data-testid="studio-live-develop">
+          @if (developKnown()) {
+            <app-status-indicator [tone]="developTone()" [label]="developLabel()" [detail]="developDetail()"
+                                  [wrap]="true" testId="board-develop-state" />
+            @if (develop()?.lastGreenSha; as sha) {
+              <span class="live-state__hint">Last green <span class="live-state__mono">{{ sha.slice(0, 12) }}</span></span>
+            }
+            @if (developWaitReason(); as reason) {
+              <span class="live-state__hint live-state__hint--line" data-testid="studio-live-develop-waits">Next full run: {{ reason }}</span>
+            }
+          } @else {
+            Not reported
+          }
+        </dd>
+      </dl>
+      <div class="live-state__actions">
+        <button type="button" class="btn" data-testid="studio-live-open-delivery" (click)="openDelivery()">Open Delivery</button>
+        @if (updateCenter) {
+          <!-- The Update Center keeps its own entry: version, commit and the behind-origin dot. -->
+          <span class="live-state__update" data-testid="studio-live-update-center">
+            <app-update-version-badge />
+          </span>
+        }
+      </div>
+    </section>
+  }
+}

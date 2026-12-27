@@ -54,6 +54,15 @@ Use the canonical recipes in [buttons.md](./buttons.md). Icon-only actions use
 - Do not wrap an existing panel in another panel. Migrate its outer shell.
 - Do not use a colored left edge for status. Use tint, badge, or dot.
 
+## Settings groups and rows
+
+A settings page uses `sui-setting-group` and `sui-setting-row` from
+`@studio/ui`: a heading, one deck panel below it, and one row per setting with
+label and sentence on the left and the control on the right. Do not nest a
+group in a group and do not put a card inside a row. A table, code or list
+goes into a row with `[block]="true"`. Usage and states are in the
+[setting-row README](../../../../frontend/projects/studio-ui/src/components/setting-row/README.md).
+
 ## Color tokens
 
 - Component SCSS reads semantic `--studio-*` or `--severity-*` tokens.
