@@ -229,6 +229,8 @@ Older entries retain their original digest and remain readable.
 
 ### List and change workspace team members
 
+Field names are the camel-case form of the C# property names.
+
 `GET /api/workspaces` returns workspace rows with `id` and `isDefault`.
 `GET /api/workspaces/{id}/team-members` returns `workspaceId` and `teamMembers`.
 Each entry includes `id`, `title`, the catalogue or custom `descriptor` and
