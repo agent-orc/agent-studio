@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTheme, type Theme } from '../helpers/theme';
@@ -34,6 +34,12 @@ function move(id: string, cardKey: string, reason: string) {
     reason, setBy: 'system:quota-distribution', setAt: '2026-12-15T10:00:00Z', from: FROM };
 }
 
+const STEP_MOVES = [['step-1', 'aspect-code-quality', 'Code quality'], ['step-2', 'aspect-security', 'Security']]
+  .map(([id, stepId, stepName]) => ({ id, project: 'Demo App', pipelineType: 'task', stepId, stepName, targetCli: 'claude',
+    model: 'claude-opus-5', thinkingLevel: 'high', until: '2026-12-15T12:00:00Z', roundId: '20261215T100000Z-a1',
+    decisionRecordId: 'DEC-INST-41', reason: 'use-before-reset', setBy: 'system:quota-distribution',
+    setAt: '2026-12-15T10:00:00Z', status: 'active', changeId: `sr-${id}`, from: FROM }));
+
 const WINDOW_STATES = [
   { cliType: 'claude', subscriptionKey: 'claude-max-team', windowLabel: 'Weekly', resetAt: '2026-12-15T12:00:00Z', state: 'use-before-reset', effectiveCeiling: 98, moveLimit: 3 },
   { cliType: 'claude', subscriptionKey: 'claude-max-team', windowLabel: '5-hour', resetAt: '2026-12-15T13:00:00Z', state: 'normal', effectiveCeiling: 90, moveLimit: 0 },
@@ -66,6 +72,15 @@ async function fakeDistribution(page: Page, mode = { mode: 'rules', canChange: t
   await page.route('**/api/cli/quota/outlook', route => route.fulfill({ json: OUTLOOK }));
   await page.route('**/api/quota-distribution/active', route =>
     route.fulfill({ json: active.filter(entry => !undone.includes(entry.id)) }));
+  // Ended step moves stay in the list with their status, as the backend returns them.
+  const steps = () => STEP_MOVES.map(entry => undone.includes(entry.id) ? { ...entry, status: 'restored', endReason: 'undone' } : entry);
+  await page.route('**/api/quota-distribution/step-moves', route => route.fulfill({ json: steps() }));
+  await page.route('**/api/quota-distribution/step-moves/*/undo', route => {
+    const id = decodeURIComponent(route.request().url().split('/step-moves/')[1].split('/undo')[0]);
+    if (!STEP_MOVES.some(entry => entry.id === id)) return route.fulfill({ status: 404 });
+    if (!undone.includes(id)) undone.push(id);
+    return route.fulfill({ json: steps().find(entry => entry.id === id) });
+  });
   await page.route(/\/api\/quota-distribution\/rounds(\?|$)/, route => route.fulfill({ json: ROUNDS }));
   await page.route('**/api/quota-distribution/moves/*/undo', route => {
     const id = decodeURIComponent(route.request().url().split('/moves/')[1].split('/undo')[0]);
@@ -90,6 +105,10 @@ async function settle(page: Page): Promise<void> {
   await page.waitForTimeout(300);
 }
 
+let browserErrors: string[] = [];
+/** Console errors a test provokes on purpose. */
+let expectedErrors: string[] = [];
+
 test.use({ reducedMotion: 'reduce', video: 'off', trace: 'off' });
 test.setTimeout(180_000);
 
@@ -97,8 +116,17 @@ test.beforeEach(async ({ page }) => {
   test.skip(process.env['PW_PREBUILT'] !== '1' || process.env['PW_E2E_PROFILE'] !== 'demo',
     'Runs on the isolated demo stack: npm run e2e with PW_E2E_PROFILE=demo.');
   mkdirSync(RESULTS, { recursive: true });
+  browserErrors = [];
+  expectedErrors = [];
+  page.on('pageerror', error => browserErrors.push(error.message));
+  page.on('console', message => {
+    const text = `${message.location().url} ${message.text()}`;
+    if (message.type() === 'error' && !expectedErrors.some(expected => text.includes(expected))) browserErrors.push(text);
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+test.afterEach(() => expect(browserErrors).toEqual([]));
 
 test('the Operations sidebar opens Distribution and undoing a move removes it from the active moves', async ({ page }) => {
   const undone = await fakeDistribution(page);
@@ -118,7 +146,7 @@ test('the Operations sidebar opens Distribution and undoing a move removes it fr
   await target.getByRole('button', { name: 'Undo the move of DEMO-7' }).click();
   await expect(target).toHaveCount(0);
   await expect(rows).toHaveCount(2);
-  await expect(page.getByTestId('distribution-moves-count')).toHaveText('2');
+  await expect(page.getByTestId('distribution-moves-count')).toHaveText('4');
   expect(undone).toEqual(['move-2']);
   await page.screenshot({ path: resolve(RESULTS, 'distribution-undo-after-light-1440.png') });
 
@@ -127,6 +155,50 @@ test('the Operations sidebar opens Distribution and undoing a move removes it fr
   await settle(page);
   await expect(page.getByTestId('distribution-move-row')).toHaveCount(2);
   await expect(page.locator('[data-move-id="move-2"]')).toHaveCount(0);
+});
+
+test('undoing a review step move empties its group row by row', async ({ page }) => {
+  const undone = await fakeDistribution(page);
+  await page.goto('/#/operations/distribution');
+  await settle(page);
+  const rows = page.getByTestId('distribution-step-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('codex/gpt-6.2-sol/high → claude/claude-opus-5/high');
+  await page.getByRole('button', { name: 'Undo the move of Code quality in Demo App' }).click();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo the move of Security in Demo App' }).click();
+  await expect(page.getByTestId('distribution-steps-empty')).toHaveText('No review step is moved.');
+  await expect(page.getByTestId('distribution-move-row')).toHaveCount(3);
+  expect(undone).toEqual(['step-1', 'step-2']);
+});
+
+test('a failed refresh keeps the last values and names their time', async ({ page }) => {
+  // The faked 503 answers, and the live connection that sees the clock jump a minute.
+  expectedErrors = ['status of 503', 'Server timeout elapsed without receiving a message from the server'];
+  await page.clock.install({ time: new Date('2026-12-15T05:41:10Z') });
+  await fakeDistribution(page);
+  await page.goto('/#/operations/distribution');
+  await expect(page.getByTestId('distribution-step-row')).toHaveCount(2, { timeout: 30_000 });
+  const read = await page.evaluate(() => new Date().toISOString().slice(11, 16));
+  const fail = (route: Route) => route.fulfill({ status: 503 });
+  const urls = ['**/api/cli/quota/outlook', '**/api/quota-distribution/**', '**/api/model-selection/policy/quota-distribution'];
+  for (const url of urls) await page.route(url, fail);
+  await page.clock.runFor(61_000);
+  const line = page.getByTestId('distribution-stale');
+  await expect(line).toHaveText(`Not refreshed since ${read} UTC. The last values are shown.`);
+  await expect(page.getByTestId('distribution-move-row')).toHaveCount(3);
+  await expect(page.getByTestId('distribution-step-row')).toHaveCount(2);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    for (const size of WIDTHS) {
+      await page.setViewportSize(size);
+      await expect(line).toBeInViewport();
+      await page.screenshot({ path: resolve(RESULTS, `distribution-stale-${theme}-${size.width}.png`) });
+    }
+  }
+  for (const url of urls) await page.unroute(url, fail);
+  await page.clock.runFor(60_000);
+  await expect(line).toHaveCount(0);
 });
 
 test('a session without settings write sees the mode read-only', async ({ page }) => {
@@ -145,12 +217,22 @@ for (const theme of THEMES) {
     for (const size of WIDTHS) {
       await page.setViewportSize(size);
       await settle(page);
+      if (size.width === 1440) {
+        await page.getByTestId('distribution-step-row').last().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: resolve(RESULTS, `distribution-${theme}-1440-moves.png`) });
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(0);
       await page.screenshot({ path: resolve(RESULTS, `distribution-${theme}-${size.width}.png`), fullPage: true });
     }
     // The phone viewport shows the windows; the moves and rounds follow below it.
-    await page.getByTestId('distribution-moves').scrollIntoViewIfNeeded();
+    const steps = page.getByTestId('distribution-step-row');
+    await expect(steps).toHaveCount(2);
+    const text = await steps.first().getByText('→').boundingBox();
+    const button = await steps.first().getByTestId('distribution-step-undo').boundingBox();
+    expect(button!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+    expect(button!.height).toBeGreaterThanOrEqual(44);
+    await steps.last().scrollIntoViewIfNeeded();
     await page.screenshot({ path: resolve(RESULTS, `distribution-${theme}-390-moves.png`) });
   });
 }

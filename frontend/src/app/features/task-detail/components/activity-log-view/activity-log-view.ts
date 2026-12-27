@@ -25,6 +25,7 @@ import { StickToBottomDirective, TooltipDirective } from 'coding-agent-chat/shar
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { parseRuntimeSentinels } from '../runtime-sentinel.parser';
 import { RuntimeSentinelViewComponent } from '../runtime-sentinel-view/runtime-sentinel-view.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 type ViewMode = 'conversation' | 'trace';
 /**
  * Activity Log view. The component runs in one of two modes:
@@ -46,7 +47,7 @@ type ViewMode = 'conversation' | 'trace';
 @Component({
   selector: 'app-activity-log-view',
   standalone: true,
-  imports: [MarkdownViewComponent, StickToBottomDirective, TooltipDirective, MenuComponent, RuntimeSentinelViewComponent, StatusIndicatorComponent],
+  imports: [IconComponent, MarkdownViewComponent, StickToBottomDirective, TooltipDirective, MenuComponent, RuntimeSentinelViewComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './activity-log-view.html',
   styleUrl: './activity-log-view.scss'
@@ -250,13 +251,6 @@ export class ActivityLogViewComponent implements OnDestroy {
   copyDisabled(): boolean {
     if (this.mode() === 'conversation') return this.visibleConversation().length === 0;
     return this.visibleTraceGroups().length === 0;
-  }
-
-  copyLabel(): string {
-    const s = this.copyState();
-    if (s === 'copied') return '✓ Copied';
-    if (s === 'failed') return '⚠ Copy failed';
-    return '📋 Copy';
   }
 
   copyMenuLabel(): string {

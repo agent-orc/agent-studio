@@ -269,6 +269,13 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     expect(titlebar?.textContent).not.toContain('Board');
     expect(root.querySelector('[data-testid="studio-workspace-picker-trigger"]')?.getAttribute('aria-haspopup')).toBe('menu');
     expect(root.querySelector('[data-testid="studio-titlebar-active-tab"]')).toBeNull();
+
+    // AGT-5403: the pickup mode is stated only once the project settings or the runner status answered.
+    const autoToggle = () => root.querySelector('[data-testid="studio-titlebar-auto-toggle"]');
+    expect(autoToggle()).toBeNull();
+    fixture.componentRef.setInput('pickupModes', { 'Agent Task Processor': 'manual' });
+    fixture.detectChanges();
+    expect(autoToggle()?.textContent?.trim()).toBe('Manual');
   });
 });
 

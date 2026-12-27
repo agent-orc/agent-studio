@@ -8,7 +8,9 @@ using AgentRunner;
 using AgentStudio.CliHosting;
 using AgentStudio.TestSupport;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 using CodingAgentRunner.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -76,6 +78,50 @@ public sealed class CarWorkerExecutionTests : IDisposable
                 cleanContextRoot: Path.Combine(_root, "pool-contexts"), cleanContextUserHome: userHome,
                 unattendedCoding: true, stopToken: deadline.Token, processAdmission: pool);
         }
+    }
+
+    // AGT-5481: the worker tells its daemon about the wait, ends it after the
+    // limit without an agent process, and records the admission otherwise.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_worker_that_waits_for_a_sign_in_reports_the_wait_and_ends_after_ten_minutes(bool expires)
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "wait-user");
+        var codexHome = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(codexHome, "auth.json"), "{}");
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(codexHome, Path.Combine(userHome, ".claude"), clock);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var busy = await pool.AcquireAsync("codex", true, null, deadline.Token);
+        var worker = Directory.CreateDirectory(Path.Combine(_root, "waiting-worker")).FullName;
+        var spawner = new FixtureSpawner(Fixture.Load("p1-happy-done.codex.fixture").Path);
+
+        var run = CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "test", worker,
+                20, "codex", RunId: "waiting", SignInWaitLimitSeconds: 600), worker, (_, _) => { },
+            options => options with { CodexPath = "node", Spawner = spawner },
+            cleanContextRoot: Path.Combine(_root, "wait-contexts"), cleanContextUserHome: userHome,
+            unattendedCoding: true, stopToken: deadline.Token, processAdmission: pool);
+
+        while (ProviderAdmissionState.Read(worker) is null) await Task.Delay(10, deadline.Token);
+        var wait = ProviderAdmissionState.Read(worker)!.Wait!;
+        Assert.Equal(RunCapacityWaitReasons.CodexSignInBusy, wait.Reason);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, wait.SinceUtc);
+        clock.Advance(TimeSpan.FromMinutes(9));
+        await Task.Delay(50, deadline.Token);
+        Assert.False(run.IsCompleted);
+        if (!expires) busy.Dispose();
+        while (!run.IsCompleted)
+        {
+            clock.Advance(expires ? TimeSpan.FromMinutes(1) : TimeSpan.FromMilliseconds(250));
+            await Task.Delay(20, deadline.Token);
+        }
+
+        var result = (await run).Result;
+        Assert.Equal(expires ? RunCapacityWaitReasons.Expired : null, result.RunnerFailureReason);
+        Assert.Equal(expires, spawner.Spawned is null);
+        Assert.Equal(expires, ProviderAdmissionState.Read(worker)!.Wait is not null);
     }
 
     [Theory]

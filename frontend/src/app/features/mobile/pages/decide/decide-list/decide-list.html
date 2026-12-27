@@ -5,7 +5,7 @@
         <app-segmented-control ariaLabel="What waits" [options]="segments()" [value]="list.group()" (valueChange)="list.group.set($event)" />
       </div>
       @for (failure of list.failures(); track failure.item.occurrenceId) {
-        <article class="m-card m-card--warning decide-item" role="alert" data-testid="decide-failure">
+        <article class="m-card m-card--warning m-open" role="alert" data-testid="decide-failure">
           <p class="m-meta">Your answer was not sent</p>
           <h2><a [href]="href(failure.item)" (click)="open($event, failure.item)">{{ failure.item.title }}</a></h2>
           <p>{{ failure.message }}</p>
@@ -19,7 +19,7 @@
         </article>
       }
       @for (item of items(); track item.occurrenceId) {
-        <article class="m-card decide-item" data-testid="decide-item">
+        <article class="m-card m-open" data-testid="decide-item">
           <p class="m-meta">{{ meta(item) }}</p>
           <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
           @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }

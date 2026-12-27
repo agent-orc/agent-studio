@@ -49,8 +49,7 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { MarkdownRichEditorComponent } from '../../../../components/markdown-rich-editor/markdown-rich-editor';
 import { MenuComponent } from '@studio/ui/components/menu/menu.component';
 import { MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/menu.types';
-import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
-import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { StudioIconComponent, type StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
 import {
   PageType,
   derivePageType,
@@ -62,6 +61,7 @@ import { WikiAgentReadsComponent } from './wiki-agent-reads/wiki-agent-reads.com
 import { WikiDocHistoryComponent } from './wiki-doc-history/wiki-doc-history.component';
 import { WikiFolderViewComponent } from './wiki-folder-view/wiki-folder-view.component';
 import { WikiArtifactsComponent } from './wiki-artifacts/wiki-artifacts.component';
+import { WikiNoPagesComponent } from './wiki-no-pages/wiki-no-pages.component';
 import { WikiPulseOpenRequest } from './wiki-pulse/wiki-pulse.component';
 import { WikiSearchResultsComponent } from './wiki-search-results/wiki-search-results.component';
 import { WikiSourceBadgeComponent } from './wiki-source-badge/wiki-source-badge.component';
@@ -203,7 +203,7 @@ interface WikiResizeState {
     WikiDriftModalComponent,
     WikiPageStewardshipComponent,
     WikiStewardshipFiltersComponent,
-    StatusIndicatorComponent, WikiArtifactsComponent,
+    StatusIndicatorComponent, WikiArtifactsComponent, WikiNoPagesComponent,
   ],
   providers: [
     WikiLiveRefreshService,

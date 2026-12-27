@@ -58,6 +58,12 @@ describe('chat handover (AGT-5102)', () => {
       .not.toContain('reply-1:handover-offer');
   });
 
+  it('keeps the offer open after a second opinion on the same question (AGT-5103)', () => {
+    const opinion: OrchestratorChatTurn = { ...answered, opinion: { role: 'second-opinion', questionTurnId: 'user-1', turns: 2 } };
+    expect(events([asked, offered, opinion]).find(event => event.id === 'reply-1:handover-offer'))
+      .toMatchObject({ answer: null });
+  });
+
   it('names the retired member when the offer went to its successor', () => {
     const successor = { ...offered, handover: { ...handover, retiredHandle: '@mara-alpha' } };
     expect(events([asked, successor])[2]).toMatchObject({

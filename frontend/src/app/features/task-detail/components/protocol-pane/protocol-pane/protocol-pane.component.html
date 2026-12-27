@@ -59,7 +59,7 @@
                 data-testid="claude-telemetry"
                 role="img"
                 [attr.aria-label]="claudeSessionTooltip()">
-            🪙 {{ formatTokens(cs.outputTokens) }} · {{ cs.turnCount }}t
+            <app-icon name="coins" /> {{ formatTokens(cs.outputTokens) }} · {{ cs.turnCount }}t
           </span>
         }
       }
@@ -206,7 +206,7 @@
                   <button type="button" class="btn-regen" data-testid="protocol-regenerate-summary"
                           [cacTooltip]="'Re-run the Haiku summary on the CLI output'" [disabled]="regenerating()"
                           (click)="regenerateSummary.emit()">
-                    <span class="btn-regen__icon" aria-hidden="true">✨</span>
+                    <span class="btn-regen__icon" aria-hidden="true"><app-icon name="sparkles" /></span>
                     <span>{{ regenerating() ? 'Generating…' : 'Try again' }}</span>
                   </button>
                   <span class="summary-error__hint">See the activity feed for the raw log.</span>
@@ -224,7 +224,7 @@
                   <button type="button" class="btn-regen btn-regen--placeholder" data-testid="protocol-regenerate-summary"
                           [cacTooltip]="'Generate a short result from the recorded CLI activity'" [disabled]="regenerating()" [attr.aria-busy]="regenerating()"
                           (click)="regenerateSummary.emit()">
-                    <span class="btn-regen__icon" aria-hidden="true">✨</span>
+                    <span class="btn-regen__icon" aria-hidden="true"><app-icon name="sparkles" /></span>
                     <span>{{ regenerating() ? 'Generating…' : 'Generate result' }}</span>
                   </button>
                 } @else {
@@ -245,8 +245,8 @@
                   }
                   <span class="notes-panel__spacer"></span>
                   <button type="button" class="btn-icon" data-testid="protocol-copy-markdown"
-                          [cacTooltip]="'Copy protocol markdown'" (click)="copyProtocolMarkdown()">
-                    {{ copyIconLabel() }}
+                          [cacTooltip]="copyAction().text" [attr.aria-label]="copyAction().text" (click)="copyProtocolMarkdown()">
+                    @if (copyAction().icon; as icon) { <app-icon [name]="icon" /> }
                   </button>
                   <button type="button" class="btn-icon" data-testid="protocol-more-actions"
                           [cacTooltip]="'More actions'" (click)="openProtocolMenu($event)">⋯</button>
@@ -282,7 +282,7 @@
                                  [detail]="displayedResultDetail()"
                                  [verdict]="displayedResultVerdict()"
                                  [provenance]="selectedPreviousResult() ? null : statusProvenance()"
-                                 [copyLabel]="copyIconLabel()"
+                                 [copyAction]="copyAction()"
                                  (navigateMetric)="onResultMetricNavigate($event)"
                                  (openDocument)="openAspectDocument($event)"
                                  (copyRequested)="copyProtocolMarkdown()"
@@ -529,7 +529,7 @@
                           data-testid="activity-chat-card-mode"
                           [attr.data-mode]="composeMode().mode"
                           [cacTooltip]="'Card mode: ' + composeMode().label">
-                      <span aria-hidden="true">{{ composeMode().icon }}</span>
+                      <app-icon [name]="composeMode().icon" />
                       {{ composeMode().label }}
                     </span>
                     <button type="button"

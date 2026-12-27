@@ -10,7 +10,6 @@ function verdict(overrides: Partial<ProtocolVerdict> = {}): ProtocolVerdict {
     kind: 'ok',
     status: 'succeeded',
     signals: [],
-    emoji: '🟢',
     label: 'Success',
     detail: 'Last run completed successfully.',
     tooltip: 'from status.md Result line: Last run completed successfully.',
@@ -255,7 +254,7 @@ describe('ResultViewComponent', () => {
   });
 
   it('reflects the blocked case tone when the run did not land', async () => {
-    const fixture = await build(detail(HEAD_ONLY), verdict({ kind: 'problem', label: 'Blocked', emoji: '🔴' }));
+    const fixture = await build(detail(HEAD_ONLY), verdict({ kind: 'problem', label: 'Blocked' }));
     const el = fixture.nativeElement as HTMLElement;
     const article = el.querySelector('[data-testid="result-view"]');
     expect(article?.getAttribute('data-case')).toBe('blocked');
@@ -273,7 +272,7 @@ describe('ResultViewComponent', () => {
   });
 
   it('uses the blocker layout for a run that did not land', async () => {
-    const fixture = await build(detail(HEAD_ONLY), verdict({ kind: 'problem', label: 'Blocked', emoji: '🔴' }));
+    const fixture = await build(detail(HEAD_ONLY), verdict({ kind: 'problem', label: 'Blocked' }));
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('[data-testid="result-overview"]')?.getAttribute('data-layout')).toBe('blocker');
   });

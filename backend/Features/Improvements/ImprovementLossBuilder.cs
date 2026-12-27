@@ -14,11 +14,11 @@ public static class ImprovementLossBuilder
 {
     private const int MaxExamples = 3;
 
-    private sealed record Loss(string Key, string Label, string Group,
+    internal sealed record Loss(string Key, string Label, string Group,
         Func<ImprovementLossInput, double> Seconds,
         Func<ImprovementLossInput, IEnumerable<(string Card, double Seconds)>>? Cards = null);
 
-    private static readonly IReadOnlyList<Loss> Table =
+    internal static readonly IReadOnlyList<Loss> Table =
     [
         Run("coding.build", "Builds in coding runs", RunTimeAttemptKinds.Coding, c => c == RunTimeCategories.Build),
         Run("coding.tests", "Tests in coding runs", RunTimeAttemptKinds.Coding, c => c == RunTimeCategories.Tests),
@@ -42,6 +42,12 @@ public static class ImprovementLossBuilder
             input => Total(input.CycleTime.Steps, "codingNoDelivery"),
             input => Segments(input, s => s.Class == "active" && s.Step == "codingNoDelivery")),
     ];
+
+    /// <summary>Every key of the table, in its documented order.</summary>
+    public static IReadOnlyList<string> Keys { get; } = Table.Select(loss => loss.Key).ToList();
+
+    /// <summary>The label of a key; the key itself when the table no longer has it.</summary>
+    public static string Label(string key) => Table.FirstOrDefault(loss => loss.Key == key)?.Label ?? key;
 
     /// <summary><paramref name="before"/> is null when the week before has no figures.</summary>
     public static ImprovementLossList Build(DateOnly day, ImprovementLossInput current, ImprovementLossInput? before)

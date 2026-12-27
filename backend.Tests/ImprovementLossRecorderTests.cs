@@ -13,13 +13,16 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     private readonly IConfiguration _config;
     private readonly ProjectRegistry _projects;
     private readonly ImprovementLossStore _store;
+    private readonly CapturingLogger<ImprovementLossStore> _storeLog = new();
+    private readonly CountingEffects _effects;
 
     public ImprovementLossRecorderTests()
     {
         Directory.CreateDirectory(_root);
         _config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
         _projects = new ProjectRegistry(_config, NullLogger<ProjectRegistry>.Instance);
-        _store = new ImprovementLossStore(Path.Combine(_root, "losses"));
+        _store = new ImprovementLossStore(Path.Combine(_root, "losses"), _storeLog);
+        _effects = new CountingEffects(_store);
     }
 
     public void Dispose()
@@ -93,6 +96,21 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     }
 
     [Fact]
+    public void The_improvement_checks_run_once_after_the_list_of_a_day_is_stored_and_again_after_a_failure()
+    {
+        var project = Project("Open");
+        var recorder = Recorder(new CountingLosses(), "2026-12-27T05:00:00Z");
+        _effects.Complete = false;
+        recorder.Sweep(default);
+        Assert.Equal([(project.Id, new DateOnly(2026, 12, 27))], _effects.Runs);
+
+        _effects.Complete = true;
+        recorder.Sweep(default);
+        recorder.Sweep(default);
+        Assert.Equal(2, _effects.Runs.Count);
+    }
+
+    [Fact]
     public void The_store_deletes_lists_older_than_400_days_and_skips_an_unreadable_one()
     {
         var day = new DateOnly(2026, 12, 27);
@@ -110,10 +128,73 @@ public sealed class ImprovementLossRecorderTests : IDisposable
         Assert.Equal(day.AddDays(-400), _store.ReadNewest("PROJ-002")!.Day);
     }
 
+    [Fact]
+    public void An_unreadable_file_of_the_due_day_stays_unchanged_and_is_looked_at_again()
+    {
+        var project = Project("Open");
+        var day = new DateOnly(2026, 12, 27);
+        var path = Path.Combine(_store.Root, project.Id, "2026-12-27.json");
+        _store.Write(project.Id, List(day));
+        // The marker shows a rewrite, also one with the same list.
+        File.AppendAllText(path, "\n\n");
+        var content = File.ReadAllBytes(path);
+        var losses = new CountingLosses();
+        var recorder = Recorder(losses, "2026-12-27T05:00:00Z");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(0, recorder.Sweep(default));
+            Assert.Equal(0, recorder.Sweep(default));
+        }
+        Assert.Empty(losses.Computed);
+        // The improvement checks wait for the list of the day.
+        Assert.Empty(_effects.Runs);
+        Assert.Equal(content, File.ReadAllBytes(path));
+        Assert.Contains(path, Assert.Single(UnreadableLogs()));
+
+        // The next look finds the day free again and stores its list.
+        File.Delete(path);
+        Assert.Equal(1, recorder.Sweep(default));
+        Assert.Equal(day, _store.Read(project.Id, day)!.Day);
+        Assert.Single(_effects.Runs);
+    }
+
+    [Fact]
+    public void A_file_without_access_counts_as_missing_and_is_logged_once()
+    {
+        // Opening a directory as a file is refused for every user, also for root.
+        var path = Path.Combine(_store.Root, "PROJ-001", "2026-12-27.json");
+        Directory.CreateDirectory(path);
+        var day = new DateOnly(2026, 12, 27);
+
+        Assert.Null(_store.Read("PROJ-001", day));
+        Assert.Null(_store.Read("PROJ-001", day));
+        Assert.Null(_store.Read("PROJ-001", day, out var inaccessible));
+        Assert.True(inaccessible);
+        Assert.Contains(path, Assert.Single(UnreadableLogs()));
+    }
+
+    [Fact]
+    public void A_broken_file_of_the_due_day_is_replaced()
+    {
+        var project = Project("Open");
+        var day = new DateOnly(2026, 12, 27);
+        _store.Write(project.Id, List(day));
+        File.WriteAllText(Path.Combine(_store.Root, project.Id, "2026-12-27.json"), "{\"day\":");
+
+        Assert.Equal(1, Recorder(new CountingLosses(), "2026-12-27T05:00:00Z").Sweep(default));
+        Assert.Equal(day, _store.Read(project.Id, day)!.Day);
+    }
+
+    private IEnumerable<string> UnreadableLogs() => _storeLog.Entries
+        .Select(entry => entry.ToDictionary(field => field.Key, field => field.Value))
+        .Where(entry => ((string)entry["{OriginalFormat}"]!).StartsWith("improvement-losses-unreadable", StringComparison.Ordinal))
+        .Select(entry => (string)entry["Path"]!);
+
     private ProjectRecord Project(string name)
         => _projects.EnsureProjectForStorage(Path.Combine(_root, name, "tasks"), name, DefaultWorkspace.Id);
 
-    private ImprovementLossRecorder Recorder(ImprovementLossService losses, string now) => new(losses, _store, _projects,
+    private ImprovementLossRecorder Recorder(ImprovementLossService losses, string now) => new(losses, _store, _effects, _projects,
         new WorkspaceSettingsService(NullLogger<WorkspaceSettingsService>.Instance, _config),
         new FixedTime(DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture)),
         NullLogger<ImprovementLossRecorder>.Instance);
@@ -131,6 +212,21 @@ public sealed class ImprovementLossRecorderTests : IDisposable
             Computed.Add(project.Id);
             if (project.Id == Fails) throw new IOException("unreadable report");
             return List(day);
+        }
+    }
+
+    /// <summary>Records each run with the newest stored list it could see.</summary>
+    private sealed class CountingEffects(ImprovementLossStore store) : ImprovementEffectService(store, null!, null!, null!, null!,
+        NullLogger<ImprovementEffectService>.Instance)
+    {
+        private readonly ImprovementLossStore _lists = store;
+        public List<(string Project, DateOnly? Day)> Runs { get; } = [];
+        public bool Complete { get; set; } = true;
+
+        public override bool Run(ProjectRecord project)
+        {
+            Runs.Add((project.Id, _lists.ReadNewest(project.Id)?.Day));
+            return Complete;
         }
     }
 

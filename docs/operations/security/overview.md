@@ -1249,9 +1249,16 @@ one. Renewal neither creates nor enables an identity; deactivate and activate
 the member to get one. When no member has an identity, the route answers `404
 team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
-team member records; an account that already has an id keeps it. The SM-2 End
-all operator access action also disables team member principals and revokes
-their sessions and grants.
+team member records; an account that already has an id keeps it.
+
+`GET .../team-members/brief` and its details
+`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`workspace.read` as the other team member reads do; they return only goals,
+card titles and documents of projects the person may read, no grant ids, and
+whether the person is the Owner who may renew.
+
+The SM-2 End all operator access action also disables team member principals
+and revokes their sessions and grants.
 
 The Owner sets the team duration with one fresh step-up:
 `PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,
@@ -1409,6 +1416,13 @@ with step-up; an optional push notification only links there).
   path, query, body, and target, never from the agent's reason or another
   free text. A value that is no clear name (markup, a second sentence, a
   field named twice) is left out, and a cut body lends no value at all.
+  For some operations the text depends on a body value, such as `exclusive`
+  or `dryRun`. When Studio cannot read that value (no stored body, a body that
+  is cut, not shown, or not JSON, a field named twice, a hidden value), it
+  never shows the text of another case (AGT-5508): `sentence` is "The server
+  cannot read from this request what it will do.", `effect` "Read the full
+  request at the agent before you decide.", and `undo` "Can be undone: not
+  known." A readable body without the field keeps the text of the default case.
   `contentNotice` says when content is cut, hidden, or left out; the pages
   show it next to the approve button, and it is `null` when everything is
   shown. The agent's reason stands apart as its own words. The request

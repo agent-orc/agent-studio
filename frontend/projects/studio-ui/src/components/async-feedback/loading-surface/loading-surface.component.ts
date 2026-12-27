@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, signal } from '@angular/core';
 
-export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list';
+export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list' | 'rows';
 
 /** Skeleton feedback that stays hidden for fast (<200 ms) loads. */
 @Component({

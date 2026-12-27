@@ -13,9 +13,11 @@
  *   - a cross-feature import must target a registered public entry and must
  *     not be an edge inside a feature cycle.
  * Existing violations are allowed only by the exact checked-in baseline
- * (source, target, edge kind, rule, owner). A stale baseline entry fails, and
- * so does a drift of the recorded graph counts, so the baseline can only
- * shrink deliberately.
+ * (source, target, edge kind, rule, owner). A stale baseline entry fails, so
+ * the exceptions can only shrink deliberately. The baseline also lists the
+ * members of each import cycle, and a member that joins or leaves a cycle
+ * fails. Counts are only reported, never recorded, so an edge that keeps the
+ * cycle members needs no change of the recorded cycles.
  *
  * Usage:
  *   node scripts/check-import-graph.mjs                 enforce policy and baseline
@@ -143,6 +145,47 @@ function graphSummary(analysis) {
   };
 }
 
+/** Members of each cycle, ordered by first member so a change of size moves no other cycle. */
+function cycleMembers(analysis) {
+  const members = (components) => components.map((component) => component.members)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { direct: members(analysis.directSccs), projected: members(analysis.projectedSccs) };
+}
+
+/** The cycle that shares the most members with the given one, or an empty list. */
+function closestCycle(cycle, candidates) {
+  let best = [];
+  let shared = 0;
+  for (const candidate of candidates) {
+    const count = candidate.filter((member) => cycle.includes(member)).length;
+    if (count > shared) { best = candidate; shared = count; }
+  }
+  return best;
+}
+
+/** Name every member that joined or left a recorded cycle, including merged and split cycles. */
+function compareCycles(recorded, current) {
+  const hint = 'if this is intended, run npm run lint:import-graph:update and review the diff.';
+  const failures = [];
+  for (const kind of ['direct', 'projected']) {
+    const before = recorded?.[kind] ?? [];
+    const after = current[kind];
+    for (const cycle of after) {
+      const known = closestCycle(cycle, before);
+      const target = known.length ? `the recorded ${kind} cycle of ${known[0]}` : `a new ${kind} cycle (${cycle.join(', ')})`;
+      for (const member of cycle) if (!known.includes(member)) failures.push(`cycles: ${member} joined ${target}; ${hint}`);
+    }
+    for (const cycle of before) {
+      const remaining = closestCycle(cycle, after);
+      for (const member of cycle) if (!remaining.includes(member)) failures.push(`cycles: ${member} left the recorded ${kind} cycle of ${cycle[0]}; ${hint}`);
+    }
+  }
+  if (!failures.length && JSON.stringify(recorded) !== JSON.stringify(current)) {
+    failures.push('cycles: the recorded members are not sorted or not unique; run npm run lint:import-graph:update.');
+  }
+  return failures;
+}
+
 function printReport(summary, extra) {
   console.log(`Import graph: ${summary.features} features, ${summary.featureEdges} direct feature edges.`);
   for (const scc of summary.directSccs) {
@@ -184,11 +227,11 @@ function main() {
       .sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
     const baseline = {
       description: 'Exact existing frontend import exceptions (AGT-4998, slice F01 of docs/frontend-layering). Remove entries as the layering cards land; never add new ones.',
-      graph: summary,
+      cycles: cycleMembers(analysis),
       exceptions,
     };
     // One exception per line keeps review diffs of removals readable.
-    const head = JSON.stringify({ description: baseline.description, graph: baseline.graph }, null, 2).replace(/\n}$/, '');
+    const head = JSON.stringify({ description: baseline.description, cycles: baseline.cycles }, null, 2).replace(/\n}$/, '');
     const rows = exceptions.map((entry) => `    ${JSON.stringify(entry)}`).join(',\n');
     writeFileSync(baselinePath, `${head},\n  "exceptions": [\n${rows}\n  ]\n}\n`);
     printReport(summary, `Wrote ${exceptions.length} exceptions to ${baselinePath}.`);
@@ -216,10 +259,7 @@ function main() {
   for (const [key, entry] of allowed) {
     if (!current.has(key)) failures.push(`baseline: stale exception ${key} (owner ${entry.owner}); remove it.`);
   }
-  const expected = JSON.stringify(baseline.graph ?? null);
-  if (expected !== JSON.stringify(summary)) {
-    failures.push('baseline: recorded graph counts or SCC membership differ from the current graph; run npm run lint:import-graph:update after removing edges and review the diff.');
-  }
+  failures.push(...compareCycles(baseline.cycles, cycleMembers(analysis)));
 
   printReport(summary, dynamicNote);
   if (failures.length) {

@@ -577,6 +577,63 @@ for the Owner, the open team decisions. Notices are not part of it.
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
 
+### Read how the team works
+
+`GET /api/workspaces/{id}/team-members/brief` answers whether the team works,
+how far the goals are and who did what, in plain text. The phone page Team
+reads it. It needs `workspace.read`, as every read of the team members, and
+lists only goals of projects the person can read. It starts no Git process.
+
+```json
+{
+  "team": { "state": "standing-still", "since": "2026-12-23T08:00:00Z",
+    "reason": "permission-ended", "permissionEndsAt": "2026-12-23T08:00:00Z",
+    "permission": "ended", "canRenew": true, "members": 4, "workingMembers": 0 },
+  "goals": [
+    { "project": "PROJ-1", "projectName": "Agent Studio", "key": "ALPHA-G1",
+      "title": "A new version every day", "kind": "goal", "state": "running",
+      "steps": 5, "stepsDone": 3, "next": "The check takes 20 minutes",
+      "since": "2026-12-10T08:00:00Z" }
+  ],
+  "members": [
+    { "id": "prs_0123", "name": "Quinn", "role": "Product manager",
+      "department": "product", "state": "permission-ended",
+      "lastRun": { "at": "2026-12-23T07:00:00Z", "text": "One goal has no next step." } }
+  ],
+  "activity": [
+    { "at": "2026-12-23T07:00:00Z", "member": "prs_0123",
+      "text": "One goal has no next step.",
+      "target": { "kind": "goal", "title": "A new version every day",
+        "project": "PROJ-1", "key": "ALPHA-G1" } }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `team.state` | `working`, `partly-working` or `standing-still`. A member that is still being hired does not count. |
+| `team.reason` | Absent while the whole team works. Else `permission-ended`, `permission-missing`, `paused`, `not-onboarded`, `operator-stop` or `no-members`; the ended permission and the operator stop come first when members stopped for several reasons. |
+| `team.since` | Start of the state: the moment the last member stopped when the team stands still. Absent when it is not recorded. |
+| `team.permission`, `team.permissionEndsAt` | `valid`, `ending` (within 24 hours) or `ended`. The time is the first end among the working members, or the last end when none works. Absent when no member needs a permission. |
+| `team.canRenew` | The person is the Owner. The renewal itself is `POST .../team-members/renew-grants` with a second factor. |
+| `goals[].kind` | `goal` has `steps`, `stepsDone`, `next` and `waitsFor` (the open question or the card in review). `limit` has `check`, `threshold` and `trend`. Drafts and finished goals are not listed. |
+| `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
+| `members[].state` | `working` or a code of `team.reason`. `nextRunAt` is present only for a member that works; a time in the past means that the run waits for a free place. |
+| `lastRun`, `activity` | Results only: completed reports, entries of goal sessions, checked cards and proposed milestones. A planned run that did not happen is not a result. `activity` holds the last 20. |
+
+The answer stays below 40 KB with 30 members and 20 goals: with many entries it
+shortens the texts together and never drops one.
+
+`GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
+with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
+entries and `documents`. It also answers for a finished goal; an unknown,
+unreadable or drafted goal is 404 `goal-not-found`.
+`GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,
+the last five `results`, `budget` (`used` and `allowance` in tokens for this
+week) and `chat` (`handle` and `projectName`), which is absent while the member
+cannot answer; an unknown or former member is 404 `team-member-not-found`.
+Both need `workspace.read`.
+
 ### Read one decision
 
 Send `POST /api/operator/attention/detail` with `occurrenceId`,

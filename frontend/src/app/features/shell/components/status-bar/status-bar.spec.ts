@@ -4,10 +4,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { formatRunningLabel, StatusBarComponent } from './status-bar';
+import { StatusBarComponent } from './status-bar';
+import { formatRunningLabel } from './status-bar-host-load';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskInfo } from '../../../../models/task.model';
-import { RemoteHostsService, type RemoteHost } from '../../../remote-hosts';
+import { RemoteHostsService, ReviewQueueService, type RemoteHost } from '../../../remote-hosts';
 import { UsageCockpitService, type UsageCli, type UsageCockpitResponse } from '../../../usage-cockpit';
 import { CLAUDE, CODEX, COST, COST_PARTIAL, FIXTURE_NOW, SNAPSHOT } from '../../../../../mockups/usage-chips/app/usage-chips.fixtures';
 
@@ -60,6 +61,42 @@ describe('StatusBarComponent (smoke)', () => {
   });
 });
 
+/** The counters appear once each of their sources answered (AGT-5403). */
+function settleCounters(): void {
+  const tasks = TestBed.inject(TaskService);
+  for (const read of [tasks.boardRead, tasks.runnerRead, TestBed.inject(RemoteHostsService).slotsRead,
+    TestBed.inject(ReviewQueueService).read]) read.succeed();
+}
+
+describe('StatusBarComponent first state (AGT-5403)', () => {
+  it('shows no counter before its sources answered, and names what failed instead of a zero', async () => {
+    await TestBed.configureTestingModule({
+      imports: [StatusBarComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StatusBarComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).not.toMatch(/idle|auto|recover/);
+    expect(root.querySelector('[data-testid="status-bar-running"], [data-testid="status-bar-review"], [data-testid="status-bar-auto"]')).toBeNull();
+
+    settleCounters();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('local idle');
+    expect(root.textContent).toContain('auto 0/0');
+
+    const tasks = TestBed.inject(TaskService);
+    tasks.boardRead.reset();
+    tasks.boardRead.fail();
+    tasks.runnerRead.reset();
+    tasks.runnerRead.fail();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('cards not available');
+    expect(root.textContent).toContain('auto not available');
+    expect(root.textContent).not.toContain('idle');
+  });
+});
+
 describe('StatusBarComponent CLI repair note', () => {
   it('uses zero space for completed repairs and shows active failures', async () => {
     await TestBed.configureTestingModule({
@@ -72,6 +109,7 @@ describe('StatusBarComponent CLI repair note', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const service = TestBed.inject(TaskService);
     service.runnerStatus.set({
       projects: {},
@@ -119,6 +157,7 @@ describe('StatusBarComponent CLI repair note', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     TestBed.inject(TaskService).runnerStatus.set({
       projects: {},
       cliRepairs: [{
@@ -149,6 +188,7 @@ describe('StatusBarComponent CLI repair note', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const host = (id: string, since: string): RemoteHost => ({
       id, name: id, role: 'remote', serviceRole: 'coding', clientId: id, address: null, status: 'online',
       os: 'Linux', lastHeartbeatAt: null, uptimeLabel: null, capabilities: [], cliQuotas: [], stats: null,
@@ -185,6 +225,7 @@ describe('StatusBarComponent quota fallback entry', () => {
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     return { fixture, service: TestBed.inject(TaskService) };
   }
 
@@ -229,6 +270,7 @@ describe('StatusBarComponent review entry', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const service = TestBed.inject(TaskService);
     const waiting = Array.from({ length: 10 }, (_, index) => ({
       id: `DEMO-${index + 1}`, taskKey: `DEMO-${index + 1}`, title: 'Demo', state: '4-auto-review',
@@ -253,6 +295,7 @@ describe('StatusBarComponent review entry', () => {
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     const service = TestBed.inject(TaskService);
     const cards = Array.from({ length: 3 }, (_, index) => ({
       id: `DEMO-${index + 1}`, taskKey: `DEMO-${index + 1}`, title: 'Demo', state: '4-auto-review',
@@ -279,6 +322,7 @@ describe('StatusBarComponent review entry', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('[data-testid="status-bar-review"]')?.textContent)
@@ -308,6 +352,7 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     fixture.detectChanges();
 
     const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
@@ -358,6 +403,7 @@ describe('StatusBarComponent expired subscriptions', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
+    settleCounters();
     fixture.detectChanges();
 
     const component = fixture.componentInstance;

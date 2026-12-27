@@ -9,20 +9,20 @@
     <div class="activity__kpis">
       <div class="activity__kpi" data-testid="decision-activity-changes">
         <span class="activity__kpi-label">Change records ({{ days }} days)</span>
-        <span class="activity__kpi-value">{{ changeTotal() }}</span>
-        <span class="activity__sub">{{ byActor().length ? actorSum() : 'None recorded' }}</span>
+        <app-first-load [read]="changes" label="change records">
+          <span class="activity__kpi-value">{{ changeTotal() }}</span>
+          <span class="activity__sub">{{ byActor().length ? actorSum() : 'None recorded' }}</span>
+        </app-first-load>
       </div>
       <div class="activity__kpi" data-testid="decision-activity-queue">
         <span class="activity__kpi-label">Open decisions</span>
-        <span class="activity__kpi-value">{{ queueTotal() }}</span>
-        <span class="activity__sub">{{ queue().length ? queueSum() : 'Nothing waits for a decision' }}</span>
+        <app-first-load [read]="attention.countRead" label="open decisions">
+          <span class="activity__kpi-value">{{ queueTotal() }}</span>
+          <span class="activity__sub">{{ queue().length ? queueSum() : 'Nothing waits for a decision' }}</span>
+        </app-first-load>
       </div>
     </div>
-    @if (failed()) {
-      <p class="activity__sub" role="alert">Change records could not be loaded.</p>
-    } @else if (changes() === null) {
-      <p class="activity__sub" role="status">Loading change records…</p>
-    } @else {
+    <app-first-load [read]="changes" kind="list" label="change records">
       <div class="activity__grid">
         <ng-container *ngTemplateOutlet="countTable; context: { $implicit: byKind(), title: 'Changes by kind', testid: 'decision-activity-by-kind', head: 'Kind' }" />
         <ng-container *ngTemplateOutlet="countTable; context: { $implicit: byActor(), title: 'Changes by who changed', testid: 'decision-activity-by-actor', head: 'Changed by' }" />
@@ -30,7 +30,7 @@
           <ng-container *ngTemplateOutlet="countTable; context: { $implicit: byTeamMember(), title: 'Changes by team member', testid: 'decision-activity-by-member', head: 'Team member' }" />
         }
       </div>
-    }
+    </app-first-load>
   }
 </section>
 

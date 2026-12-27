@@ -84,6 +84,6 @@
       }
     </section>
   } @empty {
-    <p class="empty">No projects available.</p>
+    <app-first-load [read]="registry" kind="list" label="departments"><p class="empty">No projects available.</p></app-first-load>
   }
 </section>

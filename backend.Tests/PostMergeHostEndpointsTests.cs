@@ -342,6 +342,20 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
                 new(PostMergeRunPhases.ControlBuild, green, 0, 0, false, 14_000),
                 new(PostMergeRunPhases.Control, green, 1, 0, false, 790)],
         };
+        // AGT-5506: a further red suite has the bounds and the redaction of the first failure.
+        var further = new PostMergeFailureEvidence("nightly", ["Runner.Tests.Process"], "Failed " + diagnosticSecret, [], [], null, false, false)
+            { SuiteId = "processes" };
+        terminal = terminal with { FurtherFailures = [further] };
+        foreach (var bad in new[]
+                 {
+                     terminal with { FurtherFailures = [further with { SuiteId = " " }] },
+                     terminal with { FurtherFailures = [further with { LogExcerpt = new string('x', 2001) }] },
+                     terminal with { Failure = null },
+                 })
+        {
+            using var rejected = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/runs", bad);
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
         var invalid = terminal with { TestVerdicts = [test with { ClassificationHint = "guess" }] };
         using (var rejected = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/runs", invalid))
             Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
@@ -356,6 +370,9 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
 
         var state = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");
         var stored = state!.Runs.Single(run => run.Id == "rt3");
+        Assert.Equal(["Runner.Tests.Process"], stored.FailureFor("processes")!.FailingTests);
+        Assert.DoesNotContain(diagnosticSecret, stored.FailureFor("processes")!.LogExcerpt);
+        Assert.Equal("fingerprint", stored.FailureFor("runner-routine")!.Fingerprint);
         Assert.Equal(envelope, stored.Envelope);
         Assert.Equal(61_000, stored.Verdicts[0].DurationMs);
         Assert.StartsWith("Expected healthy.", stored.Verdicts[0].FailureMessages![test.Test]);

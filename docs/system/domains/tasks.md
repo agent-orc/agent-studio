@@ -236,12 +236,15 @@ and `revision` with its ETag. Task detail, core and board reads include
 migration. With no short version, the client shows the first sentence of `summary`.
 
 In task.json, authored text is a string. Generated text is an object containing
-`text` and `hash`. A background reader checks open cards every two minutes.
+`text` and `hash`. A background reader checks open cards two minutes after its last round.
+A failed call ends the round. The next round starts after 4 minutes, then 8, 16, 32
+and at most 60; a successful call restores two minutes. A call deferred for quota or
+a missing host also ends the round and keeps the current pause.
 The digest covers the brief, result, waiting reason, title, summary and installation
 setting `Cards:ReaderLanguage` (English by default). A new input uses one
 low-thinking call through the existing summary service. When the model cannot
 answer, stale generated text clears so readers see the first sentence of the
-planning summary. Unavailable calls retry on later scans. If the model answers
+planning summary. Unavailable calls retry in later rounds. If the model answers
 with blank or invalid text, Studio stores the input hash with null text and
 leaves the generated flag false. It calls again only when the input changes.
 A manual write takes precedence, including during a call.
@@ -311,6 +314,17 @@ card's admission. A missing `exclusive` is HTTP 400 `exclusive-required`, a
 missing or multi-line reason `exclusive-reason-required`. The route needs
 `project.cards.write`; an operator session uses it as `card.exclusive` (T1,
 like `card.route`).
+
+### Improvement
+
+A card can name one loss it should reduce and a target in minutes per finished
+card (AGT-5422). `PUT /api/tasks/{id}/improvement` stores
+`task.json.improvement`, `DELETE` removes it, and the create request accepts
+the same object as `improvement`. The rights are those of `PUT
+/api/tasks/{id}/tags`. After the deploy the server measures the loss again,
+stores the result in the field and writes one `improvement_measured` timeline
+row; the card stays in its lane. Fields, refusals and rules:
+[improvements](../../operations/improvements.md#improvement-of-a-card).
 
 ### Moving a batch member out of Auto Review
 
@@ -1886,6 +1900,15 @@ Cross-project `change-project` is also a re-key operation. The state machine
 reserves a destination-project key, stages source and destination folders under
 hidden names, promotes the complete destination, and rolls back on failure.
 This prevents the AGT-2166 archived-orphan/lost-task failure mode.
+While a live run lease exists under the card's visible key or its storage key,
+`POST /api/tasks/{jobId}/change-project` answers `409` with
+`{"error": "live-run", "message": "<KEY> has a running agent (<attempt id>). ..."}`.
+It issues no key and writes nothing, because the run would stay filed under the
+old key. The check and the change share the runner claim gate, so no runner can
+claim the card in between. After the lease has ended, the same request succeeds.
+There is no option that stops the run together with the project change.
+A move of a whole project workspace sends one request per card: refused cards
+stay in the source project and are listed with their key and the reason.
 
 ## Related Concepts
 

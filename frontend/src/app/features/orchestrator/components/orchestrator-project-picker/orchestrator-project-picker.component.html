@@ -1,5 +1,5 @@
 <div class="picker" [class.picker--open]="open()" data-testid="orch-side-sheet-project-combo-wrap">
-  <span aria-hidden="true">💬</span>
+  <app-icon name="search" />
   <input type="text" class="picker__input" data-testid="orch-side-sheet-project-combo"
          [value]="query()" [placeholder]="activeProject() ?? 'Pick a project...'" [disabled]="disabled()"
          (input)="onInput($event)" (focus)="open.set(true); highlight.set(0)" (blur)="onBlur()" (keydown)="onKeydown($event)" />

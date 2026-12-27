@@ -1991,11 +1991,13 @@ public sealed class DeployService
                 if (badge.EnvironmentId != instance.Environment.Id) return badge;
                 if (!instance.LiveCardReleases.TryGetValue(view.CardKey, out var releaseId)
                     || !snapshot.ReleaseById.TryGetValue(releaseId, out var release))
-                    return badge with { State = CardDeploymentProjection.NotDeployed, ReleaseId = null, ReleaseVersion = null, AtUtc = null };
+                    return badge with { State = CardDeploymentProjection.NotDeployed, ReleaseId = null, ReleaseVersion = null, AtUtc = null, LiveSinceUtc = null };
+                // The overlay names the first live release with the card, so this time does not move.
+                var liveSince = instance.LiveSince.GetValueOrDefault(release.Id, release.CreatedAtUtc);
                 return badge with
                 {
                     State = DeploymentStates.Succeeded, ReleaseId = release.Id, ReleaseVersion = release.Version,
-                    AtUtc = instance.LiveSince.GetValueOrDefault(release.Id, release.CreatedAtUtc),
+                    AtUtc = liveSince, LiveSinceUtc = liveSince,
                 };
             }).ToArray(),
         };

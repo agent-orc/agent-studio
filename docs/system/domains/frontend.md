@@ -345,7 +345,7 @@ lives in `features/mobile/`:
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
   a history entry, `up()` returns from a sub-path. The app root injects it
-  first, so its entry rule runs before any desktop service reads the hash: a
+  right after `SubAppRouteService`, so its entry rule runs before any desktop service reads the hash: a
   `(pointer: coarse)` device below 768 px without a hash route goes to
   `#/m/decide` unless `atp.studio.mobile.full-studio` is set. "Open the full
   Studio" sets that key; "Phone view" in the compact header's More menu clears it.
@@ -385,6 +385,17 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
+- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
+  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
+  two details for the workspace selected on this device, else the first one with
+  members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
+  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  `ChatComposerHandoffService.address()` and opens the member's project in the
+  full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
+  dock open until its composer took the text.
+- `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
+  share, lets the link of a card or row cover all of it.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
   lets its writes through.
@@ -410,6 +421,38 @@ of team members at `#/m/read/reports/<workspace>/<report>`.
   under `atp.studio.mobile.reading.v1`, at most 300 documents.
   `AuthService.logout` deletes the key; an expired session does not.
 - `frontend/e2e/mobile/mobile-read.spec.ts` covers the page at 390x844 and 360x740.
+
+### Sub-apps (AGT-5495)
+
+`#/apps/<id>` is a sub-app: another way to look at the same work, with the
+session and the routes of Studio. The design is the
+[sub-apps Dossier](../../studio-sub-apps/index.html). The code lives in
+`features/sub-apps/`:
+
+- `sub-app.registry.ts` holds one manifest per sub-app: `id`, `name`, `icon`,
+  `owner`, `state` (`experiment` or `adopted`), `since`, `reviewOn` (a day while
+  it is an experiment, else null), `reads`, `actions`, `phone` and the lazy
+  `load`. Update `reads` and `actions` with every route the page starts or stops
+  using. `sub-app.registry.spec.ts` checks the manifests.
+- `SubAppRouteService` reads `#/apps/<id>/<sub-path>`, writes the canonical
+  address and keeps other hash segments such as `filters=`. An `#/apps` address
+  without a registered id opens the normal Studio. `enter()` notes the page it was
+  opened from in the history entry (`subAppFrom`), and a followed link does the
+  same; `leave()` returns there. Without such a page it opens
+  `STUDIO_HOME_ROUTE`: the phone view on a phone, else the desktop.
+- When Studio opens, the order is: an address, the start choice
+  `atp.studio.sub-app.start` (a sub-app id), the phone rule, the desktop. An
+  address is any hash, any query (older `?task=` links, invitations) or a path of
+  its own such as the return from GitHub. A stored id that no longer exists is ignored.
+- `app.html` renders `<app-sub-app-root>` in place of `.app-shell`, with the
+  sign-in notice, the public demo banner and the confirm dialog. As for the
+  phone view, the desktop does not run meanwhile (`App.shellReplaced`).
+- `app-sub-app-root` is the frame of every sub-app: name, Experiment label and
+  the "Studio" control, whose menu holds "Open at start on this device".
+- The account menu, the More menu below 768 px and the phone menu list the
+  registry; the phone menu only entries with `phone: true`.
+- The morning round has an empty page; AGT-5496 fills it.
+  `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 ## Manual task creation
 
