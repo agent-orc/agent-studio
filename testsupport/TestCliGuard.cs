@@ -33,11 +33,8 @@ namespace AgentStudio.TestSupport;
 ///   the same outcome as today's failed-auth call.</item>
 /// </list>
 ///
-/// The guard deliberately leaves <c>CLAUDE_CONFIG_DIR</c> alone: only an
-/// absolute-path call can bypass the <c>PATH</c> stub, and in the default suite
-/// those reach a missing file or run <c>--version</c> only, neither of which
-/// writes a transcript. Redirecting it would change what
-/// <c>ProviderCredentialMonitor</c> reads in <c>runner.Tests</c> for no gain.
+/// The guard does not touch <c>CLAUDE_CONFIG_DIR</c>;
+/// <see cref="TestProviderHome"/> points it at a stand-in folder.
 ///
 /// This file never reads the clock (<c>TestClockGuardTests</c> scans it); the
 /// log lines carry no timestamp.
