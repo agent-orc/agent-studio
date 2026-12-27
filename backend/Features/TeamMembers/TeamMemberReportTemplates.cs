@@ -40,5 +40,12 @@ public static class TeamMemberReportTemplates
                 ["unresolved-cases", "evidence-gaps", "owner-requests"], ["operator-case"]),
         };
 
+    /// <summary>The template id in plain words: <c>fleet-operator-v1</c> is the "Fleet operator report".</summary>
+    internal static string Title(string id)
+    {
+        var words = System.Text.RegularExpressions.Regex.Replace(id, "-v[0-9]+$", "").Replace('-', ' ');
+        return words.Length == 0 ? "Report" : char.ToUpperInvariant(words[0]) + words[1..] + " report";
+    }
+
     public static TeamMemberReportTemplateV1? Find(string id) => Templates.GetValueOrDefault(id);
 }

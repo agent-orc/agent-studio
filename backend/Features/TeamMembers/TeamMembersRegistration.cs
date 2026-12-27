@@ -58,6 +58,8 @@ internal static partial class TeamMembersRegistration
             sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>()));
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1434, () => registrations.AddHostedService<TeamMemberRunNowWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
         registrations.AddSingleton<TeamMemberManagerService>();
         registrations.AddSingleton<TeamMemberProposalLifecycle>();

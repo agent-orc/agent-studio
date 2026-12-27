@@ -683,6 +683,7 @@
 /api/workspaces/{id}/team-members/issues/{issueId}	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/sheet	free	-	-	-
+/api/workspaces/{id}/team-members/{teamMemberId}/latest-run	free	-	-	-
 /api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/dry-run	free	-	-	-

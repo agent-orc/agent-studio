@@ -1,0 +1,57 @@
+using System.Text.RegularExpressions;
+using AgentStudio.TeamMembers;
+using AgentStudio.Tests.Architecture;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+/// <summary>Every reason a team member run can store has a sentence for the owner (AGT-5409).</summary>
+public sealed partial class TeamMemberRunReasonsTests
+{
+    // Files that write a run reason themselves, or return one to TeamMemberOccurrence for its receipt.
+    private static readonly string[] Sources =
+    [
+        "backend/Features/TeamMembers/TeamMemberSchedulingService.cs",
+        "backend/Features/TeamMembers/TeamMemberSchedulingService.RunRequests.cs",
+        "backend/Features/TeamMembers/TeamMemberOccurrence.cs",
+        "backend/Features/TeamMembers/TeamMemberGoals.cs",
+        "backend/Features/TeamMembers/TeamMemberCardPlanning.cs",
+        "backend/Features/TeamMembers/Hiring/HiringShadow.cs",
+        "backend/Features/TeamMembers/DesignWalk/DesignWalkSession.cs",
+        "backend/Features/TeamMembers/QuotaSteward/QuotaStewardRounds.cs",
+        "runner/TeamMemberLeaseRunner.cs",
+    ];
+
+    /// <summary>Matches that no receipt stores: log event kinds, a source kind and reasons why a member plans no cards.</summary>
+    private static readonly string[] NoReason =
+        ["run-end", "usage-settled", "platform-rule", "team-planning-setting-invalid", "team-planning-off", "bench-run-stopped"];
+
+    [Fact]
+    public void Every_stored_reason_has_a_sentence()
+    {
+        var root = CSharpSourceScanner.RepoRoot();
+        var reasons = Sources.SelectMany(file => WrittenReason().Matches(File.ReadAllText(Path.Combine(root, file))))
+            .Select(match => match.Groups[1].Value).Except(NoReason).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Superset(new HashSet<string>
+        {
+            "grant-not-live", "model-route-wait", "runner-lease-unclaimed", "team-member-allowance-exhausted",
+            "response-schema-invalid", "team-member-ground-cap-exceeded", "item-count-exceeded",
+            "grounds-persist-failed", "workspace-quota-warning", "team-member-lease-expired", "distribution-plan-invalid",
+            "card-plan-limit", "goal-draft-invalid", "team-member-call-failed", "no-current-unresolved-cases",
+        }, reasons);
+        Assert.Empty(reasons.Where(reason => !TeamMemberRunReasons.Describes(reason)));
+    }
+
+    [Fact]
+    public void A_reason_without_an_entry_never_shows_its_code()
+    {
+        Assert.Equal("The session waits. The reason has no description yet.", TeamMemberRunReasons.Text("some-new-code"));
+        Assert.Equal("The session waits. The reason has no description yet.", TeamMemberRunReasons.Text(null));
+        Assert.Equal("Cards in Ready go first.", TeamMemberRunReasons.Text("ready-card-waiting"));
+    }
+
+    // A code directly after a construct that returns, assigns or stores a reason.
+    [GeneratedRegex("""(?:\breturn\s(?:\(false,\s*)?|\bFail\(|\bReason\s*=\s*|\bError\s*=\s*|[Ff]ailure\s*\?\?=\s*|\?\?\s*|InvalidDataException\(|DeclineFleet\(receipt, now,\s*|claimed\.ClaimToken!, false,\s*|\?\s|:\s|lease\.Model,\s*)"([a-z]+(?:-[a-z]+)+)["]""")]
+    private static partial Regex WrittenReason();
+}
