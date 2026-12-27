@@ -322,7 +322,8 @@ public sealed partial class MergeIntoDevelopRunner
             return (InvalidateStackedCandidate(), null);
 
         IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep, gate, _timeline,
-            mergeLockWaitMs: _mergeLockWaitMs.Value, deliverySha: delivery.ExpectedResultSha);
+            mergeLockWaitMs: _mergeLockWaitMs.Value, deliverySha: delivery.ExpectedResultSha,
+            fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
         IntegrationLaneEvents.Append(folder, project, jobId, "gate-finished",
             level: candidate.PostMergeLevel, durationMs: gate.DurationMs, queueWaitMs: gate.GateQueueWaitMs,
             outcome: gate.Verdict.ToString(), reason: gate.Reason, receipt: sha,
