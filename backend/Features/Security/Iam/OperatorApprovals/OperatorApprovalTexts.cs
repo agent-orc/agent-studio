@@ -114,6 +114,14 @@ internal static class OperatorApprovalTexts
                 "While this card runs, no other card of the project starts.", "yes, by removing the mark"),
             Any("Change whether {target} runs alone", "Other cards of the project may have to wait.", NewRequest),
         ],
+        [OperatorOperationIds.CardImprovement] =
+        [
+            On("PUT", "/api/tasks/{card}/improvement", "Set the figure that card {card} should improve",
+                "After the change is live, Studio measures this figure and shows whether the card reached its target.", NewRequest),
+            On("DELETE", "/api/tasks/{card}/improvement", "Remove the figure that card {card} should improve",
+                "Studio no longer checks a target for this card.", "yes, by setting the figure again"),
+            Any("Change the figure that {target} should improve", "Studio checks another target for the card, or none.", NewRequest),
+        ],
         [OperatorOperationIds.CardPromptAppend] =
         [
             On("POST", "/api/tasks/{card}/prompt/append", "Add a section to the instructions of card {card}",
@@ -141,6 +149,8 @@ internal static class OperatorApprovalTexts
                 "The next runs of these cards use the quota of the other provider.", "yes, by undoing the move"),
             On("POST", "/api/quota-distribution/moves/{move}/undo", "Take back card move {move}",
                 "The card uses its earlier provider again.", "yes, by moving the card again"),
+            On("POST", "/api/quota-distribution/step-moves/{move}/undo", "Take back review step move {move}",
+                "The review step uses its earlier provider again.", "yes, by moving the review step again"),
             On("POST", "/api/quota-distribution/rounds/{round}/undo", "Take back all card moves of round {round}",
                 "The cards of this round use their earlier provider again.", "yes, by moving the cards again"),
             Any("Change which provider runs cards in {target}", "The next runs use the quota of another provider.", "yes, by undoing the move"),
