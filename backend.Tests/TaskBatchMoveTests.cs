@@ -3,6 +3,7 @@ extern alias EngineAssembly;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -96,6 +97,9 @@ public class TaskBatchMoveTests : IDisposable
                         ["TaskRepository"] = _watchPath
                     });
                 });
+                // Test hosts start no product worker unless a test asks for it (AGT-3862).
+                b.ConfigureTestServices(services =>
+                    services.AddHostedService(provider => provider.GetRequiredService<BatchMoveJobCoordinator>()));
             });
 
         using var client = factory.CreateClient();

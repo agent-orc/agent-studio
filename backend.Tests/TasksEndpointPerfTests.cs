@@ -56,6 +56,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void WithRuntime_Over200Jobs_FinishesWellUnderOneSecond()
     {
         // Arrange — populate the watch path with 200 jobs split across the
@@ -129,6 +130,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void GroupedPath_Over300JobsWithWarmBusProjection_FinishesUnderVerifierBudget()
     {
         const int jobCount = 300;
@@ -170,6 +172,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task JobsGroupedEndpoint_Over300SyntheticJobs_ReturnsWithinFiveSecondRegressionBudget()
     {
         const int jobCount = 300;
@@ -225,6 +228,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task TaskListEndpoints_ColdAndHeadChurn_StartNoGitProcessAndReturnUnderOneSecond()
     {
         var root = Path.Combine(Path.GetTempPath(), "task-list-git-perf-" + Guid.NewGuid().ToString("N"));
@@ -332,6 +336,9 @@ public class JobsEndpointPerfTests : IDisposable
                             provider.GetRequiredService<IConfiguration>(),
                             provider.GetRequiredService<ILogger<AgentStudio.Review.AttemptAuthorityService>>(),
                             utcNow: () => budgetNow));
+                        // Test hosts start no product worker unless a test asks for
+                        // it (AGT-3862); this test observes the index runs.
+                        services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
                     });
                 });
 

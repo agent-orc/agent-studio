@@ -335,6 +335,29 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         await AssertMissingQuotaClaim(advertiseModel: false);
     }
 
+    [Fact]
+    public async Task Remote_claim_skips_a_card_without_a_model_when_the_host_provider_is_not_ready()
+    {
+        const string taskKey = "AGT-NO-MODEL";
+        SeedTask(TaskStates.Ready, taskKey, "Claude card without a model", "Do the configured thing.",
+            cliType: CliTypes.Claude);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, claudeAuthentication: "unavailable");
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/no-model.git");
+
+        var claim = await client.ClaimAsync(new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner", IdempotencyKey: "no-model",
+            CapabilityInstanceId: factory.Services.GetRequiredService<V1ReviewExecutorRegistry>()
+                .CurrentInstanceId(RunnerId)), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, claim.Status);
+        var rejection = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, taskKey));
+        Assert.Equal(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), rejection?.Capability);
+    }
+
     private async Task AssertMissingQuotaClaim(bool advertiseModel)
     {
         const string taskKey = "AGT-MISSING-QUOTA-EVIDENCE";
@@ -741,7 +764,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     private static async Task<string> RegisterCodingRunnerAsync(
         RClient client, HttpClient http, bool advertiseStandardCodex = false, DateTime? observedAt = null,
-        string? claudeVersion = null)
+        string? claudeVersion = null, string claudeAuthentication = "ready")
     {
         var observationTime = observedAt ?? DateTime.UtcNow;
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
@@ -768,7 +791,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                 Contract.CapabilityProtocol.CliExecution(cliType), "cli-execution", "ready",
                 Version: cliType == CliTypes.Claude ? claudeVersion : null));
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
-                Contract.CapabilityProtocol.ProviderAuthentication(cliType), "provider-auth", "ready"));
+                Contract.CapabilityProtocol.ProviderAuthentication(cliType), "provider-auth",
+                cliType == CliTypes.Claude ? claudeAuthentication : "ready"));
         }
         foreach (var (provider, model) in new[]
                  {

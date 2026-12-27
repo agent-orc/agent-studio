@@ -15,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -23,10 +24,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-provision-test-" + Guid.NewGuid().ToString("N"));
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
-    }
+    // A stopped host may still write its model selection journal.
+    public void Dispose() => TestTempRoot.TryDelete(_root);
 
     private static readonly string TemplateRoot =
         Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");

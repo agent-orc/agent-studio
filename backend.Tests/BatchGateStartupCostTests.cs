@@ -21,6 +21,7 @@ public sealed class BatchGateStartupCostTests(ITestOutputHelper output)
     [InlineData(50_000)]
     [InlineData(200_000)]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void Preparation_does_not_probe_siblings(int count)
     {
         using var temp = new TempWorkspace("batch-start-cost");

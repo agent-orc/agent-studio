@@ -344,6 +344,7 @@ public sealed class RemoteGateDaemonTests
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Lease_loss_stops_the_running_command_and_reports_lost_lease()
     {
         if (!OperatingSystem.IsLinux()) return;

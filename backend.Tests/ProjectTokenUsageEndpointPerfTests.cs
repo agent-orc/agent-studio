@@ -43,6 +43,7 @@ public class ProjectTokenUsageEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void SummaryAndHeatmap_Over200JobsAnd1000LogEntries_FinishWellUnderOneSecond()
     {
         // Arrange — populate a board the size of a real long-running

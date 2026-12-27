@@ -61,6 +61,7 @@ public sealed class GitFactsUnchangedInputBenchmarkTests(ITestOutputHelper outpu
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task UnchangedInputIndexRun_On3000Cards_HasP95UnderTwoSecondsAndZeroSpawns()
     {
         var (jobs, repo, distinct) = BuildFixture();

@@ -50,7 +50,11 @@ public sealed class ExternalCompletionEndpointsTests : IDisposable
         // and a lifecycle.json still running post-processing (the AGT-1917 shape).
         WriteJob(TaskStates.Escalated, "stuck-card", "Stuck Card",
             "Do the out-of-band thing.",
-            statusBody: "# Status\n\n- Result: Escalated to human decision (watchdog-kill)\n\nno agent-written summary.");
+            statusBody: "# Status\n\n- Result: Escalated to human decision (watchdog-kill)\n\nno agent-written summary.",
+            commitSha: null,
+            // Only a card without a repository delivery may enter Human Review
+            // before integration (AGT-2920).
+            requiresIntegration: false);
         WriteLifecycleRunning(TaskStates.Escalated, "stuck-card");
 
         using var factory = BuildFactory();
@@ -76,8 +80,9 @@ public sealed class ExternalCompletionEndpointsTests : IDisposable
         using var response = await client.PostAsJsonAsync(
             $"/api/tasks/stuck-card/external-completion?watchPath={watchPath}", request);
 
-        response.EnsureSuccessStatusCode();
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var content = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, $"{(int)response.StatusCode}: {content}");
+        using var body = JsonDocument.Parse(content);
         Assert.Equal(TaskStates.HumanReview, body.RootElement.GetProperty("targetState").GetString());
         Assert.Equal("operator-chat", body.RootElement.GetProperty("source").GetString());
 
@@ -266,6 +271,30 @@ public sealed class ExternalCompletionEndpointsTests : IDisposable
             StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ExternalCompletion_UnintegratedCodingCard_IsRefusedWithoutMutatingCard()
+    {
+        const string statusBody = "# Status\n\n- Result: Escalated to human decision.";
+        WriteJob(TaskStates.Escalated, "not-integrated", "Not Integrated", "Prompt.", statusBody, commitSha: null);
+        var folder = Path.Combine(_watchPath, TaskStates.Escalated, "not-integrated");
+
+        using var factory = BuildFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        using var response = await client.PostAsJsonAsync(
+            $"/api/tasks/not-integrated/external-completion?watchPath={Uri.EscapeDataString(_watchPath)}",
+            new ExternalCompletionRequest { Summary = "Done elsewhere.", Source = "operator-chat" });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("missing-delivery", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(statusBody, File.ReadAllText(Path.Combine(folder, "status.md")));
+        Assert.False(File.Exists(Path.Combine(folder, "results", "deliverables.md")));
+        Assert.DoesNotContain(
+            "externalCompletion",
+            File.ReadAllText(Path.Combine(folder, "task.json")),
+            StringComparison.Ordinal);
+    }
+
     private WebApplicationFactory<Program> BuildFactory() =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(b =>
@@ -289,7 +318,8 @@ public sealed class ExternalCompletionEndpointsTests : IDisposable
         string title,
         string promptBody,
         string statusBody = "Result: Success.",
-        string? commitSha = "abc1234")
+        string? commitSha = "abc1234",
+        bool requiresIntegration = true)
     {
         var dir = Path.Combine(_watchPath, state, slug);
         Directory.CreateDirectory(dir);
@@ -298,7 +328,8 @@ public sealed class ExternalCompletionEndpointsTests : IDisposable
             ? ""
             : $",\"commits\":[{{\"sha\":\"{commitSha}\",\"message\":\"work\",\"authorEmail\":\"x@y\",\"at\":\"2026-05-29T12:00:00Z\",\"fileCount\":1}}]";
         File.WriteAllText(Path.Combine(dir, "task.json"),
-            $"{{\"id\":\"{slug}\",\"title\":\"{title}\",\"state\":\"{state}\",\"order\":1,\"agent\":\"claude\"{commitJson}}}");
+            $"{{\"id\":\"{slug}\",\"title\":\"{title}\",\"state\":\"{state}\",\"order\":1,\"agent\":\"claude\""
+            + (requiresIntegration ? "" : ",\"requiresIntegration\":false") + $"{commitJson}}}");
         File.WriteAllText(Path.Combine(dir, "prompt.md"), promptBody);
         File.WriteAllText(Path.Combine(dir, "status.md"), statusBody);
     }

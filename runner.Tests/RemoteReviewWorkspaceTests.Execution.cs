@@ -277,8 +277,10 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
                 printf '%s\n' '{{{failure}}}' >&2
                 exit 1
             fi
-            [ "$1" = exec ] || exit 64
-            case " $* " in *" --sandbox read-only "*) ;; *) exit 64 ;; esac
+            unexpected() { echo "unexpected codex arguments: $*" >&2; exit 64; }
+            while [ "$1" = -c ]; do shift 2; done
+            [ "$1" = exec ] || unexpected "$@"
+            case " $* " in *" --sandbox read-only "*) ;; *) unexpected "$@" ;; esac
             printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"cat README.md","exit_code":1,"aggregated_output":"{{{failure}}}"}}'
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed README.md; evidence_checked=README.md; missing=none]]"}}'
             """);
