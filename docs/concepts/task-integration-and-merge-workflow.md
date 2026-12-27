@@ -80,16 +80,47 @@ Card reports use the task job's `results/` folder. Repositories opt in to legacy
 
 ### Append-only documentation and registry contention
 
-The individual mechanical stage reads one JSON registration per feature under
-`.agent-studio/append-only-registries/`. Each names a repository `path`,
-`startMarker` and `endMarker`. Add a complete paragraph, section or case row
-between the existing markers. The resolver keeps the integration block before
-the delivery block only when every conflict hunk has an empty merge-base block.
-Conflicts outside the bounds, missing or conflicting markers, replacements,
-deletions, binary files and unregistered files retain ordinary recovery. It
-validates every file before writing any resolution. Both original delivery
-parents survive, and the existing integration gate still verifies the result.
-Batch integration retains its existing general add/add resolver.
+The individual mechanical stage reads the JSON registrations under
+`.agent-studio/append-only-registries/`. Each names one repository `path` and
+has exactly one of two forms.
+
+**Marked section.** `startMarker` and `endMarker` bound the additions. Add a
+complete paragraph, section or case row between the existing markers. The
+resolver keeps the integration block before the delivery block only when every
+conflict hunk has an empty merge-base block. A conflict outside the bounds and
+missing or duplicate markers in the file are refused.
+
+**Whole file.** `wholeFile` names the rule for the complete file:
+
+```json
+{ "path": "CHANGELOG.md", "wholeFile": "additions" }
+{ "path": "docs/list.md", "wholeFile": "rows", "sorted": "ignore-case" }
+```
+
+- `additions` applies the same add/add rule to every hunk of the file.
+- `rows` combines each hunk row by row. Every line in the hunk must be a row:
+  it contains a tab or ` | `, or it is a Markdown table row. The first column is
+  the key and must not be empty. Lines with the same key form one entry. If one
+  side changed, added or removed an entry, that side wins; the same change on
+  both sides counts once; different changes to one entry are refused with
+  `both sides changed "<key>"`.
+- Without `sorted`, the integration entries keep their order and the entries
+  only the delivery has follow. `"sorted": "ordinal"` orders the entries by key.
+  `"sorted": "ignore-case"` ignores case, HTML tags and backticks in the key.
+  Each version of the hunk must already be in that order, otherwise the file is
+  refused.
+
+A registration with both forms, with neither, or with an unknown `wholeFile` or
+`sorted` value counts as not registered. So does a path that two registrations
+name. `sorted` is valid only with `rows`. An invalid registration does not
+affect the registrations of other files.
+
+A combined `.json` file must parse. Refused conflicts, binary files and
+unregistered files retain ordinary recovery. The stage validates every file
+before writing any resolution. Both original delivery parents survive, and the
+existing integration gate still verifies the result. The queued-delivery
+precheck and the conflict reservations read the same registrations. Batch
+integration retains its existing general add/add resolver.
 
 Measure contention with the standard-library script:
 
