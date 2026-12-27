@@ -1919,6 +1919,7 @@ public sealed class AccessSecurityMiddleware
             // These existing collections filter projects in their handlers.
             if (path.Equals("/api/runner/status", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/orchestrator-feed", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/api/runner/orchestrator-feed/entry", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate/cached", StringComparison.OrdinalIgnoreCase))
                 return ProjectRouteAddress.DeferredToHandler;
