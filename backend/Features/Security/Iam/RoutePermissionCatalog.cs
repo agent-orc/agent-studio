@@ -555,7 +555,7 @@ public static class RoutePermissionCatalog
             "/api/title/generate", "/api/prompt/enhance");
         Add("DELETE", IamPermissions.ProjectCardsWrite, "/api/tasks/{}");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/tasks/{}",
-            "title", "summary", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
+            "title", "summary", "short-version", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
             "cli-type", "thinking-level", "route", "prompt/append", "requires-integration", "move", "move-to-top", "attachments",
             "preview-comments", "change-project", "intake", "review-priority", "decision", "decision/migrate",
             "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",

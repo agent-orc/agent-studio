@@ -14,7 +14,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   const file = path.join(f.home, 'cards.json');
   fs.writeFileSync(file, JSON.stringify([
     { id: 'first', title: 'First', project: 'Demo', mode: 'coding', type: 'feature', level: 'high', cli: 'codex', model: 'demo-model', prompt: 'Implement one.',
-      summary: '  Adds the parser.  ' },
+      summary: '  Adds the parser.  ', shortVersion: ' Read notes more easily. ' },
     { id: 'second', title: 'Second', project: 'Demo', dependsOn: ['first'] },
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
@@ -43,6 +43,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   assert.equal(create[0].body.mode, 'coding'); assert.equal(create[0].body.thinkingLevel, 'high');
   assert.equal(create[0].body.model, 'demo-model'); assert.equal(create[0].body.promptMarkdown, 'Implement one.');
   // AGT-4782: a bulk card's summary travels with the create; a card without one sends none.
+  assert.equal(create[0].body.shortVersion, 'Read notes more easily.');
   assert.equal(create[0].body.summary, 'Adds the parser.'); assert.equal(create[1].body.summary, undefined);
   const edges = f.requests.find(req => req.route === '/api/tasks/DEMO-7/references');
   assert.deepEqual(edges.body.dependsOn, ['DEMO-6']);

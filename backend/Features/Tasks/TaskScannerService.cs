@@ -994,6 +994,9 @@ public class TaskScannerService : ITaskScanner
                 Title = raw.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
                 Summary = raw.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
                     ? summary.GetString() : null,
+                ShortVersion = CardShortVersion.Text(raw),
+                ShortVersionHash = CardShortVersion.Hash(raw),
+                ShortVersionGenerated = raw.TryGetProperty("shortVersion", out var version) && version.ValueKind == JsonValueKind.Object,
                 AcceptanceScope = ReadAcceptanceScope(raw),
                 Goal = raw.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object
                     && goal.TryGetProperty("key", out var goalKey) && goalKey.ValueKind == JsonValueKind.String

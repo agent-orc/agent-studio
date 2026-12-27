@@ -98,6 +98,12 @@
     }
     <h3 class="create-dialog__section-title">Description</h3>
     <label class="field">
+      <span class="field__label">Short version (optional, 280 characters)</span>
+      <textarea class="field__input create-dialog__summary-input" data-testid="create-short-version" rows="2"
+                maxlength="280" placeholder="What changes for people and why? Use up to three short sentences."
+                [(ngModel)]="newShortVersion"></textarea>
+    </label>
+    <label class="field">
       <span class="field__label">Summary (optional)</span>
       <textarea class="field__input create-dialog__summary-input" data-testid="create-summary" rows="3"
                 [attr.maxlength]="summaryMaxLength" [(ngModel)]="newSummary"></textarea>

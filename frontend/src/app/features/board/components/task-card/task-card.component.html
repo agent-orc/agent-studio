@@ -73,6 +73,10 @@
             [attr.aria-label]="'Open ' + (job().title ? issueLabel() + ' ' + job().title : job().id)">{{ job().title || job().id }}</button>
   </h3>
   <app-task-card-lane-facts [job]="job()" part="reason" />
+  @if (shortVersion(); as summary) {
+    <p class="task-card__summary" data-testid="task-card-summary"
+       [attr.data-dossier-item-scope]="job().projectName">{{ summary }}@if (job().shortVersionGenerated) { <small> · Generated</small> }</p>
+  }
   @if (compact()) {
     @if (compactReason(); as reason) {
       <app-status-indicator class="task-card__compact-reason" [tone]="reason.tone" [label]="reason.label"
@@ -81,10 +85,6 @@
       <app-post-processing-activity [job]="job()" />
     }
   } @else {
-    @if (job().summary; as summary) {
-      <p class="task-card__summary" data-testid="task-card-summary"
-         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
-    }
     @if (!showManualPickupStatus()) {
       <app-card-waiting-line [task]="job()" />
     }

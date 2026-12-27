@@ -69,29 +69,43 @@ describe('TaskDetailComponent pending follow-up line', () => {
     const fixture = TestBed.createComponent(TaskDetailComponent);
     const component = fixture.componentInstance;
     fixture.componentRef.setInput('detail', {
-      info: { id: 'AGT-2747', watchPath: '/workspace', state, pendingIntent },
+      info: { id: 'AGT-2747', taskKey: 'ws::AGT-2747', watchPath: '/workspace', state, pendingIntent },
     });
     (component.isRunning as unknown as { set(value: boolean): void }).set(running);
-    return component;
+    return fixture;
   }
 
+  it('honours an explicit result link and closes the result when switching cards', async () => {
+    const fixture = await build(null, false, '5-human-review');
+    const expanded = fixture.componentInstance.resultExpanded;
+    expect(expanded()).toBe(false);
+    expanded.set(true);
+    const info = { id: 'AGT-2747', taskKey: 'ws::AGT-2747', watchPath: '/workspace', state: '5-human-review' };
+    fixture.componentRef.setInput('detail', { info: { ...info, title: 'Updated title' } });
+    expect(expanded()).toBe(true);
+    fixture.componentRef.setInput('detail', { info: { ...info, id: 'next', taskKey: 'ws::next' } });
+    expect(expanded()).toBe(false);
+    fixture.componentRef.setInput('routePane', 'result');
+    expect(expanded()).toBe(true);
+  });
+
   it('shows the line while an unconsumed intent sits on the card', async () => {
-    const component = await build({ mode: 'steer', prompt: 'Do not squash.' }, false);
+    const component = (await build({ mode: 'steer', prompt: 'Do not squash.' }, false)).componentInstance;
     expect(component.showPendingFollowUp()).toBe(true);
   });
 
   it('stays quiet while the task is running', async () => {
-    const component = await build({ mode: 'steer', prompt: 'Do not squash.' }, true);
+    const component = (await build({ mode: 'steer', prompt: 'Do not squash.' }, true)).componentInstance;
     expect(component.showPendingFollowUp()).toBe(false);
   });
 
   it('stays quiet when no intent is saved', async () => {
-    const component = await build(undefined, false);
+    const component = (await build(undefined, false)).componentInstance;
     expect(component.showPendingFollowUp()).toBe(false);
   });
 
   it.each(['6-completed', '7-archive'])('stays quiet in terminal lane %s', async (state) => {
-    const component = await build({ mode: 'steer', prompt: 'Stale prompt.' }, false, state);
+    const component = (await build({ mode: 'steer', prompt: 'Stale prompt.' }, false, state)).componentInstance;
     expect(component.showPendingFollowUp()).toBe(false);
     expect(component.showQueuedFollowUp()).toBe(false);
   });

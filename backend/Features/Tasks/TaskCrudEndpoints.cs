@@ -1406,6 +1406,16 @@ public static partial class TaskCrudEndpoints
             return Results.Ok(new { title = result.Value, revision = result.Revision });
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
+        group.MapPut("/{jobId}/short-version", (HttpContext context, string jobId, SetShortVersionRequest req,
+            TaskMutationService mutations) =>
+        {
+            if (req is null || !CardShortVersion.Valid(req.ShortVersion)) return InvalidShortVersion();
+            var result = mutations.WriteShortVersion(jobId, req.ShortVersion, AddressedTaskProject(context)?.WatchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { shortVersion = result.Value, shortVersionGenerated = false, revision = result.Revision });
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
         group.MapPut("/{jobId}/summary", (HttpContext context, string jobId, SetJobSummaryRequest req,
             TaskMutationService mutations, TaskRunnerService runner) =>
         {
@@ -1923,6 +1933,12 @@ public static partial class TaskCrudEndpoints
         _ => Results.StatusCode(500),
     };
 
+    private static IResult InvalidShortVersion() => Results.BadRequest(new
+    {
+        error = "invalid-short-version", field = "shortVersion",
+        message = "Use plain text with at most 280 characters and three sentences.",
+    });
+
     private static IResult SummaryTooLong() => Results.BadRequest(new
     {
         error = TaskSummaryText.TooLongCode, field = "summary", message = TaskSummaryText.TooLongMessage,
@@ -1983,6 +1999,7 @@ public static partial class TaskCrudEndpoints
         IConfiguration configuration,
         CancellationToken ct)
     {
+        if (!CardShortVersion.Valid(req.ShortVersion)) return InvalidShortVersion();
         if (TaskSummaryText.IsTooLong(req.Summary)) return SummaryTooLong();
         if (req.CompatibilityFields?.Keys.Any(key =>
             string.Equals(key, "epicId", StringComparison.OrdinalIgnoreCase)) == true)

@@ -1,3 +1,4 @@
+import { cardShortVersion } from '../../../../models/card-short-version';
 import { BoardDocumentCardDirective } from '../../document-focus/board-document-card';
 import { CardWaitingLineComponent } from '../../../../components/card-waiting-line/card-waiting-line';
 import { deriveActiveTaskRun } from '../../../../services/run-activity.util';
@@ -118,6 +119,7 @@ if (typeof window !== 'undefined') {
 })
 export class TaskCardComponent implements OnInit, OnDestroy {
   readonly job = input.required<TaskInfo>();
+  readonly shortVersion = computed(() => cardShortVersion(this.job()));
   /** State-to-tone maps for the card's status indicators (AGT-3403). */
   protected readonly gradeTone = gradeTone;
   protected readonly decisionTone = decisionTone;

@@ -215,11 +215,39 @@ replace it or use an empty string to clear it. An omitted or null summary
 preserves the current value on that update. An over-limit value returns
 HTTP 400 with `code: "summary-too-long"`.
 
-The board and Overview display the summary as plain text. Overview places the
-agent brief below it and opens the brief by default for cards without a summary.
+The board, detail and human review start with the short version. Summary,
+agent brief and full result open on request. Warnings and decisions stay visible.
 The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
+
+#### Short version
+
+`POST /api/tasks` and every entry of `POST /api/tasks/batch` accept an optional
+`shortVersion` alongside `summary`. The create dialog sends it as plain text.
+Use up to 280 characters before trimming and at most three sentences.
+`PUT /api/tasks/{jobId}/short-version?watchPath=...` accepts the same field.
+Supply the field on every update. An omitted field returns HTTP 400. Blank
+or null clears the author's text and allows generation. Invalid text
+returns HTTP 400 with `error: "invalid-short-version"` and `field: "shortVersion"`.
+A successful write returns the stored text, `shortVersionGenerated: false`,
+and `revision` with its ETag. Task detail, core and board reads include
+`shortVersion` and `shortVersionGenerated` when available. Older records need no
+migration. With no short version, the client shows the first sentence of `summary`.
+
+In task.json, authored text is a string. Generated text is an object containing
+`text` and `hash`. A background reader checks open cards every two minutes.
+The digest covers the brief, result, waiting reason, title, summary and installation
+setting `Cards:ReaderLanguage` (English by default). A new input uses one
+low-thinking call through the existing summary service. When the model cannot
+answer, stale generated text clears so readers see the first sentence of the
+planning summary. Unavailable calls retry on later scans. A manual write takes precedence, including during a call.
+Completed and archived cards skip generation. The short version is for readers.
+The brief check reads only the existing summary and brief.
+
+`studio-op create --short-version "…"` supplies the text. Bulk JSON uses
+`shortVersion`. `studio-op short-version KEY` reads it and
+`studio-op short-version KEY "…"` replaces it.
 
 ### Brief check
 
