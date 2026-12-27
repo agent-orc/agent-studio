@@ -671,6 +671,12 @@ public sealed record ReviewCommandEvidenceDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ObservedCliType { get; init; }
+    /// <summary>
+    /// How the provider call of an agent command ended, one of <see cref="ProviderCallCauses"/>.
+    /// Null for tool commands and for runners that do not send it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProviderCause { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }

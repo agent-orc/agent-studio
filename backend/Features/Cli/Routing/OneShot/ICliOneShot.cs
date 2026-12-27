@@ -197,6 +197,12 @@ public sealed record CliOneShotResult(
     public string? EffectiveModel { get; init; }
     public string? EffectiveThinkingLevel { get; init; }
 
+    /// <summary>
+    /// How the call ended, one of <see cref="ProviderCallCauses"/>, when the transport knows it.
+    /// Null leaves the decision to the output of the call.
+    /// </summary>
+    public string? Cause { get; init; }
+
     /// <summary>True when admission intentionally did not launch a provider.</summary>
     public bool QuotaDeferred { get; init; }
 
@@ -385,7 +391,9 @@ public sealed class CliOneShotRegistry
         {
             var result = await implementation.RunAsync(effective, ct).ConfigureAwait(false);
             if (!result.QuotaDeferred && !result.HostWaiting)
-                _selection.RecordExecution(plan.SelectionEventId, HealthProvider(effective), !result.Ok && result.ExitCode != 0);
+                _selection.RecordExecution(plan.SelectionEventId, HealthProvider(effective),
+                    result.Cause ?? ProviderOutagePolicy.ForCall(result.Ok, result.ParsedText, effective.CliType, result.ExitCode,
+                        result.Stdout, string.IsNullOrWhiteSpace(result.Stderr) ? result.Error : result.Stderr));
             return result with
             {
                 QuotaAdmission = plan,

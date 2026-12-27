@@ -180,17 +180,20 @@ Execution tracking adds `selected`, `started` and `executed` kinds and these fie
 |---|---|
 | `executionId` | Original selection event ID, not an execution process ID. |
 | `executionProvider` | Provider on which the call completed. |
-| `providerFailure` | Boolean, default false; reports a provider failure to the bounded provider-error circuit. |
+| `providerFailure` | Boolean, default false; true when `cause` is a provider outage. |
+| `cause` | How the call ended. Outages: `sign-in-rejected`, `limit-reached`, `provider-unavailable`, `no-connection`, `timed-out`. Other values: `completed`, `output-limit-reached`, `invalid-answer`, `invalid-request`, `stopped`, `unknown`. Absent on entries written before this field existed. |
 | `nearbyResetWait` | Boolean, default false; marks opted-in reset waits for attention filtering. |
 | `collapsedIds` | IDs absorbed into a collapsed waiting event, when present. |
 
-The Task Server publishes `{ assignment, providerFailure }` after accepting completion
+The Task Server publishes `{ assignment, providerFailure, cause }` after accepting completion
 under the run or review lease. The assignment comes from the committed claim
 and identifies the selection, planning decision, issued attempt, executor,
 host, project, card, step, and selected route. Studio validates the assignment
 against the stored planning receipt and records the issued attempt ID on the
 execution row. Both the row and the provider circuit use the selected route.
-The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
+`cause` decides whether the circuit counts the call. A report without one, from an
+older Task Server, is stored as `unknown` when `providerFailure` is true and does
+not count. The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
 and a mismatched assignment returns HTTP 422. The Task Server keeps a rejected
 receipt pending for retry. The general event ingestion route refuses process-start and completed
 execution events.

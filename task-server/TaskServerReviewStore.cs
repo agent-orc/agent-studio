@@ -1226,7 +1226,7 @@ public sealed partial class TaskServerStore
                     && command.Aspect == aspect && command.Phase == "verification" && command.WorkspaceRole == "candidate"
                     && command.ExitCode is not null && command.VerifyReusedFromAttemptId is null
                     && string.Equals(command.CliType ?? command.FileName, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase));
-                return evidence?.ExitCode is { } exitCode ? exitCode != 0 : null;
+                return evidence is null ? null : ProviderOutagePolicy.ForReview(evidence);
             }, ct);
             await RecordUnprovenFlakeFailuresAsync(
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);

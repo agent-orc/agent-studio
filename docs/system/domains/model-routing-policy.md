@@ -194,10 +194,10 @@ typed `execution-disabled` response; reading an existing job remains read-only.
 | Method and route | Request | Response |
 |---|---|---|
 | `POST /one-shot-jobs` | `cli` (`claude` or `codex`), `model`, `prompt`, optional `thinkingLevel`, `timeoutSeconds`, `maxOutputBytes`, optional `images` entries with `base64` and `mediaType`, and optional `claudeMaxOutputTokens` and `heavy` (defaults to false). | `jobId`, `status` (`pending` or `waiting`), `capability`, and optional `error`. Waiting has an empty `jobId` and `error: "waiting for a host with <capability>"`. |
-| `GET /one-shot-jobs/{jobId}` | No body. | `jobId`, `status` (`pending`, `claimed`, `completed`, or `failed`), `capability`, optional `text`, `error`, and `usage`. An unknown id returns HTTP 200 with an empty body; an expired job reads as `failed` with a timeout error. |
+| `GET /one-shot-jobs/{jobId}` | No body. | `jobId`, `status` (`pending`, `claimed`, `completed`, or `failed`), `capability`, optional `text`, `error`, `usage`, and `cause`. An unknown id returns HTTP 200 with an empty body; an expired job reads as `failed` with a timeout error. |
 | `POST /one-shot-jobs/claim` | `runnerId`, `instanceId`. | `jobId`, `claimToken`, and the original `request`, or HTTP 204 when no eligible job exists. The current instance needs fresh, ready, healthy `model-acceptance:<cli>:<model>` and `provider-auth:<cli>` capabilities. Only runners advertising no provider sign-in capabilities skip the sign-in check. |
 | `POST /one-shot-jobs/capacity` | `runnerId`, `instanceId`, `jobId`, `claimToken`, and `reason` (`codex-sign-in-busy`, `codex-sign-in-required`, `claude-parallel-cap`, or null on admission). | JSON `true` for an active fenced heavy claim with a valid provider reason. Renews the claim and job expiry and exposes the reason in the claimed job's `error` field. Null clears the reason and restores the run budget. |
-| `POST /one-shot-jobs/complete` | `runnerId`, `instanceId`, `jobId`, `claimToken`, `success`, optional `text`, `error`, and `usage` (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, optional `reasoningTokens`). | JSON `true` when the active fenced claim from the runner's current instance is settled, otherwise `false`. Text over the requested byte cap becomes a failed job with an output-cap error. |
+| `POST /one-shot-jobs/complete` | `runnerId`, `instanceId`, `jobId`, `claimToken`, `success`, optional `text`, `error`, and `usage` (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, optional `reasoningTokens`), and `cause` (see [model selection API](../contracts/model-selection-api.md)). | JSON `true` when the active fenced claim from the runner's current instance is settled, otherwise `false`. Text over the requested byte cap becomes a failed job with an output-cap error. |
 
 The server rejects an empty or over-220,000-byte UTF-8 prompt, a timeout outside
 1-300 seconds, an output cap outside 1-65,536 bytes, more than four images,
@@ -1093,8 +1093,15 @@ not a token reservation or a guarantee about simultaneous in-flight usage.
 
 Selection happens before dispatch. Capped windows, unhealthy probes, host
 model/authentication refusal and the bounded provider-error circuit can trigger
-a switch. The circuit observes CLI failures from coding completions, review commands and one-shots, opens after at least five
-samples with at least half failing in fifteen minutes, and allows a recovery
+a switch. The circuit observes finished calls from coding completions, review commands,
+one-shots and orchestrator decisions. `ProviderOutagePolicy` decides the cause of each
+call. A rejected sign-in, a reached usage or rate limit, an overloaded provider or
+server error, no connection, and no answer within the time limit count as outages.
+A call that ended normally counts as a success. A reached output limit, an empty or
+invalid answer, wrong arguments, a failed tool, a stopped run and an unknown cause
+count as neither. The circuit opens after at least five
+samples with at least half of them outages in fifteen minutes, logs one
+`provider_circuit_open` line with the provider and the causes, and allows a recovery
 attempt after two minutes. Calls for short card versions reach the selection ledger but
 not the circuit, neither as failures nor as successes. Host capacity/authentication marks remain authoritative
 for remote work. Running processes are never interrupted. A healthy same-session

@@ -2805,6 +2805,7 @@ public sealed partial class RemoteReviewWorkspace
             plannedCommand?.CliType,
             plannedCommand?.ModelSelection)
         {
+            ProviderCause = process.ProviderCause,
             PinnedModel = plannedCommand?.Model,
             ObservedCliType = plannedCommand?.RouteCanaryOccurrence is null ? null : agentUsage?.ObservedCliType,
             ModelMismatch = agentUsage?.ModelMismatch ?? false,
