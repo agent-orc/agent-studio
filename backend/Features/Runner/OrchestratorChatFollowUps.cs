@@ -224,7 +224,8 @@ internal static class OrchestratorChatFollowUpPrompt
     /// by blank lines, every attachment, and the latest message's model,
     /// thinking level, navigation context and context envelope. The latest
     /// question answer (CH-9) and handover confirmation (AGT-5102) are kept,
-    /// so a queued option click still records it.
+    /// so a queued option click still records it. One message sent with the
+    /// Artifact switch on makes the combined turn an artifact turn.
     /// </summary>
     internal static SendOrchestratorChatRequest Combine(IReadOnlyList<OrchestratorChatFollowUp> items)
     {
@@ -235,6 +236,7 @@ internal static class OrchestratorChatFollowUpPrompt
             Attachments = CombinedAttachments(items),
             Answer = LatestAnswer(items),
             Handover = items.Select(item => item.Request.Handover).LastOrDefault(handover => handover is not null),
+            Artifact = items.Any(item => item.Request.Artifact),
         };
     }
 
@@ -279,6 +281,7 @@ internal static class OrchestratorChatFollowUpPrompt
             Attachments = CombinedAttachments(all),
             Answer = LatestAnswer(all),
             Handover = all.Select(item => item.Request.Handover).LastOrDefault(handover => handover is not null),
+            Artifact = all.Any(item => item.Request.Artifact),
         };
     }
 

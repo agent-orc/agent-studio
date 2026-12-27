@@ -122,6 +122,16 @@ public sealed class GitHubAppClient(HttpClient http, TimeProvider clock)
         return document.RootElement.GetProperty("id").GetInt64();
     }
 
+    /// <summary>Whether an installation covers every repository of its account instead of a selection.</summary>
+    public async Task<bool> InstallationCoversAccountAsync(
+        long appId, string privateKeyPem, long installationId, CancellationToken ct)
+    {
+        using var request = ApiRequest(HttpMethod.Get,
+            $"/app/installations/{installationId.ToString(CultureInfo.InvariantCulture)}", CreateJwt(appId, privateKeyPem));
+        using var document = await SendAsync(request, "read the installation", ct);
+        return document.RootElement.TryGetProperty("repository_selection", out var selection) && selection.GetString() == "all";
+    }
+
     /// <summary>A one-hour token limited to one repository and the requested permissions; the answer is checked against both.</summary>
     public async Task<GitHubInstallationToken> CreateInstallationTokenAsync(
         long appId,

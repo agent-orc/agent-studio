@@ -26,6 +26,7 @@ import { WorkspaceSettingsService } from '../../state/workspace-settings.service
 import { WorkspaceQuotaDisclosureComponent } from '../../../quota/lazy';
 import { WorkspaceOrchestratorDefaultsComponent } from '../workspace-orchestrator-defaults/workspace-orchestrator-defaults.component';
 import { OperatorAttentionService } from '../../../operator-attention';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface WorkspaceProjectDragData {
   projectId: string;
@@ -39,7 +40,7 @@ interface WorkspaceManagementRow extends RegistryWorkspaceListItem { synthetic?:
 @Component({
   selector: 'app-workspace-management',
   standalone: true,
-  imports: [WorkspaceOrchestratorDefaultsComponent, StatusIndicatorComponent, CdkDrag, CdkDropList, CdkDropListGroup, FormsModule, TooltipDirective, SectionHeaderComponent, MenuComponent, WorkspaceQuotaDisclosureComponent],
+  imports: [IconComponent, WorkspaceOrchestratorDefaultsComponent, StatusIndicatorComponent, CdkDrag, CdkDropList, CdkDropListGroup, FormsModule, TooltipDirective, SectionHeaderComponent, MenuComponent, WorkspaceQuotaDisclosureComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-management.component.html',
   styleUrl: './workspace-management.component.scss',

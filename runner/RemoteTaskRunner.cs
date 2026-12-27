@@ -39,6 +39,9 @@ public sealed partial class RemoteTaskRunner
 
     private sealed class PrelaunchAuthorityException(string message) : Exception(message);
 
+    /// <summary>AGT-5481: the first worker waited the full limit for a sign-in and started no agent.</summary>
+    private sealed class SignInWaitExpiredException(string message) : Exception(message);
+
     internal const int MaxEnvironmentPreparationAttempts = 3;
     private const int MaxArtifactTransferAttempts = 3;
 
@@ -728,7 +731,10 @@ public sealed partial class RemoteTaskRunner
             lease,
             _log,
             inventory: _inventory,
-            authority: authority);
+            authority: authority,
+            capacityWait: () => ProviderAdmissionState.Read(
+                (_state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) ?? slot).WorkerDirectory)?.Wait);
+        Func<Task>? confirmReattachedStart = null;
         if (reattach
             && (_client.UsesDurableTaskServer || CliSelection.Describe(_options, slot.RunSpec).CliType != CliSelection.ClaudeCli)
             && slot.ProcessId is > 0
@@ -742,7 +748,15 @@ public sealed partial class RemoteTaskRunner
             // detached worker spec contains the exact prompt handed to the
             // still-running process. Repeat the idempotent hash only when that
             // prompt contains this claim's complete identity-marked block.
-            heartbeat.ConfirmWorkerStartedWithPrompt(reattachedFollowUp.PromptSha256);
+            // A worker that still waits for a sign-in may give the card back, so
+            // its follow-up stays recoverable until the worker is admitted.
+            confirmReattachedStart = () =>
+            {
+                heartbeat.ConfirmWorkerStartedWithPrompt(reattachedFollowUp.PromptSha256);
+                return Task.CompletedTask;
+            };
+            if (ProviderAdmissionState.Passed(slot.WorkerDirectory))
+                await confirmReattachedStart();
         }
         using var heartbeatShutdown = CancellationTokenSource.CreateLinkedTokenSource(
             shutdown,
@@ -840,7 +854,8 @@ public sealed partial class RemoteTaskRunner
                     outbox,
                     stopRun.Token,
                     daemonShutdown,
-                    operatorStopRequested: () => heartbeat.StopRequest is not null)
+                    operatorStopRequested: () => heartbeat.StopRequest is not null,
+                    onAdmitted: confirmReattachedStart)
                 : await ExecuteAsync(
                     slot,
                     workspace,
@@ -1165,6 +1180,17 @@ public sealed partial class RemoteTaskRunner
             lostWorker = await SalvageLostWorkerAsync(slot, workspace, ex.Message, shipper);
             teardownAttempted = true;
             return 3;
+        }
+        catch (SignInWaitExpiredException ex)
+        {
+            // No agent started. The server returns the card to its old Ready
+            // position and charges no failure budget.
+            releaseOnly = true;
+            handedBack = true;
+            infrastructureFailureCode = RunCapacityWaitReasons.Expired;
+            infrastructureFailureDetail = ex.Message;
+            _log($"{RunCapacityWaitReasons.Expired} task={taskKey} attempt={slot.AttemptId} {ex.Message}");
+            return 1;
         }
         catch (ContinuationBaseUnavailableException ex)
         {
@@ -1540,11 +1566,11 @@ public sealed partial class RemoteTaskRunner
                         outbox?.RecordHandoffState("abandoned-prelaunch");
                     DeleteSettledSlot(slot);
                 }
-                else if (missingContainerResult)
+                else if (missingContainerResult || infrastructureFailureCode == RunCapacityWaitReasons.Expired)
                 {
                     var latest = _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) ?? slot;
                     DeferFinalization(latest, securedTeardown,
-                        new InvalidOperationException("Lost container release has no acknowledgement."));
+                        new InvalidOperationException("The release of the run has no acknowledgement."));
                 }
             }
         }
@@ -2057,7 +2083,8 @@ public sealed partial class RemoteTaskRunner
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
                 log: _log, modelCallCapture: ModelCallCapture(slot, needsConflictEdits || hasSavedResolution),
-                physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup, providerFederation: federation?.Launch);
+                physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup, providerFederation: federation?.Launch,
+                signInWaitLimit: RunCapacityWaitReasons.MaximumWait);
         }
         catch (Exception ex)
         {
@@ -2071,34 +2098,41 @@ public sealed partial class RemoteTaskRunner
             Phase = "running",
         });
         _inventory.AttachProcess(slot.RunId ?? slot.AttemptId, process.ProcessId);
+        // The acknowledgement consumes the operator's follow-up on the server. It
+        // waits until the worker has its sign-in: an expired wait returns the
+        // card, and the follow-up with it.
+        Func<Task>? acknowledgeStart = null;
         if (acknowledgedFollowUp is { } followUp
             && (_client.UsesDurableTaskServer || invocation.CliType != CliSelection.ClaudeCli))
         {
-            heartbeat.ConfirmWorkerStartedWithPrompt(followUp.PromptSha256);
-            try
+            acknowledgeStart = async () =>
             {
-                var acknowledged = await _client.RenewLeaseAsync(
-                    new RunLeaseHeartbeatRequest(
-                        taskKey,
-                        lease.LeaseId,
-                        lease.FencingToken,
-                        _options.RunnerId,
-                        _options.TtlSeconds,
-                        lease.AttemptId,
-                        lease.AuthorityEpoch,
-                        $"worker-start:{slot.AttemptId}:{followUp.PromptSha256}",
-                        Inventory: _inventory.Snapshot(),
-                        StartedPromptSha256: followUp.PromptSha256),
-                    shutdown);
-                if (!acknowledged.Granted)
-                    throw new InvalidOperationException(
-                        $"Task Server refused the worker-start prompt acknowledgement: {acknowledged.Outcome} {acknowledged.Message}");
-            }
-            catch
-            {
-                process.Kill();
-                throw;
-            }
+                heartbeat.ConfirmWorkerStartedWithPrompt(followUp.PromptSha256);
+                try
+                {
+                    var acknowledged = await _client.RenewLeaseAsync(
+                        new RunLeaseHeartbeatRequest(
+                            taskKey,
+                            lease.LeaseId,
+                            lease.FencingToken,
+                            _options.RunnerId,
+                            _options.TtlSeconds,
+                            lease.AttemptId,
+                            lease.AuthorityEpoch,
+                            $"worker-start:{slot.AttemptId}:{followUp.PromptSha256}",
+                            Inventory: _inventory.Snapshot(),
+                            StartedPromptSha256: followUp.PromptSha256),
+                        shutdown);
+                    if (!acknowledged.Granted)
+                        throw new InvalidOperationException(
+                            $"Task Server refused the worker-start prompt acknowledgement: {acknowledged.Outcome} {acknowledged.Message}");
+                }
+                catch
+                {
+                    process.Kill();
+                    throw;
+                }
+            };
         }
         _log($"detached worker started task={taskKey} pid={process.ProcessId} attempt={slot.AttemptId}");
         return await AwaitDetachedAsync(
@@ -2108,7 +2142,8 @@ public sealed partial class RemoteTaskRunner
             outbox,
             stopRun.Token,
             daemonShutdown,
-            operatorStopRequested: operatorStopRequested);
+            operatorStopRequested: operatorStopRequested,
+            onAdmitted: acknowledgeStart);
     }
 
     private async Task<ProviderFederationHost?> RestoreProviderFederationAsync(PersistedRunnerSlot slot,
@@ -2248,7 +2283,8 @@ public sealed partial class RemoteTaskRunner
         CancellationToken stopRun,
         CancellationToken daemonShutdown = default,
         int sameSessionResumeAttempts = 0,
-        Func<bool>? operatorStopRequested = null)
+        Func<bool>? operatorStopRequested = null,
+        Func<Task>? onAdmitted = null)
     {
         var process = DurableAgentProcess.Attach(slot);
         slot.RunSpec?.SkillSelection?.WriteDeliveryEvidence(ResultsDir(slot.TaskKey), "delivered");
@@ -2284,6 +2320,19 @@ public sealed partial class RemoteTaskRunner
                         slot = _state.Save(slot with { LastOutputSequence = sequence });
                 }
 
+                if (observation.Result is { RunnerFailureReason: RunCapacityWaitReasons.Expired } expired)
+                {
+                    stopRun.ThrowIfCancellationRequested();
+                    ReportWorkerEnvelope(slot, shipper);
+                    await shipper.FlushAsync(stopRun);
+                    throw new SignInWaitExpiredException(expired.StdErr);
+                }
+                if (onAdmitted is not null
+                    && (observation.Result is not null || ProviderAdmissionState.Passed(slot.WorkerDirectory)))
+                {
+                    await onAdmitted();
+                    onAdmitted = null;
+                }
                 if (observation.Result is { } result)
                 {
                     if (result.ContextFallback == MechanicalContextFallback.FreshSession)

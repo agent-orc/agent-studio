@@ -264,6 +264,46 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
             AutoReviewDeliveryResumeService.Reasons.ReviewedDeliverySuperseded, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_card_taken_out_during_its_gate_keeps_the_settlement_pending_and_integrates_on_return()
+    {
+        SeededCard card = null!;
+        var left = true;
+        var stack = Build(integrate: _ =>
+        {
+            if (!left) return Task.FromResult(MergeIntoIntegrationResult.Of(
+                MergeIntoIntegrationOutcome.Merged, mergedSha: new string('9', 40)));
+            SetLane(card, TaskStates.Escalated);
+            new TimelineLog(NullLogger<TimelineLog>.Instance).Append(card.FolderPath, TimelineEventKinds.LaneChanged,
+                "human:local-default", "Moved.", details: new Dictionary<string, string>
+                    { ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Escalated });
+            return Task.FromResult(MergeIntoIntegrationResult.Failed(
+                AcceptedIntegrationFailureCodes.CardLeftLane, "The card left its lane."));
+        });
+        card = SeedPassedDelivery(stack, "taken-out");
+        RemoteDeliverySettlementStore.Write(card.FolderPath, Settlement(card, shouldIntegrate: true));
+
+        var away = await stack.Resume.ResumeAsync(stack.Scanner.FindJob(card.Id, _watchPath)!, "review-settlement-reconcile");
+
+        Assert.Equal(AutoReviewResumeAction.None, away.Action);
+        Assert.Equal(0, stack.RecordedFailures);
+        Assert.Equal(TaskStates.Escalated, stack.Scanner.FindJob(card.Id, _watchPath)!.State);
+        Assert.Equal(RemoteDeliverySettlementStage.IntegrationPending,
+            RemoteDeliverySettlementStore.Read(card.FolderPath)!.Stage);
+
+        left = false;
+        SetLane(card, TaskStates.AutoReview);
+        stack.Scanner.InvalidateCache();
+        await stack.Resume.ResumeAsync(stack.Scanner.FindJob(card.Id, _watchPath)!, "review-settlement-reconcile");
+
+        Assert.Equal(2, stack.IntegrateCalls);
+        var after = stack.Scanner.FindJob(card.Id, _watchPath)!;
+        Assert.Equal(TaskStates.HumanReview, after.State);
+        var settled = RemoteDeliverySettlementStore.Read(after.FolderPath)!;
+        Assert.Equal(nameof(MergeIntoIntegrationOutcome.Merged), settled.IntegrationOutcome);
+        Assert.Equal(card.ReviewAttemptId, settled.ReviewAttemptId);
+    }
+
     // ---- 4. The coordinator re-checks at dequeue ---------------------------
 
     [Fact]
@@ -273,6 +313,8 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
         var left = SeedPassedDelivery(stack, "left-lane");
         var replaced = SeedPassedDelivery(stack, "replaced-run");
         var current = SeedPassedDelivery(stack, "still-owed");
+        var blockerCard = SeedPassedDelivery(stack, "blocker");
+        var memberCard = SeedPassedDelivery(stack, "batch-member");
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var integrated = new List<string>();
         var coordinator = new RemoteDeliveryIntegrationCoordinator(
@@ -286,12 +328,13 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
             isAdmissibleDelivery: request => RemoteDeliveryIntegrationCoordinator.IsReviewedDeliveryAdmissible(
                 request, stack.Scanner, stack.Authority));
 
-        // A batch member carries no ReviewAttemptId and keeps today's path.
-        var blocker = coordinator.EnqueueAsync(Request("blocker", minute: 0, reviewAttemptId: null));
+        // A batch member carries no ReviewAttemptId. The lane rule still holds
+        // for it (AGT-5487), so both cards are seeded in Auto Review.
+        var blocker = coordinator.EnqueueAsync(Request(blockerCard.Id, minute: 0, reviewAttemptId: null));
         var leftLane = coordinator.EnqueueAsync(Request(left, minute: 1));
         var replacedRun = coordinator.EnqueueAsync(Request(replaced, minute: 2));
         var stillOwed = coordinator.EnqueueAsync(Request(current, minute: 3));
-        var batchMember = coordinator.EnqueueAsync(Request("batch-member", minute: 4, reviewAttemptId: null));
+        var batchMember = coordinator.EnqueueAsync(Request(memberCard.Id, minute: 4, reviewAttemptId: null));
 
         // While the blocker holds the gate: one card is reissued to Ready, the
         // other's fix round leases a new RunAttempt.
@@ -779,7 +822,8 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
                            MergeIntoIntegrationOutcome.Merged, mergedSha: new string('9', 40)));
             },
             NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
-            recordFailure: (_, _, _, _) => Interlocked.Increment(ref counters.RecordFailure));
+            recordFailure: (_, _, _, _) => Interlocked.Increment(ref counters.RecordFailure),
+            laneRule: new DeliveryLaneRule(scanner, timeline, states));
         var resume = new AutoReviewDeliveryResumeService(
             scanner,
             authority,

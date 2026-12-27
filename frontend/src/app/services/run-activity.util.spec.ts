@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRunActivityBadge,
+  deriveActiveTaskRun,
   deriveStalledTaskState,
   freshestRunInfo,
   isTaskRunActive,
@@ -536,5 +537,20 @@ describe('isTaskRunActive — remote ownership', () => {
     expect(resultUploadHeadline(makeJob({ kind: 'no-active-run', attempt: 0 }, {
       executionLocation: { ...location, connectionState: 'recovering', resultUpload: upload },
     }))).toBeNull();
+  });
+});
+
+describe('sign-in wait (AGT-5481)', () => {
+  it('is neither a running nor a stalled run while the lease is active', () => {
+    const waiting = makeJob({ kind: 'active', processId: 10, attempt: 0 }, {
+      execution: { status: 'running' } as TaskInfo['execution'],
+      liveStatus: { attempt: 1, activeStep: null, nextSteps: [],
+        queue: { kind: 'runner', state: 'capacity-wait', reasonCode: 'codex-sign-in-busy' } },
+    });
+    expect(isTaskRunActive(waiting)).toBe(false);
+    expect(deriveActiveTaskRun(waiting)).toBeNull();
+    expect(buildRunActivityBadge(waiting, NOW)).toBeNull();
+    expect(deriveStalledTaskState(waiting, NOW + 10 * STALLED_IDLE_THRESHOLD_MS)).toBeNull();
+    expect(isTaskRunActive({ ...waiting, liveStatus: null })).toBe(true);
   });
 });

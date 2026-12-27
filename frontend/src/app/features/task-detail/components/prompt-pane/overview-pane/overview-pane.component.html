@@ -259,7 +259,9 @@
             <span class="ov-pl-step__status" data-testid="overview-pipeline-step-status"
                   [cacTooltip]="row.statusTooltip ?? stepStatusLabel(row.status)"
                   role="img"
-                  [attr.aria-label]="stepStatusLabel(row.status)">{{ row.historical ? historicalStepStatusIcon(row.status) : stepStatusIcon(row.status) }}</span>
+                  [attr.aria-label]="stepStatusLabel(row.status)">
+              @if (!row.historical && stepStatusIcon(row.status); as icon) { <app-icon [name]="icon" /> } @else { {{ historicalStepStatusIcon(row.status) }} }
+            </span>
             <span class="ov-pl-step__kind"
                   [cacTooltip]="stepKindLabel(row.kind)"
                   role="img"

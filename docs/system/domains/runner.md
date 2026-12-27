@@ -281,6 +281,38 @@ accept an earlier permit during the hold returns HTTP 409 with code
 `coding-preparation-held`. Fenced release replay acknowledges the existing
 release without spending another retry.
 
+## Codex sign-in admission and the ten-minute wait
+
+AGT-5481: `POST /api/runner/claim` offers a coding card with a Codex route only
+to a runner whose host has a free, valid Codex sign-in. `CodexSignInGate` reads
+the `codex-sign-in:<id>` entries of the last capability report and the active
+leases of the host, and `CodexSignInAdmissionPolicy` decides. Coding leases
+record their provider in `signInPool`; a lease without this field counts by the
+CLI of its card. Codex agent reviews on the host count too. A refused card stays
+in Ready with code `codex-sign-in-busy` or `codex-sign-in-required` and pickup
+hold `sign-in-wait`, and the claim goes on with the next card. A runner that
+reports no such entry claims as before.
+
+The detached worker writes its wait to `provider-admission.json` in its worker
+directory. The lease heartbeat sends it as `capacityWait` (reason and start
+time), and a heartbeat without the field ends the wait. The card then shows
+queue state `capacity-wait` instead of an active step. The wait changes no
+lease and still holds the slot.
+
+After ten minutes without a sign-in, the first worker ends before any agent
+process, and the runner releases the lease with outcome
+`provider-capacity-wait-expired`. The slot is free again. The backend moves the
+card back to Ready with its old lane time and order. It also restores the start
+inputs that the claim had consumed (`claim-return.json`), and leaves the claim
+failure budget as it was. An operator follow-up is acknowledged only after the
+worker has its sign-in, so an expired run keeps it. A release without an
+acknowledgement is sent again; the backend answers a repeated release without a
+second move.
+
+The standalone Task Server accepts the outcome and keeps its infrastructure
+failure count. Its claim does not check Codex sign-ins, and it does not store
+or show the wait.
+
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task

@@ -5,6 +5,11 @@ using System.Text.RegularExpressions;
 
 namespace AgentStudio.Tasks;
 
+internal enum ShortVersionOutcome { Generated, Failed, Deferred }
+
+/// <summary>One attempt to write a short version. <c>Text</c> is null unless the model answered.</summary>
+internal sealed record ShortVersionAnswer(ShortVersionOutcome Outcome, string? Text = null, string? Error = null);
+
 internal static class CardShortVersion
 {
     internal const int Limit = 280;

@@ -122,6 +122,29 @@ test('Ready move reports the observed later lane and settled brief check in JSON
   assert.equal(answer.moved, true);
 });
 
+test('move prints the sentence of the Studio when the delivery is already being merged', async t => {
+  const moveNotice = 'This delivery is already being merged into develop. Moving the card does not stop it.';
+  const { run } = await fixture(t, {
+    'AGT-5487': { card: card('AGT-5487', { state: '4-auto-review' }), moveNotice },
+    'AGT-5488': { card: card('AGT-5488', { state: '4-auto-review' }) },
+    'AGT-5489': { card: card('AGT-5489', { state: '4-auto-review' }), moveNotice, detailReads: [{}, {}] },
+  });
+  const plain = await run(['move', '5e-escalated', 'AGT-5487', 'AGT-5488'], { json: false });
+  assert.equal(plain.code, 0, plain.stderr);
+  const lines = plain.stdout.trimEnd().split('\n');
+  assert.equal(lines.length, 3, 'only the card with a started merge gets the sentence');
+  assert.match(lines[0], /^AGT-5487 done/);
+  assert.equal(lines[1], moveNotice);
+  assert.match(lines[2], /^AGT-5488 done/);
+
+  const ready = await run(['move', '2-ready', 'AGT-5489'], { json: false });
+  assert.equal(ready.code, 0, ready.stderr);
+  assert.ok(ready.stdout.includes(moveNotice), 'a Ready move keeps the sentence next to the brief check');
+
+  const json = await run(['move', '5e-escalated', 'AGT-5487']);
+  assert.equal(json.data.items[0].answer.notice, moveNotice);
+});
+
 test('card shows brief-check status and findings and preserves the brief-check record in JSON', async t => {
   const pass = { status: 'pass', findings: [] };
   const keys = ['AGT-4900', 'AGT-4901', 'AGT-4904'];
@@ -223,6 +246,36 @@ test('exclusive on marks a card to run alone with a reason; card shows it; exclu
   assert.deepEqual(clear.body, { exclusive: false });
   assert.doesNotMatch((await run(['card', 'DEMO-7'], { json: false })).stdout, /exclusive=/);
   assert.equal((await run(['exclusive', 'DEMO-7', 'off'], { json: false })).stdout.trim(), 'DEMO-7 was not marked to run alone.');
+});
+
+test('improvement names the loss and target of a card; --clear removes it', async t => {
+  const { run, studio, writes } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  const set = await run(['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', '20'], { json: false });
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal(set.stdout.trim(), 'DEMO-7 should reduce coding.build to 20 minutes per card; it was 29.4 on 2026-12-27.');
+  const write = studio.requests.find(request => request.path === '/api/tasks/DEMO-7/improvement');
+  assert.equal(write.method, 'PUT');
+  assert.deepEqual(write.body, { lossKey: 'coding.build', targetMinutesPerCard: 20 });
+  assert.match(write.ifMatch, /^"r\d+"$/, 'the field is a fenced card write');
+
+  const cleared = await run(['improvement', 'DEMO-7', '--clear']);
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.equal(cleared.data.improvement, null);
+  assert.deepEqual(writes().map(request => request.method), ['PUT', 'DELETE']);
+
+  const unknown = await run(['improvement', 'DEMO-7', '--loss', 'coding.unknown', '--target', '20'], { json: false });
+  assert.notEqual(unknown.code, 0);
+  assert.match(unknown.stderr, /Known keys: coding\.build/);
+});
+
+test('improvement needs a loss and a target or --clear, before any request', async t => {
+  const { run, studio } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  for (const args of [['improvement', 'DEMO-7'], ['improvement', 'DEMO-7', '--loss', 'coding.build'],
+    ['improvement', 'DEMO-7', '--target', '20'], ['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', 'few'],
+    ['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', '-1'],
+    ['improvement', 'DEMO-7', '--clear', '--target', '20'], ['improvement', '--clear']])
+    assert.equal((await run(args)).code, 2, args.join(' '));
+  assert.equal(studio.requests.length, 0);
 });
 
 test('exclusive needs on with a one-line reason or off, before any request', async t => {

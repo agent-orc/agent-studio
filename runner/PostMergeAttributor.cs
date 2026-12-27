@@ -119,10 +119,18 @@ public static partial class PostMergeAttributor
     }
 
     internal static bool SuiteCouldAffect(ProjectExecutionDefinition definition, IReadOnlyList<string> changedPaths,
-        string failedCommand) => PostMergeRunPlan.SelectAffected(definition, changedPaths)
-            .Any(command => failedCommand == command || failedCommand.StartsWith(command + " ", StringComparison.Ordinal)
-                || command.Contains("dotnet test ", StringComparison.Ordinal)
-                && failedCommand.Contains(command.Split(" --filter", StringSplitOptions.None)[0], StringComparison.Ordinal));
+        string failedCommand)
+    {
+        bool Covers(string command) => failedCommand == command || failedCommand.StartsWith(command + " ", StringComparison.Ordinal)
+            || command.Contains("dotnet test ", StringComparison.Ordinal)
+            && failedCommand.Contains(command.Split(" --filter", StringSplitOptions.None)[0], StringComparison.Ordinal);
+        if (PostMergeRunPlan.SelectAffected(definition, changedPaths).Any(Covers)) return true;
+        // The selection map names routine suites only. Without a routine suite of the same
+        // project, nothing can clear a merge of a nightly failure.
+        var covering = definition.TestSuites.Where(suite => Covers(suite.Command)).ToArray();
+        return covering.Any(suite => suite.Category == ProjectTestSuiteCategories.Nightly)
+            && covering.All(suite => suite.Category != ProjectTestSuiteCategories.Routine);
+    }
 
     /// <summary>Static RT test reach narrows suspects only when every failing test has a known scope.</summary>
     public static bool TouchesFailure(IReadOnlyList<string> paths,

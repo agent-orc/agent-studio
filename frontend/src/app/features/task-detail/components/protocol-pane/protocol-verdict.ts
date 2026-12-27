@@ -30,7 +30,6 @@ export interface ProtocolVerdict {
   status: AuthoritativeRunOutcomeStatus;
   /** Raw evidence exposed only when the status line is expanded. */
   signals: RunOutcomeSignal[];
-  emoji: string;
   label: string;
   detail: string;
   /** Diagnostic hover copy that identifies the evidence behind the verdict. */
@@ -360,14 +359,12 @@ function presentation(
   lane: string | null = null,
 ): ProtocolVerdict {
   const kind: ProtocolVerdictKind = status === 'failed' ? 'problem' : status === 'succeeded' ? 'ok' : 'unclear';
-  const emoji = status === 'failed' ? '🔴' : status === 'succeeded' ? '🟢' : status === 'needs-decision' ? '🟠' : '🟡';
   const source = tooltipSource(signals, label);
   const tooltipDetail = source === 'text scan' ? detail.replace(/^[^:]+:\s*/, '') : detail;
   return {
     kind,
     status,
     signals,
-    emoji,
     label,
     detail,
     tooltip: `from ${source}: ${tooltipDetail}`,

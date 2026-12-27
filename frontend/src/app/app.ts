@@ -167,6 +167,8 @@ import { ScrollMemoryDirective } from './directives/scroll-memory.directive';
 import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
 import { MOBILE_THEME, MobileRouteService } from './features/mobile';
 import { MobileRootComponent } from './features/mobile/lazy';
+import { SubAppRouteService } from './features/sub-apps';
+import { SubAppRootComponent } from './features/sub-apps/lazy';
 @Component({
   selector: 'app-root',
   imports: [
@@ -217,6 +219,7 @@ import { MobileRootComponent } from './features/mobile/lazy';
     CodexSignInDialogComponent,
     ClaudeSignInDialogComponent,
     MobileRootComponent,
+    SubAppRootComponent,
   ],
   // Cycle 7b: OnPush. The shell mounts kanban + detail panel + many
   // sheets; default (Default) change detection re-checked the whole
@@ -238,10 +241,17 @@ import { MobileRootComponent } from './features/mobile/lazy';
 })
 export class App implements OnInit, OnDestroy {
   /**
-   * AGT-5394: the phone view (`#/m/...`). Injected first, so its entry rule
+   * AGT-5495: the open sub-app (`#/apps/...`). Injected first, so the choice
+   * "Open at start on this device" comes before the phone rule below.
+   */
+  readonly subApps = inject(SubAppRouteService);
+  /**
+   * AGT-5394: the phone view (`#/m/...`). Injected next, so its entry rule
    * can send a phone to `#/m/decide` before any desktop service reads the hash.
    */
   readonly mobileRoute = inject(MobileRouteService);
+  /** A sub-app or the phone view owns the window and the address; the desktop is not running. */
+  readonly shellReplaced = computed(() => this.subApps.active() || this.mobileRoute.active());
   readonly shellAccess = inject(ShellAccessService);
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly firstRunLaunch = inject(FirstRunLaunchService);
@@ -359,7 +369,7 @@ export class App implements OnInit, OnDestroy {
    * side sheet's bug button. The protocol pane has its own copy that lives
    * inside the task chat workbench and reuses the live polling services;
    * this app-shell instance is the lazy-fetched escape hatch for the
-   * project side sheet's "🐞" affordance, which is reachable even when the
+   * project side sheet's bug button, which is reachable even when the
    * task detail isn't currently displayed.
    */
   readonly verboseDebugContext = signal<VerboseDebugContext | null>(null);
@@ -841,14 +851,14 @@ export class App implements OnInit, OnDestroy {
     effect(() => {
       const allowed = this.auth.studioAllowed();
       const statusKnown = this.auth.status() !== null;
-      // AGT-5394: the phone view loads no board, task list or live board
-      // connection; leaving it for the full Studio starts the desktop.
-      const phone = this.mobileRoute.active();
-      if (allowed && !phone && !this.studioInitialized) untracked(() => this.initializeStudio());
-      else if (this.studioInitialized && (phone || (statusKnown && !allowed))) untracked(() => this.teardownStudio());
+      // AGT-5394, AGT-5495: the phone view and a sub-app load no board, task
+      // list or live board connection; leaving them for Studio starts the desktop.
+      const replaced = this.shellReplaced();
+      if (allowed && !replaced && !this.studioInitialized) untracked(() => this.initializeStudio());
+      else if (this.studioInitialized && (replaced || (statusKnown && !allowed))) untracked(() => this.teardownStudio());
     });
     effect(() => {
-      if (!this.auth.studioAllowed() || !this.shellAccess.operator() || this.mobileRoute.active()) return;
+      if (!this.auth.studioAllowed() || !this.shellAccess.operator() || this.shellReplaced()) return;
       // Only the Activity view and the project overlay show feed entries (AGT-5413).
       const needsFeed = this.studioTabState.activeTab()?.kind === 'feed' || this.projectOverlays.orchFeedProject() !== null;
       untracked(() => this.orchestratorFeedStore.start(needsFeed));
@@ -1038,7 +1048,7 @@ export class App implements OnInit, OnDestroy {
       // opened its target tab, the persisted/default active tab is stale
       // hydration input and must not clear the selection that just resolved.
       // The route-in mirror below opens the task tab and releases this gate.
-      if (!this.studioRouteReady() || this.mobileRoute.active()) return;
+      if (!this.studioRouteReady() || this.shellReplaced()) return;
       const tab = this.studioTabState.activeTab();
       untracked(() => {
         const selected = this.selectedJob();
@@ -1057,8 +1067,8 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
-      // The phone view owns the address while it is open (AGT-5394).
-      if (!this.studioRouteReady() || this.mobileRoute.active()) return;
+      // The phone view or a sub-app owns the address while it is open (AGT-5394, AGT-5495).
+      if (!this.studioRouteReady() || this.shellReplaced()) return;
       const tab = this.studioTabState.activeTab();
       if (!tab) return;
       // Project Hub routes are owned by ProjectHubUrlService because their
@@ -1089,7 +1099,7 @@ export class App implements OnInit, OnDestroy {
     // WorkspaceOverlaysService as the section/hash state holder, but close
     // that state when the settings tab is no longer the active surface.
     effect(() => {
-      if (!this.studioRouteReady() || this.mobileRoute.active()) return;
+      if (!this.studioRouteReady() || this.shellReplaced()) return;
       const tab = this.studioTabState.activeTab();
       const open = this.workspaceOverlays.settingsOpen();
       untracked(() => {
@@ -1189,7 +1199,7 @@ export class App implements OnInit, OnDestroy {
 
     // Reconcile settings deep links with editor tabs.
     const applyHash = (event?: Event) => {
-      if (this.mobileRoute.active()) return;
+      if (this.shellReplaced()) return;
       const fromHistory = event?.type === 'popstate' || event?.type === 'hashchange';
       this.workspaceOverlays.syncFromHash();
       if (this.workspaceOverlays.settingsOpen()) {
@@ -1789,7 +1799,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   /**
-   * Phase: Verbose Debug. The orchestrator side sheet's "🐞" header button
+   * Phase: Verbose Debug. The orchestrator side sheet's bug header button
    * fires this with the active task's id + watch path. We fetch the
    * evidence (cli output, run timeline, screenshots, plus the latest job
    * detail for token summary) in parallel and feed it to the shared

@@ -489,7 +489,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Assert.Equal(CodexCliRelease.Gpt62Sol, cardRoute.Route.Model);
 
         var sweeps = services.GetRequiredService<TeamMemberSweepCoordinator>();
-        Assert.True(sweeps.RequestRun(workspace, "budget-steward", now));
+        Assert.Null(sweeps.RequestRun(workspace, "budget-steward", now).Refusal);
         var waiting = await sweeps.SweepAsync(now, [], default);
         var cost = Assert.Single(waiting, receipt => receipt.RoleId == "cost-controller");
         var manual = Assert.Single(waiting, receipt => receipt.RoleId == "budget-steward");
@@ -654,7 +654,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Assert.Contains("Newest eligible release", modelRoute.GetProperty("reason").GetString());
 
         var sweeps = services.GetRequiredService<TeamMemberSweepCoordinator>();
-        Assert.True(sweeps.RequestRun(workspace, "operations-warden", now));
+        Assert.Null(sweeps.RequestRun(workspace, "operations-warden", now).Refusal);
         var admitted = Assert.Single(await sweeps.SweepAsync(now, [], default), row =>
             row.TeamMemberId == "operations-warden" && row.TriggerRefs.Any(trigger => trigger.StartsWith("run-now:")));
         Assert.Equal(TeamMemberOccurrenceStates.Admitted, admitted.State);
@@ -720,7 +720,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                 ]));
 
         Advertise("2.1.292", "ready", 1);
-        Assert.True(sweeps.RequestRun(workspace, "operations-warden", now));
+        Assert.Null(sweeps.RequestRun(workspace, "operations-warden", now).Refusal);
         var waiting = Assert.Single(await sweeps.SweepAsync(now, [], default), row =>
             row.TeamMemberId == "operations-warden" && row.TriggerRefs.Any(trigger => trigger.StartsWith("run-now:")));
         Assert.Equal((TeamMemberOccurrenceStates.Waiting, "model-route-wait"), (waiting.State, waiting.Reason));

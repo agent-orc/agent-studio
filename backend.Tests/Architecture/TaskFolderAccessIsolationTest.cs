@@ -251,6 +251,8 @@ public class TaskFolderAccessIsolationTest
                 "Atomically publishes and cleans a Studio-owned bare Git repository outside task storage.",
             ["backend/Features/Projects/HostedGit/HostedGitEndpoints.cs"] =
                 "Atomically publishes and cleans the managed server checkout outside task storage.",
+            ["backend/Features/Registry/ProjectRepositoryAccess.cs"] =
+                "Deletes only its own temporary credential folder after a clone, never a task folder.",
             ["backend/Features/Registry/NetworkedRepositoryCheckout.cs"] =
                 "Deletes only the server-owned Git checkout beside projects, never a task folder.",
 

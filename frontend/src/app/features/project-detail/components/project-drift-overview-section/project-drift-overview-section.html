@@ -1,6 +1,5 @@
     <section class="proj-detail__group" data-testid="project-drift-overview-section">
       <h3>
-        <span class="pdov__icon">📊</span>
         Drift overview
         @if (latest(); as r) {
           <app-status-indicator class="pdov__band" [compact]="true" [tone]="bandTone(r.scoreBand)" [label]="tc(r.scoreBand)" testId="project-drift-overview-band" />
@@ -79,13 +78,13 @@
 
           @if (parseStatusEq(r.parseStatus, 'Unstructured')) {
             <div class="pdov__warn" data-testid="project-drift-overview-warn-unstructured">
-              ⚠️ <strong>Unstructured report.</strong>
+              <app-icon name="alert-triangle" /> <strong>Unstructured report.</strong>
               The producer wrote Markdown only. Structured filters (severity counts, dimension cards,
               follow-up status) are best-effort.
             </div>
           } @else if (parseStatusEq(r.parseStatus, 'MalformedJson')) {
             <div class="pdov__warn pdov__warn--strong" data-testid="project-drift-overview-warn-malformed">
-              ⚠️ <strong>Malformed JSON sidecar.</strong>
+              <app-icon name="alert-triangle" /> <strong>Malformed JSON sidecar.</strong>
               Markdown stays readable below.
               @if (r.parseError) { <code>{{ r.parseError }}</code> }
             </div>
@@ -280,12 +279,12 @@
 
             @if (parseStatusEq(detail.report.parseStatus, 'Unstructured')) {
               <div class="pdov__warn" data-testid="project-drift-overview-report-warn-unstructured">
-                ⚠️ <strong>Unstructured report.</strong>
+                <app-icon name="alert-triangle" /> <strong>Unstructured report.</strong>
                 Markdown is the only artifact below.
               </div>
             } @else if (parseStatusEq(detail.report.parseStatus, 'MalformedJson')) {
               <div class="pdov__warn pdov__warn--strong" data-testid="project-drift-overview-report-warn-malformed">
-                ⚠️ <strong>Malformed JSON sidecar.</strong>
+                <app-icon name="alert-triangle" /> <strong>Malformed JSON sidecar.</strong>
                 <code>{{ detail.report.parseError ?? 'sidecar invalid' }}</code>
               </div>
             }

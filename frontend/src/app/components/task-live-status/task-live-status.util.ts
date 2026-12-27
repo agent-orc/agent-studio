@@ -1,4 +1,4 @@
-import { CLAUDE_CAP_HEADLINE, hostCapabilityWait, quotaWaitHeadline } from '../../models/ready-wait-reason';
+import { CLAUDE_CAP_HEADLINE, SIGN_IN_WAIT_HEADLINE, hostCapabilityWait, quotaWaitHeadline } from '../../models/ready-wait-reason';
 import type { TaskInfo } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 
@@ -37,6 +37,7 @@ export function holdHeadline(mechanism: string, reason = ''): string {
   switch (mechanism) {
     case 'host-capability-missing': return hostCapabilityWait(reason).status;
     case 'dispatch-rejection': return 'Queued, but the runner refused it';
+    case 'sign-in-wait': return SIGN_IN_WAIT_HEADLINE;
     case 'quota-wait': return quotaWaitHeadline(reason);
     case 'claude-parallel-cap': return CLAUDE_CAP_HEADLINE;
     case 'crash-backoff': return 'Crash cooldown before the next attempt';
@@ -69,6 +70,12 @@ export function timestamp(value: string | null | undefined): number | null {
 
 export function clock(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+}
+
+/** AGT-5481: a claimed run holds its slot but has no provider sign-in yet. */
+export function capacityWaitHeadline(sinceIso: string | null | undefined): string {
+  const since = timestamp(sinceIso);
+  return since === null ? 'Waiting for a free sign-in' : `Waiting for a free sign-in since ${clock(since)}`;
 }
 
 export function latestActivityAt(task: TaskInfo, projected: string | null | undefined): number | null {

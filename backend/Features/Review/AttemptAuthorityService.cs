@@ -552,6 +552,7 @@ public sealed partial class AttemptAuthorityService
         string? leaseInstanceId = null,
         string? briefVersion = null,
         RunnerProcessInventory? inventory = null,
+        string? signInPool = null,
         ProviderLeaseUse? providerUse = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
@@ -611,7 +612,7 @@ public sealed partial class AttemptAuthorityService
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
                     executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory,
-                    providerUse),
+                    signInPool, providerUse),
                 IdempotencyKeys = [deliveryKey],
             };
             _state.RunAttempts.Add(attempt);
@@ -663,7 +664,8 @@ public sealed partial class AttemptAuthorityService
         Func<string?>? beforeRenew = null,
         string? expectedTaskKey = null,
         bool finalizing = false,
-        RunnerProcessInventory? inventory = null)
+        RunnerProcessInventory? inventory = null,
+        RunCapacityWaitDto? capacityWait = null)
     {
         lock (_gate)
         {
@@ -695,6 +697,7 @@ public sealed partial class AttemptAuthorityService
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
             if (inventory is not null) run.Lease.Inventory = inventory;
+            run.Lease.CapacityWait = capacityWait;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked(branchRetentionFactsUnchanged: !finalizing);
@@ -2666,6 +2669,30 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
+    /// <summary>
+    /// AGT-5481: every active coding run, and every active review whose plan
+    /// starts a Codex agent. A review process needs its own sign-in.
+    /// </summary>
+    internal IReadOnlyList<HostSignInLease> ListHostSignInLeases()
+    {
+        lock (_gate)
+        {
+            var now = _utcNow();
+            bool Active(AttemptLifecycleState state, AttemptLeaseRecord? lease)
+                => state == AttemptLifecycleState.Leased && lease is not null && lease.ExpiresAt > now;
+            return _state.RunAttempts.Where(run => Active(run.State, run.Lease))
+                .Select(run => new HostSignInLease(run.TaskKey, run.Lease!.ExecutorId, run.Lease.HostId,
+                    run.Lease.AcquiredAt, run.Lease.SignInPool))
+                .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease)
+                        && review.Subject.Plan?.Commands.Any(command =>
+                            AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                            && CliTypes.Normalize(command.CliType) == CliTypes.Codex) == true)
+                    .Select(review => new HostSignInLease(review.TaskKey, review.Lease!.ExecutorId, review.Lease.HostId,
+                        review.Lease.AcquiredAt, CliTypes.Codex)))
+                .ToArray();
+        }
+    }
+
     private IEnumerable<(string Kind, string Id, string Key, AttemptLeaseRecord Lease)> ActiveExecutorLeases(DateTime now)
     {
         foreach (var run in _state.RunAttempts)
@@ -3439,6 +3466,7 @@ public sealed partial class AttemptAuthorityService
         string? clientId = null,
         string? leaseInstanceId = null,
         RunnerProcessInventory? inventory = null,
+        string? signInPool = null,
         ProviderLeaseUse? providerUse = null) => new()
     {
         LeaseId = Guid.NewGuid().ToString("N"),
@@ -3455,6 +3483,7 @@ public sealed partial class AttemptAuthorityService
         ProcessId = processId,
         ClientId = NormalizeNull(clientId),
         LeaseInstanceId = NormalizeNull(leaseInstanceId),
+        SignInPool = NormalizeNull(signInPool),
         ProviderUse = providerUse,
     };
 
@@ -4896,7 +4925,9 @@ public sealed partial class AttemptAuthorityService
         ClientId: lease.ClientId,
         LeaseInstanceId: lease.LeaseInstanceId,
         AdoptedByInstanceId: lease.AdoptedByInstanceId,
-        WorkerRelease: lease.WorkerRelease);
+        WorkerRelease: lease.WorkerRelease,
+        SignInPool: lease.SignInPool,
+        CapacityWait: lease.CapacityWait);
     private static ReviewSubjectDto ToDto(ReviewSubjectRecord subject) => new(
         SubjectId: subject.SubjectId,
         RepositoryId: subject.RepositoryId,
@@ -5140,6 +5171,14 @@ public sealed partial class AttemptAuthorityService
 
         /// <summary>AGT-4805: release of the adopted worker process, as the adopter reported it.</summary>
         public AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease { get; set; }
+
+        /// <summary>AGT-5481: sign-in pool the run occupies on its host; null on leases written before it.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SignInPool { get; set; }
+
+        /// <summary>AGT-5481: the wait for a provider sign-in that the last heartbeat reported.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RunCapacityWaitDto? CapacityWait { get; set; }
     }
 
     private sealed class RunAttemptRecord

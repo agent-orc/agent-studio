@@ -9,7 +9,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
     TaskRunnerService runners, ProjectSettingsService projectSettings,
     ClientIdentityStore clients, WikiContentCache wikiContentCache,
     ProjectDefinitionProposalService definitionProposals, IProjectRepositoryProvisioner repositoryProvisioner,
-    HostedGitRepository hostedRepositories,
+    HostedGitRepository hostedRepositories, ProjectRepositoryAccess repositoryAccess,
     BuildProfileValidationService profileValidation, TaskMutationService taskMutations,
     QualityStudioRegistrationReconciler qualityReconciler, ILoggerFactory loggerFactory, IConfiguration configuration)
 {
@@ -149,12 +149,25 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             }
             try
             {
-                repositoryPath = await NetworkedRepositoryCheckout.CloneAsync(
-                    repositoryUrl, storage.Entry!.Path, id, cancellationToken);
+                repositoryPath = await repositoryAccess.CloneAsync(repositoryUrl,
+                    NetworkedRepositoryCheckout.ManagedPath(storage.Entry!.Path, id), null, cancellationToken);
                 rootPath ??= repositoryPath;
                 clonedCheckout = true;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
+                throw;
+            }
+            catch (RepositoryCloneException ex) when (ex.Cause is not null)
+            {
+                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
+                loggerFactory.CreateLogger("ProjectCreate").LogWarning(
+                    "Server checkout could not be created for {ProjectId}: {Cause}", id, ex.Cause);
+                return Results.BadRequest(new { code = "server-checkout-required", cause = ex.Cause,
+                    error = "The Studio server could not clone this repository. " + ex.Message });
+            }
+            catch (Exception ex)
             {
                 workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
                 loggerFactory.CreateLogger("ProjectCreate").LogWarning(ex,
@@ -285,6 +298,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             created.Id, created.WorkspaceId, created.StorageLocation,
             created.RepositoryPath ?? repositoryUrl ?? "(none)", executionRunner ?? "local",
             proposalTaskId ?? "unavailable", onboardingDurationMs, 0, 0);
+        if (repositoryUrl is not null) repositoryAccess.RepositoryRegistered(repositoryUrl);
         // The hosted reconciler performs remote work after creation returns.
         qualityReconciler.Queue(created.Id);
         return Results.Created($"/api/projects/{created.Id}", ProjectSummary.From(created));

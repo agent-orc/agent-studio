@@ -52,13 +52,19 @@ public sealed record RemoteChatWorkItem(
 /// Session form of a remote chat turn (E1). The Runner keeps one CLI session per
 /// <see cref="ConversationKey"/>. A new session gets the item's full prompt; a later
 /// turn gets <see cref="UserText"/> while <see cref="ContextHash"/> is unchanged and
-/// <see cref="RefreshPrompt"/> otherwise. A Runner without sessions ignores this.
+/// <see cref="RefreshPrompt"/> otherwise. <see cref="ArtifactNotes"/> are the conversation's
+/// recent artifact turns; a session is told once about each one it did not see.
+/// A Runner without sessions ignores this.
 /// </summary>
 public sealed record RemoteChatSessionTurn(
     string ConversationKey,
     string ContextHash,
     string RefreshPrompt,
-    string UserText);
+    string UserText,
+    IReadOnlyList<ChatArtifactNote>? ArtifactNotes = null);
+
+/// <summary>What an open session is told about one artifact turn, which ran outside it (AGT-5437).</summary>
+public sealed record ChatArtifactNote(string TurnId, string Text);
 
 /// <summary>
 /// Keeps a claim alive. During a session turn the Runner renews every 250 ms and
@@ -128,6 +134,16 @@ public static class ChatSessionPrompts
     public static string Select(bool fresh, string? sessionHash, string contextHash,
         string fullPrompt, string refreshPrompt, string userText)
         => fresh ? fullPrompt : sessionHash == contextHash ? userText : refreshPrompt;
+
+    /// <summary>
+    /// Puts the notes about artifact turns in front of a later turn's prompt. A bare message gets
+    /// its header, so the CLI can tell the notes from what the person wrote.
+    /// </summary>
+    public static string WithArtifactNotes(string prompt, IReadOnlyList<ChatArtifactNote> notes, string userText)
+        => notes.Count == 0 ? prompt
+            : "=== ARTIFACT TURNS SINCE YOUR LAST ANSWER (each ran in its own process) ===\n"
+              + string.Join("\n", notes.Select(note => note.Text)) + "\n\n"
+              + (prompt == userText ? "=== USER MESSAGE ===\n" : "") + prompt;
 }
 
 /// <summary>Best-effort live output for a single fenced claim. Completion carries the full answer.</summary>

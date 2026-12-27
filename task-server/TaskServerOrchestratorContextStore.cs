@@ -690,6 +690,8 @@ public sealed partial class TaskServerStore
             Noted = member?.Noted,
             Question = member?.Question,
             Answer = member?.Answer,
+            ArtifactTurn = member?.ArtifactTurn ?? false,
+            Artifacts = member?.Artifacts,
             Verdict = member?.Verdict,
             Opinion = member?.Opinion,
             SendContext = member?.SendContext,
@@ -697,7 +699,7 @@ public sealed partial class TaskServerStore
     }
 
     // Optional turn fields without a column of their own; the CH-9 question
-    // and answer ride here too, so the table keeps its schema.
+    // and answer and the artifacts ride here too, so the table keeps its schema.
     private sealed record MemberTurnFields(
         string? MemberInstanceId,
         string? MemberHandle,
@@ -710,6 +712,8 @@ public sealed partial class TaskServerStore
         OrchestratorChatNotesReceiptDto? Noted,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatQuestionDto? Question = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatQuestionAnswerDto? Answer = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ArtifactTurn = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OrchestratorChatArtifactDto>? Artifacts = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatVerdictDto? Verdict = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatOpinionDto? Opinion = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SendContext = null)
@@ -717,15 +721,19 @@ public sealed partial class TaskServerStore
         internal static MemberTurnFields? FromTurn(OrchestratorContextTurnDto turn) =>
             turn is { MemberInstanceId: null, MemberHandle: null, MemberName: null, MemberRole: null,
                 RecipientReason: null, RunId: null, Handover: null, Decisions: null, Noted: null,
-                Question: null, Answer: null, Verdict: null, Opinion: null, SendContext: null }
+                Question: null, Answer: null, ArtifactTurn: false, Artifacts: null,
+                Verdict: null, Opinion: null, SendContext: null }
                 ? null
                 : new(turn.MemberInstanceId, turn.MemberHandle, turn.MemberName, turn.MemberRole,
                     turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions, turn.Noted,
-                    turn.Question, turn.Answer, turn.Verdict, turn.Opinion, turn.SendContext);
+                    turn.Question, turn.Answer, turn.ArtifactTurn, turn.Artifacts,
+                    turn.Verdict, turn.Opinion, turn.SendContext);
 
         internal static bool Matches(MemberTurnFields? left, MemberTurnFields? right) =>
             left is null || right is null ? left == right :
-                left with { Decisions = null, Noted = null, Question = null } == right with { Decisions = null, Noted = null, Question = null }
+                left with { Decisions = null, Noted = null, Question = null, Artifacts = null }
+                    == right with { Decisions = null, Noted = null, Question = null, Artifacts = null }
+                && (left.Artifacts ?? []).SequenceEqual(right.Artifacts ?? [])
                 && SameQuestion(left.Question, right.Question)
                 && (left.Decisions ?? []).SequenceEqual(right.Decisions ?? [])
                 && (left.Noted is { } receipt && right.Noted is { } other
@@ -792,6 +800,8 @@ public sealed partial class TaskServerStore
                 Noted = null,
                 Question = null,
                 Answer = null,
+                ArtifactTurn = false,
+                Artifacts = null,
                 Verdict = null,
                 Opinion = null,
                 SendContext = null,

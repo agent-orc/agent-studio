@@ -357,7 +357,8 @@ export const COMMANDS = {
       const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
         { targetState: lane, runIntent: options.runIntent, reason });
-      return { data: { card, lane, answer, link } };
+      // The Studio may say what the move could not do, for example stop a merge that has started.
+      return { data: { card, lane, answer, link, ...(answer?.message ? { notice: answer.message } : {}) } };
     },
   },
 
@@ -670,7 +671,7 @@ export const COMMANDS = {
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
 
-  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive.
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive; AGT-5422: improvement.
   ...cardCommands,
 
   log: {

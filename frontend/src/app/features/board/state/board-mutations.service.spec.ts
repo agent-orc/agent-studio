@@ -133,10 +133,10 @@ describe('BoardMutationsService bulk move (AGT-3585)', () => {
     { id: 'beta', taskKey: 'w::beta', displayKey: 'DEMO-2', title: 'Beta', state: '5e-escalated', watchPath: '/workspace' },
   ] as TaskInfo[];
 
-  function setup(confirmed: boolean) {
+  function setup(confirmed: boolean, notices: [string | null, string | null] = [null, null]) {
     const done = { ...batch('completed', [
-      { index: 0, jobId: 'alpha', status: 'moved', message: null, durationMs: 1 },
-      { index: 1, jobId: 'beta', status: 'moved', message: null, durationMs: 1 },
+      { index: 0, jobId: 'alpha', status: 'moved', message: notices[0], durationMs: 1 },
+      { index: 1, jobId: 'beta', status: 'moved', message: notices[1], durationMs: 1 },
     ]), total: 2 };
     const taskService = {
       startBatchMove: vi.fn(() => of(done)),
@@ -192,6 +192,29 @@ describe('BoardMutationsService bulk move (AGT-3585)', () => {
       expect(service.bulkMoving()).toBe(false);
       expect(service.archiving()).toBe(false);
       expect(notifications.notifications()[0].message).toBe('Moved 2 cards to Ready.');
+      expect(notifications.notifications()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names every card whose merge has started in one notice (AGT-5487)', async () => {
+    vi.useFakeTimers();
+    try {
+      const sentence = 'This delivery is already being merged into develop. Moving the card does not stop it.';
+      for (const [notices, title, details] of [
+        [[sentence, null], 'DEMO-1', undefined],
+        [[sentence, sentence], 'Applies to 2 cards', ['DEMO-1, DEMO-2']],
+      ] as const) {
+        TestBed.resetTestingModule();
+        const { service, notifications } = setup(true, [notices[0], notices[1]]);
+        await service.bulkMove(tasks, '2-ready', 'Continue (reissue)');
+        await vi.advanceTimersByTimeAsync(1);
+        const warnings = notifications.notifications().filter(item => item.kind === 'warning');
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatchObject({ title, message: sentence });
+        expect(warnings[0].details).toEqual(details);
+      }
     } finally {
       vi.useRealTimers();
     }

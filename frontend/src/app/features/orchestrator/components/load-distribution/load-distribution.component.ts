@@ -4,6 +4,7 @@ import { CliUsageStore } from '../../../tokens';
 import type { CliUsageQuotaRow, TokenSummaryByModel } from '../../../tokens';
 import type { OrchestratorLogEntry } from '../../models/orchestrator.model';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 type Period = '1h' | '24h' | '7d';
 interface UsageEvent { ts: number; tokens: number; }
@@ -19,7 +20,7 @@ interface ModelRow {
 @Component({
   selector: 'app-load-distribution',
   standalone: true,
-  imports: [SegmentedControlComponent, AppTooltipDirective],
+  imports: [IconComponent, SegmentedControlComponent, AppTooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './load-distribution.component.html',
   styleUrl: './load-distribution.component.scss',

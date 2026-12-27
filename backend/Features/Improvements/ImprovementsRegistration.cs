@@ -10,9 +10,12 @@ internal static class ImprovementsRegistration
         bool publicDemoExecutionProfile,
         StartupServiceRegistrationOrder registrationOrder)
     {
-        registrations.AddSingleton(_ => new ImprovementLossStore(BatchGateStorageRoot.ForInstance(
-            hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "improvement-losses")));
+        registrations.AddSingleton(provider => new ImprovementLossStore(BatchGateStorageRoot.ForInstance(
+            hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "improvement-losses"),
+            provider.GetRequiredService<ILogger<ImprovementLossStore>>()));
         registrations.AddSingleton<ImprovementLossService>();
+        registrations.AddSingleton<ImprovementLiveTimes>();
+        registrations.AddSingleton<ImprovementEffectService>();
         if (!publicDemoExecutionProfile && !underTestHost)
             registrationOrder.Add(285, () => registrations.AddHostedService<ImprovementLossRecorder>());
     }

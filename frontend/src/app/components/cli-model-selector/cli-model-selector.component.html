@@ -12,7 +12,7 @@
   [disabled]="effectiveDisabledReason() !== null"
   (click)="openPicker($event)"
   (contextmenu)="openPicker($event)">
-  <span class="model-selector__icon" aria-hidden="true">{{ cliIcon() }}</span>
+  <span class="model-selector__icon" aria-hidden="true">@if (cliIcon(); as icon) { <app-icon [name]="icon" /> } @else { · }</span>
   <span class="model-selector__name">{{ displayName() }} </span>
   @if (thinkingLevel(); as level) {
     <span class="model-selector__level">{{ level }}</span>
@@ -67,7 +67,7 @@
               [attr.data-testid]="pickerTestidPrefix() + '-cli-' + option.id"
               (keydown)="onCliPillKeydown(option.id, $event)"
               (click)="onCliPillClick(option.id)">
-              <span class="model-picker__pill-icon" aria-hidden="true">{{ option.icon }}</span>
+              <app-icon class="model-picker__pill-icon" [name]="option.icon" />
               <span class="model-picker__pill-label">{{ option.label }}</span>
             </button>
           }
