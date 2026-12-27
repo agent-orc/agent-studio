@@ -181,8 +181,9 @@ directory first on the process `PATH`:
   stderr and exits 1.
 
 An explicitly configured `ClaudeCli:Path` (a `StubCli` script,
-`fake-cli.mjs`) is not affected. `CLAUDE_CONFIG_DIR` is left alone. To keep
-the invocation log after the suite root is deleted, set
+`fake-cli.mjs`) is not affected. `Redirect()` also points `CODEX_HOME` and
+`CLAUDE_CONFIG_DIR` at [stand-in sign-ins](testing/test-host-startup.md#stand-in-provider-sign-ins)
+below the suite root. To keep the invocation log after the suite root is deleted, set
 `AGENT_STUDIO_TEST_CLI_GUARD_LOG` to an absolute directory outside it. The
 tripwire `TestCliGuardTests.No_claude_transcript_carries_the_suite_root_token`
 fails when a transcript folder carries this host's `ats-<token>`. Clean up the
