@@ -1,4 +1,4 @@
-import { setThemeThroughControl } from '../helpers/theme';
+import { setTheme, setThemeThroughControl } from '../helpers/theme';
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,6 +7,8 @@ const states = [
   { name: 'green', developState: 'green', count: 0, lineStop: null, tone: 'success', label: 'Develop green' },
   { name: 'quarantined', developState: 'green', count: 2, lineStop: null, tone: 'warning', label: 'Develop green · 2 quarantined' },
   { name: 'running', developState: 'running', count: 0, lineStop: null, tone: 'running', label: 'Develop running' },
+  { name: 'not-verified', developState: 'inconclusive', count: 0, lineStop: null, tone: 'neutral', buttonTone: 'success', label: 'Develop not verified' },
+  { name: 'sorting-failures', developState: 'red', count: 2, lineStop: null, tone: 'warning', buttonTone: 'success', label: 'Develop not verified · 2 quarantined' },
   { name: 'stopped', developState: 'red', count: 0, lineStop: 'Base suite failed twice', tone: 'danger', label: 'Develop stopped · Base suite failed twice' },
 ];
 for (const state of states) {
@@ -31,7 +33,7 @@ for (const state of states) {
           await more.click();
         } else {
           await expect(live).toHaveText(state.lineStop ? 'Live 0.9.5 · Develop stopped' : 'Live 0.9.5');
-          await expect(page.getByTestId('studio-live-state')).toHaveAttribute('data-tone', state.tone);
+          await expect(page.getByTestId('studio-live-state')).toHaveAttribute('data-tone', state.buttonTone ?? state.tone);
           await live.click();
         }
         await expect(indicator).toHaveText(state.label);
@@ -47,7 +49,9 @@ for (const state of states) {
         });
         expect(colors.token).not.toBe('');
         expect(colors.actual).toBe(colors.expected);
-        expect(colors.background).not.toBe('rgba(0, 0, 0, 0)');
+        // Neutral is the shared indicator's outlined form without a tint.
+        if (state.tone === 'neutral') expect(colors.background).toBe('rgba(0, 0, 0, 0)');
+        else expect(colors.background).not.toBe('rgba(0, 0, 0, 0)');
         if (state.count) {
           await indicator.hover();
           const developTooltip = page.getByRole('tooltip').filter({ hasText: 'last green develop SHA' });
@@ -78,5 +82,56 @@ for (const state of states) {
         }
       }
     }
+  });
+}
+
+const WAITS = 'Waiting 00.11:22:08: coding slots 4/5 in use, above the post-merge share of 50%';
+for (const width of [1440, 390]) {
+  test(`the live panel names why the next full run waits at ${width} px`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    // Below 768 px the shell shows develop in its More panel instead of this control.
+    // Keep the desktop control mounted so its panel can be measured at phone width.
+    await page.addInitScript(() => {
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = query => real(query === '(width < 768px)' ? 'not all' : query);
+    });
+    await page.route('**/api/develop-states', route => route.fulfill({ json: [{
+      project: 'Agent Studio Worktree', developState: 'inconclusive', lineStop: null,
+      lastGreenSha: '8e942d64d731aec8a95568eea5f67f2616426fb4',
+      pendingWindow: { tipSha: 'a441d473b2abab1d759de416146a045b3513441f', openedAtUtc: '2026-12-26T20:23:51+00:00',
+        admissionReason: WAITS, starved: true },
+    }] }));
+    await page.route('**/api/system/version', route => route.fulfill({ json: {
+      version: '0.9.5', commit: 'b'.repeat(40), deployedAt: '2026-12-27T08:30:00Z' } }));
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await page.goto('/');
+    await expect(page.getByTestId('studio-live-deploy')).toHaveText('Live 0.9.5');
+    await expect(page.getByTestId('studio-live-state')).toHaveAttribute('data-tone', 'success');
+    await page.getByTestId('studio-live-deploy').click();
+    if (width < 768) {
+      await page.addStyleTag({ content: '.studio-topbar__tools { display: flex !important; justify-content: flex-end; }' });
+      await page.setViewportSize({ width, height: 844 });
+    }
+    await expect(page.getByTestId('board-develop-state')).toHaveText('Develop not verified');
+    const waits = page.getByTestId('studio-live-develop-waits');
+    await expect(waits).toHaveText(`Next full run: ${WAITS}`);
+    const panel = page.getByTestId('studio-live-panel');
+    const box = (await panel.boundingBox())!;
+    const line = (await waits.boundingBox())!;
+    const lastGreen = (await page.getByText('Last green').boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(line.x + line.width).toBeLessThanOrEqual(box.x + box.width);
+    expect(line.y).toBeGreaterThanOrEqual(lastGreen.y + lastGreen.height);
+    expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      if (process.env.JOB_RESULTS_DIR) {
+        mkdirSync(process.env.JOB_RESULTS_DIR, { recursive: true });
+        await page.screenshot({ path: join(process.env.JOB_RESULTS_DIR, `live-panel-not-verified-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+    expect(errors).toEqual([]);
   });
 }
