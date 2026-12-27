@@ -472,7 +472,13 @@ record the physical `executionHostId`. For older claims, the server resolves
 the recorded runner ID against the host registry.
 
 [Owner decisions E22 and E23](../../persona-team/index.html#wake-contract)
-set the standard workspace lease wake contract. The Watcher records matching
+set the standard workspace lease wake contract. The base rhythm runs at
+`cadence.dueAtLocal` in the workspace time zone. When `cadence.report` is a
+period of whole weeks and `cadence.days` names weekdays, the named days set the
+rhythm: each is first due at or after the activation and then once per period,
+whatever weekday the activation fell on. Any other cadence counts whole periods
+from the activation day and, with `cadence.days`, runs only when such a day is
+a named one. The scheduler does not catch up on past weeks. The Watcher records matching
 descriptor `triggers` in the team member's inbox in the scheduling ledger.
 Claim grounds include the oldest 50 in-scope unread events when present, as
 `unreadEvents` entries with `at`, `type`, `ref`, `floor` and an optional

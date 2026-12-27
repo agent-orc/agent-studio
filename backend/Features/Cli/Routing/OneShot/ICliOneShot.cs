@@ -130,6 +130,11 @@ public sealed record CliOneShotRequest(
     /// </summary>
     public string? StepId { get; init; }
 
+    internal bool RequiresHeavyProcess => StepId is not null
+        || Source?.StartsWith("aspect-", StringComparison.OrdinalIgnoreCase) == true
+        || Source is "code-review-step" or "review-decision" or "drift-analysis"
+        || SelectionConsumer is { } consumer && SelectionConsumers.IsReview(consumer);
+
     /// <summary>
     /// Runtime prompt template the final prompt was rendered from, e.g.
     /// <c>review-aspect-requirement-fit.md</c>. Recorded as provenance

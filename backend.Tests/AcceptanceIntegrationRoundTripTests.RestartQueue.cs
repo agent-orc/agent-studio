@@ -116,6 +116,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
                     sequence: 18, deliveredAtUtc: deliveredAt, atUtc: deliveredAt);
                 IntegrationLaneEvents.Append(card.FolderPath, card.ProjectName, card.Id,
                     RemoteDeliveryIntegrationCoordinator.ConflictPrecheckEvent, sequence: 18, atUtc: deliveredAt);
+                // AGT-5393: the stored wait reason of a queued delivery does not end its queue stay.
+                IntegrationLaneEvents.Append(card.FolderPath, card.ProjectName, card.Id,
+                    IntegrationLaneWaitReasons.EventKind, sequence: 18, atUtc: deliveredAt,
+                    wait: new IntegrationLaneWait(IntegrationLaneWaitReasons.OtherDelivery, "AGT-1"));
                 Assert.Equal(1, watchdog.RecoverPreviouslyEnqueuedDeliveries(default));
                 coordinator.ReleaseStartupRecovery();
                 Assert.Equal([card.Id, "just-settled"],

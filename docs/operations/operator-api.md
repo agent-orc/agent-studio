@@ -470,6 +470,21 @@ original brief is marked incomplete or unavailable when the authored source
 cannot support all three sentences. An overall result and aspect verdicts
 are independent fields.
 
+Each delivery list holds at most 50 entries: Result files, commits, the commits
+of the publication and integration answers, review attempts, timeline events,
+follow-ups, gap findings and gap destinations. `evidence` has the same limit.
+The timeline keeps its newest events; the other lists keep their first
+entries. `delivery.totals` gives the full size of each list (`results`,
+`commits`, `publicationCommits`, `integrationCommits`, `gateNeutralCommits`,
+`reviewAttempts`, `timeline`, `followUps`, `gapFindings`, `gapTargets`,
+`evidence`). Send `allEntries: true` to read every entry of these lists; it
+defaults to `false` and does not change the `revision`.
+
+Every commit row has its message, `fileCount`, the `author` when the Git facts
+store knows the commit, and the `files` link. `commit.files` holds file names
+from one budget of 50 for the whole answer, in commit order, also with
+`allEntries`. Read the complete file list of a commit from its `files` link.
+
 Use `delivery.stop` for the completion refusal and its evidence. The
 `run-attempt-missing`, `completion-content-gap` and `integration-dead-end`
 codes identify separate checks. A missing report blocks completion. Covering

@@ -482,7 +482,8 @@ public sealed record SendOrchestratorChatRequest(
     OrchestratorContextEnvelope? ContextEnvelope = null,
     ChatQuestionAnswer? Answer = null,
     string? CliType = null,
-    ChatRecipientChoice? Recipient = null);
+    ChatRecipientChoice? Recipient = null,
+    ChatHandoverChoice? Handover = null);
 
 /// <summary>
 /// Structured navigation context the frontend ships with every project-chat
@@ -571,6 +572,7 @@ public class OrchestratorChatService
     private readonly ChatRecipientResolver? _recipients;
     private readonly ChatMemberGrounds? _memberGrounds;
     private readonly ChatMemberProposals? _memberProposals;
+    private readonly ChatHandovers? _handovers;
     private readonly ChatArtifactStore? _artifacts;
     /// <summary>Holds each conversation's model switch (AGT-5166).</summary>
     private readonly OrchestratorSessionRegistry? _sessions;
@@ -608,9 +610,11 @@ public class OrchestratorChatService
         ChatSessionRuntime? chatSessions = null,
         ChatMemberProposals? memberProposals = null,
         ChatArtifactStore? artifacts = null,
-        OrchestratorSessionRegistry? sessions = null)
+        OrchestratorSessionRegistry? sessions = null,
+        ChatHandovers? handovers = null)
     {
         _pricing = pricing;
+        _handovers = handovers;
         _sessions = sessions;
         _artifacts = artifacts;
         _actions = actions;
@@ -781,6 +785,8 @@ public class OrchestratorChatService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Chat);
         if (ChatQuestionParser.NormalizeAnswer(req.Answer).Error is { } answerError)
             throw new OrchestratorContextEnvelopeException("chat-question-answer-invalid", answerError);
+        if (req.Handover is { } handover && (string.IsNullOrWhiteSpace(handover.TurnId) || handover.TurnId.Length > 80))
+            throw new OrchestratorContextEnvelopeException("chat-handover-invalid", "A handover confirmation names the reply that offered it.");
         ValidateRequestedChatModel(req);
         // The full resolver repeats this snapshot under the execution gate and
         // also validates repository paths before the user turn is persisted.
@@ -812,11 +818,12 @@ public class OrchestratorChatService
 
     private ChatRecipientSelection ResolveRecipient(string text, ChatRecipientContext? context,
         IReadOnlyList<OrchestratorChatTurn> priorTurns, ChatRecipientChoice? choice = null)
-    {
-        var previousAnswer = priorTurns.LastOrDefault(turn =>
+        => _recipients?.Resolve(text, context, LatestAnswer(priorTurns)?.MemberInstanceId, choice) ?? ChatRecipientSelection.Studio;
+
+    /// <summary>The conversation's latest answer with text: its member continues, and its handover offer is the open one.</summary>
+    internal static OrchestratorChatTurn? LatestAnswer(IReadOnlyList<OrchestratorChatTurn> priorTurns)
+        => priorTurns.LastOrDefault(turn =>
             turn.Role == OrchestratorChatRoles.Orchestrator && !string.IsNullOrWhiteSpace(turn.Text));
-        return _recipients?.Resolve(text, context, previousAnswer?.MemberInstanceId, choice) ?? ChatRecipientSelection.Studio;
-    }
 
     /// <summary>
     /// <see cref="SendAsync(string, string, SendOrchestratorChatRequest, string?, OrchestratorContextKey?, CancellationToken)"/>
@@ -863,9 +870,26 @@ public class OrchestratorChatService
         {
             var priorTurns = await ReadAsync(projectName, watchPath, context, 12, ct).ConfigureAwait(false);
             var recipientContext = _recipients?.ReadContext(projectName, watchPath, context);
-            var recipient = ResolveRecipient(req.Text, recipientContext, priorTurns, req.Recipient);
-            if (recipient.Refusal is { } refusal)
-                throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
+            ChatRecipientSelection recipient;
+            string? handoverBrief = null;
+            if (req.Handover is { } handoverChoice)
+            {
+                // AGT-5102: the person confirmed a member's handover offer; the target answers this turn.
+                var (selection, handover, handoverRefusal) = _handovers?.Accept(recipientContext, priorTurns, handoverChoice)
+                    ?? (null, null, "Handover between team members is not available.");
+                if (handoverRefusal is not null)
+                    throw new OrchestratorContextEnvelopeException("chat-handover-unavailable", handoverRefusal);
+                recipient = selection!;
+                userTurn = userTurn with { Handover = handover };
+                handoverBrief = ChatHandovers.Brief(handover!,
+                    RenderContinuity(priorTurns.TakeLast(ChatHandovers.BriefTurns)));
+            }
+            else
+            {
+                recipient = ResolveRecipient(req.Text, recipientContext, priorTurns, req.Recipient);
+                if (recipient.Refusal is { } refusal)
+                    throw new OrchestratorContextEnvelopeException("chat-recipient-" + recipient.Response.Reason, refusal);
+            }
 
             var route = ResolveChatModel(req, context, recipientContext, recipient.Member).Route!;
             var requestedCli = route.CliType;
@@ -879,8 +903,10 @@ public class OrchestratorChatService
             var isOwner = sender?.IsOwner == true;
             var noteInstructions = member is not null && memberGrounds!.CanWriteNotes(member)
                 ? ChatMemberNotes.Instructions(isOwner, member.Scope.Areas) : null;
+            var handoverInstructions = member is null ? null : _handovers?.Instructions(recipientContext!, member);
             var promptComposition = await BuildPromptAsync(
-                projectName, watchPath, req, clientId, context, userTurn.Id, priorTurns, member, memory, memberKinds, noteInstructions, ct)
+                projectName, watchPath, req, clientId, context, userTurn.Id, priorTurns, member, memory, memberKinds,
+                noteInstructions + handoverInstructions, ct, handoverBrief)
                 .ConfigureAwait(false);
             var prompt = promptComposition.Prompt;
             var contextReceipt = promptComposition.ContextReceipt;
@@ -1169,7 +1195,11 @@ public class OrchestratorChatService
             // CH-7: the final agent message may carry fenced studio-action
             // blocks. They leave the displayed text and become proposals on
             // this reply turn; nothing runs until the person approves.
-            var parsedNotes = ChatMemberNotes.Parse(result.ReplyText, member is not null);
+            // AGT-5102: a member's studio-handover block becomes an offer the person confirms.
+            var parsedHandover = ChatHandoverParser.Parse(result.ReplyText, member is not null);
+            var handoverOffer = member is null || _handovers is null ? null
+                : _handovers.Offer(recipientContext!, member, parsedHandover);
+            var parsedNotes = ChatMemberNotes.Parse(parsedHandover.Text, member is not null);
             var parsedReply = ChatActionParser.Parse(parsedNotes.Text, member is not null);
             // CH-9: a valid studio-question block becomes the turn's question;
             // a malformed one stays in the text.
@@ -1178,6 +1208,8 @@ public class OrchestratorChatService
                 : StoreArtifacts(artifactProject, remoteResult is null ? CollectLocalArtifacts(localArtifactScratch)
                     : remoteResult.Artifacts, recipient.Response.Recipient?.Handle, timing, persistCt);
             var replyText = executionNote is null ? parsedQuestion.Text : $"{executionNote}\n\n{parsedQuestion.Text}";
+            if (handoverOffer?.Refusal is { } handoverNote)
+                replyText = (replyText.TrimEnd() + "\n\n" + handoverNote).TrimStart();
             // Every outcome also reaches the reply text, so each transcript store keeps it and a
             // rejected artifact reaches the person: "Wrote pomodoro/v2." or why it was not saved.
             if (artifactOutcomes is { Count: > 0 })
@@ -1207,7 +1239,7 @@ public class OrchestratorChatService
                 FinishedAt = remoteResult?.FinishedAt ?? DateTime.UtcNow,
                 ContextReceipt = contextReceipt
             };
-            reply = recipient.Decorate(reply, runId);
+            reply = recipient.Decorate(reply, runId) with { Handover = handoverOffer?.Offer };
             reply = WithOutputTimes(reply, timing);
             await RecordChatUsageAsync(projectName, result,
                 remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
@@ -1595,7 +1627,8 @@ public class OrchestratorChatService
         ChatMemberMemory? memory,
         IReadOnlyList<string>? memberKinds,
         string? noteInstructions,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? handoverBrief = null)
     {
         var capturedAt = DateTime.UtcNow;
         var envelope = OrchestratorContextEnvelopePolicy.Snapshot(
@@ -1691,6 +1724,8 @@ public class OrchestratorChatService
             grounds.Append(memory.Text);
             grounds.AppendLf();
         }
+        // AGT-5102: the receiving member's first turn reads the handover summary and the last turns.
+        grounds.Append(handoverBrief);
         AppendResolvedBlocks(
             grounds,
             "AUTOMATIC EVIDENCE",

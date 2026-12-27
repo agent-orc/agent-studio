@@ -143,6 +143,27 @@ public sealed class RemoteCliOneShotTests
     }
 
     [Fact]
+    public async Task Capacity_wait_pauses_remote_run_budget_until_admission_resumes()
+    {
+        var clock = new FakeTimeProvider();
+        using var client = new HttpClient(new LateClaimHandler(clock, capacityWait: true))
+            { BaseAddress = new Uri("http://task-server/") };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskServer:BaseUrl"] = "http://task-server/",
+        }).Build();
+        var oneShot = new RemoteCliOneShot("codex", new ClientFactory(client), config,
+            timeProvider: clock, pollInterval: TimeSpan.Zero);
+        var result = await oneShot.RunAsync(new("codex", "gpt-6-sol", "Review this card.")
+        {
+            Timeout = TimeSpan.FromSeconds(1),
+            SelectionConsumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.ReviewAspect,
+        });
+        Assert.True(result.Ok);
+        Assert.Equal("Late summary", result.ParsedText);
+    }
+
+    [Fact]
     public async Task Combined_one_shot_without_capable_host_waits_without_spawning_a_provider()
     {
         var directory = Path.Combine(Path.GetTempPath(), "combined-one-shot-wait-" + Guid.NewGuid().ToString("N"));
@@ -202,7 +223,7 @@ public sealed class RemoteCliOneShotTests
         }
     }
 
-    private sealed class LateClaimHandler(FakeTimeProvider clock) : HttpMessageHandler
+    private sealed class LateClaimHandler(FakeTimeProvider clock, bool capacityWait = false) : HttpMessageHandler
     {
         public int Polls { get; private set; }
 
@@ -217,7 +238,13 @@ public sealed class RemoteCliOneShotTests
             else
             {
                 Polls++;
-                body = Polls switch
+                body = capacityWait ? Polls switch
+                {
+                    1 or 4 => """{"jobId":"job-1","status":"claimed","capability":"model-acceptance:codex:gpt-6-sol"}""",
+                    2 or 3 => """{"jobId":"job-1","status":"claimed","capability":"model-acceptance:codex:gpt-6-sol","error":"codex-sign-in-busy"}""",
+                    5 => """{"jobId":"job-1","status":"completed","capability":"model-acceptance:codex:gpt-6-sol","text":"Late summary"}""",
+                    _ => throw new InvalidOperationException("Unexpected extra poll."),
+                } : Polls switch
                 {
                     1 => """{"jobId":"job-1","status":"pending","capability":"model-acceptance:codex:gpt-6-sol"}""",
                     2 => """{"jobId":"job-1","status":"claimed","capability":"model-acceptance:codex:gpt-6-sol"}""",
@@ -226,7 +253,7 @@ public sealed class RemoteCliOneShotTests
                 };
                 // The claim occurs just before the queue deadline, but its
                 // response arrives just after it. Completion uses the run budget.
-                clock.Advance(Polls switch
+                clock.Advance(capacityWait ? TimeSpan.FromSeconds(Polls is 3 or 4 ? 60 : 1) : Polls switch
                 {
                     1 => TimeSpan.FromMilliseconds(30_500),
                     2 => TimeSpan.FromMilliseconds(600),

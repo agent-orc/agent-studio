@@ -17,6 +17,11 @@ public sealed record FlowSegment(
     public decimal CostUsd { get; init; }
     public int Calls { get; init; }
     public int UnpricedCalls { get; init; }
+    /// <summary>Integration lane wait: the delivery the card waited behind (AGT-5393).</summary>
+    public string? BlockingJobId { get; init; }
+    /// <summary>Integration lane wait: the quarantined test and its repair card.</summary>
+    public string? QuarantineTest { get; init; }
+    public string? RepairCardId { get; init; }
 }
 
 public sealed record FlowEpisode(
@@ -74,12 +79,13 @@ public static class FlowEpisodeClassifier
 {
     private sealed record Span(DateTime Start, DateTime End, string Class,
         string? Step = null, string? Resource = null, string? Kind = null,
-        string? AttemptId = null, string? Executor = null, int Priority = 0);
+        string? AttemptId = null, string? Executor = null, int Priority = 0, FlowSegment? Lane = null);
 
     public static FlowEpisode? Build(TaskInfo task, IReadOnlyList<TimelineEvent> ledger,
         PipelineExecutionRecord? pipeline, DateTime createdAt, DateTime completedAt,
         IReadOnlyList<FlowSegment>? gateEvidence = null,
-        IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null)
+        IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null,
+        IReadOnlyList<LaneFlowSpan>? laneEvidence = null)
     {
         var changes = ledger.Where(e => e.Kind == TimelineEventKinds.LaneChanged && e.Ts <= completedAt)
             .OrderBy(e => e.Ts).ToList();
@@ -228,7 +234,18 @@ public static class FlowEpisodeClassifier
                 && e.Kind == TimelineEventKinds.PostStepFinished
                 && (Detail(e, "pipelineStepId") ?? "").StartsWith("aspect-", StringComparison.Ordinal));
             if (reviewVerdict is not null)
-                Add(reviewVerdict.Ts, from.Ts, "resourceWait", resource: "integrationLane", priority: 20);
+                Add(reviewVerdict.Ts, from.Ts, "resourceWait", resource: IntegrationLaneFlowEvidence.Resource,
+                    kind: AgentStudio.Integration.IntegrationLaneWaitReasons.NotRecorded, priority: 20);
+        }
+
+        // The lane's own events split the time after the review verdict; the
+        // card is in Auto Review for every part of the lane (AGT-5393).
+        foreach (var laneSpan in laneEvidence ?? [])
+        foreach (var stay in reviewStays)
+        {
+            var segment = laneSpan.Segment;
+            Add(segment.Start > stay.Start ? segment.Start : stay.Start, segment.End < stay.End ? segment.End : stay.End,
+                segment.Class, segment.Step, segment.Resource, segment.Kind, priority: laneSpan.Priority, lane: segment);
         }
 
         // Once an attempt or integration has produced its final activity, the
@@ -293,7 +310,12 @@ public static class FlowEpisodeClassifier
                 segments[^1] = old with { End = b, Seconds = (b - old.Start).TotalSeconds };
             }
             else segments.Add(new FlowSegment(winner.Class, winner.Step, winner.Resource, winner.Kind,
-                a, b, (b - a).TotalSeconds, winner.AttemptId, winner.Executor));
+                a, b, (b - a).TotalSeconds, winner.AttemptId, winner.Executor)
+            {
+                BlockingJobId = winner.Lane?.BlockingJobId,
+                QuarantineTest = winner.Lane?.QuarantineTest,
+                RepairCardId = winner.Lane?.RepairCardId,
+            });
         }
         var done = segments.Where(s => s.Class is "active" or "resourceWait" or "systemHold")
             .Select(s => (DateTime?)s.End).LastOrDefault();
@@ -327,12 +349,12 @@ public static class FlowEpisodeClassifier
         }
         void Add(DateTime from, DateTime to, string @class, string? step = null,
             string? resource = null, string? kind = null, string? attemptId = null,
-            string? executor = null, int priority = 0)
+            string? executor = null, int priority = 0, FlowSegment? lane = null)
         {
             if (start is null) return;
             var a = from < start ? start.Value : from;
             var b = to > completedAt ? completedAt : to;
-            if (b > a) spans.Add(new Span(a, b, @class, step, resource, kind, attemptId, executor, priority));
+            if (b > a) spans.Add(new Span(a, b, @class, step, resource, kind, attemptId, executor, priority, lane));
         }
     }
 
@@ -345,5 +367,7 @@ public static class FlowEpisodeClassifier
         ? "reviewGate" : id.StartsWith("aspect-", StringComparison.Ordinal) ? "reviewAspects" : "reviewOther";
     private static bool Same(FlowSegment segment, Span span) => segment.Class == span.Class
         && segment.Step == span.Step && segment.Resource == span.Resource && segment.Kind == span.Kind
-        && segment.AttemptId == span.AttemptId && segment.Executor == span.Executor;
+        && segment.AttemptId == span.AttemptId && segment.Executor == span.Executor
+        && segment.BlockingJobId == span.Lane?.BlockingJobId && segment.QuarantineTest == span.Lane?.QuarantineTest
+        && segment.RepairCardId == span.Lane?.RepairCardId;
 }
