@@ -176,7 +176,7 @@ public sealed class GitFactCatalogBoundTests : IDisposable
     private static (int Entries, long Bytes) Usage(GitRepositoryFactCatalog catalog, string cache)
     {
         var usage = catalog.Usage().Single(item => item.Cache == cache);
-        return (usage.Entries, usage.Bytes);
+        return ((int)usage.Entries, usage.EstimatedBytes);
     }
 
     private static string Sha(int index) => index.ToString("x8").PadRight(40, 'a');

@@ -111,10 +111,18 @@
     font-size: var(--studio-shell-nav-size);
     font-weight: 600;
     text-align: start;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
 
     &:hover { background: var(--studio-bg-hover); }
     app-studio-icon { flex: none; }
+  }
+
+  // AGT-5402: a long name never breaks; it ends with an ellipsis and the
+  // trigger's tooltip carries the full name.
+  &__workspace-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   &__sep {
@@ -243,17 +251,29 @@
   }
 }
 
-// AGT-5115: from 1280 px the header keeps the prototype's single row. The
-// scope gives way first: the project label ellipsizes and a long workspace
-// name wraps inside its button; the tools keep their size.
+// AGT-5402: from 1280 px the header is one 48 px row of six groups: place,
+// search, live state, Needs you, default model and account. The place takes
+// at most a third of the row and its names ellipsize; the search takes the
+// free space up to 420 px; the remaining groups keep their size.
 @media (width >= 1280px) {
   .studio-topbar {
     flex-wrap: nowrap;
+    height: var(--studio-topbar-h);
+    padding-block: var(--studio-spacing-0);
 
-    &__scope { flex: 1 1 0; }
-    &__actions { flex: 0 0 auto; }
-    .studio &__workspace { flex: 0 4 auto; min-width: 12ch; }
-    .studio-titlebar__picker { flex: 0 1 auto; }
+    &__scope { flex: 0 1 auto; max-width: calc(100% / 3); }
+    &__actions { flex: 1 1 0; flex-wrap: nowrap; margin-inline-start: var(--studio-spacing-0); }
+    // The workspace name gives way first; the project label keeps a readable stem.
+    .studio &__workspace { flex: 0 3 auto; min-width: 8ch; }
+    .studio-titlebar__picker { flex: 0 1 auto; min-width: 0; }
+    .studio-pill__label { min-width: 9ch; }
+
+    .studio &__search {
+      flex: 1 1 auto;
+      min-width: 220px;
+      max-width: 420px;
+      margin-inline-end: auto;
+    }
   }
 }
 
@@ -1104,10 +1124,15 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 // drawer opened from the header menu button; the orchestrator rail covers
 // the view instead of squeezing it.
 // -------------------------------------------------------------------------
+// The search keeps its label down to 1280 px (AGT-5402); the key hint needs
+// the room of 1440 px.
 @media (max-width: 1440px) {
+  .studio-topbar__kbd { display: none; }
+}
+
+@media (width < 1280px) {
   .studio-topbar {
-    &__search-label,
-    &__kbd { display: none; }
+    &__search-label { display: none; }
 
     .studio &__search {
       min-width: 0;

@@ -189,7 +189,7 @@
 
 .ov-brief__control {
   @include m.disclosure-control;
-  width: 100%;
+  color: var(--studio-fg-strong);
 }
 
 .ov-brief cac-markdown {

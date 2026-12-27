@@ -112,37 +112,39 @@
             <button type="button" class="statusbar__item statusbar__item--btn statusbar__usage-entry" data-testid="footer-usage-cost"
                     [attr.data-state]="c.state" data-usage-trigger="cost" [title]="c.detail" [attr.aria-label]="c.ariaLabel"
                     (click)="openUsageDetail.emit({ section: 'cost', cliId: null })">
-              <strong>Today</strong> <span>{{ c.value }}</span>
-              @if (c.state === 'partial') { <span>Partial</span> }
-              @if (c.state === 'stale') { <span class="statusbar__age">{{ age(cost.coverage.observedAt) }}</span> }
+              <strong>Today </strong> <span>{{ costText(cost.todayUsd, c.state) }}</span>
             </button>
           }
           <app-usage-alarm-status />
       </div>
-      @if (detailsOpen() && staleUsageClis().length) {
+      @if (detailsOpen() && usageNote(); as note) {
         <section class="statusbar__stale-details" id="status-bar-stale-details"
-                 aria-label="Stale subscriptions" data-testid="status-bar-stale-details">
-          <h2>Stale subscriptions</h2>
-          <ul>
-            @for (cli of staleUsageClis(); track usageKey(cli)) {
-              @let view = usageView(cli);
-              <li>
-                <strong>{{ view.name }}</strong> · {{ age(cli.fetchedAt) }}
-                @if (cli.probeFailedAt) { <span> · Probe failed</span> }
-                @for (window of view.windows; track window.id) {
-                  <div>{{ window.text }} {{ window.reset }}</div>
-                }
-              </li>
-            }
-          </ul>
+                 aria-label="Incomplete or old usage" data-testid="status-bar-stale-details">
+          <p data-testid="status-bar-usage-note-text">{{ note }}</p>
+          @if (staleUsageClis().length) {
+            <h2>Stale subscriptions</h2>
+            <ul>
+              @for (cli of staleUsageClis(); track usageKey(cli)) {
+                @let view = usageView(cli);
+                <li>
+                  <strong>{{ view.account }}</strong>@if (cli.plan) { ({{ cli.plan }}) } · {{ age(cli.fetchedAt) }}
+                  @if (cli.probeFailedAt) { <span> · Probe failed</span> }
+                  @for (window of view.windows; track window.id) {
+                    <div>{{ window.text }} {{ window.reset }}</div>
+                  }
+                </li>
+              }
+            </ul>
+          }
         </section>
       }
     </div>
     <button #stale type="button" class="statusbar__item statusbar__item--btn statusbar__stale"
             data-testid="status-bar-stale" aria-controls="status-bar-stale-details"
-            [hidden]="!staleUsageClis().length" [attr.aria-expanded]="detailsOpen()"
+            [hidden]="!usageNote()" [attr.aria-expanded]="detailsOpen()"
+            [attr.aria-label]="usageNote()" [appTooltip]="detailsOpen() ? null : usageNote()" #noteTip="appTooltip"
             (keydown.escape)="closeDetails(summary, stale)"
-            (click)="detailsOpen.update(open => !open)">{{ staleUsageClis().length }} stale</button>
+            (click)="noteTip.hide(); detailsOpen.update(open => !open)"><app-studio-icon class="statusbar__warning" name="warn" [size]="12" /></button>
   } @else {
     <span class="statusbar__item" data-testid="status-bar-limited">Board</span>
   }

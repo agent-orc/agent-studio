@@ -43,6 +43,14 @@ public sealed class QuotaOutlookTests
         Assert.Equal(95 - 20d * 7 / 6, laterWindow.UnusedAtResetPoints!.Value, precision: 6);
     }
 
+    [Theory]
+    [InlineData(20, 44, "fresh")]
+    [InlineData(20, 46, "stale")]
+    [InlineData(85, 11, "stale")]
+    public void Much_quota_left_keeps_a_reading_fresh_for_45_minutes(double used, int age, string evidence)
+        => Assert.Equal(evidence, Assert.Single(QuotaOutlook.Compute(
+            [Snapshot("claude", used, Now.AddDays(1))], new Caps(), 10, Now.AddMinutes(age), Ttl)).Evidence);
+
     [Fact]
     public void Untrusted_or_incomplete_readings_have_no_projection()
     {

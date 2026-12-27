@@ -1,25 +1,35 @@
+<!-- AGT-5402: the button shows only Needs you and its count; other decisions, notices and
+     the coverage note live in the Attention shortcuts panel. Incomplete data shows a warning
+     icon whose tooltip names the missing source; the phone header keeps its coverage label. -->
 <button type="button" class="attention-control__trigger" data-testid="studio-attention-trigger"
         [attr.aria-current]="deskActive() ? 'page' : null" [class.attention-control__trigger--active]="needsOperator()"
         [attr.aria-label]="accessibleName()" [appTooltip]="triggerLabel()" (click)="openDecisions()">
   <app-studio-icon name="bell" [size]="14" />
   <span class="attention-control__label">Needs you </span>
   <strong class="attention-control__count" data-testid="studio-attention-count">{{ countKnown() ? count() : '' }}</strong>
-  @if (otherKnown() && otherCount() > 0) {
-    <span class="attention-control__notices">Other decisions <sui-count-badge [value]="otherCount()"
-          data-testid="studio-attention-other-count" /></span>
-  }
-  <span class="attention-control__notices">Notices <span class="attention-control__badge"><sui-count-badge [value]="noticesKnown() ? attention.noticeCount() : null"
-        data-testid="studio-attention-notice-count" /></span></span>
   @if (partial()) {
-    <app-status-indicator tone="warning" label="Partial" [compact]="true" testId="attention-trigger-coverage" />
+    <app-status-indicator class="attention-control__phone" tone="warning" label="Partial"
+                          [compact]="true" testId="attention-trigger-coverage" />
+    <span class="attention-control__incomplete" data-testid="attention-trigger-incomplete">
+      <app-studio-icon name="warn" [size]="13" />
+    </span>
   }
-  @if (reviewHostDrift()) { <span class="attention-control__drift" data-testid="review-host-drift-cue">Review host</span> }
 </button>
 
 @if (open()) {
   <app-dialog eyebrow="Operator" title="Attention shortcuts" widthTier="lg" testid="studio-attention-list"
               (closeRequest)="close()" (backdropClick)="close()">
     <div class="attention-list" data-testid="attention-list-body">
+      <dl class="attention-list__summary" data-testid="attention-list-summary">
+        <div><dt>Needs you</dt><dd><sui-count-badge [value]="countKnown() ? count() : null" /></dd></div>
+        @if (otherKnown() && otherCount() > 0) {
+          <div><dt>Other decisions</dt><dd><sui-count-badge [value]="otherCount()" data-testid="studio-attention-other-count" /></dd></div>
+        }
+        <div><dt>Notices</dt><dd><sui-count-badge [value]="noticesKnown() ? attention.noticeCount() : null" data-testid="studio-attention-notice-count" /></dd></div>
+        @if (reviewHostDrift()) {
+          <div><dt>Review host</dt><dd class="attention-list__drift" data-testid="review-host-drift-cue">Differs from Stable</dd></div>
+        }
+      </dl>
       @if (dismissalError()) {
         <p role="alert">Dismissal failed. Check access and retry with the current group.</p>
       }

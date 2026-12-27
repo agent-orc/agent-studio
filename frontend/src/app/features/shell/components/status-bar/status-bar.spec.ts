@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -9,7 +9,8 @@ import { formatRunningLabel } from './status-bar-host-load';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskInfo } from '../../../../models/task.model';
 import { RemoteHostsService, ReviewQueueService, type RemoteHost } from '../../../remote-hosts';
-import { UsageCockpitService, type UsageCli } from '../../../usage-cockpit';
+import { UsageCockpitService, type UsageCli, type UsageCockpitResponse } from '../../../usage-cockpit';
+import { CLAUDE, CODEX, COST, COST_PARTIAL, FIXTURE_NOW, SNAPSHOT } from '../../../../../mockups/usage-chips/app/usage-chips.fixtures';
 
 describe('formatRunningLabel', () => {
   it.each([
@@ -410,7 +411,7 @@ describe('StatusBarComponent expired subscriptions', () => {
     const component = fixture.componentInstance;
     expect(component.staleUsageClis().map(cli => cli.subscriptionKey)).toEqual(['expired']);
     expect(component.visibleUsageClis().map(cli => cli.subscriptionKey))
-      .toEqual(['recent', 'next-reset', 'unknown-reset', 'unknown-age']);
+      .toEqual(['next-reset', 'recent', 'unknown-age', 'unknown-reset']);
     expect(component.lowestRemaining()).toBe(25);
 
     // A provider can return again under the same subscription identity.
@@ -421,5 +422,102 @@ describe('StatusBarComponent expired subscriptions', () => {
     fixture.detectChanges();
     expect(component.staleUsageClis()).toEqual([]);
     expect(component.lowestRemaining()).toBe(20);
+  });
+});
+
+describe('StatusBarComponent short usage texts (AGT-5404)', () => {
+  const FIRST = '35fab8f2'.repeat(8);
+  const SECOND = 'd7bc6b19'.repeat(8);
+
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(FIXTURE_NOW); });
+  afterEach(() => vi.useRealTimers());
+
+  async function render(overrides: Partial<UsageCockpitResponse>) {
+    const snapshot = signal<UsageCockpitResponse>({ ...SNAPSHOT, runs: [], cost: COST, ...overrides });
+    await TestBed.configureTestingModule({
+      imports: [StatusBarComponent],
+      providers: [
+        provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: UsageCockpitService, useValue: { snapshot, readFailed: signal(false), connect: () => undefined } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StatusBarComponent);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const text = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim();
+    return {
+      fixture, snapshot, root,
+      quotas: () => [...root.querySelectorAll('[data-usage-trigger^="cli:"]')]
+        .map(entry => `${text(entry.querySelector('strong'))} ${text(entry.querySelector('.statusbar__weekly-value'))}`),
+      cost: () => text(root.querySelector('[data-testid="footer-usage-cost"]')),
+      note: () => root.querySelector<HTMLButtonElement>('[data-testid="status-bar-stale"]')!,
+    };
+  }
+
+  const oldReading: UsageCli = {
+    ...CLAUDE, subscriptionKey: SECOND, plan: 'Max', fetchedAt: new Date(FIXTURE_NOW - 9 * 86_400_000).toISOString(),
+    windows: CLAUDE.windows.map(window => ({ ...window, resetAtUtc: new Date(FIXTURE_NOW - 86_400_000).toISOString() })),
+  };
+
+  it('names one account by its provider without the account code', async () => {
+    const bar = await render({ clis: [{ ...CLAUDE, subscriptionKey: FIRST }, CODEX] });
+    expect(bar.quotas()).toEqual(['Claude 7%', 'Codex 15%']);
+    expect(bar.root.textContent).not.toContain('35fab8f2');
+    expect(bar.cost()).toBe('Today $12.48');
+    expect(bar.note().hidden).toBe(true);
+  });
+
+  it('numbers two accounts of one provider the same way in any response order', async () => {
+    const [weekly, session] = CLAUDE.windows;
+    const first = { ...CLAUDE, subscriptionKey: FIRST };
+    const second = { ...CLAUDE, subscriptionKey: SECOND, windows: [{ ...weekly, usedPct: 40 }, session] };
+    const bar = await render({ clis: [second, CODEX, first] });
+    expect(bar.quotas()).toEqual(['Claude 1 7%', 'Claude 2 40%', 'Codex 15%']);
+    bar.snapshot.update(value => ({ ...value, clis: [CODEX, first, second] }));
+    bar.fixture.detectChanges();
+    expect(bar.quotas()).toEqual(['Codex 15%', 'Claude 1 7%', 'Claude 2 40%']);
+  });
+
+  it('sets an old account aside behind the note icon and keeps its code in the panel', async () => {
+    const bar = await render({ clis: [{ ...CLAUDE, subscriptionKey: FIRST }, oldReading] });
+    expect(bar.quotas()).toEqual(['Claude 7%']);
+    expect(bar.note().hidden).toBe(false);
+    expect(bar.note().textContent?.trim()).toBe('');
+    expect(bar.note().getAttribute('aria-label')).toBe('One account has only an old quota reading.');
+    bar.note().click();
+    bar.fixture.detectChanges();
+    const panel = bar.root.querySelector('[data-testid="status-bar-stale-details"]')!;
+    expect(panel.textContent).toContain('subscription d7bc6b19');
+    expect(panel.textContent).toContain('(Max)');
+    expect(panel.textContent).toContain('resets ');
+  });
+
+  it('shows the plain amount and one sentence when projects have no current costs', async () => {
+    const project = (projectId: string | null, status: string) => ({
+      projectId, name: projectId ?? 'Unattributed', todayUsd: 0, weekUsd: 0,
+      coverage: { status, observedAt: null, ttlSeconds: 60 },
+    });
+    const cost = { ...COST_PARTIAL, todayUsd: 0, unpricedTodayRuns: 3,
+      projects: [project('a', 'partial'), project('b', 'unavailable'), project('c', 'complete'), project(null, 'partial')] };
+    const bar = await render({ clis: [CODEX], cost });
+    expect(bar.cost()).toBe('Today $0.00');
+    expect(bar.note().getAttribute('aria-label')).toBe('Two projects have no current costs.');
+    expect(bar.root.querySelectorAll('.statusbar__usage-entry app-studio-icon, .statusbar__stale app-studio-icon')).toHaveLength(1);
+
+    bar.snapshot.update(value => ({ ...value, clis: [CODEX, oldReading] }));
+    bar.fixture.detectChanges();
+    expect(bar.note().getAttribute('aria-label'))
+      .toBe('Two projects have no current costs, and one account has only an old quota reading.');
+  });
+
+  it('says when the cost total itself is old or not available', async () => {
+    const stale = { ...COST, coverage: { ...COST.coverage, status: 'stale' } };
+    const bar = await render({ clis: [CODEX], cost: stale });
+    expect(bar.cost()).toBe('Today $12.48');
+    expect(bar.note().getAttribute('aria-label')).toBe("Today's costs are from an old reading.");
+    bar.snapshot.update(value => ({ ...value, cost: { ...COST, todayUsd: null, coverage: { ...COST.coverage, status: 'unavailable' } } }));
+    bar.fixture.detectChanges();
+    expect(bar.cost()).toBe('Today N/A');
+    expect(bar.note().getAttribute('aria-label')).toBe("Today's costs are not available.");
   });
 });

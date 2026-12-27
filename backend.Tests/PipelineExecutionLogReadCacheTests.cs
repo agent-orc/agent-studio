@@ -115,5 +115,8 @@ public sealed class PipelineExecutionLogReadCacheTests : IDisposable
         Assert.Equal(1, reading.Entries);
         Assert.True(reading.EstimatedBytes > 0);
         Assert.Equal(PipelineExecutionLog.DefaultReadCacheBytes, reading.LimitBytes);
+        var counters = _log.ReadCacheStatistics();
+        Assert.Equal((counters.Hits, counters.Misses, counters.Evictions),
+            (reading.Hits, reading.Misses, reading.Evictions));
     }
 }

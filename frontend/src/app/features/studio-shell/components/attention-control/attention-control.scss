@@ -37,14 +37,9 @@
   text-align: center;
 }
 
-.attention-control__notices { color: var(--studio-fg-dim); }
-// The badge's room, so the header does not move when the number arrives.
-.attention-control__badge { display: inline-block; min-width: 18px; }
-
-.attention-control__drift {
+.attention-control__incomplete {
+  display: inline-flex;
   color: var(--studio-status-warning);
-  font-size: var(--studio-compat-type-6);
-  font-weight: 600;
 }
 
 .attention-control__trigger--active .attention-control__count { color: var(--studio-status-warning); }
@@ -53,16 +48,43 @@
   .attention-control__trigger { min-height: var(--studio-target-coarse-min); }
 }
 
+@media (width >= 768px) {
+  .attention-control__phone { display: none; }
+}
+
 @media (width < 768px) {
   .attention-control__trigger {
     min-height: var(--studio-target-coarse-min);
   }
 
-  .attention-control__notices,
-  .attention-control__drift { display: none; }
+  .attention-control__incomplete { display: none; }
 }
 
-// The list inside the shared dialog.
+// The list inside the shared dialog. The summary carries the counts the
+// header button no longer shows (AGT-5402).
+.attention-list__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+
+  > div {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-spacing-1);
+  }
+
+  dd { margin: var(--studio-spacing-0); }
+}
+
+.attention-list__drift {
+  color: var(--studio-status-warning);
+  font-weight: 600;
+}
+
 .attention-list {
   display: flex;
   flex-direction: column;

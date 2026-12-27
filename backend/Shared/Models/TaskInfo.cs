@@ -30,6 +30,10 @@ public record TaskInfo
     public string? Key { get; init; }
     public string Title { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
+    public bool ShortVersionGenerated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ShortVersionHash { get; init; }
     [JsonPropertyName("goal")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TaskGoalLink? Goal { get; init; }

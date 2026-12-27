@@ -30,7 +30,7 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
             ? new OperatorAttentionBoard(live,
                 card => starts.Value.TryGetValue(OperatorDecisionFacts.CardKey(card), out var started) ? started : null,
                 card => BatchGateOwnershipStore.Read(card.FolderPath) is { ContainedInSha: null, FallbackIntegrated: false } ownership
-                    ? ownership.BatchId : null, registry) : null;
+                    ? ownership.BatchId : null, registry, scanner.GetCoreReferenceIndex().Resolve) : null;
         var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(context, projects),
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
@@ -39,6 +39,8 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
             {
                 CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project),
                 DecisionId = decisionLog?.FindDecisionId(item.Id),
+                PendingRelease = item.PendingRelease is { } release
+                    ? release with { CanRelease = !installation && CanRelease(context, item.Project) } : null,
             });
         return WithEnrollments(context, visible, installation);
     }
@@ -59,6 +61,14 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
         var items = enrollments.Concat(visible).ToArray();
         return new(items, items.Length);
     }
+
+    // The permission RoutePermissionCatalog names for PUT /api/tasks/{id}/release. The local profile
+    // captures no RequestAccess and leaves that route open to its person, never to a token.
+    private static bool CanRelease(HttpContext context, string? project)
+        => project is not null && (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+            ? access.Allows(IamPermissions.EnvironmentProductionDeployApprove,
+                PermissionTarget.ForProject(project, IamEnvironments.Production))
+            : context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal);
 
     private bool CanDismiss(HttpContext context, string? project)
         => project is not null

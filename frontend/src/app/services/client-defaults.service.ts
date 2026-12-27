@@ -46,13 +46,20 @@ export class ClientDefaultsService {
     );
   }
 
-  /** Pull current defaults from the backend and seed localStorage; false when the backend did not answer. */
-  async hydrate(): Promise<boolean> {
+  /** Save a coherent agent selection and only confirm after the backend accepts it. */
+  setDefaults(cliType: CliType, model: string, thinkingLevel: string | null): Observable<ClientDefaultsResponse> {
+    return this.http.put<ClientDefaultsResponse>(`/api/clients/${encodeURIComponent(CLIENT_ID)}/defaults`, {
+      defaultCliType: cliType, defaultModel: model, defaultThinkingLevel: thinkingLevel ?? '',
+    });
+  }
+
+  /** Pull current defaults from the backend and seed localStorage. */
+  async hydrate(): Promise<void> {
     try {
       const r = await firstValueFrom(
         this.http.get<ClientDefaultsResponse>(`/api/clients/${encodeURIComponent(CLIENT_ID)}/defaults`)
       );
-      if (!r) return true;
+      if (!r) return;
       if (r.defaultCliType && (CLI_TYPES as string[]).includes(r.defaultCliType)) {
         localStorage.setItem(ClientDefaultsService.STORAGE_DEFAULT_CLI, r.defaultCliType);
       }
@@ -68,11 +75,9 @@ export class ClientDefaultsService {
           : (localStorage.getItem(ClientDefaultsService.STORAGE_DEFAULT_CLI) ?? 'claude');
         localStorage.setItem(ClientDefaultsService.STORAGE_DEFAULT_THINKING_PREFIX + cli, r.defaultThinkingLevel);
       }
-      return true;
     } catch {
       // Backend unreachable on boot is non-fatal; localStorage is the
       // cache and the status bar will still render last-known values.
-      return false;
     }
   }
 

@@ -24,6 +24,7 @@ import {
   type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
+import { PendingReleaseNavigationService } from '../../../../services/pending-release-navigation.service';
 import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
@@ -43,6 +44,7 @@ export class AttentionControlComponent {
   readonly dismissing = signal(false);
   readonly attention = inject(OperatorAttentionService);
   private readonly references = inject(TaskReferenceNavigationService);
+  private readonly releases = inject(PendingReleaseNavigationService);
   private readonly clock = inject(NowTickService);
   private readonly overlays = inject(WorkspaceOverlaysService);
   private readonly tabs = inject(StudioTabStateService);
@@ -69,7 +71,6 @@ export class AttentionControlComponent {
   protected readonly countKnown = computed(() => this.r3.decisionsRead.loadedAt() !== null);
   protected readonly otherKnown = computed(() => this.attention.countRead.loadedAt() !== null);
   protected readonly noticesKnown = computed(() => this.attention.noticesRead.loadedAt() !== null);
-  protected readonly partial = computed(() => this.attention.coverageLabel() === 'Partial coverage');
   /** Only a known count or a reported gap tints the control. */
   protected readonly needsOperator = computed(() => (this.countKnown() && this.count() > 0)
     || (this.otherKnown() && this.otherCount() > 0) || this.partial());
@@ -79,9 +80,12 @@ export class AttentionControlComponent {
   readonly enrollmentTime = formatAccessTime;
   readonly enrollmentPurpose = HOST_PURPOSE_LABELS;
   readonly readinessPresentation = readinessPresentation;
+  readonly partial = computed(() => this.attention.coverageLabel() === 'Partial coverage');
+  /** Names the missing sources so the warning icon explains itself. */
   readonly triggerLabel = computed(() => {
     const count = this.count();
-    const coverage = this.attention.coverageLabel();
+    const coverage = this.partial() ? `${this.attention.coverageLabel()} (${this.attention.coverageDetail()})`
+      : this.attention.coverageLabel();
     if (!this.countKnown()) return coverage || 'Decisions are not available';
     if (count === 0 && this.otherCount() === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
     const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No task decisions need you';
@@ -203,6 +207,9 @@ export class AttentionControlComponent {
           const href = item.evidence?.[0]?.href;
           if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
+        return;
+      case 'release':
+        this.releases.open(item.cardKey!);
         return;
       case 'operations':
         this.openOperations(item);

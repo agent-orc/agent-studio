@@ -64,6 +64,17 @@ describe('R3CountsService', () => {
     expect(r3.decisionsRead.state()).toBe('failed');
   });
 
+  it('counts pending releases and sorts them by the Ready cards they hold back (AGT-5389)', () => {
+    const { r3, attention } = setup();
+    const release = (key: string, readyCount: number) => ({ ...fact('release.pending', key),
+      pendingRelease: { jobId: key, watchPath: '/alpha', waitingCards: [], waitingCount: 3, freedCount: 3, readyCount, canRelease: true } });
+    attention.set([release('FIN-1', 1), release('FIN-2', 3), release('FIN-3', 0), fact('decision-card.opened', 'DEC-1')]);
+    expect(r3.counts()).toMatchObject({ escalatedCount: 12, humanReviewCount: 15, pendingReleaseCount: 3, decisionsTotal: 30,
+      otherDecisionsCount: 1 });
+    expect(r3.panels().map(panel => panel.key)).toEqual(['release', 'escalated', 'human-review', 'other']);
+    expect(r3.panels()[0].groups[0].rows.map(row => row.key)).toEqual(['FIN-2', 'FIN-1', 'FIN-3']);
+  });
+
   it('reacts to workspace and access changes', () => {
     const { r3, grouped, attention, scope, operator } = setup();
     grouped.set({ escalated: [], humanReview: [] } as unknown as GroupedJobs);

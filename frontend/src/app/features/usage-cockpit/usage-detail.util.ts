@@ -73,6 +73,22 @@ export function usageCliName(cli: UsageCliIdentity, accounts: readonly UsageCliI
   return accounts.filter(account => sameText(account.cliId, cli.cliId)).length > 1 ? `${provider} · local` : provider;
 }
 
+/**
+ * Short footer names by `usageCliKey`: the provider alone, or numbered when it
+ * has several accounts. Numbers follow the account identity, never the order
+ * of the response, so they survive a refresh. The unkeyed account comes first.
+ */
+export function usageShortNames(accounts: readonly UsageCliIdentity[]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const account of accounts) {
+    const siblings = accounts.filter(other => sameText(other.cliId, account.cliId)).map(usageCliKey).sort();
+    const key = usageCliKey(account);
+    const provider = cliDisplayName(account.cliId);
+    names.set(key, siblings.length > 1 ? `${provider} ${siblings.indexOf(key) + 1}` : provider);
+  }
+  return names;
+}
+
 export interface UsageInstantView {
   /** `Mon 29 Sept, 09:00`, in the workspace zone named by the table header. */
   local: string;
@@ -572,13 +588,4 @@ export function buildUsageDetailView(snapshot: UsageCockpitResponse, now: number
 /** DOM id of the section a focus opens at. */
 export function detailSectionId(prefix: string, focus: UsageDetailFocus): string {
   return focus.kind === 'cli' ? `${prefix}-cli-${usageCliKey(focus)}` : `${prefix}-${focus.kind}`;
-}
-
-const STALE_SUBSCRIPTION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** A subscription whose last reading is over a week old and whose windows have all reset. */
-export function expiredSubscription(cli: UsageCli, now: number): boolean {
-  if (!(now - Date.parse(cli.fetchedAt ?? '') > STALE_SUBSCRIPTION_AGE_MS)) return false;
-  const resets = cli.windows.map(window => Date.parse(window.resetAtUtc ?? '')).filter(Number.isFinite);
-  return resets.length > 0 && resets.every(reset => reset < now);
 }

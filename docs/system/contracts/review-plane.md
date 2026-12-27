@@ -77,6 +77,38 @@ empty answer's `message` repeats `detail`, so the runner's empty-claim log
 names the idle or loaded hosts. The rules are in
 [review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
 
+## Start memory in the claim answer (AGT-5431)
+
+The monolith answers a review claim with status `empty` and reason
+`host-start-memory` while runs that the executor's machine just received
+reserve the memory of the next one. `message` names the figures and the next
+check. The executor keeps polling as for every other empty answer. See
+[pipeline.md](../domains/pipeline.md#host-capacity-memory-for-run-starts-agt-5431).
+
+## Empty claims in the review queue (AGT-5431)
+
+`GET /api/runner/auto-review-queue` of the monolith lists the latest empty
+claim answer of each registered review executor as `lastEmptyReviewClaims`,
+newest first:
+
+| Field | Meaning |
+|---|---|
+| `executorId`, `instanceId` | The executor and the instance that polled. |
+| `reason` | The `reason` of the claim answer (`ReviewClaimEmptyReasons`), or `unspecified` when the answer had none. |
+| `admissionReason` | The `admissionReason` of the claim answer: the capability key that pauses the executor. Null for every other refusal, `host-start-memory` included. |
+| `observedAt` | UTC time of the answer. |
+| `detail` | The `message` of the claim answer, for every reason. Null when the answer had none. Added by AGT-5431; the field is additive. |
+
+`detail` is text for operators and its wording can change; read `reason` to
+branch. For `host-start-memory` it names the figures and the next check, and
+`studio-op why` prints it for a review that waits in Auto Review.
+
+The list holds answers of the last two minutes that are not older than the
+current wait for a claim. It is empty when no ReviewAttempt is pending. An
+entry disappears when its executor claims a review or registers a new
+instance. The list is kept in memory, so it is empty after a server restart
+until the executors poll again.
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject

@@ -116,6 +116,7 @@ public static class EndpointMapping
             app.MapReviewPackagePlaneEndpoints();
             app.MapMonolithOrchestrationEndpoints();
             app.MapMonolithGateEndpoints();
+            app.MapFailureFingerprintEndpoints();
             app.MapGitHubAppEndpoints();
             app.MapHostSetupEndpoints();
         }

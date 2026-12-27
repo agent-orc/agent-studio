@@ -10,6 +10,7 @@
  */
 import type { BoardCardReference, GroupedJobs, GroupedJobsResponse, TaskInfo } from '../../../models/task.model';
 import { BOARD_INITIAL_LIMIT, BOARD_OPEN_LANE_THRESHOLD, BOARD_PAGE_SIZE, STATE_TO_LANE, TaskState } from '../../../models/task.model';
+import type { IconName } from '../../../models/icon-name';
 import { lanePresentation } from '../../../models/lane-presentation';
 import {
   INTEGRATED_DELIVERY_COLUMN_ID,
@@ -25,7 +26,7 @@ import { isReadyIntake, splitReadyByPhase } from './ready-lane-split.util';
 export interface BoardLane {
   state: string;
   title: string;
-  icon: string;
+  icon: IconName;
   jobs: TaskInfo[];
   total?: number;
   wireLane?: keyof GroupedJobs;
@@ -48,15 +49,15 @@ export interface BoardLaneGroup {
  * how the board column ended up calling `5-human-review` "Review" while the
  * Result tab called the same lane "Human review lane".
  */
-export function laneChrome(state: string): { state: string; title: string; icon: string } {
+export function laneChrome(state: string): { state: string; title: string; icon: IconName } {
   const lane = lanePresentation(state);
-  return { state, title: lane.name, icon: lane.glyph };
+  return { state, title: lane.name, icon: lane.icon };
 }
 
 /**
  * The flat focus lane list.
  *
- * ADR-0025: seven lanes. The robot icon is the orchestrator's machine pass; the
+ * ADR-0025: seven lanes. The scan icon is the orchestrator's machine pass; the
  * eye icon is the user's "needs me" lane. Orchestrator prep is no longer a
  * backlog lane: it runs in-place on 1-preparation as the optional pipeline step
  * `pre-orchestrator-prep` (see PipelineCatalogue), so the retired 1a lane is not

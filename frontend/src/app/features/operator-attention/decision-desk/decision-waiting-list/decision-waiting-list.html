@@ -31,6 +31,9 @@
                 @if (row.key) {
                   <button type="button" class="btn" (click)="openCard(row)">Open card</button>
                 }
+                @if (row.decision?.spec?.key === 'release') {
+                  <button type="button" class="btn" data-testid="decision-review-release" (click)="inspectRequested.emit(row.id)">Review release</button>
+                }
                 @if (row.decision?.spec?.key === 'human-review') {
                   <button type="button" class="btn" (click)="inspectRequested.emit(row.id)">Review</button>
                 }

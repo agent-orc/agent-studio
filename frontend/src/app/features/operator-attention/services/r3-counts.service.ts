@@ -5,7 +5,7 @@ import { DossierCatalogueService } from '../../../services/dossier-catalogue.ser
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { settledBy } from '../../../utils/first-load';
 import { decisionQueue } from '../decision-desk/decision-queue';
-import { decisionWaitingGroups } from '../decision-desk/decision-waiting';
+import { decisionWaitingGroups, type DecisionPanelKey } from '../decision-desk/decision-waiting';
 import { OperatorAttentionService } from './operator-attention.service';
 
 /** R3: the shell and page counters read the same unfiltered view inventories. */
@@ -31,15 +31,17 @@ export class R3CountsService {
   readonly decisionsRead = settledBy(this.scope.boardRead, this.attention.factsRead);
 
   readonly counts = computed(() => {
-    const [escalated, review, other] = this.panels();
-    const escalatedCount = escalated?.count ?? 0;
-    const humanReviewCount = review?.count ?? 0;
+    const count = (key: DecisionPanelKey) => this.panels().find(panel => panel.key === key)?.count ?? 0;
+    const escalatedCount = count('escalated');
+    const humanReviewCount = count('human-review');
+    const pendingReleaseCount = count('release');
     const documents = this.documents();
     return {
       escalatedCount,
       humanReviewCount,
-      decisionsTotal: escalatedCount + humanReviewCount,
-      otherDecisionsCount: other?.count ?? 0,
+      decisionsTotal: escalatedCount + humanReviewCount + pendingReleaseCount,
+      pendingReleaseCount,
+      otherDecisionsCount: count('other'),
       activeDocsCount: documents?.activeDocsCount,
       archivedDocsCount: documents?.archivedDocsCount,
     };

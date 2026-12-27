@@ -35,6 +35,11 @@ export class DecisionWaitingListComponent {
 
   protected openCard(row: WaitingRow): void {
     if (!row.key) return;
+    const release = row.decision?.item.pendingRelease;
+    if (release) {
+      this.references.openCreatedTask(release.watchPath, release.jobId);
+      return;
+    }
     if (row.task?.watchPath) {
       this.references.openCreatedTask(row.task.watchPath, row.task.id);
       return;

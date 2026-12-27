@@ -6,6 +6,7 @@ import type { AcceptanceReadinessItem, AcceptanceReadinessReport } from '../../a
 import { credentialNeedsAttention, CredentialInventoryService, type CredentialInventory } from '../../credentials/credential-inventory.service';
 import { isBackupOverview, type BackupOverview } from '../../backups/backup-status.model';
 import { ProjectDocsService } from '../../../services/project-docs.service';
+import { TaskService } from '../../../services/task.service';
 import { ReadStatus, settledBy, type FirstLoadRead } from '../../../utils/first-load';
 
 const POLL_INTERVAL_MS = 15_000;
@@ -21,6 +22,7 @@ export class OperatorAttentionService {
   private readonly http = inject(HttpClient);
   private readonly inventory = inject(CredentialInventoryService);
   private readonly docs = inject(ProjectDocsService);
+  private readonly tasks = inject(TaskService);
   private readonly _facts = signal<readonly OperatorAttentionItem[]>([]);
   private readonly _dossiers = signal<readonly OperatorAttentionItem[]>([]);
   private readonly _archivedProjects = signal<ReadonlySet<string>>(new Set());
@@ -47,6 +49,7 @@ export class OperatorAttentionService {
   private readinessVersion = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private inFlight = false;
+  private readOutdated = false;
   private backupInFlight = false;
   private dossierInFlight = false;
   private lastDossierRead = 0;
@@ -121,14 +124,26 @@ export class OperatorAttentionService {
   async dismiss(items: readonly OperatorAttentionItem[], reason: string): Promise<void> {
     const ids = items.map(item => item.id);
     await firstValueFrom(this.http.post('/api/operator/attention/dismiss', { ids, reason }));
-    this._facts.update(facts => facts.filter(item => !ids.includes(item.id)));
-    this.refresh();
+    this.settle(ids);
   }
 
   async runAnyway(item: OperatorAttentionItem): Promise<void> {
     if (!item.project) return;
     await firstValueFrom(this.http.post(`/api/projects/${encodeURIComponent(item.project)}/dispatch/run-anyway`, { fact: item.id }));
-    this._facts.update(items => items.filter(fact => fact.id !== item.id));
+    this.settle([item.id]);
+  }
+
+  /** AGT-5389: releases the finished card of a pending release; a refused call keeps the item. */
+  async release(item: OperatorAttentionItem): Promise<void> {
+    if (!item.pendingRelease) return;
+    await firstValueFrom(this.tasks.setTaskReleased(item.pendingRelease.jobId, true, item.pendingRelease.watchPath));
+    this.settle([item.id]);
+  }
+
+  /** Drops answered items. A read that began before the answer would bring them back, so it is repeated. */
+  private settle(ids: readonly string[]): void {
+    this._facts.update(facts => facts.filter(item => !ids.includes(item.id)));
+    this.readOutdated = this.inFlight;
     this.refresh();
   }
 
@@ -238,6 +253,11 @@ export class OperatorAttentionService {
     this.http.get<OperatorAttentionResponse>('/api/operator/attention').subscribe({
       next: response => {
         this.inFlight = false;
+        if (this.readOutdated) {
+          this.readOutdated = false;
+          this.refresh();
+          return;
+        }
         if (!Array.isArray(response?.items)) {
           this.recordRead('attention', false);
           return;
@@ -250,6 +270,7 @@ export class OperatorAttentionService {
       error: (error: unknown) => {
         if (attentionReadDenied(error)) this._facts.set([]);
         this.inFlight = false;
+        this.readOutdated = false;
         this.recordRead('attention', false, attentionReadDenied(error));
       },
     });

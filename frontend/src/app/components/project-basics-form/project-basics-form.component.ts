@@ -24,6 +24,7 @@ import {
 export class ProjectBasicsFormComponent {
   private readonly auth = inject(AuthService);
   readonly networked = computed(() => this.auth.status()?.profile === 'networked');
+  readonly topic = input<'all' | 'general' | 'repository' | 'agents'>('all');
   readonly mode = input<'create' | 'edit'>('create');
   readonly testidPrefix = input('project-basics');
   readonly disabled = input(false);

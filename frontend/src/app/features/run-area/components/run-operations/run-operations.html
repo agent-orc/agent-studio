@@ -94,7 +94,7 @@
                   @for (task of infrastructure(); track task.taskKey) {
                     <tr data-testid="run-escalation-row">
                       <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a><div class="run-dim">{{ task.projectName }}</div></td>
-                      <td><app-status-indicator tone="warning" [label]="infrastructureKind(task) || 'Infrastructure'" [wrap]="true" /></td>
+                      <td><app-status-indicator tone="warning" [label]="infrastructureKind(task) || 'Infrastructure'" /></td>
                       <td>{{ task.parkedBlocker!.reason }}</td>
                       <td class="run-num run-dim">{{ since(task) }}</td>
                     </tr>

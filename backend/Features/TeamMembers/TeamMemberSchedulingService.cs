@@ -303,7 +303,7 @@ public sealed partial class TeamMemberSchedulingService
         long? workspaceLimit, IReadOnlyList<TeamMemberActivationV1> activations,
         IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> triggers,
         Func<TeamMemberActivationV1, TeamMemberAdmissionFacts> facts,
-        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false)
+        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false, IReadOnlySet<string>? formerLeadSessions = null)
     {
         lock (_gate)
         {
@@ -314,16 +314,19 @@ public sealed partial class TeamMemberSchedulingService
             for (var n = 0; !retryWaitingOnly && n < receipts.Count; n++)
             {
                 var claimed = receipts[n];
+                if (EndsForLeadChange(claimed, formerLeadSessions))
+                {
+                    receipts[n] = EndUnstarted(claimed, TeamMemberClaimSkip.GoalLeadChanged,
+                        TeamMemberClaimSkip.GoalLeadChanged, now);
+                    state = AppendRunEvent(state, receipts[n], TeamMemberClaimSkip.LogKind, now,
+                        reason: TeamMemberClaimSkip.GoalLeadChanged);
+                    changed.Add(receipts[n]);
+                    continue;
+                }
                 if (claimed.State == TeamMemberOccurrenceStates.Admitted &&
                     !CanClaimBefore(claimed, now))
                 {
-                    receipts[n] = claimed with { State = TeamMemberOccurrenceStates.Failed,
-                        Reason = "runner-lease-unclaimed",
-                        ReservedTokens = 0,
-                        UsageMetered = claimed.ReservedTokens > 0 ? null : claimed.UsageMetered,
-                        NoCalls = [.. claimed.NoCalls,
-                            new TeamMemberNoCallAttempt(now, "runner-lease-unclaimed")],
-                        LastNoCallAtUtc = now };
+                    receipts[n] = EndUnclaimed(claimed, now);
                     if (claimed.Reason == "dispatch.recut.text" && claimed.TriggerKinds.Count != 0)
                         state = AppendRunEvent(state, receipts[n], "run-end", now);
                     changed.Add(receipts[n]);
@@ -586,6 +589,26 @@ public sealed partial class TeamMemberSchedulingService
                 readSources: readSources, omittedSources: omittedSources);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
             return claimed;
+        }
+    }
+
+    internal void FailOversizedSession(TeamMemberOccurrenceReceipt receipt, DateTime now)
+    {
+        lock (_gate)
+        {
+            var state = Load(receipt.WorkspaceId);
+            var current = state.Receipts.FirstOrDefault(row => row.Key == receipt.Key);
+            if (current != receipt || current.State != TeamMemberOccurrenceStates.Admitted) return;
+            const string reason = "session-instructions-too-long";
+            var failed = current with
+            {
+                State = TeamMemberOccurrenceStates.Failed, Reason = reason,
+                FinishedAtUtc = now, ReservedTokens = 0, HostId = null, LastNoCallAtUtc = now,
+                NoCalls = [.. current.NoCalls, new(now, reason)],
+            };
+            state = AppendRunEvent(state, failed, "run-end", now, reason: failed.Reason);
+            Save(receipt.WorkspaceId, state with
+                { Receipts = state.Receipts.Select(row => row.Key == receipt.Key ? failed : row).ToArray() });
         }
     }
 

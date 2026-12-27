@@ -28,6 +28,8 @@ public sealed record TaskCoreRecord
     public string ProjectName { get; init; } = "";
     public string Title { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
+    public bool ShortVersionGenerated { get; init; }
     [JsonPropertyName("goal")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TaskGoalLink? Goal { get; init; }
@@ -110,7 +112,8 @@ public sealed record TaskCoreRecord
             Commits = info.Commits.ToArray(), Commit = info.Commit,
             LastUsage = info.LastUsage,
             ProjectName = Limit(info.ProjectName, 128)!,
-            Title = Limit(info.Title, 1024)!, Summary = info.Summary, State = info.State, MagazineDeliverable = info.MagazineDeliverable,
+            Title = Limit(info.Title, 1024)!, Summary = info.Summary,
+            ShortVersion = info.ShortVersion, ShortVersionGenerated = info.ShortVersionGenerated, State = info.State, MagazineDeliverable = info.MagazineDeliverable,
             Goal = info.Goal,
             ArchiveState = info.ArchiveState, EnteredLaneAt = info.EnteredLaneAt,
             Phase = info.Phase, PhaseEnteredAt = info.PhaseEnteredAt,
