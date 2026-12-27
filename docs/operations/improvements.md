@@ -24,6 +24,7 @@ stored file and computes nothing.
 ```json
 {
   "day": "2026-12-27",
+  "finishedCards": 10,
   "losses": [
     {
       "key": "wait.coding-slot",
@@ -44,6 +45,7 @@ stored file and computes nothing.
 | Field | Meaning |
 |---|---|
 | `day` | The day of the list; its window ends at 00:00 UTC of this day. |
+| `finishedCards` | Cards that finished in the window (`coverage.tasksInWindow`). `null` in lists stored before AGT-5423. |
 | `losses[]` | One row per key of the [table of losses](#table-of-losses), largest hours first. |
 | `overlapNote` | Always the text above. |
 | `excludedHours` | `human` and `dependency`: hours spent waiting for a person or for another card. They are not losses of the studio. |
@@ -56,8 +58,20 @@ stored file and computes nothing.
 | `changePercent` | Change of the minutes per card against the week before, or `null`. |
 | `examples` | Up to three card keys with the largest share in the window, largest first. Empty for the group `run`, because the run-time report has no value per card. |
 
-Without a list, `day` is `null`, `losses` is `[]`, `overlapNote` keeps its
+Without a list, `day` and `finishedCards` are `null`, `losses` is `[]`, `overlapNote` keeps its
 text and `excludedHours` is `{ "human": null, "dependency": null }`.
+
+## Page
+
+Insights shows both routes of a project on the view **Improvements**,
+`#/projects/<project>/improvements` (AGT-5423). It reads each route once when
+it opens and changes nothing.
+
+| Section | Content |
+|---|---|
+| Where the time goes | The eight rows with the most hours, "Show all" for the rest. A row opens its example cards. |
+| In work | The cards in state `planned` or `measuring`, with start and target. The result date is day L + 8. |
+| What helped | The ten newest closed checks with the values before and after, the outcome and the reason. |
 
 ## Table of losses
 
@@ -213,4 +227,4 @@ included: first `measuring`, then `planned`, then `closed` with the newest first
 | `startMinutesPerCard`, `startDay`, `targetMinutesPerCard` | The stored field. |
 | `liveSince` | When the card went live, or `null`. |
 | `state` | `planned`, `measuring` or `closed`. |
-| `outcome`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `afterMinutesPerCard` stays `null` when no card finished in the week after. |
+| `outcome`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `beforeMinutesPerCard` is the value of day L that the outcome compares with and can differ from `startMinutesPerCard`; it stays `null` when that week has no value. `afterMinutesPerCard` stays `null` when no card finished in the week after. |

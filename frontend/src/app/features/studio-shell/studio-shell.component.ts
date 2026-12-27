@@ -102,7 +102,7 @@ import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
 import { PROJECT_SETTINGS_TOPICS } from '../../models/project-settings-topic.model';
-import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { resolveStudioNav, studioNavItem, studioNavStartTarget, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
@@ -832,8 +832,7 @@ export class StudioShellComponent {
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
     if (this.chatOpen()) this.chatPanel.setOpen(false);
-    const target = studioNavItem(id).views[0]?.target;
-    if (target) this.openNavTarget(target);
+    this.openNavTarget(studioNavStartTarget(id));
   }
 
   onAreaView(viewId: string): void {
