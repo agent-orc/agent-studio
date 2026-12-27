@@ -38,9 +38,9 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
         => (configuration.GetSection("DecisionDesk:CodingHosts").Get<DeskCodingHostRequest[]>() ?? [])
             .Where(host => host is { HostId.Length: > 0, Provider: "claude" or "codex" });
 
-    public OperatorAttentionResponse StandaloneAttention(HttpContext context)
+    public OperatorAttentionResponse StandaloneAttention(AccessViewer viewer)
     {
-        if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+        if (viewer.Access is not { } access
             || !access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide))
             return new([], 0);
 

@@ -397,6 +397,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>ProposalManagement:Model</code> | <code>_configuration["PromptEnhancement:Model"] ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku)</code> | Default | Default | Default | [ProjectProposalDraftingService.cs](../../backend/Features/Design/ProjectProposalDraftingService.cs) |
 | <code>Publishing:GitHubApp:AppId</code> | <code>unset</code> | Default | Default | Default | [GitHubPublishClient.cs](../../backend/Features/Publishing/GitHubPublishClient.cs) |
 | <code>Publishing:GitHubApp:Projects:{registration.Id}</code> | <code>unset</code> | Default | Default | Default | [GitHubPublishClient.cs](../../backend/Features/Publishing/GitHubPublishClient.cs) |
+| <code>Push:Enabled</code> | <code>true</code> | Default | Default | Default | [OperatorPushOptions.cs](../../backend/Features/Operator/Push/OperatorPushOptions.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>QUALITY_DOMAIN</code> | unset | <code>quality-&lt;domain&gt;</code> | Default | Default | Deployment files above |
 | <code>QualityStudio:ApiToken</code> | <code>unset</code> | Default | Default | Default | [QualityStudioRegistrationService.cs](../../backend/Features/QualityStudio/QualityStudioRegistrationService.cs) |
 | <code>QualityStudio:ApiTokenReference</code> | <code>"secret://workspace/quality-studio/api-token"</code> | Default | Default | Default | [QualityStudioRegistrationService.cs](../../backend/Features/QualityStudio/QualityStudioRegistrationService.cs) |

@@ -50,6 +50,18 @@ transfer. The per-attempt and repository fences remain in place. New owners
 replay pending work from the existing attempt journal, integration phase and
 push markers.
 
+## Outgoing connections for push messages
+
+The API container needs outgoing HTTPS (port 443) to the push services only when
+a person has registered a phone for
+[push messages](../security/overview.md#push-messages-to-registered-phones-agt-5446):
+`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`
+and the subdomains of `push.apple.com` and `notify.windows.com`. Without a
+registered phone the server opens none of these connections. If a firewall
+blocks them, the phone shows `timeout` or `unreachable` as its last error and
+everything else works. `Push__Enabled=false` in the API environment switches the
+messages off.
+
 ## Traffic switch behind the stable edge
 
 The stable edge routes API, hub, federation and health requests directly to

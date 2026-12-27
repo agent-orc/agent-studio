@@ -417,8 +417,13 @@ AgentStudio.Operator.OperatorFamilyEffects | Singleton | AgentStudio.Operator.Op
 AgentStudio.Operator.OperatorFamilyReviewService | Singleton | AgentStudio.Operator.OperatorFamilyReviewService
 AgentStudio.Operator.OperatorNowReader | Singleton | AgentStudio.Operator.OperatorNowReader
 AgentStudio.Operator.OperatorPressureReader | Singleton | AgentStudio.Operator.OperatorPressureReader
+AgentStudio.Operator.OperatorPushDevices | Singleton | AgentStudio.Operator.OperatorPushDevices
+AgentStudio.Operator.OperatorPushService | Singleton | AgentStudio.Operator.OperatorPushService
+AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
+AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
+AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSender
 AgentStudio.Orchestrator.IOrchestratorChatPersistence | Singleton | factory -> AgentStudio.Orchestrator.IOrchestratorChatPersistence
 AgentStudio.Orchestrator.LocalOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.LocalOrchestratorChatPersistence
 AgentStudio.Orchestrator.OrchestratorContextDigestService | Singleton | AgentStudio.Orchestrator.OrchestratorContextDigestService
@@ -1213,6 +1218,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.C
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.TaskServer.OperatorCaseRetentionService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Magazine.ModelCallUsageReports
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorDecisionPublisher
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorPushService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesWorker
@@ -1324,6 +1330,9 @@ Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpC
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.ConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleLoggerConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.JsonConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
@@ -1332,6 +1341,7 @@ Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Lo
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.DefaultLoggerLevelConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.LoggerFilterConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.EventLogFiltersConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>

@@ -163,5 +163,6 @@ internal static class OperatorRegistration
         registrations.AddSingleton<OperatorDecisionPublisher>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1410, () => registrations.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>()));
+        registrations.AddOperatorPush(publicDemoExecutionProfile, registrationOrder);
     }
 }

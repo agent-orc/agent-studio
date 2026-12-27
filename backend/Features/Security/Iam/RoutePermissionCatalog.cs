@@ -417,7 +417,11 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
             "/api/operator/watcher/lease",
-            "/api/operator/capacity", "/api/operator/now", "/api/operator/backups");
+            "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
+        // AGT-5446: a person who may read the attention list manages the own phones; the handler
+        // refuses every principal that is not a signed-in person.
+        AddProjectChecked("W", IamPermissions.ProjectRead,
+            "/api/operator/push/devices/current", "/api/operator/push/devices/{}", "/api/operator/push/devices/{}/test");
         AddProjectChecked("W", IamPermissions.ProjectRunsOperate,
             "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
