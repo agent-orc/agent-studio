@@ -353,19 +353,19 @@ disambiguate a key. Bulk `create` uses display names from `/api/watch-paths`
 and its resolved storage path, never the repository path. Input `id` values
 are local labels and are not sent as storage slugs. If omitted, the local id
 is the card's one-based position as a string. An optional `summary` string of
-at most 1,000 characters becomes the card's short summary; a longer or
-non-string value is refused before any mutation.
+at most 1,000 characters becomes the card's planning summary. An optional
+`shortVersion` gives the reader up to three sentences in 280 characters. The CLI checks lengths before the first write.
 
 Each card's `title`, `project`, `mode`, `type` (`bug`, `feature` or `chore`,
-default `chore`), `level`, `cli`, `model`, `prompt` and `summary` go to the
+default `chore`), `level`, `cli`, `model`, `prompt`, `summary` and `shortVersion` go to the
 create route as `title`, the project's watch path, `mode`, `taskType`,
-`thinkingLevel`, `cliType` and `agent`, `model`, `promptMarkdown` and
-`summary`. A given `model` and `level` are stored as explicit choices. Without
+`thinkingLevel`, `cliType` and `agent`, `model`, `promptMarkdown`,
+`summary` and `shortVersion`. A given `model` and `level` are stored as explicit choices. Without
 `model`, Studio recommends one and may substitute a quota fallback route.
 
 The fields of a card in the file are `id`, `title`, `project`, `mode`, `type`
 (`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `summary`,
-`dependsOn` and `relatedTo`. Any other field name is refused before the
+`shortVersion`, `dependsOn` and `relatedTo`. Any other field name is refused before the
 first card is created: `create` exits 2 with `unknown-field` and names the
 card and every unknown field (`body.card`, `body.fields`). The `summary` is
 stored by the create request itself, so the brief check finds it when the card
@@ -576,7 +576,7 @@ The existing advanced operator commands remain available:
 | `accept --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Override acceptances for the Owner's confirmation; needs an elevated operator session with `cards.accept-override`. Each item is `{ "card", "reason", "reservation", "project" }`; see [Archive](#archive) for the batch flow. |
 | `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
 | `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. See [Archive](#archive). |
-| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio without `taskKey` `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--summary` sets the short summary (at most 1,000 characters). Prints the new card key, from the answer's `taskKey` or the detail's `info.key`. |
+| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>] [--short-version <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio without `taskKey` `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--short-version` sets the first text readers see, up to three sentences and 280 characters. `--summary` sets the planning summary (at most 1,000 characters). Prints the new card key, from the answer's `taskKey` or the detail's `info.key`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
@@ -584,7 +584,8 @@ The existing advanced operator commands remain available:
 | `exclusive <card> on --reason <text>` / `exclusive <card> off` | `.../attention`, `PUT /api/tasks/{card}/exclusive` | `on` marks the card to run alone in its project with a one-line reason (8 to 500 characters); `off` clears the mark and says so when there was none. Operation `card.exclusive`. See [Single-card operations](#single-card-operations). |
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
-| `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The short summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
+| `short-version <card> [text]` | `GET /api/tasks/{card}` to read, `.../attention` and `PUT /api/tasks/{card}/short-version` to replace | Optional project flag. The command prints the text and marks generated text. Manual text takes priority. |
+| `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The planning summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
 | `capacity` | `GET /api/operator/capacity` | Includes current claim holds with executor, code, reason and start time for readers with workspace-wide access. |
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
