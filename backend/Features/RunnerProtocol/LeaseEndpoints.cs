@@ -264,6 +264,8 @@ public static partial class LeaseEndpoints
                     RepositoryId = repository?.RepositoryId
                                    ?? (string.IsNullOrWhiteSpace(project?.Id) ? task.ProjectName : project.Id),
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
+                    // Acceptance refuses a delivery whose run names no brief version.
+                    BriefVersion = BriefVersionStore.ReadOrCreate(task.FolderPath),
                 };
                 var acquired = leases.GuardClaim(task,
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch,
@@ -1508,8 +1510,7 @@ public static partial class LeaseEndpoints
                                     RecordRejection(task, RemoteDispatchRejection.QuotaEvidenceMissingCode, quotaPlan.Reason);
                                     continue;
                                 }
-                                var key = CapabilityProtocol.ModelAcceptance(
-                                    quotaPlan.CliType, quotaPlan.Model!);
+                                var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
                                 RecordRejection(task,

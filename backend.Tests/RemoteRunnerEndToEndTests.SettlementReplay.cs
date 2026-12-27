@@ -1,6 +1,7 @@
 extern alias Runner;
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -34,7 +35,7 @@ public sealed partial class RemoteRunnerEndToEndTests
             Artifacts = [new Contract.ReviewArtifactEvidenceDto(
                 "stdout", "text/plain", digest, bytes.Length, Convert.ToBase64String(bytes))],
         };
-        var first = await client.ReportReviewAsync(claim.Attempt!.AttemptId, report, CancellationToken.None);
+        var first = await ReportReviewUntilSettledAsync(http, claim.Attempt!.AttemptId, report, CancellationToken.None);
         var task = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
         var journal = RemoteReviewSettlementJournal.Read(task.FolderPath, claim.Attempt.AttemptId);
         Assert.Equal(RemoteReviewSettlementReadStatus.Ready, journal.Status);
@@ -42,15 +43,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.InRange(new FileInfo(RemoteReviewSettlementJournal.PathFor(task.FolderPath, claim.Attempt.AttemptId)).Length,
             1, RemoteReviewSettlementJournal.MaximumFileBytes);
 
-        var replay = await client.ReportReviewAsync(claim.Attempt.AttemptId, report, CancellationToken.None);
+        var replay = await ReportReviewUntilSettledAsync(http, claim.Attempt.AttemptId, report, CancellationToken.None);
         Assert.Equal(first.ReportId, replay.ReportId);
         Assert.Equal(Contract.ReviewEvidenceProjectionStatus.Duplicate, replay.EvidenceProjection);
 
-        var conflict = await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() =>
-            client.ReportReviewAsync(claim.Attempt.AttemptId,
-                report with { Summary = "A different report under the same key." }, CancellationToken.None));
-        Assert.Equal((int)HttpStatusCode.Conflict, conflict.StatusCode);
-        Assert.Equal("idempotency-conflict", conflict.ErrorCode);
+        using var conflict = await http.PostAsJsonAsync($"/api/v1/reviews/attempts/{claim.Attempt.AttemptId}/report",
+            report with { Summary = "A different report under the same key." });
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal("idempotency-conflict", (await conflict.Content.ReadFromJsonAsync<Contract.ApiError>())!.Code);
     }
 
     [Fact]

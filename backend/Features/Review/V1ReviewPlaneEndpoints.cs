@@ -901,6 +901,10 @@ public static class V1ReviewPlaneEndpoints
                 new Contract.ReviewVerdictReporter(authoritativeLease.ExecutorId, null, null));
             if (!separation.Accepted)
                 return Results.Conflict(new Contract.ApiError(separation.Code!, separation.Message!));
+            // The idempotency identity is the payload as received. The steps below
+            // replace text and verdicts with computed ones, so a hash taken after
+            // them lets a changed report pass as a replay (AGT-5503).
+            var receivedReportHash = RemoteReviewSettlementJournal.Hash(request);
             // AGT-3016: an executor that still reads verdict markers out of
             // command output must not downgrade a command that exited 0.
             request = Contract.ReviewCommandVerdictPolicy.NormalizeReport(
@@ -983,8 +987,7 @@ public static class V1ReviewPlaneEndpoints
             }
 
             var submittedReportHash = RemoteReviewSettlementJournal.Hash(request);
-            // The idempotency hash above binds the payload as submitted; everything
-            // Studio stores or projects from here on carries the masked report.
+            // Everything Studio stores or projects from here on carries the masked report.
             request = ReviewReportRedaction.Redact(request);
             var reviewTask = FindTask(scanner, currentReview.TaskKey);
             var frozenPlan = currentReview.Subject.Plan;
@@ -993,9 +996,10 @@ public static class V1ReviewPlaneEndpoints
                 ? RemoteReviewSettlementJournal.Read(reviewTask.FolderPath, attemptId).Entry
                 : null;
             if (priorReport is not null
-                && RemoteReviewSettlementJournal.SubmittedReportHash(priorReport) is { } originalHash)
+                && RemoteReviewSettlementJournal.MatchesSubmission(
+                    priorReport, receivedReportHash, submittedReportHash) is { } sameSubmission)
             {
-                if (!string.Equals(originalHash, submittedReportHash, StringComparison.Ordinal))
+                if (!sameSubmission)
                     return Results.Conflict(new Contract.ApiError(
                         "idempotency-conflict", "The review report key is bound to a different payload."));
                 request = priorReport.Report;
@@ -1217,6 +1221,7 @@ public static class V1ReviewPlaneEndpoints
                                 IdempotencyKey = request.IdempotencyKey,
                                 ReportSha256 = engineReportHash,
                                 SubmittedReportSha256 = submittedReportHash,
+                                ReceivedReportSha256 = receivedReportHash,
                                 Report = request,
                                 ReceivedAtUtc = DateTime.UtcNow,
                                 ChangeSize = changeSizes.Measure(reviewTask, request, currentReview),
@@ -1555,6 +1560,7 @@ public static class V1ReviewPlaneEndpoints
                             IdempotencyKey = request.IdempotencyKey,
                             ReportSha256 = preparedHash,
                             SubmittedReportSha256 = submittedReportHash,
+                            ReceivedReportSha256 = receivedReportHash,
                             Report = request,
                             Delivery = preparedDelivery,
                             ReviewBudgetDecision = shouldDegrade ? roundBudget : null,
@@ -3142,7 +3148,7 @@ public static class V1ReviewPlaneEndpoints
                         : deniedFallbackDecision ?? modelAdmission(plan.CliType, plan.Model);
                     var capabilityKey = checkoutBlocked
                         ? Contract.ReviewCapabilities.CodexCheckoutRead
-                        : deniedFallbackKey ?? Contract.CapabilityProtocol.ModelAcceptance(plan.CliType, plan.Model!);
+                        : deniedFallbackKey ?? Contract.CapabilityProtocol.RouteCapability(plan.CliType, plan.Model);
                     deniedSteps.Add(new(command.StepId, capabilityKey));
                     capabilityDeferred = modelDecision == Contract.ModelAcceptanceAdmission.Unavailable
                         ? Contract.ReviewClaimEmptyReasons.HostModelUnavailable
