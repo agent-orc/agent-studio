@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { setTheme } from '../helpers/theme';
 
 const PROJECT = 'remote-operations';
 const WATCH_PATH = 'C:/fixtures/remote-operations';
@@ -90,7 +91,7 @@ const GROUPED = {
   humanReview: [], completed: [], archive: [],
 };
 
-async function installRoutes(page: Page): Promise<void> {
+async function installRoutes(page: Page, board: object): Promise<void> {
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
   await stubMockedStudioSession(page);
@@ -106,7 +107,7 @@ async function installRoutes(page: Page): Promise<void> {
       }),
     }));
   await page.route('**/api/v1/studio/board**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPED) }));
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(board) }));
   await page.route('**/api/watch-paths**', (route) =>
     route.fulfill({
       status: 200,
@@ -147,7 +148,7 @@ async function installRoutes(page: Page): Promise<void> {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
 }
 
-async function openBoard(page: Page): Promise<void> {
+async function openBoard(page: Page, board: object = GROUPED): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
@@ -155,7 +156,7 @@ async function openBoard(page: Page): Promise<void> {
       activeKey: 'board:__all__',
     }));
   });
-  await installRoutes(page);
+  await installRoutes(page, board);
   await page.goto('/?includeFixtures=true');
   await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible();
@@ -200,6 +201,33 @@ test.describe('Remote lease drives the board running state', () => {
         fullPage: false,
       });
       await testInfo.attach(`remote-wave-after-${theme}--mocked.png`, { body: screenshot, contentType: 'image/png' });
+    });
+  }
+
+  for (const theme of ['light', 'dark'] as const) for (const width of [390, 1400]) {
+    test(`card counts the sent result files at ${width} px (${theme})`, async ({ page }) => {
+      const problems: string[] = [];
+      page.on('pageerror', error => problems.push(error.message));
+      const uploading = {
+        ...REMOTE_TASKS[0],
+        executionLocation: { ...REMOTE_TASK.executionLocation, resultUpload: { sent: 120, total: 397 } },
+      };
+      await page.setViewportSize({ width, height: 900 });
+      await openBoard(page, { ...GROUPED, progress: [uploading, REMOTE_TASKS[1]] });
+      await setTheme(page, theme);
+      if (width === 390) await page.getByRole('combobox', { name: 'Board lane' }).selectOption('3-progress');
+
+      const card = page.getByTestId('task-card').filter({ hasText: REMOTE_TASK.title });
+      const count = card.getByText('Sending results: 120 of 397 files');
+      await expect(count).toBeVisible();
+      await expect(count).toHaveCSS('font-variant-numeric', 'tabular-nums');
+      expect(await count.evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await expect(page.getByTestId('task-card').filter({ hasText: 'Remote worker 2' }))
+        .not.toContainText('Sending results');
+      await expect(page.getByTestId('studio-board-add-task')).toBeVisible();
+      await page.screenshot({ path: join(RESULTS_DIR, `sending-results-${width}-${theme}--mocked.png`) });
+      expect(problems).toEqual([]);
     });
   }
 });
