@@ -1238,7 +1238,11 @@ their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
 `team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
 Owner step-up and renews the live grants of every active team member for seven
-days; an expired grant is replaced. The SM-2 End all operator access action
+days; an expired grant is replaced. `GET .../team-members/brief` and its details
+`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`workspace.read` as the other team member reads do; they return only goals,
+card titles and documents of projects the person may read, no grant ids, and
+whether the person is the Owner who may renew. The SM-2 End all operator access action
 also disables team member principals and revokes their sessions and grants.
 
 ### Operator kill switch (security model SM-2)

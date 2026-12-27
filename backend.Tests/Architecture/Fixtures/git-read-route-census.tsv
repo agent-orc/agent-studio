@@ -657,6 +657,9 @@
 /api/workspace/tokens/timeline/cached	free	-	-	-
 /api/workspaces	free	-	-	-
 /api/workspaces/{id}/team-members/	free	-	-	-
+/api/workspaces/{id}/team-members/brief	reachable	measured-zero	-	-
+/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}	reachable	measured-zero	-	-
+/api/workspaces/{id}/team-members/brief/members/{instanceId}	reachable	measured-zero	-	-
 /api/workspaces/{id}/team-members/budget	free	-	-	-
 /api/workspaces/{id}/team-members/decks	free	-	-	-
 /api/workspaces/{id}/team-members/decks/{deckId}	free	-	-	-

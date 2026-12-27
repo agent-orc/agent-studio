@@ -27,6 +27,13 @@ internal static partial class DecisionShortText
             ? sentences : Cut(Plain(fallback), Limit);
     }
 
+    /// <summary>The first sentence of the text (AGT-5397: a result in the team view); empty when no text remains.</summary>
+    internal static string Sentence(string? text, int limit)
+    {
+        var body = Plain(text is null ? null : HeadingLine().Replace(text, ""));
+        return Cut(Sentences(body.Length > 0 ? body : Plain(text), 1), limit);
+    }
+
     /// <summary>The text on one line, without markup and machine identifiers.</summary>
     internal static string Plain(string? text)
     {
@@ -99,6 +106,6 @@ internal static partial class DecisionShortText
     private static partial Regex SpaceBeforeMark();
 
     // An abbreviation such as "e.g. the" or "v2. next" does not end a sentence.
-    [GeneratedRegex(@"(?<=[\p{L}\p{N})][.!?])\s+(?=[\p{Lu}\p{N}""“(])|(?<=[。！？])")]
+    [GeneratedRegex(@"(?<=[\p{L}\p{N})”""][.!?])\s+(?=[\p{Lu}\p{N}""“(])|(?<=[。！？])")]
     private static partial Regex SentenceEnd();
 }

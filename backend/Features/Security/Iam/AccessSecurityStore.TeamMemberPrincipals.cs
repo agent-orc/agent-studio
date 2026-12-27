@@ -93,6 +93,32 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    /// <summary>
+    /// The permission of every enabled team member account of the workspace by instance id (AGT-5397):
+    /// its live grant, or else its newest one. A member that never held a grant is not listed.
+    /// </summary>
+    internal IReadOnlyDictionary<string, TeamMemberPermission> TeamMemberPermissions(string workspaceId)
+    {
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var now = Now;
+            var grants = state.StandingGrants.ToLookup(grant => grant.PrincipalId, StringComparer.Ordinal);
+            var permissions = new Dictionary<string, TeamMemberPermission>(StringComparer.Ordinal);
+            foreach (var account in state.ServiceAccounts.Where(account => account.Origin == ServiceAccountOrigins.TeamMember
+                         && account.TeamMemberWorkspaceId == workspaceId && account.DisabledAt is null))
+            {
+                var grant = grants[account.Id].OrderByDescending(grant => OperatorPolicy.IsLive(grant, now))
+                    .ThenByDescending(grant => grant.IssuedAt).FirstOrDefault();
+                if (grant is null) continue;
+                var id = account.TeamMemberInstanceId
+                    ?? TeamMemberActivationStore.InstanceKey(workspaceId, account.TeamMemberId ?? account.Id);
+                permissions[id] = new(grant.IssuedAt, grant.ExpiresAt, grant.RevokedAt, OperatorPolicy.IsLive(grant, now));
+            }
+            return permissions;
+        }
+    }
+
     public bool TeamMemberProjectsCover(string principalId, IReadOnlyList<string> requested,
         Func<string, string, bool> sameProject)
     {
@@ -103,6 +129,11 @@ public sealed partial class AccessSecurityStore
                 projects.Any(allowed => sameProject(allowed, project))));
         }
     }
+
+    /// <summary>Whether a team member needs a standing grant for the operation; a member without one never gets a grant.</summary>
+    internal static bool NeedsTeamMemberGrant(string operation)
+        => operation != OperatorOperationIds.Observe && operation != OperatorOperationIds.DistributionApply
+            && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(operation);
 
     /// <summary>Activation's consumed step-up authorizes this one principal and its one T1 grant.</summary>
     public ServiceAccount ActivateTeamMemberPrincipal(string workspaceId, TeamMemberActivationV1 activation, string ownerId)
@@ -150,8 +181,7 @@ public sealed partial class AccessSecurityStore
                 : activation.Operations;
             // AGT-5247: the Quota steward applies distribution moves only through the team decision coordinator,
             // which checks the round's allowed set; its grant never reaches the operator move routes.
-            var operations = allowed.Where(id => id != OperatorOperationIds.Observe && id != OperatorOperationIds.DistributionApply
-                && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(id)).ToList();
+            var operations = allowed.Where(NeedsTeamMemberGrant).ToList();
             var grant = operations.Count == 0 ? null : NewTeamMemberGrant(account.Id,
                 ValidateGrantOperations(operations), activation.Scope.Projects, ownerId, now,
                 probation ? MaxStandingGrantDays : DefaultStandingGrantDays);
