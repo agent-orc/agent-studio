@@ -1311,6 +1311,10 @@ placement-only custody when a gate is connected. A host already handling a
 suite can explicitly request that custody to observe another project while the
 gate is offline. Both paths require available custody and no active run that
 must be preserved. Recovering an active coding run requires coding capacity.
+The policy also owns how long a waiting window may reserve coding slots: 50
+minutes in total, or 10 minutes of waiting for the load alone (AGT-5532). The
+coding host reports which conditions refuse and applies the bound that is
+returned; see the [post-merge contract](post-merge-api.md#bounded-coding-execution).
 `PostMergeQueueOrder` places attempt age
 before kind priority and arrival order. Both authorities retain this order
 before each 32-item page and continue past ineligible candidates. The library
