@@ -74,8 +74,10 @@ export async function readHosts(ctx) {
       id: identity.id,
       kind: role?.kind ?? (allocation || coding ? 'coding' : 'unknown'),
       hostId: role?.hostId ?? null,
-      mode: identity.retireRequestedAt ? 'retiring' : identity.drainRequestedAt ? 'drained' : role?.claimHold ? 'held' : 'admitting',
+      mode: identity.retireRequestedAt ? 'retiring' : identity.drainRequestedAt ? 'drained' : role?.claimHold ? 'held'
+        : (identity.codingPause ?? role?.codingPause) ? 'paused' : 'admitting',
       claimHold: role?.claimHold ?? null,
+      codingPause: identity.codingPause ?? role?.codingPause ?? null,
       drainRequestedAt: identity.drainRequestedAt ?? null,
       lastHeartbeatAt: heartbeat,
       heartbeatAgeSeconds: heartbeat ? Math.max(0, Math.round((now - Date.parse(heartbeat)) / 1000)) : null,
@@ -151,7 +153,8 @@ export function hostsText(data) {
   if (!data.runners.length) return 'No runner identity.';
   const blocks = data.runners.map(runner => {
     const heartbeat = runner.lastHeartbeatAt ? `heartbeat ${runner.lastHeartbeatAt} (${age(runner.heartbeatAgeSeconds)})` : 'no heartbeat';
-    const since = runner.mode === 'held' ? runner.claimHold?.since : runner.drainRequestedAt;
+    const since = runner.mode === 'held' ? runner.claimHold?.since
+      : runner.mode === 'paused' ? runner.codingPause.startedAt : runner.drainRequestedAt;
     const mode = since ? `${runner.mode} since ${since}` : runner.mode;
     const acceptance = acceptanceLines(runner.acceptance)
       .map((line, index) => `  ${index ? '           ' : 'accepts    '}${line}`);
@@ -160,12 +163,22 @@ export function hostsText(data) {
       `  slots      ${slotsText(runner.slots)}`,
       `  load gate  ${gateText(runner)}`,
       ...(runner.claimHold ? [`  claim hold ${runner.claimHold.code}: ${runner.claimHold.reason}`] : []),
+      ...pauseLines(runner.codingPause),
       ...acceptance,
     ].join('\n');
   });
   const missing = [!data.sources.hosts && 'load gate and acceptance (no /api/operator/hosts on this Studio)',
     !data.sources.codingCapacity && 'coding slots (coding capacity not readable)'].filter(Boolean);
   return [...blocks, ...(missing.length ? [`Not shown: ${missing.join('; ')}.`] : [])].join('\n\n');
+}
+
+/** AGT-5478: the pause after failed preparations: what it allows now, its reason, its end and the cards that failed. */
+function pauseLines(pause) {
+  if (!pause) return [];
+  const now = pause.state === 'tests-card' ? `tests ${pause.testCard}` : pause.state === 'awaits-card' ? 'gets one card next'
+    : `no new coding work until ${pause.endsAt}`;
+  return [`  paused     ${now}: ${pause.reason}`,
+    ...pause.cards.map(card => `             ${card.taskKey} failed at ${card.failedAt}: ${card.reason}`)];
 }
 
 function threshold(value) {
@@ -211,17 +224,19 @@ export const hostCommands = {
       const runner = await resolveRunner(ctx, runnerArgument(positionals, 'status'));
       const status = await ctx.client.request('GET', `/api/clients/${enc(runner.id)}/drain-status`);
       const hold = status.claimHold;
-      const mode = status.drained ? 'drained' : status.draining ? 'draining' : hold ? 'held' : 'admitting';
+      const mode = status.drained ? 'drained' : status.draining ? 'draining' : hold ? 'held'
+        : status.codingPause ? 'paused' : 'admitting';
       return { data: { ...status, name: runner.name }, text: [
         `${runner.name} (${runner.id}): ${mode}`,
         ...(hold ? [`  claim hold ${hold.code} since ${hold.since}: ${hold.reason}`] : []),
+        ...pauseLines(status.codingPause),
         ...(status.running ?? []).map(item => `  running ${item.kind} ${item.taskKey} ${item.attemptId} since ${item.acquiredAt}`),
       ].join('\n') };
     },
   },
 
   'host resume': {
-    summary: 'Lift the drain of one runner identity so it claims again.',
+    summary: 'Lift the drain or the preparation pause of one runner identity so it claims again.',
     spec: {},
     async run(ctx, positionals) {
       const runner = await resolveRunner(ctx, runnerArgument(positionals, 'resume'));

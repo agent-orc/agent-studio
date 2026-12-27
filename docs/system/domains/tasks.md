@@ -1069,7 +1069,12 @@ The file-backed compatibility API exposes
 adds `steering_feedback` rows and `/api/runner/orchestrator-feed` adds quiet
 receipt observations from durable stop receipts, run/review authority and the
 review settlement journal. The Overview status row reads the current timeline
-fact; historical rows remain in Timeline. This compatibility projection does
+fact; historical rows remain in Timeline. The feed list shortens `summary` to 200
+and `reasoning` to 240 characters and marks such a row with `truncated: true`;
+`GET /api/runner/orchestrator-feed/entry?project=...&ts=...&topic=...` returns
+the full text. `textId` of the row selects between rows that share these three
+values. If several rows match and none has that `textId`, the answer is 404. An unchanged feed answers the `ETag` in `If-None-Match` with 304. An
+entry of a project the user may not read is refused like an unknown project. This compatibility projection does
 not convert `pending-intent.json` into the standalone D6 command contract.
 An observed stop closed with `settled` remains a consumed stop acknowledgement;
 an unobserved stop closed when its attempt ends is rejected. Neither claims the
@@ -2985,8 +2990,10 @@ records the Owner's decisions for PT-14.
   `SteeringCaseSubscriber` pass measures integrated Steering cards before it
   maps new cases. It reads gate-stage receipts only while the Steering read
   grant admits them. A revoked, paused or lapsed grant stops measurement and
-  every revert effect until the Owner restores it. Standing grants last seven
-  days, so a trial window that outlives the grant needs the Owner's renewal
+  every revert effect until the Owner restores it. Team grants last
+  seven days unless the Owner chose
+  [another duration](../contracts/team-definition.md#duration-of-team-rights), so a
+  trial window that outlives the grant needs the Owner's renewal
   (`POST .../team-members/renew-grants`).
   - **Experiment receipt.** When a Steering card completes with an
     `integrated-delivery` completion claim, the case record gets an

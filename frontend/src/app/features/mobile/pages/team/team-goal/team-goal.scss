@@ -1,0 +1,9 @@
+// The page fills the scroll area of the phone root.
+:host {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+// The entry is the content of its row; the kit mutes every paragraph of a row.
+:host .m-row .team-entry { color: var(--studio-fg); }

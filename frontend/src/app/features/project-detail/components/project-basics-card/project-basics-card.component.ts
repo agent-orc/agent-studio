@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { catchError, forkJoin, of } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ProjectBasicsFormComponent } from '../../../../components/project-basics-form';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -20,7 +21,7 @@ import { TaskService } from '../../../../services/task.service';
 // Service-only direct import avoids the Project Hub <-> shell component cycle.
 import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { ProjectOverlaysService } from '../../state/project-overlays.service';
-import { ProjectRepositoryCardComponent } from '../project-repository-card/project-repository-card';
+import { ProjectRepositoryCardComponent, type RepositorySaveFailure } from '../project-repository-card/project-repository-card';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore, serverCheckoutMissing } from '../../../server-checkout';
 
 interface CheckoutStatus {
@@ -49,18 +50,17 @@ export function checkoutStatusTone(status: string): StatusTone {
 @Component({
   selector: 'app-project-basics-card',
   standalone: true,
-  imports: [ProjectBasicsFormComponent, PendingButtonDirective, ProjectRepositoryCardComponent, StatusIndicatorComponent, ServerCheckoutNoticeComponent],
+  imports: [ProjectBasicsFormComponent, SettingRowComponent, PendingButtonDirective, ProjectRepositoryCardComponent, StatusIndicatorComponent, ServerCheckoutNoticeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-basics-card.component.html',
   styleUrl: './project-basics-card.component.scss',
 })
 export class ProjectBasicsCardComponent {
-  readonly topic = input<'all' | 'general' | 'repository' | 'agents'>('all');
+  readonly topic = input.required<'general' | 'repository' | 'agents'>();
   readonly projectName = input.required<string>();
   readonly pathsSaved = output<void>();
   readonly repository = viewChild(ProjectRepositoryCardComponent);
-  readonly repositoryDirty = computed(() => this.topic() === 'repository' && !!this.repository()?.changes().length);
-  readonly pageSaving = computed(() => this.saving() || (this.topic() === 'repository' && !!this.repository()?.saving()));
+  readonly repositoryDirty = computed(() => !!this.repository()?.changes().length);
 
   private readonly tasks = inject(TaskService);
   private readonly http = inject(HttpClient);
@@ -70,6 +70,7 @@ export class ProjectBasicsCardComponent {
   private readonly manager = inject(WorkspaceManagerService);
   private readonly overlays = inject(ProjectOverlaysService);
   private readonly serverCheckout = inject(ServerCheckoutStore);
+  private readonly destroyRef = inject(DestroyRef);
   private checkoutRequestVersion = 0;
 
   @HostListener('window:beforeunload', ['$event'])
@@ -80,6 +81,7 @@ export class ProjectBasicsCardComponent {
   readonly workspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
   readonly project = signal<RegistryProjectSummary | null>(null);
   readonly loading = signal(true);
+  /** True until the last write of a save has finished. */
   readonly saving = signal(false);
   readonly loadError = signal<string | null>(null);
   readonly saveError = signal<string | null>(null);
@@ -88,6 +90,11 @@ export class ProjectBasicsCardComponent {
   readonly syncingCheckout = signal(false);
   readonly switchingCheckout = signal(false);
   readonly checkoutTone = checkoutStatusTone;
+  /** A checkout state the user should see; a current checkout needs no row. */
+  readonly checkoutNotice = computed(() => {
+    const checkout = this.checkout();
+    return checkout && !['up-to-date', 'fast-forwarded', 'switched'].includes(checkout.status) ? checkout : null;
+  });
 
   readonly workspaceId = signal('');
   readonly displayName = signal('');
@@ -141,10 +148,10 @@ export class ProjectBasicsCardComponent {
   readonly dirty = computed(() => this.changedFields().length > 0);
   readonly pageChanges = computed(() => [
     ...this.changedFields(),
-    ...(this.topic() === 'repository' ? this.repository()?.changes() ?? [] : []),
+    ...(this.repository()?.changes() ?? []),
   ]);
   readonly canSave = computed(() =>
-    !this.loading() && !this.pageSaving() && (this.dirty() ? this.validationValid() : this.repositoryDirty()),
+    !this.loading() && !this.saving() && (this.dirty() ? this.validationValid() : this.repositoryDirty()),
   );
   readonly remoteRepositoryWarning = computed(() =>
     !!this.remoteExecutionLocation()
@@ -159,7 +166,8 @@ export class ProjectBasicsCardComponent {
       const project = this.project();
       const status = project ? this.serverCheckout.statusFor(project.id) : null;
       if (project && status?.state === 'ready' && status.repositoryPath
-          && status.repositoryPath !== project.repositoryPath && !this.dirty())
+          && status.repositoryPath !== project.repositoryPath
+          && !this.dirty() && !this.repositoryDirty() && !this.saving())
         untracked(() => this.load(project.displayName));
     });
     effect(() => {
@@ -221,8 +229,16 @@ export class ProjectBasicsCardComponent {
   save(): void {
     const project = this.project();
     if (!project || !this.canSave()) return;
+    // The repository values are written after the registry entry. Hold on to the
+    // card: a topic change while the first write runs must not drop the second.
+    const repository = this.repository();
+    const saveRepository = () => repository?.saveChanges() ?? of(null);
+    this.saving.set(true);
+    this.saveError.set(null);
+    this.savedMessage.set(null);
     if (!this.dirty()) {
-      this.repository()?.saveChanges();
+      saveRepository().subscribe((failure) =>
+        this.finishSave('Repository settings saved.', 'Repository settings saved. Recheck readiness to confirm.', failure, repository));
       return;
     }
     const value = this.value();
@@ -230,9 +246,6 @@ export class ProjectBasicsCardComponent {
     const renamed = value.displayName.trim() !== project.displayName;
     const pathsChanged = value.repositoryPath.trim() !== (project.repositoryPath ?? '')
       || effectiveRootPath !== (project.rootPath ?? '');
-    this.saving.set(true);
-    this.saveError.set(null);
-    this.savedMessage.set(null);
     this.tasks.updateRegistryProject(project.id, {
       workspaceId: value.workspaceId.trim(),
       displayName: value.displayName.trim(),
@@ -248,33 +261,60 @@ export class ProjectBasicsCardComponent {
       clearCliDefault: !value.agentOverrideEnabled,
       modelDefault: value.agentOverrideEnabled && value.modelDefault.trim() ? value.modelDefault.trim() : undefined,
       clearModelDefault: !value.agentOverrideEnabled || !value.modelDefault.trim(),
-    }).subscribe({
-      next: (updated) => {
-        this.saving.set(false);
-        this.seed(updated);
-        this.serverCheckout.load(updated.id);
+    }).pipe(
+      switchMap((updated) => {
+        this.applyUpdate(project, updated, pathsChanged);
+        return saveRepository().pipe(map((failure) => ({ updated, failure })));
+      }),
+    ).subscribe({
+      next: ({ updated, failure }) => {
         const runningCards = updated.configurationAppliesAfterJobIds ?? [];
-        this.savedMessage.set(runningCards.length
+        this.finishSave('Project basics saved.', runningCards.length
           ? `Saved. Changes apply after ${runningCards.join(', ')} ${runningCards.length === 1 ? 'finishes' : 'finish'} running.`
           : renamed || pathsChanged
             ? 'Saved. Changes are active for the next pickup.'
-            : 'Project basics saved.');
-        this.notifications.success('Project basics saved.');
-        if (pathsChanged) this.pathsSaved.emit();
-        if (renamed) {
-          this.manager.notifyProjectRenamed(project.displayName, updated.displayName);
-          this.overlays.renameOpenProjectShell(updated.displayName);
-        } else {
-          this.manager.notifyRegistryChanged();
-        }
-        this.refreshRegistry();
-        if (this.topic() === 'repository') this.repository()?.saveChanges();
+            : 'Project basics saved.', failure, repository);
       },
       error: (error) => {
         this.saving.set(false);
-        this.saveError.set(formatUpdateError(error));
+        this.reportSaveError(formatUpdateError(error));
       },
     });
+  }
+
+  private applyUpdate(previous: RegistryProjectSummary, updated: RegistryProjectSummary, pathsChanged: boolean): void {
+    this.seed(updated);
+    this.serverCheckout.load(updated.id);
+    if (pathsChanged) this.pathsSaved.emit();
+    if (updated.displayName !== previous.displayName) {
+      this.manager.notifyProjectRenamed(previous.displayName, updated.displayName);
+      this.overlays.renameOpenProjectShell(updated.displayName);
+    } else {
+      this.manager.notifyRegistryChanged();
+    }
+    this.refreshRegistry();
+  }
+
+  /** Runs after the last write, so a success message never precedes a refused field. */
+  private finishSave(toast: string, message: string, failure: RepositorySaveFailure | null,
+    repository: ProjectRepositoryCardComponent | undefined): void {
+    this.saving.set(false);
+    if (!failure) {
+      this.savedMessage.set(message);
+      this.notifications.success(toast);
+      return;
+    }
+    const later = repository?.changes().filter((field) => field !== failure.field) ?? [];
+    this.reportSaveError([
+      `${failure.field} was not saved: ${failure.detail}`,
+      ...(later.length ? [`Also not saved: ${later.join(', ')}.`] : []),
+    ].join(' '));
+  }
+
+  /** The message stands beside the save button; after a topic change only a toast can show it. */
+  private reportSaveError(message: string): void {
+    this.saveError.set(message);
+    if (this.destroyRef.destroyed) this.notifications.error(message);
   }
 
   private load(projectName: string): void {
@@ -322,7 +362,7 @@ export class ProjectBasicsCardComponent {
   }
 
   discard(): void {
-    if (this.topic() === 'repository') this.repository()?.discard();
+    this.repository()?.discard();
     const project = this.project();
     if (project) this.seed(project);
     this.saveError.set(null);

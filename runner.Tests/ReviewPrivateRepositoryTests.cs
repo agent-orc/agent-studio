@@ -107,9 +107,7 @@ public sealed class ReviewPrivateRepositoryTests : IAsyncLifetime
         foreach (var hook in new[] { "reference-transaction", "post-checkout", "pre-auto-gc" })
         {
             var path = Path.Combine(hooks, hook);
-            await File.WriteAllTextAsync(path, $"#!/bin/sh\nenv >> '{hookLog}'\n");
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(path, $"#!/bin/sh\nenv >> '{hookLog}'\n");
         }
         await GitAsync(workspace.RepositoryPath, "config", "core.askPass", Path.Combine(hooks, "reference-transaction"));
         await GitAsync(workspace.RepositoryPath, "config", "credential.helper", "!env >> '" + hookLog + "'; true");

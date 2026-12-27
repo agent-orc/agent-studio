@@ -292,12 +292,18 @@ once and, with `--wait`, waits for your decision and repeats the request.
    or `log`; anything else is shown to you as not stated. Percent-encode a
    reason that is not plain ASCII.
 2. Open **Settings > Access > Approval requests** (the operator feed notice
-   and the optional push notification link there). Each request shows the
-   operation, the request line, the parameters with secret-like values
-   masked, the parameter digest, the target, the session, the instruction
-   source, and the agent's reason. A source other than your own chat is
-   marked as untrusted content: it can propose, never authorize.
-3. For a `click` request choose **Approve** or **Reject**; no second factor
+   and the optional push notification link there), the Decision Desk, or
+   **Decide** on the phone. You can decide in each of these places. Each
+   request starts with one sentence about what it does, for example
+   "Delete card AGT-12", then the effect and whether it can be undone. The
+   agent's reason follows, marked as its own words. A source other than your
+   own chat is marked as untrusted content: it can propose, never authorize.
+   **Show the request** opens the request line, the parameters with
+   secret-like values masked, the parameter digest, the target, and the
+   session. When content is cut or hidden, a note next to the approve button
+   says so.
+3. For a `click` request choose **Approve** or **Reject** (**Confirm** or
+   **Deny** in Settings); no second factor
    is needed. For a `second-factor` request first enter an authenticator or
    recovery code, or leave the field empty to use a passkey. A request whose
    operation you raised to `second-factor` after it was opened needs the

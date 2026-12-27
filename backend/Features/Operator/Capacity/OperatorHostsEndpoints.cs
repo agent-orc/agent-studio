@@ -25,7 +25,8 @@ public sealed record OperatorHostLoadGate(string? State, double? LoadPerCore, do
 public sealed record OperatorHostRunner(string RunnerId, string Name, string HostId, string Kind,
     string InstanceId, string RunnerVersion, DateTime RegisteredAt, DateTime LastSeenAt, int? ActiveSlots,
     int? RoleMaxParallelism, double? CentralClaimMaxLoadPerCore, OperatorHostLoadGate LoadGate,
-    IReadOnlyList<OperatorHostAcceptance> Acceptance, RunnerClaimHoldDto? ClaimHold = null);
+    IReadOnlyList<OperatorHostAcceptance> Acceptance, RunnerClaimHoldDto? ClaimHold = null,
+    HostCodingPause? CodingPause = null);
 
 public static class OperatorHostsEndpoints
 {
@@ -34,19 +35,19 @@ public static class OperatorHostsEndpoints
     public static void MapOperatorHostsEndpoints(this WebApplication app)
     {
         app.MapGet("/api/operator/hosts", (V1ReviewExecutorRegistry registry, ClientIdentityStore clients,
-            TimeProvider clock) =>
+            HostPreparationPauses pauses, TimeProvider clock) =>
         {
             var now = clock.GetUtcNow().UtcDateTime;
             return Results.Ok(new
             {
                 observedAtUtc = now,
-                runners = Project(registry.ListCapabilitySnapshots(), id => clients.Find(id)?.RunnerClaimMaxLoadPerCore, now),
+                runners = Project(registry.ListCapabilitySnapshots(), id => clients.Find(id)?.RunnerClaimMaxLoadPerCore, now, pauses.Of),
             });
         });
     }
 
     internal static IReadOnlyList<OperatorHostRunner> Project(IEnumerable<RunnerCapabilitySnapshotDto> snapshots,
-        Func<string, double?> centralThreshold, DateTime now)
+        Func<string, double?> centralThreshold, DateTime now, Func<string, HostCodingPause?>? codingPause = null)
         => snapshots.Select(snapshot =>
         {
             var gate = snapshot.Telemetry?.ClaimLoadGate;
@@ -62,7 +63,8 @@ public static class OperatorHostsEndpoints
                     .Select(capability => Acceptance(capability, now)).OfType<OperatorHostAcceptance>()
                     .OrderBy(item => item.Cli, StringComparer.Ordinal).ThenBy(item => item.Model, StringComparer.Ordinal)
                     .ToArray(),
-                telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null);
+                telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null,
+                codingPause?.Invoke(snapshot.RunnerId));
         }).ToArray();
 
     private static OperatorHostAcceptance? Acceptance(CapabilityHealthDto capability, DateTime now)

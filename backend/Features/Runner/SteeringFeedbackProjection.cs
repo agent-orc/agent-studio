@@ -26,10 +26,11 @@ public sealed record TaskSteeringFeedback(
     IReadOnlyList<SteeringFeedbackFact> History);
 
 /// <summary>
-/// Rebuilds feedback on every read from stop receipts, fenced attempts and the
-/// review settlement journal. No projection row can change task authority.
+/// Rebuilds feedback from stop receipts, fenced attempts and the review
+/// settlement journal. No projection row can change task authority. The
+/// workspace feed reads the kept histories of <see cref="ReadHistories"/>.
 /// </summary>
-public sealed class SteeringFeedbackProjection
+public sealed partial class SteeringFeedbackProjection
 {
     private readonly AttemptAuthorityService _attempts;
     private readonly RemoteRunStopRequestStore _stops;

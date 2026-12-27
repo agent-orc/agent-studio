@@ -15,6 +15,7 @@ public sealed class ArtifactRequestLimitMiddleware(
         var artifact = HttpMethods.IsPost(context.Request.Method)
                        && path.StartsWith("/api/v1/runs/", StringComparison.OrdinalIgnoreCase)
                        && (path.EndsWith("/artifacts", StringComparison.OrdinalIgnoreCase)
+                           || path.EndsWith("/artifacts/package", StringComparison.OrdinalIgnoreCase)
                            || path.EndsWith("/artifact-chunks", StringComparison.OrdinalIgnoreCase)
                            || path.EndsWith("/artifact-chunks/complete", StringComparison.OrdinalIgnoreCase));
         var reviewReport = HttpMethods.IsPost(context.Request.Method)
@@ -71,13 +72,16 @@ public sealed class ArtifactRequestLimitMiddleware(
             contentType: "application/problem+json");
 
     internal static IResult Problem(long limit, long? received)
-        => Results.Json(new
+        => Results.Json(ProblemBody(limit, received), statusCode: StatusCodes.Status413PayloadTooLarge,
+            contentType: "application/problem+json");
+
+    internal static object ProblemBody(long limit, long? received)
+        => new
         {
             type = "artifact-request-too-large",
             title = "Artifact request exceeds the server limit.",
             status = StatusCodes.Status413PayloadTooLarge,
             limitBytes = limit,
             receivedBytes = received,
-        }, statusCode: StatusCodes.Status413PayloadTooLarge,
-            contentType: "application/problem+json");
+        };
 }

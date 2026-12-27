@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { TaskService } from '../../../services/task.service';
 import type { OperationalStallCase, OrchestratorLogEntry } from '../models/orchestrator.model';
@@ -22,6 +23,8 @@ export class OrchestratorFeedStore {
   private pollFeed = true;
   private feedInFlight = false;
   private loaded = false;
+  /** Validator of the snapshot in `_entries`; an unchanged feed answers 304 without a body. */
+  private feedETag: string | null = null;
 
   readonly entries = this._entries.asReadonly();
   readonly loading = this._loading.asReadonly();
@@ -69,8 +72,8 @@ export class OrchestratorFeedStore {
     if (this.feedInFlight) return;
     this.feedInFlight = true;
     if (!silent) this._loading.set(true);
-    this.tasks.getGlobalOrchestratorFeed().subscribe({
-      next: response => {
+    this.tasks.getGlobalOrchestratorFeed(this.feedETag).subscribe({
+      next: ({ body: response, headers }) => {
         // Shape guard: a proxy/mock or older backend may answer with a bare
         // array or an envelope without entries. A non-array must never reach
         // reuseStableEntries (`next.map` crashed app-wide via the global error
@@ -86,17 +89,27 @@ export class OrchestratorFeedStore {
         const next = this.reuseStableEntries(entries);
         if (!this.sameReferences(this._entries(), next)) this._entries.set(next);
         this.initialiseAlertBaseline(next);
-        this.loaded = true;
-        this.feedInFlight = false;
-        this._error.set(null);
-        this._loading.set(false);
+        this.feedETag = headers.get('ETag');
+        this.settleFeed();
       },
       error: error => {
+        // Angular reports 304 as an error: the entries on screen are current.
+        if (error instanceof HttpErrorResponse && error.status === 304) {
+          this.settleFeed();
+          return;
+        }
         this.feedInFlight = false;
         this._error.set(error?.error?.error || error?.message || 'Failed to load orchestrator feed');
         this._loading.set(false);
       },
     });
+  }
+
+  private settleFeed(): void {
+    this.loaded = true;
+    this.feedInFlight = false;
+    this._error.set(null);
+    this._loading.set(false);
   }
 
   markAlertsSeen(): void {

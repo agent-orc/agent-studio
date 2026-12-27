@@ -1021,8 +1021,8 @@ public partial class ProjectRunner
                _activeRuns.Count,
                _quotaWaitPolicy?.Resolve(_projectSettings.Get(ConfiguredName)));
         var route = ApplyPendingModelRoute(plan, pending);
-        return route.ShouldLaunch && _localRunClaims?.HasClaudeRoom(route.CliType) == false
-            ? ClaudeParallelCap.Hold(route) : route;
+        return route.ShouldLaunch && _localRunClaims?.ClaudeRefusal(route.CliType) is { } refusal
+            ? ClaudeParallelCap.Hold(route, refusal) : route;
     }
 
     internal static (string? Cli, string? Model, string? Thinking) RequestedRoute(
@@ -3198,7 +3198,7 @@ public partial class ProjectRunner
                         RevertFailedStartFromProgress(jobId, info, intent);
                     if (claim.Outcome == ClaudeParallelCap.Code)
                         return RunOutcome.Reject(new RunRejection(
-                            RunRejectReason.QuotaCapExceeded, ClaudeParallelCap.Reason));
+                            RunRejectReason.QuotaCapExceeded, claim.Message ?? claim.Outcome));
                     return RunOutcome.Reject(new RunRejection(
                         RunRejectReason.ProjectBusy,
                         $"Task authority is held by another runner: {claim.Message ?? claim.Outcome}"));

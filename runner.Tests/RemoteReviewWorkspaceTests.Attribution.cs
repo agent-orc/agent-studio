@@ -566,7 +566,7 @@ public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReview
         }
         else (_, sha) = await SeedSubjectBranchAsync();
         var tool = Path.Combine(_root, "dotnet");
-        await File.WriteAllTextAsync(tool, """
+        ExecutableScript.Write(tool, """
             #!/bin/sh
             if [ "$1" = test ]; then
               side=baseline
@@ -639,7 +639,6 @@ public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReview
             fi
             exit 1
             """.Replace("CONTROL", control, StringComparison.Ordinal));
-        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto("verify-mixed", "build-tests", tool,
             ["test", "runner.Tests/Synthetic.csproj", "--filter", "Category!=MachineBound"], CompareToBaseline: true);
         var (workspace, subject) = Workspace("mixed-" + control, sha, [command], 26400,

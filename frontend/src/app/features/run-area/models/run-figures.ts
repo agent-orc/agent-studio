@@ -297,6 +297,11 @@ export function formatUtc(iso: string | null | undefined): string {
   return at.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
 }
 
+/** The UTC time of day, for example `05:41 UTC`. */
+export function formatUtcTime(iso: string): string {
+  return `${new Date(iso).toISOString().slice(11, 16)} UTC`;
+}
+
 /** The first nine characters of a commit, as the prototype and Git views show it. */
 export function shortSha(sha: string | null | undefined): string {
   return sha ? sha.slice(0, 9) : '';

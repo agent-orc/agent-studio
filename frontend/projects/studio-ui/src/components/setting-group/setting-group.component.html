@@ -1,0 +1,8 @@
+<section [attr.aria-labelledby]="headingId">
+  <header class="setting-group__head">
+    <h3 class="setting-group__heading" [id]="headingId">{{ heading() }}</h3>
+    <ng-content select="[settingGroupAside]" />
+  </header>
+  @if (description()) { <p class="setting-group__description">{{ description() }}</p> }
+  <div class="setting-group__card"><ng-content /></div>
+</section>

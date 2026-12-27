@@ -156,7 +156,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 StringComparison.OrdinalIgnoreCase))?.Label
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
-            Title(FirstText(native?.Question, parked?.Question, ApprovalTitle(item), card?.Title, item.Title, item.Reason)),
+            Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
             card is null ? DecisionShortText.Of(item.Reason, item.Title) : DecisionShortText.Of(card), item.ObservedAt)
         {
             Project = project?.Id ?? item.Project,
@@ -195,14 +195,6 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ProjectName = project?.DisplayName,
             Choices = record.Options.Count,
         };
-    }
-
-    private string? ApprovalTitle(OperatorAttentionItem item)
-    {
-        if (item.Type != OperatorDecisionTypes.OperatorApprovalPending) return null;
-        var operation = security.ListOperatorApprovals().FirstOrDefault(approval =>
-            item.Id == $"{OperatorDecisionTypes.OperatorApprovalPending}|{approval.Id}")?.OperationId;
-        return OperatorOperationCatalog.Find(operation)?.Title is { } title ? $"Allow this: {title}?" : null;
     }
 
     private static string Title(string? text) => DecisionShortText.Cut(DecisionShortText.Plain(text), TitleLimit);

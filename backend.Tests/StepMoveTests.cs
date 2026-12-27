@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json;
 using AgentStudio.Cli;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.OrchestrationDecisions;
@@ -6,7 +8,12 @@ using AgentStudio.Runner;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -54,7 +61,7 @@ public sealed class StepMoveTests : IDisposable
         var store = new CardMoveStore(config, new AtomicJsonFileWriter());
         var log = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
         var moves = new StepMoveService(store, settings, new StepRouteWriter(settings, replan ?? (_ => { })),
-            new DistributionFeed(scanner, log), _clock, NullLogger<StepMoveService>.Instance);
+            new DistributionFeed(scanner, log), _clock, config, NullLogger<StepMoveService>.Instance);
         return (moves, settings, store, log);
     }
 
@@ -92,6 +99,8 @@ public sealed class StepMoveTests : IDisposable
         var move = Assert.IsType<StepMove>(applied.Move);
         Assert.Equal(DistributionMoveStatus.Active, move.Status);
         Assert.Equal(Reset, move.Until);
+        Assert.Equal(Claude, move.From);
+        Assert.False(string.IsNullOrWhiteSpace(move.StepName));
         var change = Assert.Single(StepRouteEndpoints.History(backend.Settings, Project));
         Assert.Equal(change.Id, move.ChangeId);
         Assert.Contains("round round-1", change.Reason);
@@ -217,6 +226,81 @@ public sealed class StepMoveTests : IDisposable
         Assert.Equal(before, backend.Settings.PreviewStepRoute(Project, Type, Step));
         Assert.Equal(changes, StepRouteEndpoints.History(backend.Settings, Project).Count);
         Assert.Empty(backend.Store.ReadStepMoves());
+    }
+
+    /// <summary>AGT-5440: records written before the move kept its original route still load.</summary>
+    [Fact]
+    public void StepMove_record_without_the_original_route_still_loads()
+    {
+        var backend = Backend();
+        var directory = Path.Combine(_root, ".runtime", "quota-distribution");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "step-moves.json"), $$"""
+            [{"id":"old","project":"{{Project}}","pipelineType":"task","stepId":"{{Step}}","targetCli":"codex","model":"gpt-6-sol",
+              "thinkingLevel":"medium","until":"2026-12-15T12:00:00Z","roundId":"r","decisionRecordId":"d","reason":"x",
+              "setBy":"s","setAt":"2026-12-15T10:00:00Z","status":"restored","changeId":"sr-1","endReason":"expired"}]
+            """);
+
+        var old = Assert.Single(backend.Store.ReadStepMoves());
+
+        Assert.Equal(DistributionMoveStatus.Restored, old.Status);
+        Assert.Null(old.From);
+        Assert.Null(old.StepName);
+    }
+
+    [Fact]
+    public async Task StepMove_undo_endpoint_restores_the_route_and_repeats_the_same_answer()
+    {
+        Config();
+        await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["WatchPaths:0:Name"] = Project,
+                ["WatchPaths:0:Path"] = Watch,
+                ["WatchPaths:0:RootPath"] = Watch,
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(_clock);
+            });
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+        SeedClaudeRoute(settings);
+        var before = settings.PreviewStepRoute(Project, Type, Step).Setting;
+        var move = Assert.IsType<StepMove>(factory.Services.GetRequiredService<StepMoveService>()
+            .Apply(Request(Allowed(Action())), "operator").Move);
+
+        using var list = JsonDocument.Parse(await client.GetStringAsync("/api/quota-distribution/step-moves"));
+        var row = Assert.Single(list.RootElement.EnumerateArray());
+        Assert.Equal("active", row.GetProperty("status").GetString());
+        Assert.Equal("claude", row.GetProperty("from").GetProperty("cliType").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("stepName").GetString()));
+
+        using var unknown = await client.PostAsync("/api/quota-distribution/step-moves/unknown/undo", null);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal("codex", settings.PreviewStepRoute(Project, Type, Step).Setting?.CliType);
+
+        string? first = null;
+        for (var call = 0; call < 2; call++)
+        {
+            using var response = await client.PostAsync($"/api/quota-distribution/step-moves/{move.Id}/undo", null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            using var undone = JsonDocument.Parse(body);
+            Assert.Equal(move.Id, undone.RootElement.GetProperty("id").GetString());
+            Assert.Equal("restored", undone.RootElement.GetProperty("status").GetString());
+            Assert.Equal("undone", undone.RootElement.GetProperty("endReason").GetString());
+            Assert.Equal(first ?? body, body);
+            first = body;
+        }
+        Assert.Equal(before, settings.PreviewStepRoute(Project, Type, Step).Setting);
     }
 
     [Fact]

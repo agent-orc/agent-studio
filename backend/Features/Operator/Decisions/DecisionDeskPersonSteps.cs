@@ -70,8 +70,8 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
         if (state != OperatorApprovalStates.Pending)
             return Observed("approval", $"Approval {state}", subject, link, [], "Studio read the outcome of this exact approval.", ApprovalsPath);
         return new("approval", "required", "Decide the pending approval", subject, "Owner", IsOwner(context),
-            "Open the approval, verify with an Owner verification code or passkey, then approve or reject the request.",
-            link, null, [new("Requested at (UTC)", approval.RequestedAt.ToString("u"))],
+            "The Owner approves or rejects this request here in the Decision Desk. A request at level second factor also asks for a verification code or passkey.",
+            null, null, [new("Requested at (UTC)", approval.RequestedAt.ToString("u"))],
             "Access records the decision on this approval. An approved request can resume through its original workflow.",
             $"Studio re-reads {ApprovalsPath} for this approval.");
     }

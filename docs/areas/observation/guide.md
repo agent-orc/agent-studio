@@ -97,7 +97,8 @@ Each layer keeps its own truth: the raw telemetry or file, the correlated case, 
 | `POST /api/telemetry/otlp/v1/{metrics,logs,traces}` | OTLP/HTTP intake. Each request needs an ingest token. |
 | `GET /api/projects/{p}/environments/{env}/telemetry/{metrics,logs,traces}` | Query an environment's telemetry. `.../tokens` manages ingest tokens. |
 | `GET /api/environment/health`, `/api/projects/{p}/environments/health` | Return the health check state. |
-| `GET /api/runner/orchestrator-feed` | Returns the workspace feed. |
+| `GET /api/runner/orchestrator-feed` | Returns the workspace feed with shortened texts. Sends an `ETag`; the same value in `If-None-Match` gives 304 without a body. |
+| `GET /api/runner/orchestrator-feed/entry` | Returns one feed entry with its full text (`project`, `ts`, `topic`, optional `textId`). |
 | `GET /api/operator/decisions/stream`, `POST /api/operator/watcher/lease` | The decision stream and the lease that `studio-op watch --decisions` holds. |
 | `GET /api/diagnostics/api-stalls`, `/api-memory`, `/last-crash`, `/memory-footprint`, `POST /api/diagnostics/cpu-sample` | Studio self-diagnostics. |
 | `GET /api/auth/audit/route-usage` (`.csv`) | Route usage report. `?unusedOnly=true` lists unused routes. |

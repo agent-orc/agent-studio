@@ -542,7 +542,7 @@ internal static class BoardCardSummary
             location.HostDisplayName, location.StartedAt, location.LastHeartbeat, location.ProcessId,
             location.ConnectionState == "none" ? null : location.ConnectionState,
             location.LeaseState == "none" ? null : location.LeaseState,
-            location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent);
+            location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent, location.ResultUpload);
     }
 
     private static readonly string[] CompletedFields =
@@ -618,4 +618,4 @@ internal sealed record BoardExecutionLocation(
     string State, string ExecutionKind, string? RunnerId, string? ConfiguredRunnerId,
     string? HostDisplayName, DateTime? StartedAt, DateTime? LastHeartbeat, int? ProcessId,
     string? ConnectionState, string? LeaseState, bool? Historical,
-    RemoteDispatchRejection? LastRejection, string? LastRunnerEvent);
+    RemoteDispatchRejection? LastRejection, string? LastRunnerEvent, TaskResultUpload? ResultUpload);

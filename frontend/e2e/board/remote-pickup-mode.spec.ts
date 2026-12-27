@@ -93,7 +93,7 @@ for (const initialMode of ['auto', 'manual'] as const) {
     await expect(lane).toHaveText(initialMode === 'auto' ? 'AUTO' : 'MANUAL');
     // The project settings execution card shows the same mode (AGT-5388: the Projects page tree is gone).
     await openProjectDestination(page, project, 'settings');
-    await page.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/execution');
+    await page.getByRole('tab', { name: 'Execution and quota' }).click();
     await expect(pickupMode(initialMode)).toHaveAttribute('aria-pressed', 'true');
     await openSidebarItem(page, 'taskboard');
     await expect(titlebar).toBeVisible();
@@ -114,7 +114,7 @@ for (const initialMode of ['auto', 'manual'] as const) {
       await page.screenshot({ path: join(results, 'screenshots', `remote-pickup-${initialMode}-dark.png`) });
     }
     await openProjectDestination(page, project, 'settings');
-    await page.getByRole('combobox', { name: 'Project settings topic' }).selectOption('settings/execution');
+    await page.getByRole('tab', { name: 'Execution and quota' }).click();
     await expect(pickupMode(nextMode)).toHaveAttribute('aria-pressed', 'true');
     await expect(pickupMode(initialMode)).toHaveAttribute('aria-pressed', 'false');
   });

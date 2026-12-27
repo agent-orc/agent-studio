@@ -10,23 +10,22 @@ import {
   approvalStateLabel,
   confirmationLevelLabel,
   instructionSourceLabel,
-  isUntrustedSource,
   needsSecondFactor,
   orderedApprovals,
   requestLine,
   type OperatorApproval,
 } from '../../models/operator-approval.model';
-import { tierLabel } from '../../models/standing-grant.model';
 import { AuthSessionState } from '../../../../services/auth.service';
 import { AccessService } from '../../services/access.service';
+import { ApprovalExplanationComponent } from '../approval-explanation/approval-explanation';
 import { OperatorApprovalsService, type ApprovalDecision } from '../../services/operator-approvals.service';
 
 /**
  * Owner approval of operator requests (SM-5, decision SM-D8 option A, revised
- * by the Owner decision of 06.12.2026, AGT-4747). Each waiting request shows
- * its confirmation level, the operation, the exact request and its
- * parameters, the parameter digest the approval binds, the target, the
- * session or token, where the instruction came from, and the agent's reason.
+ * by the Owner decision of 06.12.2026, AGT-4747). Each waiting request starts
+ * with one sentence about its effect and whether it can be undone, then the
+ * agent's reason as its own words; the exact request the approval binds stays
+ * below "Show the request" (AGT-5467).
  * A click request is decided with a click; a second-factor request asks for a
  * fresh second factor when the Owner confirms or denies it. Several selected
  * requests are decided together, with one second factor for all of them
@@ -37,7 +36,7 @@ import { OperatorApprovalsService, type ApprovalDecision } from '../../services/
 @Component({
   selector: 'app-access-operator-approvals',
   standalone: true,
-  imports: [OwnerStepUpComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [ApprovalExplanationComponent, OwnerStepUpComponent, PendingButtonDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-operator-approvals.component.html',
   styleUrl: './access-operator-approvals.component.scss',
@@ -48,9 +47,7 @@ export class AccessOperatorApprovalsComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly time = formatAccessTime;
-  readonly tierText = tierLabel;
   readonly sourceText = instructionSourceLabel;
-  readonly untrusted = isUntrustedSource;
   readonly stateText = approvalStateLabel;
   readonly levelText = confirmationLevelLabel;
   readonly resultText = approvalResult;
@@ -92,17 +89,19 @@ export class AccessOperatorApprovalsComponent {
     if (blocked) return blocked;
     const ids = this.selectedIds();
     if (!ids.length) return 'Select requests to confirm or deny several at once.';
-    const factor = this.pending().some(approval => ids.includes(approval.id) && needsSecondFactor(approval));
-    return factor
+    const chosen = this.pending().filter(approval => ids.includes(approval.id));
+    const unseen = chosen.filter(approval => approval.explanation.contentNotice).length;
+    return (chosen.some(needsSecondFactor)
       ? `${ids.length} selected. One second factor confirms or denies all of them.`
-      : `${ids.length} selected, all at level Click: no second factor is needed.`;
+      : `${ids.length} selected, all at level Click: no second factor is needed.`)
+      + (unseen ? ` ${unseen} of them ${unseen === 1 ? 'does' : 'do'} not show all content.` : '');
   });
   readonly awaitingText = computed(() => {
     const waiting = this.awaiting();
     if (!waiting) return '';
     const first = this.pending().find(approval => approval.id === waiting.ids[0]);
     const verb = waiting.decision === 'approve' ? 'confirm' : 'deny';
-    const what = waiting.ids.length === 1 ? (first?.operationTitle ?? 'this request') : `${waiting.ids.length} requests`;
+    const what = waiting.ids.length === 1 ? `this request: ${first?.explanation.sentence ?? waiting.ids[0]}` : `${waiting.ids.length} requests`;
     return `Enter your second factor below to ${verb} ${what}.`;
   });
 

@@ -1912,6 +1912,43 @@ describe('ProjectWikiSectionComponent', () => {
     http.verify();
   });
 
+  it.each([
+    ['without pages', { ...TREE, root: [] }, 'project-wiki-no-pages', 'No pages under /repo/docs yet.'],
+    ['with an unreadable source', {
+      ...TREE,
+      source: { mode: 'branch', branch: 'develop', commit: null, shortCommit: null, writable: false, error: 'Repository not available' },
+    }, 'project-wiki-source-error', 'Repository not available'],
+  ] satisfies [string, WikiTree, string, string][])('opens the artifacts from the navigation %s (AGT-5441)', async (_case, tree, noticeId, notice) => {
+    const { fixture, http } = await setup(tree);
+    const root = el(fixture);
+    const byId = (id: string) => root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const text = (node: Element | null) => node?.textContent?.replace(/\s+/g, ' ').trim();
+
+    expect(text(root.querySelector('.pwiki__viewer'))).toBe(notice);
+    expect(text(byId(noticeId))).toBe(notice);
+    expect(text(byId('project-wiki-nav-empty'))).toBe(notice);
+    for (const id of ['project-wiki-overview-node', 'project-wiki-filter-toggle', 'project-wiki-filter', 'area-glossary-open'])
+      expect(byId(id), id).toBeNull();
+    expect(root.querySelector('app-wiki-tag-controls, app-wiki-stewardship-filters, .pwiki__rows')).toBeNull();
+
+    byId('project-wiki-artifacts-node')!.click();
+    fixture.detectChanges();
+    http.expectOne('/api/projects/Demo/artifacts').flush({
+      project: 'Demo', folder: 'artifacts',
+      items: ['pomodoro', 'token-report'].map(name => ({
+        name, kind: 'prototype', latestVersion: 1, versionCount: 1, updatedAt: '2026-12-20T14:00:00Z', ownerMember: null,
+      })),
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(byId('wiki-artifact-row-pomodoro')).not.toBeNull();
+    expect(byId('wiki-artifact-row-token-report')).not.toBeNull();
+    expect(byId(noticeId)).toBeNull();
+    expect(byId('project-wiki-artifacts-node')!.getAttribute('aria-pressed')).toBe('true');
+    http.verify();
+  });
+
   it('pins an Overview node above the categories that reopens the dashboard landing', async () => {
     const { fixture, http } = await setup();
     const root = el(fixture);

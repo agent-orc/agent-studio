@@ -162,6 +162,15 @@ describe('OrchestratorChatTurnStreamStore', () => {
     hub.push({ ...event(1, 'step.started'), turnId: 'other' });
     expect(store.turnsFor(CONTEXT)).toEqual([]);
   });
+
+  it('announces a second-opinion change without treating it as a turn event (AGT-5103)', () => {
+    begin();
+    const updated: string[] = [];
+    store.opinionUpdated.subscribe(key => updated.push(key));
+    hub.push(event(0, 'opinion.updated', { turnId: 'DEC-DF-1' }));
+    expect(updated).toEqual([CONTEXT]);
+    expect(store.running(CONTEXT)?.lastSeq).toBe(0);
+  });
 });
 
 describe('reduceTurnEvent', () => {

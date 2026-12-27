@@ -23,7 +23,6 @@
   --cli-env-muted-border: var(--studio-card-muted-border);
 
   display: block;
-  margin-bottom: var(--studio-spacing-5);
 }
 
 .cli-env__title {
@@ -150,77 +149,7 @@
   background: var(--cli-env-muted-bg);
 }
 
-.cli-env__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: var(--studio-deck-panel-gap);
-}
-
-.cli-env__card {
-  @include m.deck-panel;
-  min-width: 0;
-}
-
-/* An offline CLI is a settled, read-only fact — muted, never attention. */
-.cli-env__card--offline {
-  @include m.deck-panel-muted;
-  color: var(--studio-fg-muted);
-}
-
-.cli-env__head {
-  display: flex;
-  align-items: center;
-  gap: var(--studio-spacing-2);
-  min-width: 0;
-  margin-bottom: var(--studio-spacing-3);
-}
-
-.cli-env__icon {
-  flex: 0 0 auto;
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-16);
-}
-
-.cli-env__head strong {
-  min-width: 0;
-  color: var(--studio-fg);
-  font-size: var(--studio-compat-type-22);
-}
-
-.cli-env__status { margin-left: auto; }
-
-.cli-env__facts {
-  display: grid;
-  gap: var(--studio-spacing-2);
-  margin: 0;
-}
-
-.cli-env__facts div {
-  display: grid;
-  grid-template-columns: minmax(5.8rem, max-content) minmax(0, 1fr);
-  gap: var(--studio-spacing-2);
-  align-items: baseline;
-}
-
-.cli-env__facts dt {
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-10);
-}
-
-.cli-env__facts dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--studio-fg);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--studio-compat-type-14);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cli-env__facts dd span {
-  color: var(--studio-fg-muted);
-}
+.cli-env__path { font-variant-numeric: tabular-nums; }
 
 @media (max-width: 56.25rem) {
   .cli-env__tiles {

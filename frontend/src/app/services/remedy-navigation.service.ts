@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { REMEDY_ROUTES, executionHostRoute, type RemedyAction } from '../models/remedy-action.model';
+import { projectSettingTopic } from '../models/project-settings-topic.model';
 import { withRouteSegment } from '../core/navigation/url-hash.util';
 import { TaskReferenceNavigationService } from './task-reference-navigation.service';
 // Concrete module paths, not the feature barrels: a barrel would pull the
@@ -58,10 +59,10 @@ export class RemedyNavigationService {
     }
   }
 
-  /** Open the project's Settings rail focused on the field marked `data-setting-key`. */
+  /** Open the settings topic that holds the field, focused on the field marked `data-setting-key`. */
   openProjectSetting(projectName: string, settingKey: string): void {
     this.overlays.close();
-    this.tabs.open({ kind: 'hub', projectName, section: settingKey === 'execution-runner' ? 'settings/execution' : 'settings/repository', settingKey });
+    this.tabs.open({ kind: 'hub', projectName, section: projectSettingTopic(settingKey), settingKey });
   }
 
   private openWorkspaceSection(section: 'remote-hosts' | 'github'): void {
