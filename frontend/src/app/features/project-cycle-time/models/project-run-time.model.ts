@@ -208,8 +208,8 @@ export type RunTimeCardRunKey = 'build' | 'tests' | 'lintGuards' | 'e2e' | 'mode
 export const RUN_TIME_CARD_RUN_KEYS: readonly RunTimeCardRunKey[] = ['build', 'tests', 'lintGuards', 'e2e', 'model', 'other', 'integration'];
 
 /** Wait keys of a card: the cycle-time report's own waits. */
-export type RunTimeCardWaitKey = 'codingSlot' | 'reviewSlot' | 'integration' | 'human';
-export const RUN_TIME_CARD_WAIT_KEYS: readonly RunTimeCardWaitKey[] = ['codingSlot', 'reviewSlot', 'integration', 'human'];
+export type RunTimeCardWaitKey = 'codingSlot' | 'reviewSlot' | 'gateQueue' | 'integrationLane' | 'human';
+export const RUN_TIME_CARD_WAIT_KEYS: readonly RunTimeCardWaitKey[] = ['codingSlot', 'reviewSlot', 'gateQueue', 'integrationLane', 'human'];
 
 export const RUN_TIME_CARD_RUN_LABELS: Readonly<Record<RunTimeCardRunKey, string>> = {
   build: 'Build',
@@ -224,7 +224,8 @@ export const RUN_TIME_CARD_RUN_LABELS: Readonly<Record<RunTimeCardRunKey, string
 export const RUN_TIME_CARD_WAIT_LABELS: Readonly<Record<RunTimeCardWaitKey, string>> = {
   codingSlot: 'Wait for coding slot',
   reviewSlot: 'Wait for review slot',
-  integration: 'Wait for integration',
+  gateQueue: 'Wait for gate host',
+  integrationLane: 'Wait for integration lane',
   human: 'Wait for a human',
 };
 

@@ -82,6 +82,8 @@ public static class RunTimeCardReport
     public const string Integration = "integration";
     public const string CodingSlot = "codingSlot";
     public const string ReviewSlot = "reviewSlot";
+    public const string GateQueue = "gateQueue";
+    public const string IntegrationLane = "integrationLane";
     public const string Human = "human";
 
     /// <summary>Run-time keys of a card: the check categories, model, other (other commands and preparation) and the integration check.</summary>
@@ -93,10 +95,11 @@ public static class RunTimeCardReport
 
     /// <summary>
     /// Wait keys of a card: coding slot and review slot (the cycle-time resources of
-    /// the same name), integration (integration lane, gate host and batch gate
-    /// queues) and human (the cycle-time human wait).
+    /// the same name), gate queue (gate host and batch gate queues of the review),
+    /// integration lane (the cycle-time lane wait, every reason) and human (the
+    /// cycle-time human wait). The same split as the cycle-time page (AGT-5393).
     /// </summary>
-    public static readonly IReadOnlyList<string> WaitKeys = [CodingSlot, ReviewSlot, Integration, Human];
+    public static readonly IReadOnlyList<string> WaitKeys = [CodingSlot, ReviewSlot, GateQueue, IntegrationLane, Human];
 
     public static ProjectRunTimeCardsResponse Build(
         ProjectCycleTimeResponse cycle,
@@ -192,7 +195,8 @@ public static class RunTimeCardReport
         {
             [CodingSlot] = Round(Resource("codingSlot")),
             [ReviewSlot] = Round(Resource("reviewSlot")),
-            [Integration] = Round(Resource("integrationLane", "gateHost", "batchGate")),
+            [GateQueue] = Round(Resource("gateHost", "batchGate")),
+            [IntegrationLane] = Round(Resource(IntegrationLaneFlowEvidence.Resource)),
             [Human] = Round(task.HumanWaitSeconds ?? 0),
         };
     }

@@ -1,5 +1,3 @@
-@use '../../../../styles/lane-tone' as lane-tone;
-
 :host { display: block; min-width: 0; }
 
 .project-table__scroll { overflow-x: auto; }
@@ -37,8 +35,6 @@
   .num { text-align: right; }
 }
 
-.project-table__groups th { padding-bottom: 0; border-bottom: 0; color: var(--studio-fg-strong); }
-
 .project-table__name {
   padding: 0;
   border: 0;
@@ -50,17 +46,6 @@
 
   &:hover { color: var(--studio-accent); text-decoration: underline; }
   &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
-}
-
-.project-table__dot {
-  @include lane-tone.vars;
-
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: var(--studio-spacing-1);
-  border-radius: var(--studio-compat-radius-4);
-  background: var(--lane-tone-fg);
 }
 
 .project-table__attention { display: flex; gap: var(--studio-spacing-1); }

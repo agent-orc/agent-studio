@@ -2031,7 +2031,7 @@ lanes the create rule above accepts, and the Studio does not poll the
 installation-wide `GET /api/runner/status` for it. A signed-in account that
 holds no project (a Product user whose last binding was removed reads as a
 viewer without projects) sees one sentence in the editor's welcome view at
-every width, in place of the board, the Explorer tree and the project picker;
+every width, in place of the board, the Projects page and the project picker;
 a refused read raises no error dialog for it. Test: `frontend/e2e/security/product-session-networked-https.spec.ts`
 in the `networked-https` Playwright profile.
 
@@ -2723,7 +2723,8 @@ records the Owner's decisions for PT-14.
   dotted event names. An omitted `alarms` list subscribes to zero alarms.
   `AgentStudio.TeamMembers.TeamMemberDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
-  manager operations belong to managers only. `places` accepts a non-empty
+  manager operations belong to managers only. It refuses `cadence.days` that
+  the [base rhythm](runner.md#team-member-occurrences-pt-4) of `cadence.report` never reaches and names them. `places` accepts a non-empty
   set of `installation`, `workspace` and `project`, defaulting to
   `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
 - **Catalogue.** The starter Agent role descriptors live in

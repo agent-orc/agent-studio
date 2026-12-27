@@ -11,7 +11,6 @@ import { RECENT_COMPLETED_DAYS, projectWorkTable, sum, type ProjectWorkRow, type
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskService } from '../../../services/task.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
-import { WorkProjectTableComponent } from '../work-project-table/work-project-table';
 
 const PROJECTS_PER_WORKSPACE = 5;
 
@@ -22,7 +21,7 @@ interface PortfolioMetrics {
 
 @Component({
   selector: 'app-work-projects',
-  imports: [DecimalPipe, DisclosureMarkerComponent, StatusIndicatorComponent, WorkProjectTableComponent],
+  imports: [DecimalPipe, DisclosureMarkerComponent, StatusIndicatorComponent],
   templateUrl: './work-projects.html',
   styleUrl: './work-projects.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,7 +40,6 @@ export class WorkProjectsComponent {
     return id ? this.workspaces().filter(workspace => workspace.id === id) : this.workspaces();
   });
   protected readonly query = signal('');
-  protected readonly showLanes = signal(false);
   protected readonly recentDays = RECENT_COMPLETED_DAYS;
   private readonly expanded = signal<ReadonlySet<string>>(new Set());
 

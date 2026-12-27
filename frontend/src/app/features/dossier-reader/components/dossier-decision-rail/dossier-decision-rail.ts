@@ -4,7 +4,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import {
   allConfirmed, canConfirm, choiceLabels, decisionCounts, type DecisionState,
 } from '../../models/decision-state.model';
-import { containScrollKeys } from '../../state/contain-scroll-keys';
+import { containScrollKeys } from '../../../../utils/contain-scroll-keys';
 
 /**
  * UI-1 (UI-D2): the decision rail beside the report. One row per Dossier

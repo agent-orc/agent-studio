@@ -145,6 +145,11 @@
                 <meter [max]="card.allowance" [value]="card.used" aria-label="Weekly token allowance used"></meter>
               }
             </dd>
+            @if (card.goals.length) {
+              <dt>Goal sessions</dt><dd class="goal-budget" data-testid="member-goal-budget">
+                @for (goal of card.goals; track goal.project + ':' + goal.key) { <span>{{ goalBudgetLine(goal) }}</span> }
+              </dd>
+            }
             <dt>Last report</dt><dd>{{ (card.report?.publishedAtUtc | date:'mediumDate':'UTC') ?? 'None yet' }}@if (card.overdue) { · Overdue }</dd>
             @if (card.highest !== null) { <dt>Highest open</dt><dd [class.acute]="card.highest >= 90">{{ card.highest }}</dd> }
             @for (relation of reportsTo(); track relation) {

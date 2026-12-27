@@ -31,14 +31,31 @@ internal static class DecisionDeskDelivery
         => attempt is null || attempt.Aspects.Any(aspect =>
             AgentStudio.TestRuns.TaskScopedTestEvidenceReader.IsBlocking(aspect.Status));
 
-    public static DeskEvidence<IReadOnlyList<DeskCommit>> Commits(TaskInfo card, bool integrationRequired,
-        Func<string, string> taskUrl)
+    public static IReadOnlyList<TaskCommitInfo> CommitRecords(TaskInfo card)
+        => card.Commits.Count > 0 ? card.Commits : card.Commit is { } commit ? [commit] : [];
+
+    /// <summary>
+    /// The listed commits. Their file names share one limit across the answer;
+    /// each commit's file route serves its complete list.
+    /// </summary>
+    public static DeskEvidence<IReadOnlyList<DeskCommit>> Commits(IReadOnlyList<TaskCommitInfo> commits,
+        bool integrationRequired, Func<string, string> taskUrl, int limit,
+        Func<IReadOnlyList<string>, IReadOnlyDictionary<string, string>> authors)
     {
-        IReadOnlyList<TaskCommitInfo> commits = card.Commits.Count > 0 ? card.Commits : card.Commit is { } commit ? [commit] : [];
         if (commits.Count == 0 && !integrationRequired) return DeskEvidence<IReadOnlyList<DeskCommit>>.Inapplicable();
-        return DeskEvidence<IReadOnlyList<DeskCommit>>.Known(commits.Select(commit =>
-            new DeskCommit(commit, new OperatorEvidenceLink("Commit files",
-                taskUrl("commits/" + Uri.EscapeDataString(commit.Sha) + "/files")))).ToArray());
+        var listed = DecisionDeskLimits.First(commits, limit);
+        var names = authors(listed.Select(commit => commit.Sha).ToArray());
+        var left = DecisionDeskLimits.Entries;
+        var rows = new List<DeskCommit>(listed.Count);
+        foreach (var commit in listed)
+        {
+            var shown = Math.Min(left, commit.Files.Count);
+            left -= shown;
+            rows.Add(new DeskCommit(shown == commit.Files.Count ? commit : commit with { Files = commit.Files.GetRange(0, shown) },
+                new OperatorEvidenceLink("Commit files", taskUrl("commits/" + Uri.EscapeDataString(commit.Sha) + "/files")),
+                Math.Max(commit.FilesChanged, commit.Files.Count), names.GetValueOrDefault(commit.Sha)));
+        }
+        return DeskEvidence<IReadOnlyList<DeskCommit>>.Known(rows);
     }
 
     public static DeskEvidence<ReviewAttempt> CurrentReview(TaskInfo card, ReviewProjectionView projection,

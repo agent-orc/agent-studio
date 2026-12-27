@@ -128,11 +128,12 @@ export class ProviderAuthStatusService implements OnDestroy {
     hostId: string,
     provider: DeviceLoginProvider,
     targetRunnerId?: string | null,
+    codexEntryId?: number,
   ): Observable<DeviceLoginStartResponse> {
     if (!this.http) throw new Error('Device sign-in requires the Studio HTTP client.');
     return this.http.post<DeviceLoginStartResponse>(
       '/api/v1/management/device-logins',
-      { hostId, provider, targetRunnerId: targetRunnerId || null },
+      { hostId, provider, targetRunnerId: targetRunnerId || null, ...(codexEntryId === undefined ? {} : { codexEntryId }) },
     );
   }
 

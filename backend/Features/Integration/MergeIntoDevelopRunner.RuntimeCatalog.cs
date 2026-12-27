@@ -2,6 +2,13 @@ using AgentStudio.CliHosting.RuntimeAssets;
 
 namespace AgentStudio.Integration;
 
+/// <summary>
+/// A held publication as the pipeline log records it, without the age that
+/// depends on the time of the read. <c>Line</c> is the first detail line.
+/// </summary>
+internal sealed record RuntimePublicationBlockerFacts(
+    DateTime Since, string Status, string? Line, DateTime? CompletedAt);
+
 public sealed partial class MergeIntoDevelopRunner
 {
     internal const string RuntimeCompatibilityBlockerType = "runtime-compatibility";
@@ -55,17 +62,28 @@ public sealed partial class MergeIntoDevelopRunner
                 push.MissingRuntimeCatalogAttempts ?? 1)
             && !_git.RuntimeCatalogFileExists();
 
-    internal static ParkedBlockerStatus? ReadRuntimePublicationBlocker(PipelineExecutionLog pipeline,
-        string folder, string lane, DateTime nowUtc)
+    /// <summary>
+    /// Whether the blocker of <paramref name="record"/> depends on the result SHA of the
+    /// card's review subject.
+    /// </summary>
+    internal static bool NamesRuntimeCatalogWait(PipelineExecutionRecord record)
+        => record.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId)
+            ?.Verdict == RuntimeAssetPublicationPolicy.CatalogWaiting;
+
+    /// <summary>
+    /// The held publication <paramref name="record"/> names, or null. The result SHA counts
+    /// only while <see cref="NamesRuntimeCatalogWait"/> holds.
+    /// </summary>
+    internal static RuntimePublicationBlockerFacts? ReadRuntimePublicationBlockerFacts(
+        PipelineExecutionRecord record, string? resultSha)
     {
-        var record = pipeline.Read(folder);
-        var push = record?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        var push = record.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
         if (push?.StartedAt is not { } since) return null;
 
         string? status;
-        if (push.Verdict == RuntimeAssetPublicationPolicy.CatalogWaiting)
+        if (NamesRuntimeCatalogWait(record))
         {
-            if (ReadRuntimeCatalogWait(record, ReviewSubjectStore.Read(folder)?.ResultSha) is null) return null;
+            if (ReadRuntimeCatalogWait(record, resultSha) is null) return null;
             status = push.RuntimeCompatibilityStatus
                 ?? (push.Reason?.StartsWith(
                     $"Waiting for the runtime catalog ({RuntimeAssetPublicationPolicy.EvidenceChanged}).", StringComparison.Ordinal) == true
@@ -73,7 +91,7 @@ public sealed partial class MergeIntoDevelopRunner
         }
         else
         {
-            var merge = record?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);
+            var merge = record.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);
             if (push.Status != PipelineStepStatus.Failed || merge?.StartedAt > push.CompletedAt) return null;
             status = push.Verdict;
         }
@@ -87,18 +105,22 @@ public sealed partial class MergeIntoDevelopRunner
         }
         var line = detail?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .FirstOrDefault();
-        return new ParkedBlockerStatus(
+        return new RuntimePublicationBlockerFacts(since, status, line, push.CompletedAt);
+    }
+
+    internal static ParkedBlockerStatus BuildRuntimePublicationBlocker(
+        RuntimePublicationBlockerFacts facts, string lane, DateTime nowUtc)
+        => new(
             RuntimeCompatibilityBlockerType, "runtime-compatibility-evidence",
             "The deployed readers must resolve in the runtime catalog and accept the delivery.",
-            since, (long)Math.Max(0, (nowUtc - since).TotalSeconds),
-            line is null ? status : $"{status}: {line}", ParkedBlockerStatuses.Blocked,
-            push.CompletedAt, line ?? "Runtime compatibility verification held publication.")
+            facts.Since, (long)Math.Max(0, (nowUtc - facts.Since).TotalSeconds),
+            facts.Line is null ? facts.Status : $"{facts.Status}: {facts.Line}", ParkedBlockerStatuses.Blocked,
+            facts.CompletedAt, facts.Line ?? "Runtime compatibility verification held publication.")
         {
             Lane = lane,
             Cause = "integration-publication-held",
-            CauseDetail = status,
+            CauseDetail = facts.Status,
         };
-    }
 
     private static bool IsRuntimePublicationBlocker(string? status)
         => status is RuntimeAssetPublicationPolicy.EvidenceUnavailable or RuntimeAssetPublicationPolicy.EvidenceChanged

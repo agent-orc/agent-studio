@@ -6131,6 +6131,18 @@ in the percentile input, rather than presenting the final attempt as the whole
 integration. Initial admission and held re-entry waits are summed. The standard
 median averages the two middle values for an even sample count.
 
+## Integration lane wait reasons (AGT-5393)
+
+The delivery integration coordinator appends a `wait-reason` row to the
+card's `integration-lane-events.jsonl` whenever the reason a queued delivery
+waits changes: `otherDelivery` (with `blockingJobId`), `quarantine` (with
+`quarantineTest` and `repairCardId`), `environmentRetry`, `otherHold`, or
+`notRecorded` once the bound of 32 rows per delivery is reached. The rows are
+appended outside the queue lock, a failed admission read stores none, and the
+lane's order, checks, retries and limits are unchanged. The cycle-time page
+reads them; the contract and the page section are in
+[cycle-time stage model](../../concepts/cycle-time-stage-model.md#integration-lane-agt-5393).
+
 ## Hourly integration-lane report (AGT-4658)
 
 `GET /api/gate-economics/lane-hours?hours=24&project=<name>` aggregates the

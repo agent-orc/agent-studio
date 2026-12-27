@@ -127,7 +127,11 @@ their `vsCodeLayout` flag) with the shell of prototype Increment 3
 
 `StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
 there is no tab strip. The retired sidebar panels became pages or panels: the
-Explorer tree is the Projects page (`#/projects`). Chat opens the workspace at
+Explorer tree became the Projects page (`#/projects`), which AGT-5388 reduced
+to the header and the project portfolio table; a project's destinations open
+from its hub, and Workspace settings > Workspaces creates, renames, orders and
+deletes workspaces and adds, renames, moves, archives and deletes projects.
+The removed tree's stored preferences are cleared on boot. Chat opens the workspace at
 `#/chat`. Overview's Chat sessions page (`#/chats`) remains the destination
 for older `#/chat-history` links. The board's Filters toolbar button and
 the `/` shortcut open the Filters panel. The former Agents / CLI panel is
@@ -324,6 +328,34 @@ uses the same saved or system-resolved light and dark tokens as Studio.
 Lane card titles are buttons. Enter or Space opens the focused task. In windowed
 lanes, arrow and paging keys move focus between titles. Tab reaches the card's
 other controls, and Shift+F10 opens its task actions menu.
+
+### Phone view (AGT-5394)
+
+`#/m/<page>` is a separate phone view with the pages Decide, Read, Team and
+Now; the design is the [phone Dossier](../../mobile-app/index.html). The code
+lives in `features/mobile/`:
+
+- `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
+  `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
+  a history entry, `up()` returns from a sub-path. The app root injects it
+  first, so its entry rule runs before any desktop service reads the hash: a
+  `(pointer: coarse)` device below 768 px without a hash route goes to
+  `#/m/decide` unless `atp.studio.mobile.full-studio` is set. "Open the full
+  Studio" sets that key; "Phone view" in the compact header's More menu clears it.
+- While the phone view is active, `app.html` renders the deferred
+  `<app-mobile-root>` instead of `.app-shell`, `initializeStudio()` does not
+  run (an initialized desktop is torn down), and the active-tab, selection and
+  settings effects do not write the hash. The phone view therefore requests no
+  board, no `/api/tasks` and no live board connection;
+  `frontend/e2e/mobile/mobile-shell.spec.ts` fails if it does.
+- `mobile-pages.ts` lists the pages with label, icon and lazy component; each
+  page owns `pages/<page>/`. The kit (`kit/`) holds `_mobile-kit.scss` (the
+  mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
+  text sizes, loaded by the root without encapsulation under `.m-app`),
+  `app-mobile-page`, `app-mobile-sheet`, `app-mobile-state` and
+  `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
+  The menu sets the theme through the `MOBILE_THEME` token the app root provides,
+  which keeps the desktop shell's modules out of the phone chunk.
 
 ## Manual task creation
 
@@ -738,8 +770,8 @@ does not open the generic error dialog. The limited status bar identifies the
 board without showing a fabricated local runner state. The server remains the
 authority for every request.
 
-For restricted sessions, the project directory groups projects returned by the
-authorized `/api/projects` list under Projects headings. The public demo
+For restricted sessions, the Projects portfolio lists only the projects returned
+by the authorized `/api/projects` list. The public demo
 banner skips its environment flag read for restricted signed-in roles. The DEV
 favicon check waits for operator access before reading that endpoint.
 
@@ -1781,8 +1813,10 @@ occur. It is not a claim about tunnel transfer time.
 - `frontend/src/app/features/shell/components/onboard-project-dialog/`: the
   project onboarding workflow. Its roomy, scrollable form groups project
   identity, repository paths/URL, and execution defaults without a source-type
-  selector. It calls `POST /api/projects`, then refreshes the registry-backed
-  workspace tree so the new project appears immediately. Required-field,
+  selector. It opens from a workspace's "Add project" action in Workspace settings >
+  Workspaces (or the first-run checklist) with that workspace preselected,
+  calls `POST /api/projects`, then refreshes the registry so the new project
+  appears immediately in the portfolio and the Workspaces list. Required-field,
   short-code, absolute-path, and HTTP(S)-URL errors stay visible without
   discarding the values already entered.
 

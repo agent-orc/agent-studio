@@ -425,7 +425,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       return route.fulfill({ json: ratings[0] });
     }
     if (path.endsWith('/budget')) return route.fulfill({ json: { poolTokens: 400, usedTokens: 80, startUtc: stamp,
-      endUtc: stamp, teamMembers: { mira: { allowanceTokens: 100, usedTokens: 30 }, aster: { allowanceTokens: 150, usedTokens: 50 } } } });
+      endUtc: stamp, teamMembers: { mira: { allowanceTokens: 100, usedTokens: 30 }, aster: { allowanceTokens: 150, usedTokens: 50 } },
+      goals: [{ instanceId: 'ws-demo:mira', teamMemberId: 'mira', project: project.id, key: 'AGT-G9', sessions: 5, tokens: 71_000 }] } });
     if (path.endsWith('/items')) return route.fulfill({ json: items });
     if (path.endsWith('/reports')) return route.fulfill({ json: [
       { id: 'r0', teamMemberId: 'mira', publishedAtUtc: new Date(Date.parse(stamp) - 3_600_000).toISOString(),
@@ -895,6 +896,38 @@ test('pool totals equal the visible cards; Stop all paints at once and rolls bac
   fixture.releaseStop();
   await expect(page.getByRole('alert')).toContainText('previous state has been restored');
   await expect(page.getByTestId('team-node-mira')).toContainText('Active');
+});
+
+test('member sheet shows goal sessions below the weekly allowance only for a goal lead', async ({ page }) => {
+  await setup(page);
+  const details = page.getByTestId('team-member-details');
+  await page.getByTestId('team-node-mira').click();
+  const line = details.getByTestId('member-goal-budget');
+  await expect(line).toHaveText('Goal AGT-G9: 5 sessions, 71,000 tokens this week');
+  const allowance = details.getByText('Weekly allowance');
+  expect((await line.boundingBox())!.y).toBeGreaterThan((await allowance.boundingBox())!.y);
+  await page.getByTestId('team-node-aster').click();
+  await expect(details.getByRole('heading', { name: 'Aster', exact: true })).toBeVisible();
+  await expect(details.getByText('Weekly allowance')).toBeVisible();
+  await expect(details.getByTestId('member-goal-budget')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('team-node-mira').click();
+  await expect(line).toBeVisible();
+  const wrapped = await line.evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth,
+    right: element.getBoundingClientRect().right }));
+  expect(wrapped.scroll).toBeLessThanOrEqual(wrapped.client);
+  expect(wrapped.right).toBeLessThanOrEqual(390);
+  mkdirSync(resultDir, { recursive: true });
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await line.scrollIntoViewIfNeeded();
+      await expect(line).toBeVisible();
+      await details.screenshot({ path: join(resultDir, `member-goal-budget-${width}-${theme}.png`) });
+    }
+  }
 });
 
 test('presenter deck shows two slides in both themes with readable contrast', async ({ page }) => {

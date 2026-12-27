@@ -92,7 +92,9 @@ extend the machine cycle. Rows without an episode have null flow fields.
 | Claimed review attempt through its last activity | `active: reviewGate`, `reviewAspects`, `reviewOther`, or `reviewFailedAttempt` |
 | Local gate log queue; batch queue or execution queue | `resourceWait: gateHost` |
 | Batch execution, including a run with no verdict | `active: batchGate` or `batchGateNoVerdict` |
-| Review verdict to integration start; integration start to outcome | `resourceWait: integrationLane`; `active: integration` |
+| Lane events: waiting for the lane, with the stored reason | `resourceWait: integrationLane`, kind `otherDelivery`, `quarantine`, `gateHostUnavailable`, `environmentRetry`, `otherHold` or `notRecorded` |
+| Lane events: the card's own gate run; dequeue to its last merge or push event | `active: integrationCheck`; `active: integrationMerge` |
+| Without lane events: review verdict to integration start; integration start to outcome | `resourceWait: integrationLane` kind `notRecorded`; `active: integration` |
 | Infrastructure retry backoff or cause breaker parking | `systemHold: infraRetryBackoff` or `causeBreaker` |
 | LeaseExpired heartbeat to terminal detection | `systemHold: leaseExpiredTail` |
 | Batch paused or abandoned without a verdict, or deferred pass without a pending record | `systemHold: batchDefect` |
@@ -109,6 +111,62 @@ omits their detailed array while retaining per-class totals. Flow statistics
 use `CycleTimeStatistics.Aggregate` over cards with an episode. Steps and
 resources use per-card totals for percentiles. Holds and human kinds are
 excluded from machine time.
+
+### Integration lane (AGT-5393)
+
+The card's `integration-lane-events.jsonl` splits the time after the review
+verdict, read by `IntegrationLaneFlowEvidence` and clipped to the card's Auto
+Review stays. Per lane sequence: `enqueued` (or `agent-round-re-entry`) to
+`dequeued` is the lane wait; a `held` attempt returns the delivery to the wait.
+From `dequeued` to the last merge, gate, publication or push event of the
+attempt is `integrationMerge`; `gate-requested` to `gate-finished` inside it is
+`integrationCheck` (a gate the attempt left without a finish row runs until
+the attempt ends); `gate-token-waiting` to `gate-token-acquired`, and a
+`*-admission-waiting` row to the next row, are lane wait with reason
+`gateHostUnavailable`. The gap from an `ejected` row with outcome
+`GateEnvironmentFailure` to the next sequence is lane wait with reason
+`environmentRetry`. Priorities: lane wait 30 (above the review-slot fallback
+and the older verdict-to-start span at 20), merge 121, check 125, gate host
+wait 126 (above the ledger's integration span at 120).
+
+The lane wait reason comes from `wait-reason` lane events. The coordinator
+(`RemoteDeliveryIntegrationCoordinator`) classifies every queued delivery at
+each board publication with `IntegrationLaneWaitReasons` and appends a row
+only when the reason, the blocking delivery, the quarantined test or the
+repair card changes. The row carries `waitReason`, `blockingJobId`,
+`quarantineTest`, `repairCardId` and the free text in `reason`; its time is the
+start of the reason, and the next reason row, `dequeued` or `ejected` is its
+end. Reasons:
+
+| Reason | Page label | Recorded when |
+|---|---|---|
+| `otherDelivery` | Another delivery is checked | the delivery is admitted and another delivery is integrating (or is ahead of it), or a conflict recovery holds it; `blockingJobId` names that delivery |
+| `quarantine` | Quarantine | an active quarantine hold covers the delivery, or its last attempt was held as `BlockedFailingArea`; test and repair card are parsed from the hold sentence |
+| `gateHostUnavailable` | Gate host not available | derived from the gate token and admission waits of the card's own attempt |
+| `environmentRetry` | Retry after an environment failure | the delivery waits for its retry after a held attempt, or (derived) between a `GateEnvironmentFailure` ejection and the replay |
+| `otherHold` | Other lane hold | a runtime catalog wait, or the delivery is not admitted for another reason |
+| `notRecorded` | Reason not recorded | a wait without a stored reason: every card from before AGT-5393, and the rest of a wait after the history limit |
+
+A failed admission read stores nothing. The history is bounded to 32 reason
+rows per delivery; the 32nd row is `notRecorded` with `wait reason history
+limit reached`. A wait the file never closed (a restart re-enqueued the
+delivery under a new sequence) ends where the next sequence starts. Older
+cards are never given an inferred reason.
+
+The list route carries `integrationLane`, built by `IntegrationLaneAggregates`
+over the per-card segments before they are dropped from the rows:
+
+| Field | Meaning |
+|---|---|
+| `afterCoding[]` | `reviewSlotWait` (Waiting for a review slot: `resourceWait: reviewSlot`), `reviewRuns` (Review runs: `reviewGate`, `reviewAspects`, `reviewOther`, `reviewFailedAttempt`), `laneWait` (Waiting for the integration lane), `ownCheck` (Own integration check), `mergePush` (Merge and push: `integrationMerge`, and the undivided `integration` span of cards without lane events); each with per-card count, median, p90, max, mean and total |
+| `wait` | lane wait per card that waited: count, median, p90, max, mean, total |
+| `reasons[]` | per reason: label, cards, seconds and share of all lane wait seconds in the window |
+| `longestWaits[]` | the five longest lane waits: card, seconds, main reason (most seconds), `blockingCard` (the delivery that held the main reason longest), `quarantineTest` and `repairCard`; a card reference carries key, task id and watch path when the card is known |
+
+The "Throughput & cycle time" page shows this as the **Integration lane**
+section below the flow overview: lane wait median, p90 and total, a
+composition bar and table of the five parts, the reason table, and the
+longest waits with links to the card, the blocking card and the repair card.
 
 Integration uses the same outcome collapsing and start pairing as the lane-stage
 analyzer: a start belongs to the same stay and has no intervening outcome.
@@ -403,7 +461,7 @@ report costs (memoised, warm when the cycle-time page loaded it).
 |---|---|
 | `builds[]` per stage (`coding`, `review`, `integration`) | completed cards, cards with at least one build, builds, median, p90, max and mean per card (over cards with builds), wall hours. Coding: every build-category check of the coding attempts (`agent-check build`, `verify`, `release-build`, `frontend-build`, `dotnet build`, npm and ng builds). Review: one build per review attempt that reached a build check. Integration: one per `post-merge-into-develop` run, its hours the step's wall time. |
 | `reviewsPerCard` | review attempts per completed card (cards with a review): median, p90, mean |
-| `rows[]` per card | task id, key, title, completion; coding runs, reviews, coding builds, review builds, integration checks; `runSeconds` (`build`, `tests`, `lintGuards`, `e2e`, `model`, `other` (other commands and preparation), `integration`), summed over coding and review attempts from their exclusive category split; `waitSeconds` (`codingSlot`, `reviewSlot`, `integration` = integration lane, gate host and batch gate queues, `human` = the cycle-time human wait); check seconds at high load and with a measured load; machine cycle |
+| `rows[]` per card | task id, key, title, completion; coding runs, reviews, coding builds, review builds, integration checks; `runSeconds` (`build`, `tests`, `lintGuards`, `e2e`, `model`, `other` (other commands and preparation), `integration`), summed over coding and review attempts from their exclusive category split; `waitSeconds` (`codingSlot`, `reviewSlot`, `gateQueue` = gate host and batch gate queues, `integrationLane` = the cycle-time lane wait of every reason, `human` = the cycle-time human wait; the same split as the Integration lane section); check seconds at high load and with a measured load; machine cycle |
 | `days[]` | the same run and wait seconds summed per UTC completion day, with the card count |
 
 The Run time section shows the builds table, a stacked bar of run time and
@@ -442,7 +500,7 @@ The service enumerates tasks through the index-cache-backed scanner
 (`ScanAllAutomationJobsWithArchive`, never a cold walk of its own). A bounded
 window skips terminal tasks whose `enteredLaneAt` predates the window. The
 per-task memo key covers the ledger, pipeline, local gate log directory,
-backfill, token summary, dependency targets, lane, and `enteredLaneAt`.
+integration lane events, backfill, token summary, dependency targets, lane, and `enteredLaneAt`.
 Batch authority is read once per uncached project build and memoised by its
 newest file stamp. The project result is cached for 15 seconds per window.
 The earlier 2026-08-23 baseline on 1,668 tasks was about 1.2 s cold for 30d
@@ -510,6 +568,13 @@ AGT-3114 synthetic-store measurement is in that task's `results/` report.
   backward moves over all time).
 
 ## Living knowledge log
+
+- 2026-12-27 (AGT-5393): the page counted almost every minute between the
+  end of coding and the merge as "Review slot". The lane now stores why each
+  delivery waits (`wait-reason` lane events) and the page splits review slot,
+  review runs, lane wait, own check, and merge and push. The run-time cards
+  split `integration` into `gateQueue` and `integrationLane`. See
+  [Integration lane](#integration-lane-agt-5393).
 
 - 2026-12-06 (AGT-4740): run-time report. `testGate` was 0 for every card
   because remote reviews run build and tests inside the attempt and write no
