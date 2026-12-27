@@ -236,6 +236,20 @@ both verdicts. The card's decision record and timeline expose the reasons.
 One record is keyed to the Human Review delivery revision. Changing the mode
 takes effect for new decision revisions. No project configuration is added.
 
+The Owner sets both fields in the team editor. For the `card.acceptance`
+decision kind with the `with-second-opinion` right it offers **Advise only**
+(`shadow`, also shown when `mode` is absent) and **Accept or send back when
+both agree** (`act`). **Always leave to me** writes `ownerKeptCardKinds` from
+the execution modes `coding`, `planning`, `research` and `concept`, the card
+kind `decision` and the types `bug`, `feature` and `chore`. Other names in the
+file are shown as well and stay until the Owner clears them. The last cleared
+name removes the field. Choosing another decision right removes both fields.
+The editor states the effect with both member names. It says when a missing
+second opinion, a second holder, an unavailable member or a workspace team
+leaves every card with the Owner, and can add the missing
+`second-opinion-for` relation. Publishing a draft that newly sets `act`
+names the change of authority above the consequences.
+
 ## Design decision rights
 
 The Design lead descriptor includes both operations starting at revision
