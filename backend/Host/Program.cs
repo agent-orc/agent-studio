@@ -1339,6 +1339,8 @@ transitionsForRunner.OnJobMoved += (projectName, jobId, fromState, toState) =>
 // or a human review reaches the stream before the sweep interval ends.
 var operatorDecisionsForTransitions = app.Services.GetRequiredService<OperatorDecisionPublisher>();
 transitionsForRunner.OnJobMoved += (_, _, _, _) => operatorDecisionsForTransitions.Wake();
+// AGT-5469: a written deploy record starts that sweep too, so a green deploy releases its cards at once.
+app.Services.GetRequiredService<AgentStudio.Deploy.DeployRecordStore>().Written += operatorDecisionsForTransitions.Wake;
 
 // AGT-5487: a card that leaves its lane takes its waiting delivery out of the
 // integration queue at once, not at its turn.
