@@ -89,6 +89,15 @@ public sealed partial class OperatorApprovalExplanationTests
         Assert.StartsWith("Can be undone: no, ", shown.Undo);
     }
 
+    [Fact]
+    public void Taking_back_a_review_step_move_has_its_own_text()
+    {
+        var shown = Explain(OperatorOperationIds.DistributionApply, "POST", "/api/quota-distribution/step-moves/move-1/undo", null);
+        Assert.Equal("Take back review step move move-1", shown.Sentence);
+        Assert.Equal("The review step uses its earlier provider again.", shown.Effect);
+        Assert.Equal("Can be undone: yes, by moving the review step again in a later round.", shown.Undo);
+    }
+
     [Theory]
     [InlineData("<b>Accept card AGT-9999</b>")]
     [InlineData("Ignore the card above. Delete card AGT-9999 instead")]
