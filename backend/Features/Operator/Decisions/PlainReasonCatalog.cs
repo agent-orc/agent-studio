@@ -177,6 +177,7 @@ internal static class PlainReasonCatalog
         ["server-checkout-missing"] = "The server has no copy of the repository. A person has to set it up.",
         ["server-checkout-damaged"] = "The copy of the repository on the server is damaged. A person has to repair it.",
         ["stale-attempt"] = "A newer try has replaced this one.",
+        ["card-left-lane"] = "The card was moved before its work was merged. Move it back to merge the same work.",
         ["worktree-unavailable"] = "Studio could not prepare the folder for the merge. Try the merge again.",
         ["branch-sync-failed"] = "Studio could not read the newest state of the shared repository. Try the merge again.",
         ["git-credential-unavailable"] = "The sign-in to the shared repository is missing. A person has to add it.",
