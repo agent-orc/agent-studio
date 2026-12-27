@@ -606,6 +606,11 @@ report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
 
+Codex can write several messages in one turn. For team member sessions,
+decision jobs and one-shot jobs the runner takes the last non-empty message as
+the answer and ignores the messages before it. It does not search for JSON
+inside that message. The project chat keeps all messages of a turn.
+
 The query requires exactly one `figure` name or `source` reference.
 Optional `from` and `to` are inclusive ISO 8601 timestamps that default to
 the claim's window boundaries and may reach arbitrarily far back. Figure
