@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme, type Theme } from '../helpers/theme';
 import { openPane, openPaneTab } from '../helpers/task-panes';
+import { openProjectsPage } from '../helpers/studio-nav';
 
 /**
  * Deterministic 16:9 presentation stills over the isolated ADR-0056 demo
@@ -200,11 +201,10 @@ async function openDecisionTask(page: Page): Promise<void> {
 
 async function openProjectHub(page: Page): Promise<void> {
   await openBoard(page);
-  // AGT-5019: the Explorer tree is the sidebar Projects page.
-  await page.getByTestId('studio-nav-projects').click();
-  const row = page.getByTestId(`studio-explorer-project-${DEMO_APP}`);
-  await expect(row).toBeVisible();
-  await row.getByRole('button', { name: 'Open Deck' }).click();
+  // AGT-5388: the project page opens from the Projects page portfolio.
+  const projects = await openProjectsPage(page);
+  await projects.getByTestId('work-projects-filter').fill(DEMO_APP);
+  await projects.getByRole('button', { name: `Open project ${DEMO_APP}`, exact: true }).click();
   await expect(page.getByTestId('project-shell-rail-token-usage')).toBeVisible({ timeout: 60_000 });
 }
 

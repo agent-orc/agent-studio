@@ -2031,7 +2031,7 @@ lanes the create rule above accepts, and the Studio does not poll the
 installation-wide `GET /api/runner/status` for it. A signed-in account that
 holds no project (a Product user whose last binding was removed reads as a
 viewer without projects) sees one sentence in the editor's welcome view at
-every width, in place of the board, the Explorer tree and the project picker;
+every width, in place of the board, the Projects page and the project picker;
 a refused read raises no error dialog for it. Test: `frontend/e2e/security/product-session-networked-https.spec.ts`
 in the `networked-https` Playwright profile.
 

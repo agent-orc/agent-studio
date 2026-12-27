@@ -114,17 +114,3 @@ describe('core workspace state in the studio shell', () => {
     expect(window.location.hash).toBe('');
   });
 });
-
-describe('Studio host project directory actions', () => {
-  it('opens the workspace dialogs on the manager the root App renders them from', async () => {
-    const { app, manager } = await boot();
-    const shell = TestBed.createComponent(StudioShellComponent).componentInstance;
-
-    shell.onAddWorkspace();
-    expect(app.workspaceManager.createOpen()).toBe(true);
-
-    shell.onAddProjectToWorkspace('ws-2');
-    expect(manager.onboardProjectOpen()).toBe(true);
-    expect(app.workspaceManager.onboardWorkspaceId()).toBe('ws-2');
-  });
-});

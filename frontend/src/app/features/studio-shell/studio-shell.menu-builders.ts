@@ -4,7 +4,7 @@
  * component's TypeScript size under its baseline budget after F23.
  */
 import type { MenuItem } from '@studio/ui/components/menu/index';
-import type { ExplorerProjectNode } from './components/explorer-workspace-tree/explorer-workspace-groups';
+import type { ExplorerProjectNode } from './studio-shell.workspace-groups';
 
 export interface ProjectPickerInputs {
   rows: readonly ExplorerProjectNode[];

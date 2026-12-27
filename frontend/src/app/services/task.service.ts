@@ -585,37 +585,23 @@ export class TaskService {
    * project setting, so polling it at the 2 s board cadence would be waste.
    */
   readonly laneSortStrategies = signal<Record<string, Record<string, string>>>({});
-  /** Explorer projection of the build-profile admission gate. */
-  readonly projectPickupGates = signal<Record<string, {
-    pickupAllowed: boolean;
-    buildProfileStatus: string | null;
-  }>>({});
   readonly projectPickupModes = signal<Record<string, 'auto' | 'manual' | 'paused'>>({});
   private projectPickupModeRevision = 0;
   private laneSortStrategyTick = 0;
 
-  /** Re-read slow-moving project settings used by the board and Explorer. */
+  /** Re-read slow-moving project settings used by the board. */
   refreshLaneSortStrategies(): void {
     if (!this.shellAccess.operator()) return;
     const pickupModeRevision = this.projectPickupModeRevision;
     this.getAllProjectSettings().subscribe({
       next: (all) => {
         const map: Record<string, Record<string, string>> = {};
-        const pickupGates: Record<string, {
-          pickupAllowed: boolean;
-          buildProfileStatus: string | null;
-        }> = {};
         const pickupModes: Record<string, 'auto' | 'manual' | 'paused'> = {};
         for (const [project, s] of Object.entries(all)) {
           if (s.laneSortStrategies) map[project] = s.laneSortStrategies;
           if (s.pickupMode) pickupModes[project] = s.pickupMode;
-          pickupGates[project] = {
-            pickupAllowed: s.buildProfilePickupAllowed !== false,
-            buildProfileStatus: s.buildProfile?.status ?? null,
-          };
         }
         this.laneSortStrategies.set(map);
-        this.projectPickupGates.set(pickupGates);
         if (pickupModeRevision === this.projectPickupModeRevision) this.projectPickupModes.set(pickupModes);
       },
       // A settings-fetch failure must not surface a dialog — the board still

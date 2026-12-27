@@ -155,13 +155,12 @@ export class WorkspaceManagementComponent implements OnInit {
     });
   }
 
-  onAddWorkspace(): void {
-    this.workspaceManager.openCreate();
-  }
+  onAddWorkspace(): void { this.workspaceManager.openCreate(); }
 
-  renameRegistryWorkspace(ws: RegistryWorkspaceListItem): void {
-    this.wsSettings.startRename(ws.id, ws.displayName);
-  }
+  /** Opens project onboarding with this workspace preselected. */
+  onAddProject(ws: RegistryWorkspaceListItem): void { this.workspaceManager.openProjectOnboard(ws.id); }
+
+  renameRegistryWorkspace(ws: RegistryWorkspaceListItem): void { this.wsSettings.startRename(ws.id, ws.displayName); }
 
   private readonly renameInputRef = viewChild<ElementRef<HTMLInputElement>>('renameInput');
 
@@ -223,9 +222,7 @@ export class WorkspaceManagementComponent implements OnInit {
     return !ws.isDefault && ws.projects.length === 0;
   }
 
-  isUnassignedWorkspace(ws: WorkspaceManagementRow): boolean {
-    return ws.synthetic === 'unassigned';
-  }
+  isUnassignedWorkspace(ws: WorkspaceManagementRow): boolean { return ws.synthetic === 'unassigned'; }
 
   workspaceDeleteTooltip(ws: RegistryWorkspaceListItem): string {
     if (ws.isDefault) return 'Default workspace cannot be deleted';

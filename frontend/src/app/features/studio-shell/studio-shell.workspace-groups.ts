@@ -2,9 +2,9 @@ import type {
   RegistryProjectSummary,
   RegistryProjectUrl,
   RegistryWorkspaceListItem,
-} from '../../../../models/task.model';
-import type { ExplorerLaneCounts } from '../../studio-shell.project-rows';
-import { normalizeStorage } from '../../studio-shell.utils';
+} from '../../models/task.model';
+import type { ExplorerLaneCounts } from './studio-shell.project-rows';
+import { normalizeStorage } from './studio-shell.utils';
 
 /** Flat project row as computed by the shell (`ProjectSidebarRow`). */
 export interface ExplorerProjectRow {
@@ -158,11 +158,4 @@ export function buildExplorerWorkspaceGroups(
     });
   }
   return groups;
-}
-
-/** Accessible destination label for a registered project URL. */
-export function explorerUrlAriaLabel(project: ExplorerProjectNode, url: RegistryProjectUrl): string {
-  return url.id === 'repo'
-    ? `Repository, open Git View for ${project.displayLabel}`
-    : `${url.label}, opens ${url.url} as an embedded preview tab`;
 }
