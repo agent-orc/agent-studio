@@ -276,6 +276,7 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
     // Wanduhr-Zeitbudget (< 30s) - lastabhaengig.
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task StartAsync_SilentUnreachableProcessFailsAfterIdleWindow()
     {
         // A live-but-silent process whose port never opens must fail once the

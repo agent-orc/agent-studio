@@ -32,6 +32,7 @@ public sealed class GitCardFactBenchmarks(GitFactsBoardFixture board, ITestOutpu
     private static readonly TimeSpan FastForwardBudget = TimeSpan.FromSeconds(2);
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Thirty_card_switches_serve_s3_reads_under_200_ms_p95_with_zero_spawns()
     {
         await using var host = new GitReadCensusHost(board, keepGitStateIndex: true);
@@ -98,6 +99,7 @@ public sealed class GitCardFactBenchmarks(GitFactsBoardFixture board, ITestOutpu
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task A_single_fast_forward_is_reflected_within_two_seconds_for_3000_cards()
     {
         var runs = new IndexRunLog();

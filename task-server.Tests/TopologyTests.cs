@@ -36,6 +36,7 @@ public sealed class TopologyTests
         var bareRepository = await CreateBareRepositoryAsync(repository.Path);
         var fakeCli = await CreateFakeCliAsync(fixture.Path);
         var releaseFile = Path.Combine(fixture.Path, "release");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "done-on-first"), "");
         var invocationCounter = Path.Combine(fixture.Path, "invocations");
         var serverUrl = $"http://127.0.0.1:{FreePort()}";
         var studioUrl = $"http://127.0.0.1:{FreePort()}";
@@ -74,13 +75,10 @@ public sealed class TopologyTests
             root,
             "runner",
             "agent-host.dll",
-            new Dictionary<string, string?>
+            new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixture.Path))
             {
                 ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                 ["RUNNER_RUN_TIMEOUT_SECONDS"] = "45",
-                ["TOPOLOGY_RELEASE_FILE"] = releaseFile,
-                ["TOPOLOGY_INVOCATION_COUNTER"] = invocationCounter,
-                ["TOPOLOGY_DONE_ON_FIRST"] = "1",
             },
             "--poll",
             "--server", serverUrl,
@@ -217,12 +215,10 @@ public sealed class TopologyTests
             root,
             "runner",
             "agent-host.dll",
-            new Dictionary<string, string?>
+            new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixture.Path))
             {
                 ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                 ["RUNNER_RUN_TIMEOUT_SECONDS"] = "60",
-                ["TOPOLOGY_RELEASE_FILE"] = releaseFile,
-                ["TOPOLOGY_INVOCATION_COUNTER"] = invocationCounter,
             },
             "--poll",
             "--server", serverUrl,
@@ -299,12 +295,10 @@ public sealed class TopologyTests
             root,
             "runner",
             "agent-host.dll",
-            new Dictionary<string, string?>
+            new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixture.Path))
             {
                 ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                 ["RUNNER_RUN_TIMEOUT_SECONDS"] = "30",
-                ["TOPOLOGY_RELEASE_FILE"] = releaseFile,
-                ["TOPOLOGY_INVOCATION_COUNTER"] = invocationCounter,
             },
             "--poll",
             "--server", serverUrl,
@@ -314,7 +308,7 @@ public sealed class TopologyTests
             "--git-remote", bareRepository,
             "--workdir", replacementRunnerWork.Path,
             "--claude-cli", fakeCli,
-            "--ttl", "10",
+            "--ttl", "15",
             "--max-parallelism", "1",
             "--poll-seconds", "1");
         await WaitForAuditCountAsync(restartedClient, "run.completed", 1, replacementRunner, TimeSpan.FromSeconds(30));
@@ -351,7 +345,7 @@ public sealed class TopologyTests
         var fakeCli = await CreateFakeCliAsync(fixture.Path);
         var phaseFile = Path.Combine(fixture.Path, "phase");
         var finishFile = Path.Combine(fixture.Path, "finish");
-        var invocationCounter = Path.Combine(fixture.Path, "invocations");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "hold-between-phases"), "");
         var serverPort = FreePort();
         var proxyPort = FreePort();
         var serverUrl = $"http://127.0.0.1:{serverPort}";
@@ -379,13 +373,10 @@ public sealed class TopologyTests
             root,
             "runner",
             "agent-host.dll",
-            new Dictionary<string, string?>
+            new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixture.Path))
             {
                 ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                 ["RUNNER_RUN_TIMEOUT_SECONDS"] = "45",
-                ["TOPOLOGY_PHASE_FILE"] = phaseFile,
-                ["TOPOLOGY_FINISH_FILE"] = finishFile,
-                ["TOPOLOGY_INVOCATION_COUNTER"] = invocationCounter,
             },
             "--poll",
             "--server", proxyUrl,
@@ -840,19 +831,21 @@ public sealed class TopologyTests
               exit 0
             fi
             fixture_dir=$(dirname "$0")
-            TOPOLOGY_INVOCATION_COUNTER=${TOPOLOGY_INVOCATION_COUNTER:-"$fixture_dir/invocations"}
-            TOPOLOGY_RELEASE_FILE=${TOPOLOGY_RELEASE_FILE:-"$fixture_dir/release"}
+            # The daemon also sends short requests to check the sign-in and each configured model.
+            case "${JOB_RESULTS_DIR:-}" in
+              ""|*/.provider-real-probe/*|*/.model-acceptance-probe/*) printf 'OK\n'; exit 0 ;;
+            esac
             input_count=0
-            if [ -f "$TOPOLOGY_INVOCATION_COUNTER" ]; then
-              input_count=$(cat "$TOPOLOGY_INVOCATION_COUNTER")
+            if [ -f "$fixture_dir/invocations" ]; then
+              input_count=$(cat "$fixture_dir/invocations")
             fi
             attempt=$((input_count + 1))
-            printf '%s' "$attempt" > "$TOPOLOGY_INVOCATION_COUNTER"
-            if [ -n "${TOPOLOGY_PHASE_FILE:-}" ]; then
+            printf '%s' "$attempt" > "$fixture_dir/invocations"
+            if [ -f "$fixture_dir/hold-between-phases" ]; then
               printf '{"type":"agent_message","text":"spooled while disconnected"}\n'
               printf '{"type":"tool","name":"transport-fixture"}\n'
-              printf 'ready\n' > "$TOPOLOGY_PHASE_FILE"
-              while [ ! -f "$TOPOLOGY_FINISH_FILE" ]; do
+              printf 'ready\n' > "$fixture_dir/phase"
+              while [ ! -f "$fixture_dir/finish" ]; do
                 sleep 0.05
               done
               mkdir -p "$JOB_RESULTS_DIR"
@@ -861,7 +854,7 @@ public sealed class TopologyTests
               exit 0
             fi
             if [ "$attempt" -eq 1 ]; then
-              while [ ! -f "$TOPOLOGY_RELEASE_FILE" ]; do
+              while [ ! -f "$fixture_dir/release" ]; do
                 sleep 0.05
               done
             fi
@@ -869,7 +862,7 @@ public sealed class TopologyTests
             printf 'artifact from attempt %s\n' "$attempt" > "$JOB_RESULTS_DIR/proof-attempt-$attempt.txt"
             printf '{"type":"agent_message","text":"attempt %s complete"}\n' "$attempt"
             printf '{"type":"tool","name":"fixture-tool","attempt":%s}\n' "$attempt"
-            if [ "${TOPOLOGY_DONE_ON_FIRST:-}" = "1" ] || [ -f "$fixture_dir/done-on-first" ] || [ "$attempt" -ne 1 ]; then
+            if [ -f "$fixture_dir/done-on-first" ] || [ "$attempt" -ne 1 ]; then
               printf '[[TASK_DONE]]\n'
             else
               printf '[[TASK_BLOCKED:bounded-review-reissue]]\n'
@@ -1005,6 +998,7 @@ public sealed class TopologyTests
         TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow.Add(timeout);
+        var published = "nothing";
         while (DateTime.UtcNow < deadline)
         {
             AssertHealthy(process, process.Process.Id);
@@ -1013,10 +1007,12 @@ public sealed class TopologyTests
             if (history is not null
                 && expectedKinds.All(kind => history.Events.Any(item => item.Kind == kind)))
                 return history;
+            if (history is not null)
+                published = string.Join(", ", history.Events.Select(item => $"{item.Kind} {item.PayloadJson}"));
             await Task.Delay(100);
         }
         throw new TimeoutException(
-            $"Task '{taskKey}' did not publish {string.Join(", ", expectedKinds)}. Process output:{Environment.NewLine}{process}");
+            $"Task '{taskKey}' did not publish {string.Join(", ", expectedKinds)}, but {published}. Process output:{Environment.NewLine}{process}");
     }
 
     private static HttpClient Client(string baseUrl)
