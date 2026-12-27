@@ -3742,14 +3742,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   report-validating `node scripts/run-unit-tests.mjs` wrapper. This preserves
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
-  process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
-  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
-  V8 default of a quarter of the limit is too small for the type-check worker
-  of the whole application. It defaults the child environment to
+  process cgroup and its parents. For any finite limit it sets
+  `--max-old-space-size` to 40% of that limit, rounded down to whole MiB and
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size.
+  Node uses the smaller of `memory.max` and `memory.high`, which can leave
+  too little heap for Angular's type-check worker even at a 16 GiB limit.
+  Only below 12 GiB does the wrapper add `--optimize-for-size` and default
+  the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
-  At 12 GiB or above, or when no limit is detected, it uses the standard
-  Angular invocation and inherited environment. The startup line records the
+  With no detected limit it leaves heap sizing to Node. The startup line records the
   detected limit and mode. The merge gate reserves 12 GiB initially for
   `frontend-tests`, then uses the measured `frontend-unit` peak with a
   4 GiB floor and 25% margin.

@@ -1,8 +1,5 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
-import { mkdirSync } from 'fs';
-import * as path from 'path';
-import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
-import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { expect, test, type Page } from '@playwright/test';
+import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 
 /**
  * AGT-5394: the phone view `#/m/<page>`. Four pages behind a navigation bar at
@@ -14,10 +11,6 @@ import { stubMockedStudioSession } from '../helpers/mocked-shell';
  * `JOB_RESULTS_DIR/mobile-shell/`.
  */
 
-const PHONES = [
-  { width: 390, height: 844 },
-  { width: 360, height: 740 },
-];
 const DESKTOP = { width: 1440, height: 900 };
 const PAGES = [
   { id: 'decide', title: 'Decide' },
@@ -25,85 +18,11 @@ const PAGES = [
   { id: 'team', title: 'Team' },
   { id: 'now', title: 'Now' },
 ] as const;
-const RESULTS_DIR = path.join(process.env.JOB_RESULTS_DIR?.trim()
-  ? path.resolve(process.env.JOB_RESULTS_DIR)
-  : path.resolve('test-results'), 'mobile-shell');
 const FULL_STUDIO_KEY = 'atp.studio.mobile.full-studio';
-/** The board, the task list and the live board connection. */
-const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:[/?]|$)|\/api\/v1\/studio\/board|\/hubs\//;
-
-function json(route: Route, body: unknown): Promise<void> {
-  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-}
-
-interface Boot {
-  requests: string[];
-  errors: string[];
-}
-
-/** Load an address as a new document; `goto` to another hash of the same page only changes the hash. */
-async function load(page: Page, address: string): Promise<void> {
-  await page.goto(address);
-  await page.reload();
-}
-
-/** Mock the backend as a signed-in local session and record every request. */
-async function mockBackend(page: Page, options: { networked?: boolean } = {}): Promise<Boot> {
-  const boot: Boot = { requests: [], errors: [] };
-  page.on('request', request => boot.requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
-  page.on('pageerror', error => boot.errors.push(error.stack ?? error.message));
-  await page.route('**/hubs/**', route => route.abort());
-  await page.route('**/update/status', route => json(route, { phase: 'idle', isRunning: false, behindBy: 0 }));
-  await page.route('**/api/**', route => json(route, []));
-  await stubMockedStudioSession(page, { auth: !options.networked });
-  await page.route('**/api/operator/attention/brief', route => json(route, { counts: { questions: 0, accept: 0, stuck: 0 }, items: [], unread: 0 }));
-  await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
-  await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
-  // The desktop reads these as objects when "Open the full Studio" or "/" starts it.
-  await page.route(/\/api\/projects\/[^/]+\/milestones(\?|$)/, route => json(route, fixtureMilestoneList([])));
-  await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, route => json(route, { projects: {} }));
-  await page.route('**/api/runner/orchestrator-feed**', route => json(route, { entries: [], generatedAtUtc: '2026-12-27T09:00:00.000Z' }));
-  await page.route('**/api/cli/quota**', route => json(route, { at: '2026-12-27T09:00:00.000Z', ttlSeconds: 600, snapshots: [] }));
-  await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: 'ws-default', clis: [], cost: null }));
-  return boot;
-}
-
-function boardTraffic(boot: Boot): string[] {
-  return boot.requests.filter(url => BOARD_TRAFFIC.test(url));
-}
-
-async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
-  await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
-}
-
-async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
-  const overflow = await page.evaluate(() => {
-    const width = window.innerWidth;
-    const wide = [...document.querySelectorAll<HTMLElement>('body *')]
-      .filter(element => {
-        const rect = element.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && (rect.right > width + 0.5 || rect.left < -0.5)
-          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]');
-      })
-      .slice(0, 5)
-      .map(element => `${element.tagName.toLowerCase()}.${element.className}`);
-    return { scroll: document.documentElement.scrollWidth - width, wide };
-  });
-  expect(overflow.scroll, `${label}: the document is not wider than the screen`).toBeLessThanOrEqual(0);
-  expect(overflow.wide, `${label}: no element reaches past the screen`).toEqual([]);
-}
+const capture = phoneCapture('mobile-shell');
 
 async function expectPage(page: Page, title: string): Promise<void> {
   await expect(page.getByTestId('mobile-page-title')).toHaveText(title);
-}
-
-async function capture(page: Page, name: string): Promise<void> {
-  mkdirSync(RESULTS_DIR, { recursive: true });
-  // The sheet rises for 0.22 s; capture its resting place.
-  await page.evaluate(() => Promise.all(document.getAnimations()
-    .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
-    .map(animation => animation.finished)));
-  await page.screenshot({ path: path.join(RESULTS_DIR, `${name}.png`) });
 }
 
 for (const phone of PHONES) {
@@ -115,21 +34,21 @@ for (const phone of PHONES) {
       for (const { id, title } of PAGES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
-        await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : 'This page is being built.')).toBeVisible();
+        if (id !== 'read') await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : 'This page is being built.')).toBeVisible();
         await expect(page.getByTestId(`mobile-tab-${id}`)).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('app-shell')).toHaveCount(0);
         await expectNoHorizontalOverflow(page, `#/m/${id}`);
       }
       // A sub-path shows its page without the navigation bar.
-      await load(page, '/#/m/read/agent-studio/two-servers');
-      await expectPage(page, 'Read');
+      await load(page, '/#/m/team/agent-studio/quinn');
+      await expectPage(page, 'Team');
       await expect(page.getByTestId('mobile-tabs')).toHaveCount(0);
-      await expectNoHorizontalOverflow(page, '#/m/read/<project>/<document>');
+      await expectNoHorizontalOverflow(page, '#/m/team/<project>/<member>');
       // Its back button leads up the path and brings the navigation bar back.
       await page.getByTestId('mobile-page-back').tap();
-      await expect(page).toHaveURL(/#\/m\/read\/agent-studio$/);
+      await expect(page).toHaveURL(/#\/m\/team\/agent-studio$/);
       await page.getByTestId('mobile-page-back').tap();
-      await expect(page).toHaveURL(/#\/m\/read$/);
+      await expect(page).toHaveURL(/#\/m\/team$/);
       await expect(page.getByTestId('mobile-tabs')).toBeVisible();
       await page.waitForTimeout(1000);
       expect(boardTraffic(boot), 'board, task list or live board connection').toEqual([]);
@@ -318,8 +237,8 @@ test.describe('screenshots at 390x844', () => {
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
         await capture(page, `page-${id}--${theme}`);
       }
-      await page.goto('/#/m/read/agent-studio/two-servers');
-      await expectPage(page, 'Read');
+      await page.goto('/#/m/team/agent-studio/quinn');
+      await expectPage(page, 'Team');
       await capture(page, `sub-page--${theme}`);
 
       await load(page, '/#/m/decide');

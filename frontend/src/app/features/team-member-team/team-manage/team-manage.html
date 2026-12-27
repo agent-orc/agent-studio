@@ -1,0 +1,195 @@
+<section class="group" aria-labelledby="manage-permission">
+  <h2 id="manage-permission">Permission</h2>
+  <ul>
+    <li data-testid="manage-permission-row">
+      <div class="text">
+        <h3>Team permission</h3>
+        <p>
+          @if (!ready()) { Without it no member starts. }
+          @else if (permissionEndsAt(); as end) {
+            {{ permissionEnded() ? 'Ended' : 'Ends' }} on {{ end | date:'d MMMM, HH:mm' }}. Without it no member starts.
+          } @else { No member has a permission yet. Without it no member starts. }
+        </p>
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn" [appPendingButton]="pending() === 'renew'" pendingLabel="Renewing…" [disabled]="busy()"
+          (click)="run.emit('renew')" data-testid="team-renew">Renew for 7 days</button>
+      </div>
+      @if (verifying() === 'renew') {
+        <div class="below">
+          <p role="status">Renewing needs a fresh second factor.</p>
+          <app-owner-step-up codeLabel="Verify and renew" [disabled]="busy()" (verified)="run.emit('renew')" />
+        </div>
+      }
+      @if (renewed(); as result) {
+        <div class="below renewal" role="status" data-testid="team-grant-renewal">
+          <p>Renewed for {{ result.members }}@if (result.until; as until) { until {{ until | date:'d MMMM, HH:mm' }}}.</p>
+          @for (member of result.skipped; track member.instanceId) {
+            <p><a [href]="member.href">{{ member.displayName }}</a> ({{ member.roleTitle }}) has no access identity. Deactivate and activate this member.</p>
+          }
+        </div>
+      }
+    </li>
+    <li data-testid="manage-stop-row">
+      <div class="text">
+        <h3>Stop the team</h3>
+        <p>Ends all running sessions and starts no new one until you resume.</p>
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn btn--ghost btn--danger" [appPendingButton]="pending() === 'stop'" pendingLabel="Stopping…" [disabled]="busy()"
+          (click)="run.emit('stop')" data-testid="team-stop-all">Stop all members</button>
+      </div>
+      @if (verifying() === 'stop') {
+        <div class="below">
+          <p role="status">Stopping needs a fresh second factor.</p>
+          <app-owner-step-up codeLabel="Verify and stop" [disabled]="busy()" (verified)="run.emit('stop')" />
+        </div>
+      }
+    </li>
+  </ul>
+</section>
+
+<section class="group" aria-labelledby="manage-members">
+  <h2 id="manage-members">Members and roles</h2>
+  <ul>
+    <li data-testid="manage-workspace-row">
+      <div class="text">
+        <h3>Team of the workspace</h3>
+        <p>{{ membersSummary() }}</p>
+      </div>
+      @if (owner()) {
+        <div class="buttons">
+          <button type="button" class="btn" aria-label="Edit the team of the workspace" (click)="openView.emit({ page: 'editor' })">Edit</button>
+          <button type="button" class="btn" aria-label="Evaluate the team of the workspace" (click)="openView.emit({ page: 'evaluation' })">Evaluate</button>
+        </div>
+      }
+    </li>
+    <li data-testid="manage-project-row">
+      <div class="text">
+        <h3>Team of a project</h3>
+        <p>
+          @if (!projects().length) { This workspace has no active project. }
+          @else if (owner()) { Change or evaluate the team of one project, or review how its cards are dispatched. }
+          @else { Review how the cards of one project are dispatched. }
+        </p>
+      </div>
+      @if (project(); as chosen) {
+        <div class="buttons">
+          <select aria-label="Project" data-testid="manage-project" (change)="chooseProject($any($event.target).value)">
+            @for (row of projects(); track row.id) { <option [value]="row.id" [selected]="row.id === chosen.id">{{ row.displayName }}</option> }
+          </select>
+          @if (owner()) {
+            <button type="button" class="btn" [attr.aria-label]="'Edit the team of ' + chosen.displayName" (click)="openView.emit({ page: 'editor:' + chosen.id })">Edit</button>
+            <button type="button" class="btn" [attr.aria-label]="'Evaluate the team of ' + chosen.displayName" (click)="openView.emit({ page: 'evaluation:' + chosen.id })">Evaluate</button>
+          }
+          <button type="button" class="btn" [attr.aria-label]="'Dispatch review of ' + chosen.displayName" (click)="openView.emit({ page: dispatchRoute(chosen.id) })">Dispatch review</button>
+        </div>
+      }
+    </li>
+    <li data-testid="manage-catalogue-row">
+      <div class="text">
+        <h3>Agent roles, templates and skills</h3>
+        <p>{{ catalogueSummary() || 'What a member can be, ready-made teams and what members can do' }}</p>
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn" (click)="openView.emit({ page: 'roles' })">Roles</button>
+        <button type="button" class="btn" (click)="openView.emit({ page: 'catalog' })">Templates</button>
+        <button type="button" class="btn" (click)="openView.emit({ page: 'skills' })">Skills</button>
+      </div>
+    </li>
+    @if (owner()) {
+      <li data-testid="manage-installation-row">
+        <div class="text">
+          <h3>Team of the installation</h3>
+          <p>Members that look after the whole installation</p>
+        </div>
+        <div class="buttons">
+          <button type="button" class="btn" aria-label="Open the team of the installation" (click)="openView.emit({ page: 'installation' })">Open</button>
+        </div>
+      </li>
+      <li data-testid="manage-assignments-row">
+        <div class="text">
+          <h3>Assignments</h3>
+          <p>Research you gave to members of the installation, with its due date and result</p>
+        </div>
+        <div class="buttons">
+          <button type="button" class="btn" [attr.aria-label]="(assignments.open() ? 'Close' : 'Open') + ' assignments'" [attr.aria-expanded]="assignments.open()"
+            (click)="assignments.open() ? assignments.open.set(false) : assignments.show()">
+            <app-disclosure-marker [open]="assignments.open()" />{{ assignments.open() ? 'Close' : 'Open' }}
+          </button>
+        </div>
+        <app-assignment-panel #assignments class="below" [class.below--empty]="!assignments.open()" [opener]="false" />
+      </li>
+    }
+  </ul>
+</section>
+
+<section class="group" aria-labelledby="manage-reviews">
+  <h2 id="manage-reviews">Regular reviews</h2>
+  <ul>
+    <li data-testid="manage-issue-row">
+      <div class="text">
+        <h3>Weekly issue</h3>
+        <p>
+          @if (issue(); as latest) {
+            {{ latest.masthead }}, {{ day(latest.publishedAtUtc || latest.periodStart, 'UTC') }}
+          } @else if (issueFailed()) { The latest issue could not be loaded. }
+          @else if (issue() === null) { No weekly issue has been published yet. }
+          @else { What the team found and changed this week }
+        </p>
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn" aria-label="Open the weekly issue" (click)="openView.emit({ page: 'magazine', issueId: issue()?.id })">Open</button>
+      </div>
+    </li>
+    <li data-testid="manage-limits-row">
+      <div class="text">
+        <h3>Limits</h3>
+        <p>What the line guardian stopped this week</p>
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn" aria-label="Open limits" (click)="openView.emit({ page: 'line-guardian' })" data-testid="guardian-open">Open</button>
+      </div>
+    </li>
+    @if (owner()) {
+      <li data-testid="manage-monthly-row">
+        <div class="text">
+          <h3>Monthly reviews</h3>
+          <p>What People partner suggests for each member, once a month</p>
+        </div>
+        <div class="buttons">
+          <button type="button" class="btn" [attr.aria-label]="(reviewsOpen() ? 'Close' : 'Open') + ' monthly reviews'" [attr.aria-expanded]="reviewsOpen()"
+            (click)="reviewsOpen.set(!reviewsOpen())">
+            <app-disclosure-marker [open]="reviewsOpen()" />{{ reviewsOpen() ? 'Close' : 'Open' }}
+          </button>
+        </div>
+        @if (reviewsOpen()) {
+          <app-team-monthly-reviews class="below" [workspaceId]="workspace().id" [members]="members()"
+            [verification]="verification()" (changed)="changed.emit()" />
+        }
+      </li>
+    }
+  </ul>
+</section>
+
+<section class="group" aria-labelledby="manage-budget">
+  <h2 id="manage-budget">Budget</h2>
+  <ul>
+    <li data-testid="manage-budget-row">
+      <div class="text">
+        <h3>Tokens of this week</h3>
+        @if (ready()) {
+          @let sums = totals();
+          <p>
+            <span data-testid="team-used">{{ sums.used | number }}</span> of
+            <span data-testid="team-pool">{{ sums.pool | number }}</span> used,
+            <span data-testid="team-allocated">{{ sums.allocated | number }}</span> allocated to members
+          </p>
+        } @else { <p>What the members of this workspace used</p> }
+      </div>
+      @if (ready() && totals().pool > 0) {
+        <meter class="below" [max]="totals().pool" [value]="totals().used" aria-label="Tokens used of this week's pool"></meter>
+      }
+    </li>
+  </ul>
+</section>

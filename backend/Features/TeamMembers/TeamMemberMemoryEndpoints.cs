@@ -19,17 +19,28 @@ internal static class TeamMemberMemoryEndpoints
         Func<HttpContext, AccessSecurityStore, HumanPrincipal> owner, bool projectNotes)
     {
         if (projectNotes) MapNotes(group, scope, owner);
-        group.MapGet("/{instanceId}/profile", (string instanceId, HttpContext context,
+        group.MapGet("/{instanceId}/profile", async (string instanceId, HttpContext context,
             AccessSecurityStore security, TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
             TeamMemberNotesService notes, TeamMemberItemStore items, TeamMemberGoalDecisionStore goals,
-            StudioDecisionStore decisions, ITokenPricing pricing, TimeProvider time) => Execute(() =>
+            StudioDecisionStore decisions, ITokenPricing pricing, TeamMemberPlannedModel planned, TimeProvider time) =>
             {
-                owner(context, security);
-                var team = scope(context);
-                var member = activations.RequireInstance(team, instanceId);
-                return Results.Ok(TeamMemberProfile.Read(team, member, scheduling, notes, items, goals, decisions, pricing,
-                    time.GetUtcNow().UtcDateTime, projectNotes));
-            })).RequirePermission(IamPermissions.WorkspaceAdminister);
+                (string Team, TeamMemberActivationV1 Member, TeamMemberProfile Profile)? read = null;
+                var response = Execute(() =>
+                {
+                    owner(context, security);
+                    var team = scope(context);
+                    var member = activations.RequireInstance(team, instanceId);
+                    var profile = TeamMemberProfile.Read(team, member, scheduling, notes, items, goals, decisions, pricing,
+                        time.GetUtcNow().UtcDateTime, projectNotes);
+                    read = (team, member, profile);
+                    return Results.Ok(profile);
+                });
+                if (read is not { Profile.Models.Count: 0 } unrouted) return response;
+                return Results.Ok(unrouted.Profile with
+                {
+                    PlannedModel = await planned.ReadAsync(unrouted.Team, unrouted.Member, context.RequestAborted),
+                });
+            }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         group.MapGet("/{instanceId}/decisions", (string instanceId, HttpContext context,
             AccessSecurityStore security, TeamMemberActivationStore activations, TeamMemberItemStore items,

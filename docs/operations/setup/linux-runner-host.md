@@ -60,9 +60,16 @@ rotation are outside WI-1.
 
 Deploy the updated Task Server and Studio before updating coding and review
 role images on execution hosts. Both adapters in `agent-host` can claim one quota
-probe lease per provider subscription from the Task Server. It reads Claude
-`/usage` and Codex `/status` under its own service account and reports parsed
-windows only. A successful reading counts as fresh for admission for 600 seconds
+probe lease per provider subscription from the Task Server. It reads the usage
+under its own service account and reports parsed windows only. For Claude it sends
+one short request with a configured Claude model (haiku first, then sonnet) and
+reads the `rate_limit_event` line of the answer, so a token from
+`claude setup-token` is enough. This request uses a little of the subscription.
+The host opens the Claude `/usage` window only when a successful answer has no
+usage numbers or no Claude model is configured. If the request fails or takes
+longer than 45 seconds, the host logs and reports
+`The usage request got no answer.` For Codex it reads `/status`.
+A successful reading counts as fresh for admission for 600 seconds
 from its observation by default, and for 2,700 seconds when every window reports
 a percentage below 70. A failed probe leaves that reading valid until its own
 end; `GET /api/v1/quota/readings` reports the failed try in `probeFailedAt`,
@@ -93,7 +100,8 @@ mismatched key returns HTTP 409 (`quota-report-rejected`). Task Server stores
 the reading under the canonical key.
 
 The report includes the actual `observedAt` and either the parsed quota
-reading (CLI version, plan, window labels, used percentages and reset times)
+reading (CLI version, plan, window labels, used percentages and reset times; the plan is
+empty when the reading comes from a Claude request)
 or a short error. The route requires the matching runner identity and provider
 capability; read-only keys cannot report. Each subscription has one active
 probe lease. Studio pulls the Task Server's parsed readings every 30 seconds

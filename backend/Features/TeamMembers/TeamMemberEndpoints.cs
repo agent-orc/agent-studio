@@ -227,8 +227,15 @@ public static class TeamMemberEndpoints
                         StatusCodes.Status422UnprocessableEntity);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
-        teamMembers.MapGet("", (string id, TeamMemberActivationStore store) =>
-            AccessSecurityEndpoints.Execute(() => Results.Ok(store.List(id))));
+        teamMembers.MapGet("", (string id, AccessSecurityStore security, TeamMemberActivationStore store) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                var team = store.List(id);
+                return Results.Ok(team with
+                {
+                    PermissionEndsAtUtc = security.TeamMemberPermissionEnd(team.WorkspaceId, ServingMembers(team)),
+                });
+            }));
 
         teamMembers.MapGet("/budget", (string id, TeamMemberActivationStore store,
             TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, TimeProvider time) =>
@@ -402,15 +409,22 @@ public static class TeamMemberEndpoints
         {
             var owner = AccessSecurityEndpoints.RequireHuman(context, security);
             var workspace = store.List(id);
-            var active = workspace.Instances.Where(instance => instance.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired))
-                .ToDictionary(instance => instance.InstanceId!, StringComparer.Ordinal);
-            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, active.Keys, owner);
+            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, ServingMembers(workspace), owner);
             return Results.Ok(new TeamMemberGrantRenewalResponse(
                 renewed.Select(security.ToStandingGrantResponse).ToList(),
-                skippedIds.Select(instanceId => new TeamMemberGrantSkipResponse(instanceId, active[instanceId].DisplayName,
-                    active[instanceId].Descriptor.Title, AccessSecurityStore.TeamMemberPrincipalNotFoundCode)).ToList()));
+                skippedIds.Select(instanceId =>
+                {
+                    var member = workspace.Instances.First(instance => instance.InstanceId == instanceId);
+                    return new TeamMemberGrantSkipResponse(instanceId, member.DisplayName, member.Descriptor.Title,
+                        AccessSecurityStore.TeamMemberPrincipalNotFoundCode);
+                }).ToList()));
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
+
+    /// <summary>The members whose standing grants a team renewal covers.</summary>
+    private static List<string> ServingMembers(TeamMemberListResponse team) => team.Instances
+        .Where(instance => instance.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired))
+        .Select(instance => instance.InstanceId!).ToList();
 
     private static void MapInstances(RouteGroupBuilder group, bool installation)
     {

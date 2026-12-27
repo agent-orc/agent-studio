@@ -113,8 +113,9 @@ public static class ProjectDocsEndpoints
         // Shared workspace-wide/project-scoped queue. Project filtering is a
         // query because both UI variants intentionally consume the identical
         // projection and ordering policy. Scoped network users only receive
-        // projects assigned to their account.
-        app.MapGet("/api/workbenches", (string? project, HttpContext context,
+        // projects assigned to their account. view=brief answers the small list
+        // of the phone view (AGT-5396); any other value keeps the full answer.
+        app.MapGet("/api/workbenches", (string? project, string? view, HttpContext context,
             WorkbenchCatalogueService workbenches,
             ProjectDocsService docs,
             AgentStudio.Registry.ProjectRegistry projects) =>
@@ -133,7 +134,9 @@ public static class ProjectDocsEndpoints
                     .Where(name => ProjectAccessAuthorization.Allows(human.User, name, projects))
                     .ToList();
             }
-            return Results.Ok(docs.GetWikiWorkbenchOverview(names, requested));
+            return view == "brief"
+                ? Results.Ok(docs.GetWikiWorkbenchBrief(names))
+                : Results.Ok(docs.GetWikiWorkbenchOverview(names, requested));
         });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{id}", (string projectName, string id, ProjectDocsService docs, DossierCardsService cards, WorkbenchRevisionRoundService revisions,

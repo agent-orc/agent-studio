@@ -366,9 +366,31 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
-- `ConnectionStatusService` reports an outage only for a live socket that was
-  started. The phone view starts none, so the offline guard does not refuse its
-  writes.
+- `ConnectionStatusService` reports an outage only for a live connection that
+  was started and then lost. The phone view starts none, so the offline guard
+  lets its writes through.
+
+#### Read page (AGT-5396)
+
+`pages/read/` shows the list and, at `#/m/read/<project>/<document>`, one
+document. Release pages open at `#/m/read/releases/<project>/<version>`, reports
+of team members at `#/m/read/reports/<workspace>/<report>`.
+
+- `ReadingListStore` reads `GET /api/workbenches?view=brief`, then the release
+  pages of each project and the published reports of the last seven days
+  through their existing routes. A source the person may not read adds nothing.
+- The reader shows the full text in `DossierReportFrameComponent` with its
+  `reading` input: the same sandbox and policy, plus one text size, a 16 px
+  margin, and boxes in which wide tables and pictures scroll
+  (`services/sandboxed-html-reading.ts`). Frame and page exchange messages only:
+  text size and start place in, progress out. Markdown uses `cac-markdown`.
+- Answers go through `DossierDecisionStateStore`, as on the desktop: a draft in
+  the browser, then prepare and confirm with `record-only`. After a conflict the
+  document is read again and the answer stays chosen.
+- `ReadingMemoryStore` keeps segment, place, text size and read mark per document
+  under `atp.studio.mobile.reading.v1`, at most 300 documents.
+  `AuthService.logout` deletes the key; an expired session does not.
+- `frontend/e2e/mobile/mobile-read.spec.ts` covers the page at 390x844 and 360x740.
 
 ## Manual task creation
 
@@ -2098,9 +2120,27 @@ Needs you renders policy-provided `ownerOptions` with the recommendation marked;
 the existing repair-card action owns the next step. No client triage rules or
 new owner mutation routes are introduced.
 
+## Team page (AGT-5417)
+
+The Team page (`#/workspace/team`) has two tabs. **People** is the start: the
+chart, the member list, the departments, the team changes and the hiring flow.
+**Manage** (`?tab=manage`, `app-team-manage`) lists the settings in four groups:
+permission, members and roles, regular reviews, and budget. A row names the
+setting, says in one sentence what it does, and opens a page or runs an action.
+The rows for the installation team, assignments and monthly reviews and the
+Edit and Evaluate buttons are for the Owner. The pages for Agent roles,
+templates and skills lead back to Manage, all others to People. When the
+server asks for a second factor on Renew or Stop, the code field opens in that
+row and the action runs after the verification.
+
+A member is overdue when its latest report is older than its report period;
+before the first report the period starts with `activatedAt`. Paused, inactive
+and retired members are never overdue. A member that never ran shows
+`plannedModel` from its profile with the word "planned".
+
 ## Line guardian weekly review (RT-9)
 
-Team opens the project-scoped Line guardian team member section. It shows the six
+**Limits** in the Manage tab opens the project-scoped Line guardian team member section. It shows the six
 Dossier criteria in table order, applied and guardian values, normalized scores,
 editable Owner weights, targets, half-open UTC windows and provenance. The
 latest completed UTC week is the default; a Monday date selects another week.
