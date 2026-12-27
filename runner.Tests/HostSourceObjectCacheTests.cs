@@ -48,6 +48,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
         {
             Environment.SetEnvironmentVariable("HOME", previousHome);
             Environment.SetEnvironmentVariable("XDG_CACHE_HOME", previousXdg);
+            await HostSourceCacheMaintenance.StopAsync(Path.Combine(home, ".cache", "agentstudio", "source", "cache"));
             Directory.Delete(root, recursive: true);
         }
     }
@@ -115,7 +116,11 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
                     () => clock.GetUtcNow().UtcDateTime, CancellationToken.None,
                     cacheRoot: Path.Combine(root, "bad-cache")));
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally
+        {
+            await HostSourceCacheMaintenance.StopAsync(Path.Combine(root, "cache"));
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
@@ -124,6 +129,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
         using var root = new CacheFixture();
         var sha = await root.CreateSubjectAsync();
         await root.MaterializeAsync(sha, Path.Combine(root.Root, "first"));
+        await HostSourceCacheMaintenance.WaitAsync(Path.GetDirectoryName(root.Cache)!);
         var proof = Path.Combine(root.Cache, "source-verified", sha);
         var originalProof = File.ReadAllText(proof);
         var blocked = Path.Combine(root.Root, "blocked");
@@ -186,7 +192,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             async Task<ProcessResult> Run(string cwd, IReadOnlyList<string> args,
                 bool _, CancellationToken ct)
             {
-                if (args[0] == "fetch") fetches++;
+                if (args.Contains("fetch")) fetches++;
                 if (args.Contains("fsck")) damageChecks++;
                 if (args.Contains("fetch.fsckObjects=true")) validations++;
                 return await ProcessRunner.RunAsync("git", args, cwd, ct: ct);
@@ -199,6 +205,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             Assert.False(File.Exists(Path.Combine(first, "skip", "b.txt")));
             Assert.Equal(1, fetches);
             Assert.Equal(1, validations);
+            await HostSourceCacheMaintenance.WaitAsync(cacheRoot);
             await Git(cache, ["fetch", origin, "refs/heads/unrelated:refs/heads/unrelated"]);
 
             var second = Path.Combine(root, "second");
@@ -223,10 +230,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             Assert.Equal(0, damageChecks);
             output.WriteLine($"Warm source median bytes=0 ready_seconds={warmSeconds.Order().ElementAt(2):F3} samples=5");
 
-            var objectFile = Path.Combine(cache, "objects", unrequestedBlob[..2], unrequestedBlob[2..]);
-            File.SetAttributes(objectFile, FileAttributes.Normal);
-            await using (var stream = File.Open(objectFile, FileMode.Open, FileAccess.Write))
-                stream.WriteByte(0);
+            await HostSourceCacheMaintenanceTests.DamagePackedObjectAsync(cache, unrequestedBlob);
 
             var third = Path.Combine(root, "third");
             await HostSourceObjectCache.MaterializeAsync(origin, sha, sha, third,
@@ -234,11 +238,16 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             Assert.Equal(2, fetches);
             Assert.Equal(1, damageChecks);
             Assert.Equal("wanted", File.ReadAllText(Path.Combine(third, "keep", "a.txt")));
+            await HostSourceCacheMaintenance.WaitAsync(cacheRoot);
             Directory.Delete(cache, recursive: true);
             Assert.Equal(unrequestedBlob, (await Git(second, ["rev-parse", "HEAD:skip/b.txt"])).StdOut.Trim());
             Assert.Equal("not in checkout", (await Git(second, ["show", "HEAD:skip/b.txt"])).StdOut.Trim());
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally
+        {
+            await HostSourceCacheMaintenance.StopAsync(Path.Combine(root, "cache"));
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static async Task<ProcessResult> Git(string cwd, IReadOnlyList<string> args)
@@ -281,6 +290,10 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             return ProcessRunner.RunAsync("git", args, cwd, ct: ct);
         }
 
-        public void Dispose() => _root.Delete(recursive: true);
+        public void Dispose()
+        {
+            HostSourceCacheMaintenance.StopAsync(CacheRoot).GetAwaiter().GetResult();
+            _root.Delete(recursive: true);
+        }
     }
 }
