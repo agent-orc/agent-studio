@@ -137,5 +137,13 @@
       ]
     }
   ],
-  "key": "AGT-W3509"
+  "key": "AGT-W3509",
+  "tags": [
+    "operations",
+    "execution-and-runner",
+    "evidence",
+    "decision",
+    "reliability"
+  ],
+  "taggingStatus": "tagged"
 }
