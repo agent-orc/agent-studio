@@ -50,6 +50,7 @@ import { TeamMemberStatsTemplateDirective } from './team-member-stats-template.d
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
+import { TeamMemberControlsComponent } from '../team-member-controls/team-member-controls';
 import { TeamMemberHandoverComponent, type Handover } from '../team-member-handover/team-member-handover';
 import type { ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
@@ -57,7 +58,7 @@ import type { ReviewMember } from '../team-monthly-reviews/team-monthly-reviews'
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -220,11 +221,6 @@ export class TeamMemberTeamViewComponent {
     effect(() => { this.current(); this.pendingChange.set(null); this.pendingRetire.set(null); });
   }
 
-  private refreshOverview(): void {
-    this.load();
-    this.overviewRefresh.update(value => value + 1);
-  }
-
   changeWorkspace(id: string): void {
     this.steering.clear();
     this.manage.clear();
@@ -369,7 +365,8 @@ export class TeamMemberTeamViewComponent {
         { body, headers: changePreviewHeaders(previewId) }));
       if (workspace !== this.workspaceId()) return null;
       this.pendingChange.set(null); this.pendingRetire.set(null);
-      this.refreshOverview();
+      this.load();
+      this.overviewRefresh.update(value => value + 1);
       return answer;
     } catch (failure) {
       if (workspace !== this.workspaceId()) return null;

@@ -35,7 +35,9 @@ export type IconName =
   | 'network'
   | 'ban'
   | 'code'
-  | 'asterisk';
+  | 'asterisk'
+  | 'arrow-up'
+  | 'arrow-down';
 
 /** An icon and the words beside it, kept apart so a template renders both. */
 export interface IconText {

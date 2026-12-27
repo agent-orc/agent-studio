@@ -44,8 +44,14 @@ provide the repository URL; the selected host resolves its own checkout.
 6. Choose **Create project**.
 
 There is no project-source selection or Project Sources administration step.
-Local project onboarding is the available product workflow. A repository URL
-does not by itself create a managed checkout.
+Local project onboarding is the available product workflow.
+
+On the networked profile, the Owner needs only the repository URL. Studio
+clones it while it creates the project. A private GitHub repository works when
+the connected [GitHub App](github-app.md) covers it. If the clone fails, no
+project is created, the dialog keeps your entries, and the message names the
+cause and the next action. See
+[Project checkouts](networked-task-server.md#project-checkouts).
 
 After creation, Studio opens the project's Settings as its setup view. The
 Projects page portfolio and the Workspaces list show it immediately, and its
@@ -63,10 +69,14 @@ and the resulting path in Project basics.
 The checkout lands in `repository-checkouts/<project id>` next to the task
 store and becomes the project's repository path and CLI working directory.
 The clone uses the project's verified first-run credential when one exists,
-and the host's own Git access otherwise.
+then a token of the connected GitHub App for this repository, and the host's
+own Git access otherwise.
 
-A URL project that still has no server checkout shows one notice with
-**Create server checkout** in **Project Settings → Project basics**, above
+When you add or change the repository URL in **Project basics** and the project
+has no server checkout, saving starts the checkout on either profile.
+
+A URL project that still has no server checkout, for example after a failure,
+shows one notice with **Create server checkout** or **Try again** in **Project Settings → Project basics**, above
 the board, and on each of its Ready cards, before its first card can run
 into `server-checkout-missing`. The same action is available for any project
 from the first-run checklist, whose project selector also verifies

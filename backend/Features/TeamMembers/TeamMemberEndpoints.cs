@@ -1,4 +1,5 @@
 using AgentStudio.DecisionRecords;
+using AgentStudio.Clients;
 using AgentStudio.Security;
 using AgentStudio.Quota;
 using AgentStudio.Magazine;
@@ -366,14 +367,22 @@ public static class TeamMemberEndpoints
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
         teamMembers.MapPost("/{teamMemberId}/run-now", (string id, string teamMemberId, HttpContext context,
-            AccessSecurityStore security, TeamMemberSweepCoordinator sweeps) =>
+            AccessSecurityStore security, TeamMemberSweepCoordinator sweeps, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 security.RequireTeamMemberOwner(owner);
-                return sweeps.RequestRun(id, teamMemberId, DateTime.UtcNow)
-                    ? Results.Accepted() : Results.Conflict(new { error = "team-member-not-running" });
+                var (refusal, request) = sweeps.RequestRun(id, teamMemberId, time.GetUtcNow().UtcDateTime);
+                return refusal is not null
+                    ? Results.Conflict(TeamMemberRunRefusalResponse.For(refusal))
+                    : Results.Accepted(value: new TeamMemberRunAcceptedResponse(TeamMemberLatestRun.Planned, request!.At));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
+        teamMembers.MapGet("/{teamMemberId}/latest-run", (string id, string teamMemberId, TeamMemberActivationStore activations,
+            TeamMemberSchedulingService scheduling, TeamMemberSweepCoordinator sweeps, TeamMemberReportStore reports,
+            ClientIdentityStore clients, TimeProvider time) => AccessSecurityEndpoints.Execute(() =>
+                Results.Ok(TeamMemberLatestRun.Read(id, teamMemberId, time.GetUtcNow().UtcDateTime, activations,
+                    scheduling, sweeps, reports, clients))))
+            .RequirePermission(IamPermissions.WorkspaceRead);
 
         MapChange(teamMembers, "pause", (store, id, teamMemberId, request, owner) => store.Pause(id, teamMemberId, request, owner));
         MapChange(teamMembers, "resume", (store, id, teamMemberId, request, owner) => store.Resume(id, teamMemberId, request, owner));

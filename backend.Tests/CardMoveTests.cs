@@ -68,7 +68,8 @@ public sealed class CardMoveTests : IDisposable
         var authority = new AttemptAuthorityService(config, NullLogger<AttemptAuthorityService>.Instance, () => Now);
         var moves = new CardMoveService(store, scanner, timeline, authority, new PickupLockFile(NullLogger<PickupLockFile>.Instance),
             quota, caps, policy, fallback, routing, hosts, new ProviderFitRegistry(NullLogger<ProviderFitRegistry>.Instance),
-            new DispatchStore(config), _clock);
+            new DispatchStore(config),
+            new RemoteDispatchRejectionStore(NullLogger<RemoteDispatchRejectionStore>.Instance, scanner), _clock);
         var selection = new ModelSelectionService(quota, caps, fallback,
             new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config), projects,
             timeProvider: _clock, ledger: adapter, policy: policy, cardMoves: () => moves);
@@ -165,6 +166,30 @@ public sealed class CardMoveTests : IDisposable
             Assert.Equal(2, events.Length);
             Assert.All(events, e => Assert.Equal("decision", e.Details!["decisionRecordId"]));
         }
+    }
+
+    [Fact]
+    public void CardMove_apply_and_undo_drop_only_the_refusal_of_the_route_they_leave()
+    {
+        var fixture = Fixture();
+        var refusals = new RemoteDispatchRejectionStore(NullLogger<RemoteDispatchRejectionStore>.Instance);
+        void Refuse(string code, SelectionRoute? route = null) => refusals.Record(fixture.Card, "runner", "host", code,
+            "refused", Now, route is null ? null : CapabilityProtocol.ModelAcceptance(route.CliType, route.Model!));
+        RemoteDispatchRejection? Stored() => RemoteDispatchRejectionStore.Read(fixture.Card.FolderPath);
+
+        Refuse("host-capability-missing", From);
+        var move = Assert.IsType<CardMove>(fixture.Moves.Apply(Request(fixture.Card), "operator").Move);
+        Assert.Null(Stored());
+
+        Refuse("host-model-unavailable", To);
+        Assert.Single(fixture.Moves.Active());
+        Assert.NotNull(Stored());
+        fixture.Moves.Undo(move.Id, "operator");
+        Assert.Null(Stored());
+
+        Refuse("host-disk-pressure");
+        Assert.NotNull(fixture.Moves.Apply(Request(fixture.Card) with { RoundId = "round-2" }, "operator").Move);
+        Assert.Equal("host-disk-pressure", Stored()?.Code);
     }
 
     // The current production catalogue publishes differing thinking levels.

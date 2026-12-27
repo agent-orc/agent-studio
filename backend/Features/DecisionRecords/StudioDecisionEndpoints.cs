@@ -201,12 +201,12 @@ internal static class StudioDecisionEndpoints
             : Results.Conflict(new { error = "decision-changed", message = "The decision changed. Reload it before overriding." });
     }
 
-    internal static IReadOnlyList<TeamDecisionEntry> TeamEntries(HttpContext context, StudioDecisionStore store,
+    internal static IReadOnlyList<TeamDecisionEntry> TeamEntries(AccessViewer viewer, StudioDecisionStore store,
         ProjectRegistry projects, bool owner)
     {
         var seen = owner ? store.SeenTeamChanges() : [];
         var team = store.TeamDecisions(approvals: owner)
-            .Where(record => CanRead(context, record, projects)
+            .Where(record => CanRead(viewer, record, projects)
                 && (record.Timeline[0].TeamChange is not null || record.Status == StudioDecisionStatuses.Open))
             .Select(record =>
             {
@@ -217,7 +217,7 @@ internal static class StudioDecisionEndpoints
                     first.TeamHireApproval);
             });
         // AGT-4980: a revert proposal stays pinned until its addressee has decided it.
-        var reverts = store.RevertProposals().Where(record => CanRead(context, record, projects))
+        var reverts = store.RevertProposals().Where(record => CanRead(viewer, record, projects))
             .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind,
                 record.Timeline[0].AtUtc, record.Status == StudioDecisionStatuses.Open, 0, null)
             {
@@ -239,16 +239,16 @@ internal static class StudioDecisionEndpoints
         return store.Read(id) is { } record && CanRead(context, record, projects) ? record.Id : null;
     }
 
-    internal static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)
-        => CanReadProject(context, record.Project, projects);
+    internal static bool CanRead(AccessViewer viewer, StudioDecisionRecord record, ProjectRegistry projects)
+        => CanReadProject(viewer, record.Project, projects);
 
-    internal static bool CanReadProject(HttpContext context, string? project, ProjectRegistry projects)
+    internal static bool CanReadProject(AccessViewer viewer, string? project, ProjectRegistry projects)
     {
-        if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
+        if (viewer.Access is { } access)
             return project is not null
                 ? access.AllowsProject(IamPermissions.ProjectRead, project)
                 : access.Allows(IamPermissions.WorkspaceRead, PermissionTarget.WorkspaceWide);
 
-        return ProjectAccessAuthorization.ShowsProject(context, project, projects);
+        return ProjectAccessAuthorization.ShowsProject(viewer, project, projects);
     }
 }

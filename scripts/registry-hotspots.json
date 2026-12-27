@@ -543,10 +543,10 @@
     },
     {
       "path": "docs/operations/operator-api.md",
-      "status": "measured-backlog",
-      "strategy": "Every card that adds an operator route or a studio-op command edits this page. Move Capacity with the Shared Claude limit, Queue evidence with Claim decisions and Ready queue order, Runner hosts, and Attention with the Decision Desk sections into linked route pages under docs/operations/operator-api/. Keep the need-to-command table and Access and confirmation levels here as the entry point, and preserve the existing section anchors.",
-      "lines": 968,
-      "bytes": 60955
+      "status": "split-by-feature",
+      "strategy": "AGT-5446: keep the shared conventions, the need-to-command table, Access and confirmation levels and the existing route sections in this page as the entry point. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section to its own page when a card next changes it, such as Capacity with the Shared Claude limit, Queue evidence with Claim decisions and Ready queue order, Runner hosts, the team brief, or Attention with the Decision Desk sections. Preserve the existing section anchors.",
+      "lines": 974,
+      "bytes": 61227
     }
   ]
 }

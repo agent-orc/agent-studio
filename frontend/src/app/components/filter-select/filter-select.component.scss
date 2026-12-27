@@ -10,7 +10,7 @@
 .filter-select select {
   min-width: 160px;
   max-width: 260px;
-  min-height: 28px;
+  min-height: var(--filter-select-min-height, 28px);
   padding-inline: var(--studio-spacing-2);
   background: var(--studio-bg-surface);
   color: var(--studio-fg);

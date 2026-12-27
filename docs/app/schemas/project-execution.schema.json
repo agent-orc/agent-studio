@@ -152,7 +152,7 @@
       }
     },
     "integrationBuild": {
-      "description": "Path-scoped build indices and preparation commands for integration compile checks only. Unmapped inputs keep the full build.",
+      "description": "Path-scoped build indices and preparation commands for integration compile checks. Fast reviews use the same build scopes. Unmapped inputs keep the full build.",
       "type": "array",
       "items": {
         "type": "object",

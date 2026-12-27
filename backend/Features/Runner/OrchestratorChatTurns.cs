@@ -548,7 +548,8 @@ public sealed class OrchestratorChatTurnService : IDisposable
         lock (_followUpGate)
         {
             // AGT-5106: a message from another sender waits in the queue instead of steering.
-            if (RunningTurn(context.Value) is not { Control: { CanSteer: true } steerable } running
+            // AGT-5437: so does an artifact request, because a session cannot write its files.
+            if (request.Artifact || RunningTurn(context.Value) is not { Control: { CanSteer: true } steerable } running
                 || running.Sender != sender)
                 return QueueLocked(store, projectName, watchPath, request, clientId, context, sender);
             control = steerable;
@@ -703,7 +704,8 @@ public sealed class OrchestratorChatTurnService : IDisposable
             if (!listed.IsQueued)
                 listed = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.Queued, null)!;
             // TM-12: a session that steers takes the message into the running turn without a stop.
-            if (running?.Control is { CanSteer: true } && listed.IsQueued)
+            // AGT-5437: an artifact request stops that turn instead and runs in its own process.
+            if (running?.Control is { CanSteer: true } && listed.IsQueued && !listed.Request.Artifact)
                 steered = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.InTurn, null);
             else
                 running?.ClaimFollowUps();

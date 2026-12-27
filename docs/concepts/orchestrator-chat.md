@@ -708,9 +708,9 @@ entry's `RootPath`, the project's registry `RepositoryPath`, then the operating
 system temporary directory. The final fallback emits a warning containing the
 project and the missing-path reason. Local Codex chat one-shots pass
 `--skip-git-repo-check` because the chat sandbox is read-only and a missing Git
-checkout must not block a Q&A turn. A project chat turn on Claude or Codex may
-write artifacts into one fresh scratch folder outside the checkout; nothing else
-becomes writable. The posture, validation, versions and routes are in
+checkout must not block a Q&A turn. A project chat turn sent with the Artifact
+switch on may, on Claude or Codex, write artifacts into one fresh scratch folder
+outside the checkout; nothing else becomes writable. The posture, validation, versions and routes are in
 [Chat artifacts](../system/contracts/studio-data-repository.md#chat-artifacts) (AGT-5165).
 
 Every side-sheet chat read and send response includes an `executionContext`
@@ -799,8 +799,24 @@ Otherwise only the owner's turns run in a session, on the host's own
 sign-in: a signed-in owner, or the workstation's user when nobody is signed
 in. Every other turn stays one-shot. A remote turn carries a `session` block
 in its work item (`conversationKey`, `contextHash`, `refreshPrompt`,
-`userText`) when the setting is on and the turn is streamed; the Runner runs
-it on its own sign-in, as it runs one-shot turns.
+`userText`, and `artifactNotes` when there are any) when the setting is on and
+the turn is streamed; the Runner runs it on its own sign-in, as it runs
+one-shot turns.
+
+A message sent with the Artifact switch on (`artifact: true`, AGT-5437) runs
+one-shot on Claude and Codex, because a session keeps the read-only posture it
+was opened with. The Runner logs `project-chat-session-skipped …
+reason=artifacts`. The open session stays open and continues with the next
+normal turn, whose prompt starts with a note about each artifact turn the
+session was not told about yet: the user text (at most 300 characters) and
+name, version and kind of each stored artifact. Studio builds the notes from
+the last 60 transcript turns, for the Studio chat and each team member
+separately (`artifactNotes`: `{ turnId, text }`); the session keeps which ones
+it was told, so a note arrives once and survives an API restart. A new session
+reads the transcript instead. An artifact request is never steered into a
+running session turn: Enter queues it, and Send now stops the running turn.
+Queued messages that go out as one turn make an artifact turn when one of them
+is an artifact request.
 
 A conversation is a context plus team member instance, and on the
 workstation also the sign-in binding. It has at most one session. The

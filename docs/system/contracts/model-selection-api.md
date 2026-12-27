@@ -205,7 +205,9 @@ The backend owns `.runtime/quota-distribution/card-moves.json` in the task
 repository. A move has a stable ID, project and card key, target CLI, model and
 thinking level, UTC expiry, optional usage-percent ceiling, round and decision
 record references, reason, actor and creation time. Ended records retain their
-end reason and timestamp. Card route fields remain untouched.
+end reason and timestamp. Card route fields remain untouched. Applying or ending
+a move clears the Ready card's `remoteDispatchRejection` when it belongs to the
+model or provider the card leaves (AGT-5515).
 
 All three operations require `workspace.operate`. The two writes use operator
 operation `routing.distribution.apply` (T1, free confirmation level).

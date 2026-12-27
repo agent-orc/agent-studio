@@ -205,7 +205,11 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         var request = Request(new string('a', 40), []) with
         {
             SuiteSelection = new(["frontend-unit"], ["backend-routine"],
-                ["Only frontend/ changed."]) { AttemptedSuites = ["frontend-unit"] },
+                ["Only frontend/ changed."])
+                {
+                    AttemptedSuites = ["frontend-unit"],
+                    OmittedBuilds = [new("dotnet build app.sln", "No scope selects it.")],
+                },
         };
         var now = new DateTime(2026, 11, 24, 12, 0, 0, DateTimeKind.Utc);
         var file = await RemoteReviewReportEvidence.WriteAsync(_root, "selection", "subject",
@@ -213,6 +217,7 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         var report = await File.ReadAllTextAsync(Path.Combine(_root, file));
         Assert.Contains("Suites ran: frontend-unit", report);
         Assert.Contains("Suites omitted: backend-routine", report);
+        Assert.Contains("Build commands omitted: dotnet build app.sln: No scope selects it.", report);
         var evidence = AgentStudio.TestRuns.TaskScopedTestEvidenceReader.Read(Job(_root));
         Assert.Contains(evidence.Sources, item => item.Reason.Contains("Suites ran: frontend-unit", StringComparison.Ordinal)
             && item.Reason.Contains("Suites omitted: backend-routine", StringComparison.Ordinal));

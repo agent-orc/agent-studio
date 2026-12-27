@@ -28,8 +28,7 @@ import { QuotaApiService, type ProjectCliQuotaWaitPolicy } from '../../../../fea
 // which closes a runtime cycle when Project Settings mounts in Project Hub.
 import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
-import type { CliType } from '../../../../models/task.model';
-import { CLI_TYPES } from '../../../../models/task.model';
+import { CLI_TYPES, type CliType } from '../../../../models/task.model';
 import { cliTypeLabel } from '../../../../services/format.util';
 import {
   WorkspaceOrchestratorSettingsService,
@@ -40,10 +39,7 @@ import { ParallelExecutionCardComponent } from '../parallel-execution-card/paral
 import { BriefCheckSettingsCardComponent } from '../brief-check-settings-card/brief-check-settings-card';
 import { ProjectBasicsCardComponent } from '../project-basics-card/project-basics-card.component';
 import { ProjectUrlsPanelComponent } from '../project-urls-panel/project-urls-panel.component';
-import {
-  ProjectBuildProfileNoticeComponent,
-  type BuildProfileGateSummary,
-} from '../project-build-profile-notice/project-build-profile-notice.component';
+import { ProjectBuildProfileNoticeComponent, type BuildProfileGateSummary } from '../project-build-profile-notice/project-build-profile-notice.component';
 import { ProjectBuildProfileContradictionNoticeComponent } from '../project-build-profile-contradiction-notice/project-build-profile-contradiction-notice.component';
 import { RetentionRulesTableComponent } from '../../../retention/components/retention-rules-table/retention-rules-table.component';
 import { ProjectExecutionDefinitionComponent } from '../project-execution-definition/project-execution-definition';
@@ -54,6 +50,7 @@ import { QualityStudioConnectionSettingsComponent } from '../quality-studio-conn
 import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/incident-webhook-settings.component';
 import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
 import { AcceptanceRailSettingsComponent } from '../acceptance-rail-settings/acceptance-rail-settings';
+import { GreenDeployReleaseSettingsComponent } from '../green-deploy-release-settings/green-deploy-release-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
@@ -89,6 +86,7 @@ interface WorkspaceListItemLite {
     StatusIndicatorComponent,
     DeployClassSettingsComponent,
     AcceptanceRailSettingsComponent,
+    GreenDeployReleaseSettingsComponent,
     ProjectDetailComponent,
     CliModelSelectorComponent,
     TooltipDirective,
