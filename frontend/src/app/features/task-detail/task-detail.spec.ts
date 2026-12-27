@@ -315,3 +315,23 @@ describe('TaskDetailComponent Enter shortcut (AGT-3828)', () => {
     } finally { usage.remove(); fixture.destroy(); }
   });
 });
+
+describe('TaskDetailComponent project change (AGT-5439)', () => {
+  it('shows the server message of a refused change', () => {
+    const errorMsg = signal<string | null>(null);
+    const projectChanged = { emit: vi.fn() };
+    const message = 'AGT-1 has a running agent (run-7).';
+    const component = Object.assign(Object.create(TaskDetailComponent.prototype), {
+      detail: () => ({ info: { id: 'AGT-1', watchPath: '/workspace' } }),
+      jobService: { changeProject: () => throwError(() => ({ status: 409, error: { error: 'live-run', message } })) },
+      errorDialog: { show: vi.fn() },
+      errorMsg,
+      projectChanged,
+    });
+
+    component.onProjectChange('/other');
+
+    expect(errorMsg()).toBe(message);
+    expect(projectChanged.emit).not.toHaveBeenCalled();
+  });
+});

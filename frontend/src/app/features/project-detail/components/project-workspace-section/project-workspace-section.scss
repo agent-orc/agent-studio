@@ -27,7 +27,7 @@
   color: var(--studio-fg-muted);
   font-size: var(--studio-compat-type-13);
 }
-.pws__error { color: var(--studio-error); }
+.pws__error { color: var(--studio-error); white-space: pre-line; overflow-wrap: anywhere; }
 
 .pws__danger {
   margin-top: var(--studio-compat-space-5);

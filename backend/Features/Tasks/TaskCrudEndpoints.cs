@@ -1300,7 +1300,7 @@ public static partial class TaskCrudEndpoints
             return Results.Ok(new { priority = req.Priority, position });
         });
 
-        group.MapPost("/{jobId}/change-project", (string jobId, string? project, string? watchPath, ChangeProjectRequest req, HttpContext ctx, TaskStateMachine states, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPost("/{jobId}/change-project", async (string jobId, string? project, string? watchPath, ChangeProjectRequest req, HttpContext ctx, TaskStateMachine states, TaskScannerService scanner, RunLeaseService leases, AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             // The target project is likewise addressable by a path-free handle;
@@ -1314,8 +1314,22 @@ public static partial class TaskCrudEndpoints
             if (!ProjectAccessAuthorization.AllowsTasks(ctx, [target.Id], IamPermissions.ProjectCardsWrite, projects)
                 || ProjectAccessAuthorization.IsProductRoleIn(ctx, target.Id))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            var success = states.ChangeProject(jobId, targetWatchPath, watchPath);
-            return success ? Results.Ok() : Results.BadRequest("Failed to change project");
+            // AGT-5439: a new key would orphan the run filed under the old one.
+            // The claim gate keeps a runner from claiming the card in between.
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            try
+            {
+                if (scanner.FindJob(jobId, watchPath) is { } card && leases.FindLive(card).Lease is { } live)
+                    return Results.Json(new
+                    {
+                        error = "live-run",
+                        message = $"{(string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key)} has a running agent ({live.AttemptId ?? live.LeaseId}). "
+                            + "Stop the run or wait until it has ended, then change the project.",
+                    }, statusCode: StatusCodes.Status409Conflict);
+                var success = states.ChangeProject(jobId, targetWatchPath, watchPath);
+                return success ? Results.Ok() : Results.BadRequest("Failed to change project");
+            }
+            finally { LeaseEndpoints.ClaimGate.Release(); }
         });
 
         static IResult RoutingWriteResult(bool applied, string jobId, string? watchPath, TaskScannerService scanner)
