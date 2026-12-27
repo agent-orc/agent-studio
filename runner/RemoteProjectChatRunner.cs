@@ -140,7 +140,9 @@ public sealed class RemoteProjectChatRunner
                 _ => ParseCodex(process, work.Model!),
             };
             capture?.Finish(parsed.Success ? "completed" : "failed");
-            var artifacts = parsed.Success && artifactScratch is not null ? CollectArtifacts(artifactScratch) : null;
+            var artifacts = !parsed.Success || !artifactTurn ? null
+                : artifactScratch is not null ? CollectArtifacts(artifactScratch)
+                : [new("artifacts", Rejection: "No artifact was saved: the folder for its files could not be created.")];
             return await CompleteAsync(
                 work, parsed.Success, parsed.ReplyText, parsed.ErrorMessage,
                 parsed.TokenUsage?.Model ?? work.Model, parsed.TokenUsage, executionContext, shutdown,
@@ -251,8 +253,8 @@ public sealed class RemoteProjectChatRunner
             executionContext = new ChatExecutionContext("remote", _options.Hostname, prepared.RepoPath,
                 prepared.Branch, prepared.HeadSha, "ready", DateTime.UtcNow);
             var context = ExecutionContextBlock(prepared);
-            var prompt = ChatSessionPrompts.Select(session.Fresh, session.ContextHash, turn.ContextHash,
-                context + work.Prompt, turn.RefreshPrompt, turn.UserText);
+            var prompt = session.PromptFor(turn.ContextHash, context + work.Prompt, turn.RefreshPrompt, turn.UserText,
+                turn.ArtifactNotes);
             if (!session.Fresh && checkout.Head != prepared.HeadSha) prompt = context + prompt;
 
             var environment = ReadOnlyCarTurn.OutputCapEnvironment(cliType, null) ?? new Dictionary<string, string>();
@@ -290,15 +292,14 @@ public sealed class RemoteProjectChatRunner
                 return null;
             }
 
-            session.Fresh = false;
-            session.ContextHash = turn.ContextHash;
+            session.Received(turn.ContextHash, turn.ArtifactNotes);
             checkout.Head = prepared.HeadSha;
             var result = observer.Result();
             var error = outcome.Stopped ? "The chat turn was stopped."
                 : outcome.TimedOut ? "The chat turn did not finish in time." : result.Error;
             capture?.Finish(outcome.Stopped ? "cancelled" : error is null && result.Success ? "completed" : "failed");
             return await CompleteAsync(work, result.Success && !outcome.TimedOut && !outcome.Stopped, result.Reply,
-                error, work.Model, result.Usage, executionContext, shutdown, result.ProviderThreadId,
+                error, work.Model, result.Usage, executionContext, shutdown, result.ProviderThreadId ?? session.ProviderThreadId,
                 firstEventAt: observer.FirstEventAt, firstTextAt: observer.FirstTextAt,
                 session: new RemoteChatSessionState(observer.CanSteer, Drain(deliveries)));
         }

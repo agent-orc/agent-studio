@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 using CodingAgentRunner.Events;
 using CodingAgentRunner.Sessions;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,8 @@ internal sealed class PooledChatSession(string key, ChatSessionSpec spec, ChatCl
     private ChatSessionTurn? _active;
     private int _processId;
     private int _closed;
+    private string? _providerThreadId;
+    private readonly HashSet<string> _toldArtifactTurns = new(StringComparer.Ordinal);
 
     internal string Key { get; } = key;
     internal ChatSessionSpec Spec { get; } = spec;
@@ -26,9 +29,9 @@ internal sealed class PooledChatSession(string key, ChatSessionSpec spec, ChatCl
     /// <summary>A host resource that lives as long as the session, such as a Runner checkout.</summary>
     internal IDisposable? Resource { get; } = resource;
     /// <summary>True until a turn ran: the first turn sends the complete prompt.</summary>
-    internal bool Fresh { get; set; } = true;
+    internal bool Fresh { get; private set; } = true;
     /// <summary>Hash of the context evidence and member instructions the CLI last saw.</summary>
-    internal string? ContextHash { get; set; }
+    private string? _contextHash;
     internal bool Busy { get; set; } = true;
     internal DateTimeOffset LastUsed { get; set; }
     internal Task? Reader { get; set; }
@@ -43,6 +46,32 @@ internal sealed class PooledChatSession(string key, ChatSessionSpec spec, ChatCl
     /// <summary>Process id of the session's CLI, once a turn started it.</summary>
     internal int? ProcessId => Volatile.Read(ref _processId) is var pid and > 0 ? pid : null;
     internal bool Closed => Volatile.Read(ref _closed) != 0;
+    /// <summary>The CLI's own id of this session. Codex names it once, with the first turn.</summary>
+    internal string? ProviderThreadId
+    {
+        get => Volatile.Read(ref _providerThreadId);
+        set => Volatile.Write(ref _providerThreadId, value);
+    }
+
+    /// <summary>
+    /// The prompt of the conversation's next turn. The complete prompt carries the transcript; a
+    /// later one starts with a note about each artifact turn this session was not told about yet.
+    /// </summary>
+    internal string PromptFor(string contextHash, string fullPrompt, string refreshPrompt, string userText,
+        IReadOnlyList<ChatArtifactNote>? artifactNotes)
+    {
+        var prompt = ChatSessionPrompts.Select(Fresh, _contextHash, contextHash, fullPrompt, refreshPrompt, userText);
+        return Fresh ? prompt : ChatSessionPrompts.WithArtifactNotes(prompt,
+            (artifactNotes ?? []).Where(note => !_toldArtifactTurns.Contains(note.TurnId)).ToArray(), userText);
+    }
+
+    /// <summary>Record that the CLI received the prompt of <see cref="PromptFor"/>.</summary>
+    internal void Received(string contextHash, IReadOnlyList<ChatArtifactNote>? artifactNotes)
+    {
+        Fresh = false;
+        _contextHash = contextHash;
+        foreach (var note in artifactNotes ?? []) _toldArtifactTurns.Add(note.TurnId);
+    }
 
     internal void Started(int processId) => Volatile.Write(ref _processId, processId);
     internal void MarkClosed() => Volatile.Write(ref _closed, 1);
@@ -126,6 +155,7 @@ internal sealed class ChatSessionPool : IAsyncDisposable
             await foreach (var evt in session.Session.Events.ConfigureAwait(false))
             {
                 if (evt is CliRunEvent.RunStarted started) session.Started(started.ProcessId);
+                if (evt is CliRunEvent.SessionStarted { SessionId.Length: > 0 } named) session.ProviderThreadId = named.SessionId;
                 session.Active?.Observe(evt);
             }
         }

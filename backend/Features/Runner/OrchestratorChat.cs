@@ -399,6 +399,13 @@ public record OrchestratorChatTurn
     public IReadOnlyList<ChatArtifactOutcome>? Artifacts { get; init; }
 
     /// <summary>
+    /// True on the reply of an artifact turn: it ran in its own process, so the
+    /// conversation's open session is told about it with its next turn (AGT-5437).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ArtifactTurn { get; init; }
+
+    /// <summary>
     /// The structured question the reply asked in a fenced
     /// <c>studio-question</c> block (CH-9). Null on user turns and on replies
     /// without a valid block.
@@ -440,7 +447,8 @@ internal sealed record OrchestratorChatPromptComposition(
     string Preamble,
     string Grounds,
     string Continuity,
-    ChatSessionMember? Member);
+    ChatSessionMember? Member,
+    string HintedPrompt);
 
 /// <summary>
 /// Reference to a file attachment that was part of the user's message.
@@ -495,7 +503,9 @@ public sealed record SendOrchestratorChatRequest(
     ChatQuestionAnswer? Answer = null,
     string? CliType = null,
     ChatRecipientChoice? Recipient = null,
-    ChatHandoverChoice? Handover = null);
+    ChatHandoverChoice? Handover = null,
+    // AGT-5437: the message was sent with the Artifact switch on; see OrchestratorChatService.ArtifactProject.
+    bool Artifact = false);
 
 /// <summary>
 /// Structured navigation context the frontend ships with every project-chat
@@ -907,8 +917,10 @@ public class OrchestratorChatService
             : null;
         try
         {
-            var priorTurns = await ReadAsync(projectName, watchPath, context, opinion is null ? 12 : 1000, ct).ConfigureAwait(false);
-            if (opinion is not null) priorTurns = opinion.Before(priorTurns);
+            var history = await ReadAsync(projectName, watchPath, context,
+                opinion is null ? ChatArtifactNotes.HistoryTurns : 1000, ct).ConfigureAwait(false);
+            if (opinion is not null) history = opinion.Before(history);
+            var priorTurns = opinion is null ? history.TakeLast(12).ToArray() : history;
             var recipientContext = _recipients?.ReadContext(projectName, watchPath, context);
             ChatRecipientSelection recipient;
             string? handoverBrief = null;
@@ -968,15 +980,26 @@ public class OrchestratorChatService
                     : userTurn with { SendContext = new(req.NavigationContext, req.ContextEnvelope) }, ct).ConfigureAwait(false);
             timing.SetReplyOpening(recipient.OpeningLine, member is not null);
 
+            // AGT-5165 and AGT-5437: only a message sent with the Artifact switch on gets a fresh
+            // scratch folder and its own process. Every other turn may use the open session.
+            // An independent opinion stores no artifact, so it gets neither the folder nor the switch hint.
+            var offersArtifacts = independent ? null : ArtifactProject(projectName);
+            var artifactProject = req.Artifact ? offersArtifacts : null;
+            var artifactNotes = ChatArtifactNotes.For(history.TakeLast(ChatArtifactNotes.HistoryTurns).ToArray(), member?.InstanceId);
+            var selectedCli = requestedCli;
+            var onRunner = false;
+            // Another CLI has no scratch folder: its turn runs like a normal one.
+            bool RanAsArtifactTurn() => artifactProject is not null && ChatArtifactSandbox.Supports(selectedCli)
+                && (onRunner || localArtifactScratch is not null);
+
             void RecordSelectedModel(string cli, string model, string? thinking)
             {
+                selectedCli = cli;
                 if (runId is not null && (cli != requestedCli || model != requestedModel || thinking != thinkingLevel))
                     memberGrounds!.RecordSelectedModel(runId, cli, model, thinking);
             }
 
             var workingDirectory = ResolveWorkingDirectory(projectName, watchPath);
-            // AGT-5165: a project chat turn may write artifacts into a fresh scratch folder.
-            var artifactProject = independent ? null : ArtifactProject(projectName);
             var startedAt = DateTime.UtcNow;
             if (remoteRoute is null && !_networked)
             {
@@ -989,7 +1012,7 @@ public class OrchestratorChatService
             string? executionNote = null;
             try
             {
-                var fullPrompt = prompt;
+                var hintedPrompt = offersArtifacts is not null && artifactProject is null ? promptComposition.HintedPrompt : null;
                 if (remoteRoute != null && _remoteWork != null && requestedCli == CliTypes.Gemini)
                 {
                     // The remote project-chat runner reads Claude and Codex output only.
@@ -1037,6 +1060,8 @@ public class OrchestratorChatService
                         }
 
                         RecordSelectedModel(effectiveCli, effectiveModel, effectiveThinking);
+                        var fullPrompt = ChatArtifactSandbox.Supports(effectiveCli) ? hintedPrompt ?? prompt : prompt;
+                        onRunner = true;
                         try
                         {
                             var remote = await _remoteWork.EnqueueTurnAsync(
@@ -1050,8 +1075,9 @@ public class OrchestratorChatService
                                 requestedModel,
                                 quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
                                 invocation with { SelectionId = quotaPlan?.SelectionEventId }, timing,
-                                RemoteSessionTurn(independent ? null : stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd()),
-                                artifacts: artifactProject is not null).ConfigureAwait(false);
+                                RemoteSessionTurn(independent ? null : stream, contextReceipt.ContextKey, promptComposition, req.Text.TrimEnd(),
+                                    artifactNotes),
+                                artifacts: RanAsArtifactTurn()).ConfigureAwait(false);
                             remoteResult = remote;
                             timing.RecordOutputTimes(remote.FirstEventAt, remote.FirstTextAt, authoritative: true);
                             result = new OrchestratorDecisionResult(
@@ -1071,6 +1097,7 @@ public class OrchestratorChatService
                         catch (RemoteChatHostUnreachableException unreachable)
                         {
                             fallbackQueuedAt = unreachable.QueuedAt;
+                            onRunner = false;
                             if (_networked)
                             {
                                 result = new OrchestratorDecisionResult(false, "", effectiveModel, null,
@@ -1087,9 +1114,10 @@ public class OrchestratorChatService
                                     localStarted = true;
                                     using var fallbackAttribution = ModelInvocationPublisher.Attribute(
                                         invocation with { SelectionId = quotaPlan?.SelectionEventId });
+                                    localArtifactScratch = artifactProject is null ? null : CreateLocalArtifactScratch(timing.TurnId);
                                     result = await RunLocalPlannedRouteAsync(
                                         _runner, effectiveCli, effectiveModel, effectiveThinking,
-                                        fullPrompt, workingDirectory, projectName, watchPath, ct);
+                                        fullPrompt, workingDirectory, projectName, watchPath, ct, localArtifactScratch);
                                 }
                                 executionNote = $"Ran on the workstation because {remoteRoute.RunnerId} was unreachable.";
                                 if (result.Success)
@@ -1113,15 +1141,16 @@ public class OrchestratorChatService
                     {
                         localArtifactScratch = artifactProject is null ? null : CreateLocalArtifactScratch(timing.TurnId);
                         result = await RunLocalSelectedRouteAsync(_runner, _quotaAdmission?.Selection,
-                            requestedCli, requestedModel, thinkingLevel, fullPrompt, workingDirectory,
+                            requestedCli, requestedModel, thinkingLevel, prompt, workingDirectory,
                             projectName, watchPath, ct,
                             plan => _quotaAdmissionRecorder?.EmitProjectAdmissionDecision(
                                 watchPath, projectName, plan, "remote-project-chat"),
                             RecordSelectedModel,
                             new ChatRuntimeTurn(requestedCli, requestedModel, thinkingLevel, workingDirectory,
-                                projectName, watchPath, contextReceipt.ContextKey, fullPrompt,
+                                projectName, watchPath, contextReceipt.ContextKey, prompt,
                                 promptComposition.Preamble, promptComposition.Grounds, promptComposition.Continuity,
-                                req.Text.TrimEnd(), req.Attachments, stream, promptComposition.Member),
+                                req.Text.TrimEnd(), req.Attachments, stream, promptComposition.Member,
+                                hintedPrompt, artifactNotes),
                             // An opinion runs one-shot: a member's own session could hold the first answer.
                             independent ? null : _chatSessions, sender, localArtifactScratch);
                     }
@@ -1134,7 +1163,7 @@ public class OrchestratorChatService
                     stream!.TurnId, projectName, ex.GetType().Name);
                 localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
                     requestedCli, requestedModel, thinkingLevel, remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
-                    startedAt, contextReceipt, recipient, runId).ConfigureAwait(false);
+                    startedAt, contextReceipt, recipient, runId, artifactTurn: RanAsArtifactTurn()).ConfigureAwait(false);
                 return localOutcome;
             }
             catch (Exception ex)
@@ -1168,7 +1197,8 @@ public class OrchestratorChatService
                     QueuedAt = remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
                     StartedAt = remoteResult?.StartedAt ?? startedAt,
                     FinishedAt = DateTime.UtcNow,
-                    ContextReceipt = contextReceipt
+                    ContextReceipt = contextReceipt,
+                    ArtifactTurn = RanAsArtifactTurn()
                 };
                 failure = recipient.Decorate(failure, runId);
                 failure = WithOutputTimes(failure, timing);
@@ -1192,8 +1222,8 @@ public class OrchestratorChatService
                 localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
                     result.CliType ?? requestedCli, result.Model, remoteResult?.ThinkingLevel ?? thinkingLevel,
                     remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
-                    remoteResult?.StartedAt ?? startedAt, contextReceipt, recipient, runId, result.ProviderThreadId)
-                    .ConfigureAwait(false);
+                    remoteResult?.StartedAt ?? startedAt, contextReceipt, recipient, runId, result.ProviderThreadId,
+                    RanAsArtifactTurn()).ConfigureAwait(false);
                 return localOutcome;
             }
 
@@ -1227,7 +1257,8 @@ public class OrchestratorChatService
                     QueuedAt = remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
                     StartedAt = remoteResult?.StartedAt ?? startedAt,
                     FinishedAt = DateTime.UtcNow,
-                    ContextReceipt = contextReceipt
+                    ContextReceipt = contextReceipt,
+                    ArtifactTurn = RanAsArtifactTurn()
                 };
                 failure = recipient.Decorate(failure, runId);
                 failure = WithOutputTimes(failure, timing);
@@ -1268,6 +1299,7 @@ public class OrchestratorChatService
                 Role = OrchestratorChatRoles.Orchestrator,
                 Text = replyText,
                 Artifacts = artifactOutcomes,
+                ArtifactTurn = RanAsArtifactTurn(),
                 Question = parsedQuestion.Question,
                 Verdict = parsedVerdict.Verdict,
                 Model = result.Model,
@@ -1360,7 +1392,8 @@ public class OrchestratorChatService
 
     private IReadOnlyList<ChatArtifactUpload>? CollectLocalArtifacts(string? scratch)
     {
-        if (scratch is null) return null;
+        if (scratch is null)
+            return [new("artifacts", Rejection: "No artifact was saved: the folder for its files could not be created.")];
         try { return ChatArtifactRules.Collect(scratch); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1423,7 +1456,8 @@ public class OrchestratorChatService
         OrchestratorContextReceipt contextReceipt,
         ChatRecipientSelection recipient,
         string? runId,
-        string? providerThreadId = null)
+        string? providerThreadId = null,
+        bool artifactTurn = false)
     {
         var finishedAt = DateTime.UtcNow;
         // A stopped turn proposes nothing; its action blocks are only hidden.
@@ -1437,6 +1471,7 @@ public class OrchestratorChatService
                 Environment.MachineName, queuedAt, startedAt, finishedAt, null, cliType)
                 with { Status = OrchestratorChatTurnStatus.Stopped },
             ErrorMessage = partial.Length == 0 ? StoppedBeforeAnswerMessage : null,
+            ArtifactTurn = artifactTurn,
             QueuedAt = queuedAt,
             StartedAt = startedAt,
             FinishedAt = finishedAt,
@@ -1462,7 +1497,7 @@ public class OrchestratorChatService
     /// sends and an installation with the session runtime off stay one-shot.
     /// </summary>
     private RemoteChatSessionTurn? RemoteSessionTurn(OrchestratorChatTurnStream? stream, string contextKey,
-        OrchestratorChatPromptComposition composition, string userText)
+        OrchestratorChatPromptComposition composition, string userText, IReadOnlyList<ChatArtifactNote>? artifactNotes)
     {
         if (stream is null || !ChatSessionPolicy.Enabled(_config["Orchestrator:ChatSessionRuntime"])) return null;
         var member = composition.Member;
@@ -1470,7 +1505,8 @@ public class OrchestratorChatService
             member is null ? contextKey : $"{contextKey}#{member.InstanceId}",
             ChatSessionPrompts.ContextHash(composition.Grounds, member?.Instructions),
             ChatSessionPrompts.Refresh(composition.Grounds, member?.Instructions, userText),
-            userText);
+            userText,
+            artifactNotes);
     }
 
     internal const string RemoteAgyUnsupportedMessage =
@@ -1510,16 +1546,15 @@ public class OrchestratorChatService
         var turn = chatTurn ?? new ChatRuntimeTurn(cli, model, effort, workingDirectory,
             projectName, watchPath, "", prompt, "", "", "", "");
         var oneShot = new OneShotChatTurnRuntime(runner);
+        turn = turn with { CliType = cli, Model = model, ThinkingLevel = effort };
+        if (turn.HintedPrompt is { } hinted && ChatArtifactSandbox.Supports(cli)) turn = turn with { Prompt = hinted };
         // AGT-5165: only a one-shot Claude or Codex turn may write artifacts, because Studio can
         // narrow its posture to the scratch folder; a session keeps the read-only posture it was
-        // opened with. A turn offered a scratch folder therefore runs one-shot, like on a Runner.
+        // opened with. A turn with a scratch folder therefore runs one-shot, like on a Runner.
         // Other CLIs stay read-only and are not told about the folder.
-        var writable = artifactScratch is not null && ChatArtifactSandbox.Supports(cli);
-        var runtime = writable ? oneShot : sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot;
-        if (writable)
-            turn = turn with { Prompt = turn.Prompt + "\n\n" + ChatArtifactRules.Instructions(artifactScratch!, turn.WorkingDirectory) };
-        using var artifactScope = writable ? ChatArtifactScope.Enter(artifactScratch!) : null;
-        var outcome = await runtime.RunAsync(turn with { CliType = cli, Model = model, ThinkingLevel = effort }, ct);
+        var outcome = artifactScratch is not null && ChatArtifactSandbox.Supports(cli)
+            ? await RunArtifactTurnAsync(oneShot, turn, artifactScratch, ct)
+            : await (sessions?.Select(oneShot, cli, model, sender, turn.Stream) ?? oneShot).RunAsync(turn, ct);
         return outcome with
         {
             CliType = outcome.CliType ?? cli,
@@ -1529,13 +1564,29 @@ public class OrchestratorChatService
         };
     }
 
+    private static async Task<OrchestratorDecisionResult> RunArtifactTurnAsync(OneShotChatTurnRuntime oneShot,
+        ChatRuntimeTurn turn, string scratch, CancellationToken ct)
+    {
+        using var scope = ChatArtifactScope.Enter(scratch);
+        return await oneShot.RunAsync(turn with
+        {
+            Prompt = turn.Prompt + "\n\n" + ChatArtifactRules.Instructions(scratch, turn.WorkingDirectory),
+        }, ct);
+    }
+
     /// <summary>Run the CLI and model already admitted for chat.</summary>
     internal static Task<OrchestratorDecisionResult> RunLocalPlannedRouteAsync(
         OrchestratorRunner runner, string cliType, string model, string? thinkingLevel,
         string prompt, string workingDirectory, string projectName, string watchPath,
-        CancellationToken ct)
-        => new OneShotChatTurnRuntime(runner).RunAsync(new ChatRuntimeTurn(cliType, model, thinkingLevel,
-            workingDirectory, projectName, watchPath, "", prompt, "", "", "", ""), ct);
+        CancellationToken ct, string? artifactScratch = null)
+    {
+        var oneShot = new OneShotChatTurnRuntime(runner);
+        var turn = new ChatRuntimeTurn(cliType, model, thinkingLevel,
+            workingDirectory, projectName, watchPath, "", prompt, "", "", "", "");
+        return artifactScratch is not null && ChatArtifactSandbox.Supports(cliType)
+            ? RunArtifactTurnAsync(oneShot, turn, artifactScratch, ct)
+            : oneShot.RunAsync(turn, ct);
+    }
 
     private static OrchestratorChatTurn WithOutputTimes(OrchestratorChatTurn turn, OrchestratorChatTurnStream timing)
         => turn with
@@ -1805,8 +1856,10 @@ public class OrchestratorChatService
             sb.AppendLf();
         }
 
-        sb.AppendLf("=== USER MESSAGE ===");
-        sb.Append(req.Text.TrimEnd());
+        var userMessage = "=== USER MESSAGE ===\n" + req.Text.TrimEnd();
+        // The switch hint stands before the message, so the model never reads it as the person's words.
+        var hintedPrompt = sb + ChatArtifactRules.SwitchHint + "\n\n" + userMessage;
+        sb.Append(userMessage);
 
         _logger.LogInformation(
             "orchestrator_chat_prompt_composed contextKey={ContextKey} scope={Scope} taskKey={TaskKey} sources={Sources} estimatedTokens={EstimatedTokens}",
@@ -1818,7 +1871,7 @@ public class OrchestratorChatService
         if (memory is not null)
             receipt = receipt with { Sources = [.. receipts, .. memory.Sources] };
         return new OrchestratorChatPromptComposition(sb.ToString(), receipt,
-            preamble, groundText, history?.IncludedContent ?? "", sessionMember);
+            preamble, groundText, history?.IncludedContent ?? "", sessionMember, hintedPrompt);
     }
 
     private async Task ResolveAutomaticContextAsync(
