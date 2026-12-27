@@ -191,8 +191,12 @@ launches a command is work, including when its script waits internally.
   values and expose `probeFailedAt`, `cliVersion`, and the probe error so the UI
   can show an attributable stale marker.
 - In the networked profile, coding and review execution hosts claim a single Task Server
-  probe lease per provider subscription and read Claude `/usage` or Codex
-  `/status` locally. The host sends only parsed windows and a digest of the
+  probe lease per provider subscription and read the usage locally. For Claude the
+  host sends one short request and reads the `rate_limit_event` line of the answer
+  ([`ClaudeUsageMessage`](../../../cli-hosting/ClaudeUsageMessage.cs)). It opens the
+  `/usage` window only when a successful answer has no usage numbers or no Claude
+  model is configured. For Codex it reads `/status`.
+  The host sends only parsed windows and a digest of the
   account identity. Task Server caches one reading per digest. It counts for
   admission for 600 seconds, or 2,700 seconds while every window reports less
   than 70 percent. A failed read keeps the last good reading valid and only adds
@@ -377,7 +381,7 @@ replanned or interrupted.
 | Orchestrator decisions and preparation | [OrchestratorRunner](../../../backend/Features/Runner/OrchestratorRunner.cs) uses `CliOneShotRegistry` for new decisions and for the one-shot recovery path after a session rejection. Quota deferral returns a typed non-launch result instead of trying the capped provider. | [QuotaAwareOneShotRegistryTests](../../../backend.Tests/QuotaAwareOneShotRegistryTests.cs) proves the public orchestrator entry point resolves before dispatch and that an unsupported pinned floor waits without a fallback cycle. |
 | Project chat | Local chat reaches the quota-aware `OrchestratorRunner`. [OrchestratorChat](../../../backend/Features/Runner/OrchestratorChat.cs) resolves a remotely placed turn before enqueue; [RemoteChatWorkBroker](../../../backend/Features/Runner/RemoteChatWorkBroker.cs) carries both effective and configured routes, and [RemoteProjectChatRunner](../../../runner/RemoteProjectChatRunner.cs) selects the matching provider driver. | [QuotaAwareRemoteChatTests](../../../backend.Tests/QuotaAwareRemoteChatTests.cs) proves resolved-family claim and configured-route provenance; [RemoteProjectChatRunnerTests](../../../runner.Tests/RemoteProjectChatRunnerTests.cs) pins cross-family response parsing. |
 | Other shared one-shot consumers | Summary generation, prompt enhancement, title generation, wiki search/grading, proposal drafting, watcher analysis, failure intervention, test selection, visual QA, soft reasoning, code-pattern drift, task spawning, and future callers registered through `CliOneShotRegistry` inherit the same admission boundary. Callers supply a stable `Source`, plus project and task identity when available, so decisions remain attributable. | [QuotaAwareOneShotRegistryTests](../../../backend.Tests/QuotaAwareOneShotRegistryTests.cs) proves the registry dispatches the selected raw provider exactly once and never recursively replans. |
-| Provider quota probe | The probe runs the selected provider's native usage/status command. It does not invoke a model and therefore cannot switch provider. The admin route response lists it under `callersCannotReroute` instead of implying it is admitted. | [CliModelRoutesEndpointTests](../../../backend.Tests/CliModelRoutesEndpointTests.cs) pins the endpoint disclosure. |
+| Provider quota probe | The probe runs the selected provider's native usage/status command. An execution host instead sends one short Claude request to read the Claude usage. A probe always asks the provider it measures and therefore cannot switch provider. The admin route response lists it under `callersCannotReroute` instead of implying it is admitted. | [CliModelRoutesEndpointTests](../../../backend.Tests/CliModelRoutesEndpointTests.cs) pins the endpoint disclosure. |
 
 ### Strength, waiting, and return
 
