@@ -3298,12 +3298,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   subject, card attribution, or local task branch, including local deliveries
   with no review subject. A contained delivery stays Completed and a lane-scoped
   operator feed warning replaces the per-card fallback.
-  Before integration, Studio checks Git object connectivity in the server
-  checkout, including unpublished refs. A damaged object store raises the
+  Before integration, Studio searches the server checkout for empty loose
+  objects and checks Git object connectivity, including unpublished refs, when
+  [a full check is due](../../operations/operator-api.md).
+  A damaged object store raises the
   project-scoped `server-checkout-damaged` alarm. Empty loose objects are
   quarantined under the Git common directory's `studio-damaged-objects/` folder.
-  Studio fetches the advertised origin refs without moving local refs and resumes
-  integration only after `git fsck --connectivity-only` succeeds. Unrecoverable
+  Studio fetches the advertised origin refs without moving local refs. After
+  damage it resumes integration only after `git fsck --connectivity-only`
+  succeeds. Unrecoverable
   damage leaves accepted cards in Completed. The acceptance backstop checks
   registered checkouts at startup and on its periodic sweep, including after an
   unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
