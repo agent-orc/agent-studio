@@ -8,7 +8,7 @@ import { IdentityChipComponent } from '../../../../components/identity-chip/iden
 import { commitEmptyTone, decisionTone, dependencyTone, executionTone, gradeTone, issueTone, loopTone, mergeTone, phaseTone, reviewTone } from './task-card-status-tones';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
-import { TaskState, isTerminalTaskState, type AutoLoopSnapshot, type TaskExecutionLocation, type TaskInfo, type PendingIntent } from '../../../../models/task.model';
+import { TaskState, isTerminalTaskState, type AutoLoopSnapshot, type TaskInfo, type PendingIntent } from '../../../../models/task.model';
 import { readyWaitReason } from '../../../../models/ready-wait-reason';
 import { RemoteDispatchRejectionComponent } from '../../../../components/remote-dispatch-rejection/remote-dispatch-rejection.component';
 import { GitSummaryService } from '../../../../services/git-summary.service';
@@ -80,6 +80,7 @@ import { TaskPreviewComponent } from '../../../../components/task-preview/task-p
 import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
 import { TaskCardQuotaWaitComponent } from '../task-card-quota-wait/task-card-quota-wait.component';
 import { taskCardNow } from './task-card-clock';
+import { relativeActivityLabel, remoteRunLocation } from './task-card-run-facts';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { copyTextToClipboard } from '../../../../services/clipboard.util';
 import { deriveStalledTaskState, isTaskRunActive } from '../../../../services/run-activity.util';
@@ -300,24 +301,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
 
   executionBadge() { return buildExecutionBadge(this.job()); }
 
-  readonly displayedExecutionLocation = computed<TaskExecutionLocation | null>(() => {
-    const job = this.job();
-    if (job.executionLocation) return job.executionLocation;
-    const runner = job.state === TaskState.Progress ? job.runner : null;
-    if (!runner?.isRemote) return null;
-    return {
-      state: 'remote-running',
-      executionKind: 'remote',
-      runnerId: runner.runnerName || runner.runnerId,
-      hostDisplayName: runner.hostname,
-      startedAt: runner.acquiredAt,
-      lastHeartbeat: runner.acquiredAt,
-      lastActivityAt: runner.acquiredAt,
-      connectionState: 'connected',
-      leaseState: 'active',
-      trustReason: 'The task server holds the fenced run lease.',
-    };
-  });
+  readonly displayedExecutionLocation = computed(() => remoteRunLocation(this.job()));
 
   readonly reviewBadge = computed(() => buildReviewBadge(this.job().summaryState));
 
@@ -446,17 +430,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
   protected readonly compactReason = computed(() =>
     buildCompactReason(this.job(), this.stalledState(), this.isRunning()));
 
-  readonly relativeActivity = computed(() => {
-    const dateStr = this.job().lastActivity;
-    if (!dateStr) return 'never';
-    const diff = taskCardNow() - new Date(dateStr).getTime();
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return mins + 'm ago';
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return hrs + 'h ago';
-    return Math.floor(hrs / 24) + 'd ago';
-  });
+  readonly relativeActivity = computed(() => relativeActivityLabel(this.job().lastActivity, taskCardNow()));
 
   // Context menu actions.
   private readonly notifications = inject(NotificationService);
