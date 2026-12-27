@@ -35,7 +35,7 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { StatusbarItemComponent } from '../statusbar-item/statusbar-item.component';
 import { CrashRecoveryPromptComponent } from '../crash-recovery-prompt/crash-recovery-prompt.component';
-import { formatRunningLabel, summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
+import { describePlaneHosts, formatRunningLabel, summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
 import { describeStatusBarReviewLane, summarizeStatusBarReviewLane } from './status-bar-review-lane';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { browserTimeZone, formatZonedTime } from '../../../../services/usage-time.util';
@@ -291,7 +291,7 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   readonly reviewTooltip = computed(() => {
     const snap = this.reviewSnapshot();
     const base = `${describeStatusBarReviewLane(this.reviewLane())} `
-      + this.planeHostDetail('Review', this.slotsByRole().review);
+      + describePlaneHosts('Review', this.slotsByRole().review);
     if (snap?.isStagnant) {
       return `${base} Warning: the review queue has not drained for >${snap.stagnantThresholdMinutes} minutes.`;
     }
@@ -373,7 +373,7 @@ export class StatusBarComponent implements OnInit, OnDestroy {
         : coding.active === truth.remote
           ? ` Board leases and host telemetry agree on ${truth.remote} remote ${truth.remote === 1 ? 'run' : 'runs'}.`
           : ` Host telemetry reports ${coding.active} active remote coding slots while the board reports ${truth.remote} remote runs.`;
-    const hostDetail = this.planeHostDetail('Remote coding', coding);
+    const hostDetail = describePlaneHosts('Remote coding', coding);
     const load = this.hostLoad();
     if (!load) return `${execution}${comparison} ${hostDetail} Execution host load is unavailable.`;
 
@@ -391,23 +391,6 @@ export class StatusBarComponent implements OnInit, OnDestroy {
 
   autoTooltip(): string {
     return `${this.autoCount()} of ${this.projectCount()} project(s) have auto-pickup enabled.`;
-  }
-
-  private planeHostDetail(
-    label: string,
-    plane: ReturnType<typeof summarizeStatusBarSlotsByRole>['coding'],
-  ): string {
-    if (plane.hostCount === 0) return `${label} host detail is unavailable.`;
-    const count = `${plane.hostCount} ${plane.hostCount === 1 ? 'host' : 'hosts'} connected`;
-    const hosts = plane.hosts.map(host => {
-      const utilization = host.active === null
-        ? 'slot usage unavailable'
-        : host.ceiling === null
-          ? `${host.active} busy`
-          : `${host.active}/${host.ceiling} slots busy`;
-      return `${host.name}: ${utilization}`;
-    }).join('; ');
-    return `${label}: ${count}. ${hosts}.`;
   }
 
   navigateToExecutionHosts(): void {

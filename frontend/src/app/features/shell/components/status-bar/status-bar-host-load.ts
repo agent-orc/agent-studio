@@ -1,4 +1,4 @@
-import type { HostTelemetryPoint, RemoteHost } from '../../../remote-hosts';
+import type { HostTelemetryPoint, RemoteHost, StatusBarPlaneSlots } from '../../../remote-hosts';
 
 export type StatusBarLoadTone = 'unknown' | 'calm' | 'working' | 'hot' | 'mismatch';
 export type StatusBarLoadCorrelation = 'unknown' | 'consistent' | 'load-without-runs' | 'runs-without-load';
@@ -89,4 +89,19 @@ export function formatRunningLabel(
     : 'remote idle';
   if (local > 0) return hasRemotePlane ? `${local} local · ${remoteLabel}` : `${local} local`;
   return hasRemotePlane ? remoteLabel : 'local idle';
+}
+
+/** Connected hosts of one plane with their slot use, for the tooltips. */
+export function describePlaneHosts(label: string, plane: StatusBarPlaneSlots): string {
+  if (plane.hostCount === 0) return `${label} host detail is unavailable.`;
+  const count = `${plane.hostCount} ${plane.hostCount === 1 ? 'host' : 'hosts'} connected`;
+  const hosts = plane.hosts.map(host => {
+    const utilization = host.active === null
+      ? 'slot usage unavailable'
+      : host.ceiling === null
+        ? `${host.active} busy`
+        : `${host.active}/${host.ceiling} slots busy`;
+    return `${host.name}: ${utilization}`;
+  }).join('; ');
+  return `${label}: ${count}. ${hosts}.`;
 }
