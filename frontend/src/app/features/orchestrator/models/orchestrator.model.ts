@@ -237,6 +237,25 @@ export interface OrchestratorChatTurn {
   memberRole?: string | null;
   /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
   recipientReason?: string | null;
+  /**
+   * AGT-5102: on a member reply, the handover it offers; on a user turn, the
+   * handover the person confirmed with that message.
+   */
+  handover?: ChatHandover | null;
+}
+
+/** A handover between team members (backend `OrchestratorChatHandoverDto`). Handles keep their leading `@`. */
+export interface ChatHandover {
+  fromInstanceId: string;
+  toInstanceId: string;
+  reason: string;
+  summary: string;
+  fromHandle?: string | null;
+  fromName?: string | null;
+  toHandle?: string | null;
+  toName?: string | null;
+  /** The retired member the reply named when the offer went to its successor. */
+  retiredHandle?: string | null;
 }
 
 /** A team member in the recipient preview (backend `ChatRecipient`). `handle` keeps its leading `@`. */

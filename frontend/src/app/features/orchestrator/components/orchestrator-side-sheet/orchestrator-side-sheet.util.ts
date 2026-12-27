@@ -3,6 +3,7 @@ import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent, ConversationEvent, RawLineRange, ToolFamily } from 'coding-agent-chat/core';
 import type { LiveChatTurn, LiveChatTurnStep } from '../../state/orchestrator-chat-turn-stream.store';
 import { adaptChatTurnMetadata, chatMetadataLibraryEnabled, chatTurnModelLabel } from '../../chat-turn-metadata.adapter';
+import { handoverDividerEvent, handoverOfferEvent } from '../../chat-handover';
 import { questionOptionsEvent } from '../../chat-question';
 import { turnAuthor } from '../../chat-recipient';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -94,6 +95,7 @@ export function sameOrchestratorChatTurns(
       && JSON.stringify(left.noted ?? null) === JSON.stringify(right.noted ?? null)
       && JSON.stringify(left.question ?? null) === JSON.stringify(right.question ?? null)
       && JSON.stringify(left.answer ?? null) === JSON.stringify(right.answer ?? null)
+      && JSON.stringify(left.handover ?? null) === JSON.stringify(right.handover ?? null)
       && (['memberInstanceId', 'memberHandle', 'memberName', 'memberRole'] as const)
         .every(field => (left[field] ?? null) === (right[field] ?? null));
   });
@@ -248,6 +250,11 @@ export function buildOrchestratorConversationEvents(
     // CH-9: a structured question renders as option buttons below its reply.
     const question = questionOptionsEvent(turn, turns.slice(index + 1), rangeFor(source, index));
     if (question) projected.push({ inputIndex: index + 0.999, event: question });
+    // AGT-5102: a member's handover offer follows its reply; the confirming user turn is followed by the divider.
+    const offer = handoverOfferEvent(turn, turns.slice(index + 1), rangeFor(source, index));
+    if (offer) projected.push({ inputIndex: index + 0.9995, event: offer });
+    const divider = handoverDividerEvent(turn, rangeFor(source, index));
+    if (divider) projected.push({ inputIndex: index + 0.9999, event: divider });
   });
 
   inlineEvents.forEach((event, index) => {

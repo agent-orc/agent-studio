@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
 using Microsoft.Extensions.FileSystemGlobbing;
@@ -35,6 +36,24 @@ internal sealed class TeamDefinitionReader(StudioDataRepository data, TeamMember
         var checks = Check(team, TeamDefinitionValidator.Members(activations, scope.WorkspaceId), workspaceTeam);
         return team.Rights.Where(right => checks.Holders.GetValueOrDefault(right.Holder) == memberId)
             .Select(right => right.DecisionKind).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The members <paramref name="memberId"/> hands off to by a <c>hands-off-to</c> relation of the
+    /// published team file. A team without a readable definition has no relations.
+    /// </summary>
+    internal IReadOnlySet<string> HandoffTargets(TeamScope scope, string memberId)
+    {
+        try
+        {
+            var (_, team, _) = ReadTeam(scope, refreshRemote: false);
+            return team.Relations.Where(relation => relation?.Kind == TeamRelation.HandsOffTo && relation.From == memberId)
+                .Select(relation => relation.To).ToHashSet(StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is JsonException or SecurityOperationException { Code: "team-definition-not-found" })
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
     }
 
     internal TeamResolution? ResolveDecisionHolder(TeamScope scope, string decisionKind)
