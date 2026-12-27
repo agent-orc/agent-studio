@@ -34,7 +34,7 @@ const publication: DecisionPersonStep = {
 const teamMember: DecisionPersonStep = {
   kind: 'team-member-activation', status: 'required', title: 'Activate a team member', subject: 'Fleet Operator (fleet-operator) · Fixture workspace',
   actor: 'Owner', canAct: true, surface: { label: 'Open Team', href: '/workspace/team' },
-  instruction: 'In Team, select Fixture workspace, open Activate a team member, select Fleet Operator, complete Owner verification by verification code or passkey, and select Activate.',
+  instruction: 'In Team for Fixture workspace, open Manage, select Roles, complete Owner verification by verification code or passkey, and select Activate in workspace beside Fleet Operator.',
   evidence: [{ label: 'Catalogue revision', value: '1' }], success: 'Team shows the new activation in its reported state.',
   recheck: 'Studio re-reads /api/workspaces/fixture/team-members for this team member.',
 };

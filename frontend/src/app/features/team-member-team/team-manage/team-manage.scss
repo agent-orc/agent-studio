@@ -1,0 +1,33 @@
+@use '../../../../styles/mixins' as studio;
+
+@include studio.action-buttons;
+
+:host { display: grid; gap: var(--studio-spacing-5); min-width: 0; }
+h2, h3, p { margin: 0; }
+h2 { margin-bottom: var(--studio-spacing-2); color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; }
+h3 { color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 600; }
+p { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+ul { @include studio.deck-panel(0); margin: 0; list-style: none; }
+li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+}
+li + li { border-top: 1px solid var(--studio-card-border); }
+.text { display: grid; gap: var(--studio-spacing-1); min-width: 0; overflow-wrap: anywhere; }
+.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--studio-spacing-2); }
+.buttons .btn { gap: var(--studio-spacing-1); }
+/* Danger text on the same frame as its neighbours, so the action reads as a button on a phone too. */
+.buttons .btn--danger { border-color: var(--studio-border); }
+.buttons select { @include studio.form-control('sm'); max-width: 100%; }
+.below { display: grid; gap: var(--studio-spacing-2); grid-column: 1 / -1; min-width: 0; }
+.below--empty { display: none; }
+meter { width: 100%; }
+
+@media (width < 700px) {
+  li { grid-template-columns: minmax(0, 1fr); }
+  .buttons { justify-content: flex-start; }
+  .btn, .buttons select { min-height: var(--studio-target-coarse-min); }
+}

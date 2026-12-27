@@ -518,7 +518,8 @@ test('Owner previews exact installation research before it enters assignment his
   await setup(page, { owner: true });
   const confirmationRequests = await mockAssignmentFlow(page);
   const panel = page.getByRole('region', { name: 'Installation assignments' });
-  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await openManage(page);
+  await page.getByRole('button', { name: 'Open assignments', exact: true }).click();
   await expect(panel).toContainText('Automated execution is unavailable.');
   await panel.getByRole('combobox', { name: 'Team member', exact: true }).selectOption('cost-controller');
   await panel.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
@@ -616,13 +617,15 @@ test('installation Team shows goals first with scoped evidence and budget in bot
   await page.screenshot({ path: join(resultDir, 'installation-team-workspace-entry.png') });
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
-  await page.getByRole('button', { name: 'Open installation roster' }).click();
+  await openManage(page);
+  await page.getByRole('button', { name: 'Open the team of the installation' }).click();
   const view = page.getByRole('article', { name: 'Sage · Cost controller · Installation', exact: true });
   await expect(view).toBeVisible();
   await expect(view).toContainText('@sage-installation');
   await expect(page.getByRole('navigation', { name: 'Installation roster' })).toContainText('Sage (Cost controller)');
   const headings = await view.getByRole('heading', { level: 3 }).allTextContents();
-  expect(headings).toEqual(['Goals', 'Open duties', 'Individual assignments', 'Last actions', 'Cost and tokens']);
+  // The member profile above the sections brings its own headings.
+  expect(headings.slice(-5)).toEqual(['Goals', 'Open duties', 'Individual assignments', 'Last actions', 'Cost and tokens']);
   const goal = view.locator('details.goal').filter({ hasText: 'Repeated wait-only calls' });
   await goal.locator('summary').first().click();
   const receipt = goal.getByRole('link', { name: 'Open measurement receipt' });
@@ -707,7 +710,8 @@ test('Owner rechecks a written card held under a cancelled assignment', async ({
       reason: 'bounded-card-execution-unavailable', reservation: { card: 'team-member-assignment-1', project: 'PROJ-002' } }] } });
   });
   const panel = page.getByRole('region', { name: 'Installation assignments' });
-  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await openManage(page);
+  await page.getByRole('button', { name: 'Open assignments', exact: true }).click();
   const entry = panel.locator('details').filter({ hasText: 'Compare the retry evidence.' });
   await entry.locator('summary').click();
   await expect(entry).toContainText('card-reconciliation-required');
@@ -727,7 +731,18 @@ test('Owner rechecks a written card held under a cancelled assignment', async ({
 });
 
 const openMemberDetails = (page: Page) => page.getByTestId('team-member-details').getByRole('button', { name: 'Open member' }).click();
-const openMembersList = (page: Page) => page.getByRole('group', { name: 'Team views' }).getByRole('button', { name: /^Members/ }).click();
+const openPage = (page: Page, name: 'People' | 'Manage') =>
+  page.getByRole('group', { name: 'Team page' }).getByRole('button', { name, exact: true }).click();
+const openManage = (page: Page) => openPage(page, 'Manage');
+const openRoles = async (page: Page) => {
+  await openManage(page);
+  await page.getByRole('button', { name: 'Roles', exact: true }).click();
+};
+const openIssue = async (page: Page) => {
+  await openManage(page);
+  await page.getByRole('button', { name: 'Open the weekly issue' }).click();
+};
+const openMembersList = (page: Page) => page.getByRole('group', { name: 'Team views' }).getByRole('button', { name: 'List', exact: true }).click();
 const openTeamMember = async (page: Page, id = 'mira') => {
   await page.getByTestId(`team-node-${id}`).click();
   await openMemberDetails(page);
@@ -805,7 +820,7 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
   });
 
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByTestId('team-activate').click();
+  await openRoles(page);
   await page.getByRole('button', { name: 'Preview Steering activation' }).click();
   const preview = page.getByRole('region', { name: 'Steering activation preview' });
   await expect(preview).toContainText('Demo Project (PROJ-002)');
@@ -833,7 +848,8 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
   await page.getByRole('button', { name: 'Verify code' }).click();
   await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
   await confirm.click();
-  await page.getByRole('button', { name: 'Team chart', exact: true }).click();
+  await page.getByRole('button', { name: '← Team' }).click();
+  await openPage(page, 'People');
   await expect(page.getByTestId('team-node-steering')).toContainText('Shadow');
   expect(verified).toBe(false);
 });
@@ -865,8 +881,8 @@ test('Owner verification for team member activation follows the server response'
     verified = false; // The production activation route consumes the proof.
     return route.fulfill({ status: 200, json: {} });
   });
-  await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Agent roles', exact: true }) });
+  await openRoles(page);
+  const catalogue = page.getByRole('region', { name: 'Agent roles', exact: true });
   const activate = catalogue.getByRole('button', { name: 'Activate in workspace', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
@@ -890,13 +906,14 @@ test('Owner verification for team member activation follows the server response'
   expect(passkeyRequests).toBe(0);
 });
 
-test('pool totals equal the visible cards; Stop all paints at once and rolls back on failure', async ({ page }) => {
+test('the budget row equals the visible cards; Stop all paints at once and rolls back on failure', async ({ page }) => {
   const fixture = await setup(page, { failStop: true });
+  await openManage(page);
   await expect(page.getByTestId('team-used')).toHaveText('80');
   await expect(page.getByTestId('team-allocated')).toHaveText('250');
-  await expect(page.getByTestId('team-unallocated')).toHaveText('150');
   await expect(page.getByTestId('team-pool')).toHaveText('400');
   await page.getByTestId('team-stop-all').click();
+  await openPage(page, 'People');
   await expect(page.getByTestId('team-node-mira')).toContainText('Not activated');
   await expect(page.getByTestId('team-node-aster')).toContainText('Not activated');
   fixture.releaseStop();
@@ -939,7 +956,7 @@ test('member sheet shows goal sessions below the weekly allowance only for a goa
 test('presenter deck shows two slides in both themes with readable contrast', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await setup(page);
-  await page.getByRole('button', { name: 'View magazine' }).click();
+  await openIssue(page);
   await page.getByTestId('deck-open').click();
   const slide = page.getByTestId('deck-slide');
   for (const theme of ['light', 'dark'] as const) {
@@ -1152,7 +1169,7 @@ test('value panel links misses and outcomes; one report rating stays a count', a
 
 test('monthly issue review shows each team member and Owner suggestions', async ({ page }) => {
   await setup(page);
-  await page.getByRole('button', { name: 'View magazine' }).click();
+  await openIssue(page);
   const review = page.getByTestId('monthly-team-review');
   await expect(review).toContainText('Monthly team review · 2026-10');
   await expect(review).toContainText('Mira · security');
@@ -1217,18 +1234,21 @@ test('shows project member names, renames by the owner and finds the old name', 
   await expect(group.getByRole('button', { name: 'Quinn (Quality)' })).toHaveCount(0);
   await search.clear();
 
-  await page.getByTestId('team-activate').click();
+  await openRoles(page);
   const projectPicker = page.getByRole('combobox', { name: 'Project', exact: true });
   await expect(projectPicker.getByRole('option', { name: 'Tools' })).toHaveCount(1);
   await expect(projectPicker.getByRole('option', { name: 'Website' })).toHaveCount(0);
   await projectPicker.selectOption('PROJ-004');
   await page.getByRole('button', { name: 'Create project Team member' }).click();
+  await expect(projectPicker.getByRole('option', { name: 'Tools' })).toHaveCount(0);
+  await page.getByRole('button', { name: '← Team' }).click();
+  await openPage(page, 'People');
   await openMembersList(page);
   await expect(group.getByTestId('team-card-prs_proj-004')).toContainText('Quinn (Quality)');
   expect(pageErrors).toEqual([]);
 });
 
-test('Team overview shows the saved chart, selects members, and opens existing Team workflows', async ({ page }) => {
+test('People shows the saved chart, selects members, and opens existing Team workflows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await setup(page, { owner: true });
@@ -1339,12 +1359,8 @@ test('Team overview shows the saved chart, selects members, and opens existing T
   const tabs = view.getByRole('group', { name: 'Team views' });
   const chart = view.getByTestId('team-chart');
   const details = view.getByTestId('team-member-details');
-  const administration = view.getByRole('region', { name: 'Team administration' });
-  await expect(view.getByRole('heading', { name: 'Team · Demo workspace' })).toBeVisible();
-  await expect(view.getByText('Version v6', { exact: false })).toContainText('Team data commit');
-  await expect(tabs.getByRole('button', { name: 'Members 10' })).toBeVisible();
-  await expect(tabs.getByRole('button', { name: 'Departments 3' })).toBeVisible();
-  await expect(tabs.getByRole('button', { name: 'Agent roles 9' })).toBeVisible();
+  await expect(view.getByRole('heading', { name: 'Team', level: 1, exact: true })).toBeVisible();
+  await expect(tabs.getByRole('button')).toHaveText(['Chart', 'List', 'Departments']);
   await expect(chart.getByRole('region', { name: 'Owner', exact: true })).toContainText('Studio Owner');
   await expect(chart.getByRole('region', { name: 'Lead', exact: true })).toContainText('Morgan');
   await expect(chart.getByRole('region', { name: 'Departments', exact: true })).toContainText('Not activated');
@@ -1364,15 +1380,21 @@ test('Team overview shows the saved chart, selects members, and opens existing T
   const lastTier = await chart.getByTestId('team-node-jules').boundingBox();
   expect(lastTier!.y + lastTier!.height).toBeLessThan(870);
   await expect(details.getByRole('link', { name: 'Decision records' })).toHaveAttribute('href', '#/decisions/log');
-  await expect(administration.getByLabel('Authenticator or recovery code')).toBeVisible();
-  await expect(administration.getByRole('button', { name: 'Renew team grants' })).toBeVisible();
-  await expect(administration.getByRole('button', { name: 'Stop all team members' })).toBeVisible();
-  expect((await administration.boundingBox())!.y).toBeGreaterThan((await chart.boundingBox())!.y);
-  await expect(view.getByRole('heading', { name: 'Latest issues' })).toBeVisible();
-  await expect(view.getByRole('heading', { name: 'Dispatch review by project' })).toBeVisible();
-  await expect(view.getByRole('heading', { name: 'Goals by project' })).toBeVisible();
+  await expect(view.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await expect(view.getByTestId('team-stop-all')).toHaveCount(0);
 
   mkdirSync(resultDir, { recursive: true });
+  // Nine members here, one more than the page has to hold on 1,100 px.
+  expect(await view.evaluate(element => [...element.children].reduce((end, child) => Math.max(end, child.getBoundingClientRect().bottom), 0)
+    - element.getBoundingClientRect().top)).toBeLessThanOrEqual(1100);
+  for (const [size, viewport] of [['390x844', { width: 390, height: 844 }], ['1440x900', { width: 1440, height: 900 }]] as const) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(resultDir, `team-people-${size}-${theme}--mocked.png`) });
+    }
+  }
   const round = process.env.TEAM_CAPTURE_ROUND ?? 'final';
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
@@ -1390,7 +1412,7 @@ test('Team overview shows the saved chart, selects members, and opens existing T
   }
   await list.getByRole('searchbox').fill('@quinn');
   await expect(list.getByRole('row')).toHaveCount(2);
-  await tabs.getByRole('button', { name: 'Team chart' }).click();
+  await tabs.getByRole('button', { name: 'Chart', exact: true }).click();
   await expect(details.getByRole('heading', { name: 'Mara', exact: true })).toBeVisible();
 
   await details.getByRole('button', { name: 'Change model', exact: true }).click();
@@ -1401,30 +1423,136 @@ test('Team overview shows the saved chart, selects members, and opens existing T
   await details.getByTestId('change-preview-confirm').click();
   await expect(details).toContainText('Frontier');
   await expect(chart.getByTestId('team-node-mara')).toContainText('v4');
-  const changes = view.getByRole('button', { name: 'Changes since v5 (1)' });
+  const changes = view.getByRole('button', { name: 'Team changes', exact: true });
   await changes.click();
-  await expect(view.getByRole('heading', { name: 'Team version history' })).toBeVisible();
+  await expect(view.getByRole('heading', { name: 'Changes since v5' })).toBeVisible();
+  await expect(view.getByText('Version v6', { exact: false })).toContainText('Team data commit');
   await expect(view.getByRole('link', { name: 'Update Team reporting lines' })).toBeVisible();
   await changes.click();
 
   await view.getByRole('button', { name: 'Hire team member' }).click();
   await expect(view.getByRole('region', { name: 'People partner hiring' })).toBeVisible();
   await view.getByRole('button', { name: 'Return to team' }).click();
-  await tabs.getByRole('button', { name: 'Departments 3' }).click();
+  await tabs.getByRole('button', { name: 'Departments' }).click();
   const departments = view.getByTestId('departments-view');
   await expect(departments.getByRole('button', { name: /^Ellis/ })).toBeVisible();
   await departments.getByRole('button', { name: /^Ellis/ }).click();
   await expect(departments.getByRole('region', { name: 'Ellis report details' })).toBeVisible();
-  await tabs.getByRole('button', { name: 'Agent roles 9' }).click();
-  await expect(view.getByRole('heading', { name: 'Agent roles', exact: true })).toBeVisible();
-  await expect(view.getByText('Version 1 · 1 member', { exact: false })).toHaveCount(9);
   await page.setViewportSize({ width: 1024, height: 900 });
   const teamWidth = await view.evaluate(element => ({ scroll: element.scrollWidth, client: element.clientWidth }));
   expect(teamWidth.scroll).toBeLessThanOrEqual(teamWidth.client);
-  await tabs.getByRole('button', { name: 'Team catalog' }).click();
+  await openRoles(page);
+  await expect(page.getByTestId('team-member-page').getByRole('heading', { name: 'Agent roles', level: 1, exact: true })).toBeVisible();
+  await expect(page.getByText('Version 1 · 1 member', { exact: false })).toHaveCount(9);
+  await page.getByRole('button', { name: '← Team' }).click();
+  await expect(page).toHaveURL(/#\/workspace\/team\?tab=manage/);
+  await page.getByRole('button', { name: 'Templates', exact: true }).click();
   await expect(page.getByTestId('team-template-catalog').getByRole('heading', { name: 'Team catalog', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/workspace\/team\/catalog\?workspace=ws-demo/);
   expect(errors).toEqual([]);
+});
+
+for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['390x844', { width: 390, height: 844 }]] as const) {
+  test(`Manage reaches every function of the team at ${size}`, async ({ page }) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await setup(page, { owner: true });
+    await mockAssignmentFlow(page);
+    const members = ['Quinn', 'Morgan', 'Mara', 'Rowan', 'Sam', 'Avery', 'Noa', 'Jules']
+      .map(name => makeEntry(name.toLowerCase(), name, name.toLowerCase(), 61_875));
+    let permissionEndsAtUtc = new Date(2027, 0, 3, 10, 40).toISOString();
+    await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
+      json: { workspaceId: 'ws-demo', permissionEndsAtUtc, modelCategories: ['Balanced'], teamMembers: members } }));
+    await page.route('**/api/workspaces/ws-demo/team-members/budget', route => route.fulfill({ json: {
+      poolTokens: 1_200_000, usedTokens: 29_135, startUtc: '2026-12-21T00:00:00Z', endUtc: '2026-12-28T00:00:00Z',
+      teamMembers: Object.fromEntries(members.map((member, i) => [member.id, { allowanceTokens: 61_875, usedTokens: i ? 0 : 29_135 }])) } }));
+    await page.route('**/api/workspaces/ws-demo/skills', route => route.fulfill({ json: [] }));
+    await page.route('**/api/workspaces/ws-demo/team-templates**', route => route.fulfill({ json: { templates: [], places: [] } }));
+    await page.route('**/api/workspaces/ws-demo/team-members/reviews', route => route.fulfill({ json: [] }));
+    await page.route('**/api/versions/history/team/ws-demo', route => route.fulfill({ json: { kind: 'team', id: 'ws-demo', current: 'a',
+      entries: [{ version: 'a', number: 6, atUtc: '2026-12-21T12:00:00Z', change: null }] } }));
+    let verified = false;
+    let renewals = 0;
+    let stops = 0;
+    await page.route(url => url.pathname.endsWith('/auth/step-up'), route => { verified = true; return route.fulfill({ status: 204 }); });
+    await page.route('**/team-members/renew-grants', route => {
+      if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+      renewals++;
+      permissionEndsAtUtc = new Date(2027, 0, 5, 9, 15).toISOString();
+      return route.fulfill({ json: {} });
+    });
+    await page.route('**/team-members/stop-all', route => { stops++; return route.fulfill({ json: {} }); });
+
+    // The pages behind the buttons have their own specs; here they only have to open at their address.
+    await page.route(url => /\/team\/(load|evaluation)$|\/line-guardian\/|\/dispatch|\/team-members\/installation(?!\/assignments)/.test(url.pathname),
+      route => route.fulfill({ status: 404, json: { error: 'not-in-this-fixture' } }));
+    await page.goto('/#/workspace/team?tab=manage', { waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const permission = page.getByTestId('manage-permission-row');
+    await expect(permission).toContainText('Ends on 3 January, 10:40. Without it no member starts.');
+    await expect(page.getByTestId('manage-workspace-row')).toContainText('8 members, last changed on 21 December');
+    await expect(page.getByTestId('manage-budget-row')).toContainText('29,135 of 1,200,000 used, 495,000 allocated to members');
+    await expect(page.getByRole('heading', { name: 'Goals by project' })).toHaveCount(0);
+    await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+    const view = page.getByTestId('team-page');
+    expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    mkdirSync(resultDir, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(resultDir, `team-manage-${size}-${theme}--mocked.png`) });
+      await page.getByTestId('manage-budget-row').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(resultDir, `team-manage-end-${size}-${theme}--mocked.png`) });
+      await permission.scrollIntoViewIfNeeded();
+    }
+
+    await permission.getByRole('button', { name: 'Renew for 7 days' }).click();
+    await permission.getByLabel('Authenticator or recovery code').fill('123456');
+    await permission.screenshot({ path: join(resultDir, `team-manage-code-${size}--mocked.png`) });
+    await permission.getByRole('button', { name: 'Verify and renew' }).click();
+    await expect(permission).toContainText('Ends on 5 January, 09:15.');
+    await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+    expect(renewals).toBe(1);
+    await page.getByRole('button', { name: 'Stop all members' }).click();
+    await expect.poll(() => stops).toBe(1);
+
+    await page.getByRole('button', { name: 'Open assignments' }).click();
+    await expect(page.getByTestId('manage-assignments-row').getByRole('heading', { name: 'Installation assignments' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close assignments' }).click();
+    await page.getByRole('button', { name: 'Open monthly reviews' }).click();
+    await expect(page.getByTestId('manage-monthly-row').getByTestId('team-monthly-reviews')).toBeVisible();
+
+    for (const [button, address, leadsBack] of [
+      ['Edit the team of the workspace', 'editor', null], ['Evaluate the team of the workspace', 'evaluation', null],
+      ['Edit the team of Demo Project', 'editor%3APROJ-002', null], ['Evaluate the team of Demo Project', 'evaluation%3APROJ-002', null],
+      ['Dispatch review of Demo Project', 'dispatch%3APROJ-002', null], ['Open the team of the installation', 'installation', null],
+      ['Open the weekly issue', 'magazine', null], ['Open limits', 'line-guardian', null],
+      ['Roles', 'roles', 'team-member-page'], ['Templates', 'catalog', 'team-template-catalog'], ['Skills', 'skills', 'skill-library'],
+    ] as const) {
+      await page.goto('/#/workspace/team?tab=manage');
+      await page.getByRole('button', { name: button, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`#/workspace/team/${address}(\\?|$)`));
+      await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+      if (!leadsBack) continue;
+      await page.getByTestId(leadsBack).getByRole('button', { name: /^(← )?Team$/ }).click();
+      await expect(page).toHaveURL(/#\/workspace\/team\?tab=manage/);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/workspace\/team\/skills/);
+  });
+}
+
+test('a person without owner rights sees neither the owner rows nor their buttons', async ({ page }) => {
+  await setup(page);
+  await expect(page.getByRole('button', { name: 'Hire team member' })).toHaveCount(0);
+  await openManage(page);
+  await expect(page.getByTestId('manage-limits-row')).toBeVisible();
+  for (const row of ['installation', 'assignments', 'monthly']) await expect(page.getByTestId(`manage-${row}-row`)).toHaveCount(0);
+  for (const name of [/^Edit the team/, /^Evaluate the team/, /installation/, /assignments/, /monthly/]) {
+    await expect(page.getByTestId('team-page').getByRole('button', { name })).toHaveCount(0);
+  }
+  await expect(page.getByRole('button', { name: 'Dispatch review of Demo Project' })).toBeVisible();
 });
 
 test('team and team member pages render in light and dark', async ({ page }) => {
@@ -1456,10 +1584,7 @@ test('team and team member pages render in light and dark', async ({ page }) => 
 
 test('ranked issue opens from an empty Team and preserves its workspace and frozen revision', async ({ page }) => {
   await setup(page, { reportIssues: true });
-  const latest = page.getByTestId('weekly-issues');
-  await expect(latest.getByRole('button', { name: /Studio Daily/ })).toHaveCount(0);
-  await expect(latest.getByRole('button', { name: /Studio Weekly|Studio Review/ })).toHaveCount(3);
-  await latest.getByRole('button', { name: /2 reports · 11 findings/ }).click();
+  await openIssue(page);
   await expect(page.getByTestId('issue-cover').getByTestId('cover-score')).toHaveText(['96', '94']);
   const critical = page.getByRole('region', { name: 'Critical overflow' });
   await expect(critical.getByRole('link')).toHaveCount(10);
@@ -1480,7 +1605,9 @@ test('ranked issue opens from an empty Team and preserves its workspace and froz
   await expect(page).toHaveURL(/workspace=ws-demo&issue=weekly-2026-11-30/);
   await page.getByRole('button', { name: '← Team' }).click();
   await page.getByTestId('team-workspace').selectOption(secondWorkspace.id);
-  await latest.getByRole('button', { name: /Second workspace weekly.*1 report · 1 finding/ }).click();
+  await openManage(page);
+  await expect(page.getByTestId('manage-issue-row')).toContainText('Second workspace weekly');
+  await page.getByRole('button', { name: 'Open the weekly issue' }).click();
   await expect(page.getByTestId('issue-cover').getByTestId('cover-score')).toHaveText(['74']);
   await expect(page).toHaveURL(/workspace=ws-second&issue=weekly-2026-11-30/);
   await page.reload();
@@ -1522,7 +1649,8 @@ test('Studio Review cover and contents stay readable at desktop and phone widths
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await setup(page, { reportIssues: true });
-  await page.getByRole('button', { name: /Studio Review.*8 reports/ }).click();
+  await openIssue(page);
+  await page.getByRole('navigation', { name: 'Issues' }).getByRole('button', { name: referenceIssue.id }).click();
   const contents = page.getByTestId('issue-contents');
   const issueView = page.getByTestId('weekly-issue');
   mkdirSync(resultDir, { recursive: true });
@@ -1565,13 +1693,13 @@ test('Studio Review cover and contents stay readable at desktop and phone widths
 test('weekly issue renders in both themes and its HTML export prints to PDF', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await setup(page);
-  await expect(page.getByRole('heading', { name: 'Latest issues' })).toBeVisible();
-  await page.getByRole('button', { name: /Studio Weekly 44/ }).click();
+  await openIssue(page);
+  await page.getByRole('button', { name: 'weekly-2026-11-02' }).click();
   await expect(page.getByTestId('weekly-issue')).toContainText('Studio Weekly 44');
   await page.getByRole('button', { name: 'weekly-2026-11-09' }).click();
   await expect(page.getByTestId('weekly-issue')).toContainText('Studio Weekly');
   await page.getByRole('button', { name: '← Team' }).click();
-  await page.getByRole('button', { name: 'View magazine' }).click();
+  await openIssue(page);
   await expect(page.getByTestId('team-magazine-page')).toBeVisible();
   const viewer = page.getByTestId('weekly-issue');
   await expect(viewer.getByRole('heading', { name: 'Studio Weekly' })).toBeVisible();
@@ -1626,7 +1754,8 @@ for (const theme of ['light', 'dark'] as const) {
       });
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await setTheme(page, theme);
-      await expect(page.getByRole('button', { name: 'Demo Project · Dispatch review' })).toBeVisible();
+      await openManage(page);
+      await expect(page.getByRole('button', { name: 'Dispatch review of Demo Project' })).toBeVisible();
       await page.getByTestId('guardian-open').click();
       await expect(page.getByRole('heading', { name: 'Line guardian', exact: true })).toBeVisible();
       const review = page.getByTestId('guardian-review');
@@ -1673,7 +1802,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 async function openResearchCard(page: Page, options: { id: string; displayName: string }[]) {
   await page.route('**/team-members/research-card-projects', route => route.fulfill({ json: options }));
-  await page.getByRole('button', { name: 'Agent roles' }).click();
+  if (!page.url().includes('/team/roles')) await openRoles(page);
   const action = page.getByRole('button', { name: 'Run as research card' });
   await expect(action).toHaveCount(1);
   await action.focus();
@@ -1860,6 +1989,7 @@ test('shared decision record links from team member memory and the log pages in 
   });
 
   await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await openMemberDetails(page);
   await expect(page.getByText('Website review gap')).toBeVisible();
   for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
     await page.setViewportSize({ width, height: 900 });
