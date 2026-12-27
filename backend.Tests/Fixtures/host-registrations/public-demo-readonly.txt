@@ -572,6 +572,7 @@ AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBre
 AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
 AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
 AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.ChatConfigurationChanges
+AgentStudio.Runner.ChatHandovers | Singleton | factory -> AgentStudio.Runner.ChatHandovers
 AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
 AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
 AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver

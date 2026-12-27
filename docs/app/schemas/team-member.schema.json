@@ -113,7 +113,7 @@
       "properties": {
         "report": { "description": "Report period as an ISO 8601 day duration. The first period after activation is the shadow period.", "$ref": "#/$defs/days" },
         "days": {
-          "description": "Weekdays within each period on which a report is due. Absent means the period end.",
+          "description": "Weekdays on which a report is due. With a report period of whole weeks, each named day is first due at or after the activation and then once per period. Absent means the period end.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,

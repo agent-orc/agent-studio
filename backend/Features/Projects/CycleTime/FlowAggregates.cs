@@ -103,6 +103,9 @@ public static class FlowAggregates
         "batchGate" => "Batch gate",
         "codingNoDelivery" => "Coding without delivery",
         "reviewFailedAttempt" => "Failed review attempt",
+        "integrationCheck" => "Own integration check",
+        "integrationMerge" => "Merge and push",
+        "integration" => "Integration (not split)",
         _ => id,
     };
 }

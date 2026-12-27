@@ -17,6 +17,7 @@ This area covers the surfaces an operator works in every day: the board with its
 | Escalations | Escalated lane grouped by cause burst; escalation summary panel in the task detail |
 | Decisions | Decision Desk tab with Open and Answered views, opened from the header bell |
 | Scripting | `studio-op` board working set and single-card commands; Task API skill for bulk work |
+| Phone view | `#/m` shows the pages Decide, Read, Team and Now with a navigation bar at the bottom; it loads no board |
 
 ## What it does
 
@@ -54,6 +55,19 @@ This area covers the surfaces an operator works in every day: the board with its
 | Escalation summary | Escalation reason, review verdict, delivery context and the gate's recommendation, aggregated from existing artifacts |
 | Decision Desk | Open and Answered queues from `GET /api/operator/attention`, detail via `POST /api/operator/attention/detail`, dismiss and run-anyway actions |
 
+### Phone view
+
+On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. The pages are being built (AGT-5395 to AGT-5398); the design is in the [phone Dossier](../../mobile-app/index.html).
+
+| Element | Behaviour |
+|---|---|
+| Address | `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now`, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Decide. Browser Back moves between pages and sub-pages |
+| Opening on a phone | A touch device narrower than 768 px that opens the Studio without an address lands on Decide, unless "Open the full Studio" was chosen on this device |
+| Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page hides it and shows a back button. Each page keeps its scroll position |
+| Menu | "More" in the page header opens a panel from the bottom edge: "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
+| Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
+| Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
+
 ## How it fits together
 
 ```text
@@ -86,6 +100,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 | Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the panes `brief`, `concept`, `runs`, `review`, `changes`, `relations`, `result`; an old `?view=<tab>:<inspector>` opens its pane (AGT-5021) | Increment 3 header, deck, summary tiles, one pane at a time |
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
+| Phone view | `#/m/<page>`, the entry rule on a touch phone, "Phone view" in the narrow header's More menu | Decide, Read, Team and Now behind a bottom navigation bar |
 
 Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation/studio-route.ts).
 

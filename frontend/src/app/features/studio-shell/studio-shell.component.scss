@@ -1392,7 +1392,8 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
       justify-content: flex-start;
     }
 
-    .studio &__theme {
+    .studio &__theme,
+    .studio &__phone {
       width: auto;
       gap: var(--studio-spacing-1);
       padding-inline: var(--studio-spacing-2);
