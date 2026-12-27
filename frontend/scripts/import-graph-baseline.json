@@ -40,7 +40,7 @@
     "projectedSccs": [
       {
         "size": 55,
-        "edges": 301,
+        "edges": 306,
         "members": [
           "components",
           "features/acceptance-readiness",

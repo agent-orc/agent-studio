@@ -29,6 +29,7 @@ import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
 import { taskPhoneLayout } from '../../state/phone-layout';
 import { runActivityTone, type TaskToolbar } from '../../state/task-toolbar.model';
 import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /** The header's Run or Stop control beside the lane's primary action. */
 export interface TaskRunControl {
@@ -51,6 +52,7 @@ export interface TaskRunControl {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    IconComponent,
     TooltipDirective, MenuComponent, PendingButtonDirective, StatusIndicatorComponent, CopyableTaskKeyComponent,
     DecisionFocusDirective, ExecutionLocationBadgeComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent,
     RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,

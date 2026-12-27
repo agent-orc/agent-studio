@@ -359,7 +359,7 @@ export class App implements OnInit, OnDestroy {
    * side sheet's bug button. The protocol pane has its own copy that lives
    * inside the task chat workbench and reuses the live polling services;
    * this app-shell instance is the lazy-fetched escape hatch for the
-   * project side sheet's "🐞" affordance, which is reachable even when the
+   * project side sheet's bug button, which is reachable even when the
    * task detail isn't currently displayed.
    */
   readonly verboseDebugContext = signal<VerboseDebugContext | null>(null);
@@ -1789,7 +1789,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   /**
-   * Phase: Verbose Debug. The orchestrator side sheet's "🐞" header button
+   * Phase: Verbose Debug. The orchestrator side sheet's bug header button
    * fires this with the active task's id + watch path. We fetch the
    * evidence (cli output, run timeline, screenshots, plus the latest job
    * detail for token summary) in parallel and feed it to the shared
