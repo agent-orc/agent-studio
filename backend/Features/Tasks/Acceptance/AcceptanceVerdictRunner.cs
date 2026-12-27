@@ -11,7 +11,8 @@ namespace AgentStudio.Tasks;
 
 /// <summary>Independent read-only model calls with the same captured acceptance grounds.</summary>
 internal sealed class AcceptanceVerdictRunner(CliOneShotRegistry calls, TeamMemberActivationStore activations,
-    ProjectRegistry projects, AccessSecurityStore security, RuntimePromptService prompts, TimeProvider clock) : ITeamVerdictRunner
+    ProjectRegistry projects, AccessSecurityStore security, RuntimePromptService prompts, TimeProvider clock,
+    QuotaService quota) : ITeamVerdictRunner
 {
     internal const string PromptTemplate = "acceptance-decision.md";
 
@@ -32,10 +33,10 @@ internal sealed class AcceptanceVerdictRunner(CliOneShotRegistry calls, TeamMemb
         if (project is null || member is null || security.OperatorKillRequested
             || member.State != TeamMemberStates.Active && !(input.Request.Shadow && member.State == TeamMemberStates.Shadow)
             || !TeamMemberGroundsPolicy.AllowsProject(member, project.Id, project.DisplayName))
-            throw new InvalidOperationException("The acceptance reviewer is unavailable.");
+            throw NotAsked("the member is not available for this card");
 
         const string cli = CliTypes.Claude;
-        var oneShot = calls.Get(cli) ?? throw new InvalidOperationException("The team decision CLI is unavailable.");
+        var oneShot = calls.Get(cli) ?? throw NotAsked("the Claude CLI is not available");
         var grounds = (StudioAcceptanceGrounds)input.Request.Grounds!;
         var model = ModelFamilyResolver.Resolve(ModelFamilies.ClaudeSonnet);
         var prompt = prompts.Render(PromptTemplate, new Dictionary<string, string?>
@@ -64,18 +65,22 @@ internal sealed class AcceptanceVerdictRunner(CliOneShotRegistry calls, TeamMemb
             ExtraArgs = ["--tools", ""],
         }, ct).WaitAsync(timeout, ct).ConfigureAwait(false);
         var current = activations.FindInstance(workspace, input.MemberId);
-        if (!result.Ok || security.OperatorKillRequested || current is null
+        if (security.OperatorKillRequested || current is null
             || current.State != member.State || current.ActivationRevision != member.ActivationRevision)
-            throw new InvalidOperationException("The acceptance review did not finish under its original activation.");
+            throw NotAsked("the review was stopped or the member's activation changed");
+        if (!result.Ok)
+            throw AcceptanceMissingVerdictPolicy.Classify(result, quota.GetRoutingEvidence(cli), clock.GetUtcNow());
 
         var text = result.ParsedText.Trim();
         if (text.StartsWith("```", StringComparison.Ordinal) && text.EndsWith("```", StringComparison.Ordinal))
             text = text[(text.IndexOf('\n') + 1)..^3].Trim();
-        var reply = JsonSerializer.Deserialize<Reply>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Reply? reply;
+        try { reply = JsonSerializer.Deserialize<Reply>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+        catch (JsonException) { reply = null; }
         if (reply is not { Outcome: AcceptanceTeamDecisions.Accept or AcceptanceTeamDecisions.Reject,
                 Sensitivity: "sensitive" or "not-sensitive" }
             || string.IsNullOrWhiteSpace(reply.Reason))
-            throw new InvalidOperationException("The acceptance review did not supply a valid verdict and reason.");
+            throw new TeamVerdictMissingException("the answer had no valid verdict and reason", countsAsAttempt: true);
         return new(input.MemberId, reply.Outcome, reply.Reason, reply.Sensitivity)
         {
             Decider = new StudioDecisionDecider("team-member", input.MemberId, reply.Outcome, clock.GetUtcNow().UtcDateTime)
@@ -85,6 +90,8 @@ internal sealed class AcceptanceVerdictRunner(CliOneShotRegistry calls, TeamMemb
             },
         };
     }
+
+    private static TeamVerdictMissingException NotAsked(string reason) => new(reason, countsAsAttempt: false);
 
     private sealed record Reply(string Outcome, string Reason, string Sensitivity);
 }
