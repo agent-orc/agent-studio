@@ -3,7 +3,9 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { provideZonelessChangeDetection, type Provider } from '@angular/core';
+import { BehaviorSubject } from 'rxjs';
 import { ProjectShellComponent } from './project-shell.component';
 import { resolveProjectSection, type ProjectRailKey } from './project-shell.config';
 import { AuthService } from '../../../../services/auth.service';
@@ -13,7 +15,7 @@ import { AuthService } from '../../../../services/auth.service';
  * main segments, the tree-expandable Settings parent, the "Agent Docs"
  * rename, the Context main point, and the shared tree-row icon rail.
  */
-function mount(activeRail: ProjectRailKey = 'overview') {
+function mount(activeRail: ProjectRailKey = 'overview', providers: Provider[] = []) {
   TestBed.configureTestingModule({
     imports: [ProjectShellComponent],
     providers: [
@@ -21,6 +23,7 @@ function mount(activeRail: ProjectRailKey = 'overview') {
       provideHttpClient(),
       provideHttpClientTesting(),
       provideRouter([]),
+      ...providers,
     ],
   });
   const fixture = TestBed.createComponent(ProjectShellComponent);
@@ -61,16 +64,31 @@ describe('ProjectShellComponent rail IA', () => {
     clearProjectShellStorage();
   });
 
-  it('collapses the setup rail on phones and lets the owner expand it', () => {
-    const fixture = mount('settings');
-    fixture.componentInstance.collapseSetupOnPhone(390);
-    expect(fixture.componentInstance.railCollapsed()).toBe(true);
-    fixture.componentInstance.setRailCollapsed(false);
-    fixture.componentInstance.collapseSetupOnPhone(1280);
-    expect(fixture.componentInstance.railCollapsed()).toBe(false);
-    fixture.componentRef.setInput('activeRail', 'overview');
-    fixture.componentInstance.collapseSetupOnPhone(390);
-    expect(fixture.componentInstance.railCollapsed()).toBe(false);
+  it('replaces the rail and its splitter with one menu button below 768 px', async () => {
+    const matches = new BehaviorSubject({ matches: true, breakpoints: {} });
+    const fixture = mount('settings/repository', [{ provide: BreakpointObserver, useValue: { observe: () => matches } }]);
+    const host = fixture.nativeElement as HTMLElement;
+    expect(railEl(host, 'settings')).toBeNull();
+    expect(host.querySelector('[data-testid="project-shell-splitter"]')).toBeNull();
+    const button = host.querySelector<HTMLButtonElement>('[data-testid="project-phone-nav-button"]')!;
+    expect(button.textContent).toContain('Settings');
+
+    const selected: string[] = [];
+    fixture.componentInstance.railChange.subscribe(key => selected.push(key));
+    button.click();
+    fixture.detectChanges();
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-testid^="project-phone-nav-page-"]')];
+    const keys = (list: HTMLElement[], prefix: string) => list.map(row => row.dataset['testid']!.slice(prefix.length));
+    const pages = keys(rows, 'project-phone-nav-page-');
+    expect(rows.filter(row => row.getAttribute('aria-current') === 'page').map(row => row.textContent!.trim())).toEqual(['Settings']);
+    host.querySelector<HTMLElement>('[data-testid="project-phone-nav-page-security"]')!.click();
+    await vi.waitFor(() => expect(selected).toEqual(['security']));
+
+    matches.next({ matches: false, breakpoints: {} });
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="project-phone-nav-button"]')).toBeNull();
+    expect(keys([...host.querySelectorAll<HTMLElement>('app-tree-row .tree-row[data-testid^="project-shell-rail-"]')],
+      'project-shell-rail-')).toEqual(pages);
   });
 
   it('shows the registration reason and lets an owner request one reconcile', () => {

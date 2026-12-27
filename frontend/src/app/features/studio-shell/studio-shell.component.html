@@ -163,6 +163,14 @@
               <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="15"></app-studio-icon>
               <span>{{ theme() === 'light' ? 'Dark theme' : 'Light theme' }}</span>
             </button>
+            @if (!chatVisible() && !productWithoutProject()) {
+              <button type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__chat"
+                      data-testid="orch-side-sheet-toggle" [attr.aria-pressed]="chatOpen()"
+                      (click)="headerMoreOpen.set(false); chatToggle.emit()">
+                <app-studio-icon name="bot" [size]="15" />
+                <span>Project chat</span>
+              </button>
+            }
             <button type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__phone"
                     data-testid="studio-phone-view" (click)="headerMoreOpen.set(false); phoneViewRequested.emit()">
               <span>Phone view</span>
@@ -402,9 +410,11 @@
     <ng-container [ngTemplateOutlet]="orchestratorRail" />
   }
 
-  <!-- ============ Footer: weekly quota (<app-status-bar> projected by app.html) ============ -->
+  <!-- ============ Footer: weekly quota (<app-status-bar> projected by app.html) ============
+       Hidden below 768 px (AGT-5489): the phone page Now shows the state, and the
+       chat button sits in the header's More menu. -->
   <footer class="studio-statusbar" data-testid="studio-statusbar">
-    @if (!chatVisible() && !productWithoutProject()) {
+    @if (!compactHeader() && !chatVisible() && !productWithoutProject()) {
       <button type="button" class="studio-statusbar__chat" data-testid="orch-side-sheet-toggle"
               aria-label="Toggle project chat panel" [attr.aria-pressed]="chatOpen()"
               cacTooltip="Toggle project chat panel" (click)="chatToggle.emit()">

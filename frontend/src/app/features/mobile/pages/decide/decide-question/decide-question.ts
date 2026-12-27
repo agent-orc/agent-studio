@@ -8,7 +8,7 @@ import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directi
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MOBILE_MENU } from '../../../kit/mobile-menu';
-import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import { heldText, sentenceStart, waitingText } from '../../../models/decide-item';

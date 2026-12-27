@@ -10,7 +10,6 @@ import {
   input,
   output,
   signal,
-  viewChild,
 } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
 import { ShellAccessService } from '../../../../services/shell-access.service';
@@ -79,8 +78,6 @@ export class StatusBarComponent implements OnInit, OnDestroy {
 
   private readonly usageClock = injectUsageClock();
   readonly detailsOpen = signal(false);
-  private readonly recovery = viewChild<CrashRecoveryPromptComponent>('recovery');
-  readonly recoveryCount = computed(() => this.recovery()?.reviewPending().length ?? 0);
 
   private readonly footerClis = computed(() => {
     const snapshot = this.usage.snapshot();
@@ -99,22 +96,10 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     this.usage.snapshot()?.cost ?? null, this.costView().state, this.staleUsageClis().length));
   readonly weeklyQuotaAvailable = computed(() => this.visibleUsageClis()
     .some(cli => findWindow(cli.windows, 'weekly')?.usedPct != null));
-  readonly lowestRemaining = computed(() => {
-    const now = this.usageClock();
-    let lowest = Infinity;
-    for (const cli of this.visibleUsageClis()) {
-      for (const window of cli.windows) {
-        const reset = Date.parse(window.resetAtUtc ?? '');
-        if (window.usedPct === null || reset <= now) continue;
-        lowest = Math.min(lowest, Math.max(0, 100 - window.usedPct));
-      }
-    }
-    return Number.isFinite(lowest) ? Math.round(lowest) : null;
-  });
 
-  closeDetails(summary: HTMLButtonElement, stale: HTMLButtonElement | undefined): void {
+  closeDetails(stale: HTMLButtonElement): void {
     this.detailsOpen.set(false);
-    (summary.offsetWidth > 0 ? summary : stale)?.focus();
+    stale.focus();
   }
 
   readonly usageKey = usageCliKey;
@@ -283,15 +268,6 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     const activeLabel = ceiling !== null ? `${active}/${ceiling}` : `${active}`;
     if (waiting > 0) return `review ${activeLabel} · ${waiting} waiting${integrationLabel}`;
     return `review ${activeLabel}${integrationLabel}`;
-  });
-
-  readonly reviewSummary = computed(() => {
-    const waiting = this.reviewWaiting();
-    if (waiting > 0) return `Review: ${waiting} waiting`;
-    const active = this.reviewActiveSlots();
-    if (active > 0) return `Review: ${active} active`;
-    const integration = this.reviewLane().integration;
-    return integration > 0 ? `Review: ${integration} integrating` : 'Review idle';
   });
 
   /** Tooltip for the review plane item. */

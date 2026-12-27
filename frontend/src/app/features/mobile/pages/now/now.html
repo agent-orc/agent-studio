@@ -67,6 +67,13 @@
       <p class="m-card" data-testid="mobile-now-idle">{{ now.running ? 'Nothing runs right now.' : 'Running work is not available right now.' }}</p>
     }
 
+    <div class="m-list" data-testid="mobile-now-checks">
+      <div class="m-row"><div><h3>Review</h3><p data-testid="mobile-now-review">{{ review() }}</p></div></div>
+      @if (recovery(); as line) {
+        <div class="m-row"><div><h3>Recovery</h3><p data-testid="mobile-now-recovery">{{ line }}</p></div></div>
+      }
+    </div>
+
     <article class="m-card" data-testid="mobile-now-version">
       <p class="m-meta">Last version</p>
       @if (version(); as version) {

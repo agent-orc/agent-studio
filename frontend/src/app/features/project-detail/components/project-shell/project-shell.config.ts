@@ -78,6 +78,19 @@ export interface ProjectRailItem {
   navigable?: boolean;
 }
 
+/** A top-level rail entry plus any tree-expandable children beneath it. */
+export interface ProjectRailNode {
+  item: ProjectRailItem;
+  children: readonly ProjectRailItem[];
+}
+
+/** A collapsible main segment of the rail with its top-level nodes. */
+export interface ProjectRailGroupView {
+  id: ProjectRailGroup;
+  label: string;
+  nodes: readonly ProjectRailNode[];
+}
+
 export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
   // ---- INSIGHT: what the project IS / does ----
   // Order matches the current Deck IA:

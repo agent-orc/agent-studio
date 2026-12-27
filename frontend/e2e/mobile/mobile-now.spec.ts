@@ -49,6 +49,7 @@ const HEALTHY: NowResponse = {
     { provider: 'claude', usedPercent: 10, resetsAt: '2026-12-29T12:00:00Z' },
     { provider: 'codex', usedPercent: 63, resetsAt: '2026-12-31T06:00:00Z' },
   ],
+  recoveries: 0,
   unavailable: [],
 };
 const PROBLEM: NowResponse = {
@@ -61,7 +62,7 @@ const PROBLEM: NowResponse = {
 const IDLE: NowResponse = { ...HEALTHY, counts: { running: 0, waiting: 0, inReview: 0, finishedToday: 6 }, running: [] };
 const PARTIAL: NowResponse = {
   ...HEALTHY, health: { state: 'good', problems: [] }, counts: null, days: null, running: null, version: null, subscriptions: null,
-  unavailable: ['running', 'counts', 'days', 'health', 'version', 'subscriptions'],
+  recoveries: null, unavailable: ['running', 'counts', 'days', 'health', 'version', 'subscriptions', 'recoveries'],
 };
 
 function json(route: Route, body: unknown): Promise<void> {
@@ -138,6 +139,8 @@ test('healthy: one sentence, three numbers, the days, running work, version and 
     'Coding for 24 minutes · Agent Studio', 'Review for 6 minutes · Agent Studio', 'Merge for 1 minute · Website',
   ]);
   expect(await rows.evaluateAll(list => list.map(row => row.querySelectorAll('.m-steps .done').length))).toEqual([1, 2, 3]);
+  await expect(page.getByTestId('mobile-now-review')).toHaveText('4 cards are in review.');
+  await expect(page.getByTestId('mobile-now-recovery')).toHaveText('Nothing to recover.');
   await expect(page.getByTestId('mobile-now-version')).toContainText('0.42.0');
   await expect(page.getByTestId('mobile-now-version')).toContainText('Since Saturday, 18:20');
   await expect(page.getByTestId('mobile-now-subscription').first()).toHaveText(/Claude, this week\s*10 percent used\s*Starts again on Tuesday, 13:00/);
@@ -174,6 +177,16 @@ test('nothing running, and parts that are not available', async ({ page }) => {
   await expect(page.getByTestId('mobile-now-state')).not.toContainText('Everything runs');
   await expect(page.getByTestId('mobile-now-counts').locator('b')).toHaveText(['–', '–', '–']);
   await expect(page.getByTestId('mobile-now-day')).toHaveCount(0);
+  await expect(page.getByTestId('mobile-now-review')).toHaveText('Not available right now.');
+  await expect(page.getByTestId('mobile-now-recovery')).toHaveText('Not available right now.');
+  backend.answer = { ...HEALTHY, recoveries: 2 };
+  await page.clock.runFor(20_000);
+  await expect(page.getByTestId('mobile-now-recovery')).toContainText('2 unsaved changes found after a restart.');
+  // A person without access to the installation gets no number, and that is no failure.
+  backend.answer = { ...HEALTHY, recoveries: null };
+  await page.clock.runFor(20_000);
+  await expect(page.getByTestId('mobile-now-review')).toBeVisible();
+  await expect(page.getByTestId('mobile-now-recovery')).toHaveCount(0);
   expect(backend.errors).toEqual([]);
 });
 

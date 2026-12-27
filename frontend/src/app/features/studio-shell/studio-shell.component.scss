@@ -1208,7 +1208,13 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
   }
 
   .studio {
-    --studio-footer-h: var(--studio-target-coarse-min);
+    --studio-footer-h: 0px;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  // The phone page Now shows what the status bar tells on a wide screen.
+  .studio > .studio-statusbar {
+    display: none;
   }
 
   .studio-topbar {
@@ -1260,6 +1266,7 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     }
 
     .studio &__theme,
+    .studio &__chat,
     .studio &__phone {
       width: auto;
       gap: var(--studio-spacing-1);

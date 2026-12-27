@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, model, viewChild 
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { AuthService } from '../../../../services/auth.service';
 import { MOBILE_THEME } from '../../models/mobile-theme';
-import { MobileSheetComponent } from '../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../components/mobile-sheet/mobile-sheet';
 import { MobileRouteService } from '../../services/mobile-route.service';
 
 type ThemeChoice = 'light' | 'dark' | 'system';

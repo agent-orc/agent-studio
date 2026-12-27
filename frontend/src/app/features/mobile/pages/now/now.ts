@@ -4,7 +4,7 @@ import { MobilePageComponent } from '../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { MobileNowSheetComponent } from './components/now-sheet/now-sheet';
 import type { NowRunningCard } from './models/now.model';
-import { NOW_STEPS, age, dayViews, providerName, resetLine, versionLine, workLine } from './models/now-text';
+import { NOW_STEPS, age, dayViews, providerName, recoveryLine, resetLine, reviewLine, versionLine, workLine } from './models/now-text';
 import { MobileNowService } from './services/mobile-now.service';
 
 /**
@@ -39,6 +39,14 @@ export class MobileNowPageComponent {
   })));
   protected readonly moreRunning = computed(() => (this.response()?.counts?.running ?? 0) - this.running().length);
   protected readonly segments = [1, 2, 3, 4];
+
+  protected readonly review = computed(() => reviewLine(this.response()?.counts?.inReview ?? null));
+  /** Null hides the row: a person without access to the installation has no recoveries to see. */
+  protected readonly recovery = computed(() => {
+    const response = this.response();
+    const recoveries = response?.recoveries ?? null;
+    return recoveries === null && !response?.unavailable.includes('recoveries') ? null : recoveryLine(recoveries);
+  });
 
   protected readonly version = computed(() => {
     const response = this.response();

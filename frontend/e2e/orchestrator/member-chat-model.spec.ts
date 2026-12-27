@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { setTheme } from '../helpers/theme';
+import { toggleProjectChat } from '../helpers/studio-nav';
 import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
@@ -112,7 +113,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/', { waitUntil: 'domcontentloaded' });
       await setTheme(page, theme);
       const sheet = page.getByTestId('orch-side-sheet');
-      if (!(await sheet.isVisible())) await page.getByTestId('orch-side-sheet-toggle').click();
+      if (!(await sheet.isVisible())) await toggleProjectChat(page);
       await expect(sheet).toBeVisible();
 
       const trigger = page.getByTestId('cac-model-selector-trigger');
@@ -151,7 +152,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await setTheme(page, theme);
     const sheet = page.getByTestId('orch-side-sheet');
-    if (!(await sheet.isVisible())) await page.getByTestId('orch-side-sheet-toggle').click();
+    if (!(await sheet.isVisible())) await toggleProjectChat(page);
     await expect(sheet).toBeVisible();
     const source = page.getByTestId('orch-chat-model-source');
     await expect(source).toHaveText("claude-sonnet-5-5 · medium · Quinn's chat model");

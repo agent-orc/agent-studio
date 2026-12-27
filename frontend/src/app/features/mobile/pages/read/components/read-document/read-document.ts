@@ -14,7 +14,7 @@ import {
   DECISION_OWNER, DossierDecisionStateStore, DossierReportFrameComponent, changedQuestion, reportResponses, type ReportReading,
 } from '../../../../../dossier-reader';
 import { ReleasePagesService } from '../../../../../release-pages';
-import { MobileSheetComponent } from '../../../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../../kit/mobile-state/mobile-state';
 import { MobileRouteService } from '../../../../services/mobile-route.service';
 import { documentContent, releaseContent, reportContent, type ReadingContent } from '../../models/reading-content';

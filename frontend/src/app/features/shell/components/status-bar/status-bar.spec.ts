@@ -311,9 +311,8 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
 
     const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
-    const detail = chip.querySelector('.statusbar__account-detail')!.textContent!.replace(/\s+/g, ' ').trim();
     expect(chip.querySelector('.statusbar__weekly-value')!.textContent).toBe('7%');
-    expect(detail).toBe('Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
+    const detail = 'Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown';
     expect(chip.getAttribute('aria-label')!.startsWith(`Claude ${detail}, Claude, weekly 7 percent used`)).toBe(true);
     const [sonnet, weekly, session] = cli.windows;
     snapshot.set({ ...snapshot(), clis: [
@@ -323,11 +322,11 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
     const entries = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="footer-usage-claude"]');
     expect(entries.length).toBe(2);
-    expect(entries[0].textContent).toContain('in 23 h');
-    expect(entries[0].textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    expect(entries[1].textContent).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
-    expect(entries[1].textContent).toContain('Probe failed');
-    expect(entries[1].textContent).toContain('old');
+    expect(entries[0].getAttribute('aria-label')).toContain('in 23 h');
+    expect(entries[0].getAttribute('aria-label')).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(entries[1].getAttribute('aria-label')).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
+    expect(entries[1].getAttribute('aria-label')).toContain('Probe failed');
+    expect(entries[1].getAttribute('aria-label')).toContain('old');
   });
 });
 
@@ -365,7 +364,6 @@ describe('StatusBarComponent expired subscriptions', () => {
     expect(component.staleUsageClis().map(cli => cli.subscriptionKey)).toEqual(['expired']);
     expect(component.visibleUsageClis().map(cli => cli.subscriptionKey))
       .toEqual(['next-reset', 'recent', 'unknown-age', 'unknown-reset']);
-    expect(component.lowestRemaining()).toBe(25);
 
     // A provider can return again under the same subscription identity.
     snapshot.update(value => ({ ...value, clis: [
@@ -374,7 +372,6 @@ describe('StatusBarComponent expired subscriptions', () => {
     ] }));
     fixture.detectChanges();
     expect(component.staleUsageClis()).toEqual([]);
-    expect(component.lowestRemaining()).toBe(20);
   });
 });
 

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, model, viewChild } from '@angular/core';
-import { MobileSheetComponent } from '../../../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../../../components/mobile-sheet/mobile-sheet';
 import type { NowRunningCard } from '../../models/now.model';
 import { stepViews } from '../../models/now-text';
 
