@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../components/data-grid';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ReadStatus, combineReads } from '../../../utils/first-load';
 import { FilterSelectComponent } from '../../../components/filter-select/filter-select.component';
 import { WorkspaceViewComponent } from '../../../components/workspace-view/workspace-view.component';
 import { readEachProject, sameProjects, type ProjectRead } from '../../../core/workspace/per-project-reads';
@@ -28,7 +29,7 @@ interface WorkspaceGoalRow {
  */
 @Component({
   selector: 'app-workspace-goals',
-  imports: [DataGridComponent, FilterSelectComponent, GoalCardComponent, GridCellDirective, LoadingSurfaceComponent,
+  imports: [DataGridComponent, FilterSelectComponent, GoalCardComponent, FirstLoadComponent, GridCellDirective,
     StatusIndicatorComponent, WorkspaceViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-goals.html',
@@ -40,6 +41,9 @@ export class WorkspaceGoalsComponent {
   protected readonly scope = inject(WorkspaceScopeService);
 
   readonly reads = signal<readonly ProjectRead<GoalList>[] | null>(null);
+  /** The goals of the registry's projects: without either answer there is no "none" (AGT-5403). */
+  private readonly goalsRead = new ReadStatus(() => this.reload());
+  readonly read = combineReads(this.goalsRead, this.scope.projectsRead);
   readonly project = signal('');
   readonly selectedId = signal<string | null>(null);
   private readonly revision = signal(0);
@@ -68,6 +72,9 @@ export class WorkspaceGoalsComponent {
     const names = new Map(this.projects().map(project => [project.id, project.displayName]));
     return (this.reads() ?? []).filter(read => !read.value).map(read => names.get(read.project) ?? read.project);
   });
+  /** An empty table is a fact only about the projects that answered. */
+  readonly unread = computed(() => (this.reads() ?? []).some(read => !read.value
+    && (!this.activeProject() || read.project === this.activeProject())));
   readonly goalProjects = computed(() => new Set(this.allRows().map(row => row.projectId)).size);
 
   readonly columns: readonly GridColumn[] = [
@@ -92,7 +99,12 @@ export class WorkspaceGoalsComponent {
       this.revision();
       untracked(() => {
         this.reads.set(null);
-        const subscription = readEachProject(ids, id => this.goals.list(id)).subscribe(reads => this.reads.set(reads));
+        this.goalsRead.reset();
+        const subscription = readEachProject(ids, id => this.goals.list(id)).subscribe(reads => {
+          this.reads.set(reads);
+          if (reads.length && reads.every(read => !read.value)) this.goalsRead.fail();
+          else this.goalsRead.succeed();
+        });
         onCleanup(() => subscription.unsubscribe());
       });
     });
