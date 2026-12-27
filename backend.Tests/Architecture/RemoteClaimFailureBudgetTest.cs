@@ -95,6 +95,31 @@ public sealed class RemoteClaimFailureBudgetTest
         finally { Directory.Delete(folder, true); }
     }
 
+    /// <summary>AGT-5478: a record written before the reason was normalised keeps its count.</summary>
+    [Fact]
+    public void Record_with_a_fingerprint_of_the_raw_reason_continues_its_count()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "remote-claim-budget-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), "{}");
+        var task = new TaskInfo { Id = "AGT-1", FolderPath = folder };
+        try
+        {
+            const string reason = "fatal: Unable to create '/srv/AGT-1/index.lock'";
+            var budget = NewBudget();
+            budget.Record(task, reason, "runner-environment-preparation-failed", "host-a");
+            var current = budget.GetState(task)!;
+            Assert.Equal(reason, current.Reason);
+            var file = Path.Combine(folder, "task.json");
+            File.WriteAllText(file, File.ReadAllText(file).Replace(current.Fingerprint!, "0123456789abcdef"));
+
+            var next = NewBudget().Record(task, "fatal: Unable to create '/srv/AGT-2/index.lock'",
+                "runner-environment-preparation-failed", "host-a");
+            Assert.Equal(2, next.Attempt);
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     private static RemoteClaimFailureBudget NewBudget()
         => new(NullLogger<RemoteClaimFailureBudget>.Instance);
 }

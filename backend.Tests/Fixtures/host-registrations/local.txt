@@ -600,6 +600,7 @@ AgentStudio.Runner.EngineBatchAdmission | Singleton | AgentStudio.Runner.EngineB
 AgentStudio.Runner.EngineReportReviewService | Singleton | AgentStudio.Runner.EngineReportReviewService
 AgentStudio.Runner.GlobalOrchestratorBootstrap | Singleton | AgentStudio.Runner.GlobalOrchestratorBootstrap
 AgentStudio.Runner.GlobalOrchestratorSessionStore | Singleton | AgentStudio.Runner.GlobalOrchestratorSessionStore
+AgentStudio.Runner.HostPreparationPauses | Singleton | AgentStudio.Runner.HostPreparationPauses
 AgentStudio.Runner.HostReleaseDriftWatchdog | Singleton | AgentStudio.Runner.HostReleaseDriftWatchdog
 AgentStudio.Runner.HumanReviewEscalation | Singleton | AgentStudio.Runner.HumanReviewEscalation
 AgentStudio.Runner.IAiOperatorDecisionQueue | Singleton | AgentStudio.Runner.AiOperatorDecisionQueue

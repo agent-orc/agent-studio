@@ -1,0 +1,12 @@
+@use '../../../../../styles/mixins' as m;
+@include m.action-buttons;
+
+:host { display: block; }
+.pause { display: grid; gap: var(--studio-spacing-2); margin-top: var(--studio-spacing-2); padding: var(--studio-spacing-2); background: var(--notify-warning-tint); }
+.pause__head { display: flex; align-items: center; justify-content: space-between; gap: var(--studio-spacing-3); }
+p, ul { margin: 0; padding: 0; overflow-wrap: anywhere; }
+ul { display: grid; gap: var(--studio-spacing-1); list-style: none; }
+li { display: flex; flex-wrap: wrap; gap: 0 var(--studio-spacing-2); }
+a { color: var(--studio-accent-strong); }
+time { font-variant-numeric: tabular-nums; }
+li time { color: var(--studio-fg-dim); }

@@ -26,6 +26,7 @@
     @if (h.taskServerConnection?.lastError; as reason) { <span>{{ reason }}</span> }
     @else if (statusReason(); as reason) { <span>{{ reason }}</span> }
   </div>
+  @if (h.codingPause; as pause) { <app-host-coding-pause [pause]="pause" [now]="now()" [busy]="h.busyAction ?? null" (resumed)="emit('resume')" /> }
   <dl class="host-detail__facts">
     <div><dt>Machine</dt><dd>{{ h.capacityHostId || h.name }}</dd></div>
     <div><dt>Readiness</dt><dd><app-status-indicator [tone]="readinessTone(readiness().state)" [label]="readiness().state" [compact]="true" /> · {{ readiness().reason }}</dd></div>
@@ -208,7 +209,6 @@
             (reprobe)="capabilityReprobe.emit({ id: h.id, capability: $event })" />
           }
         </section>
-
         <section class="detail" appHostCredentials [host]="h" [now]="now()"></section>
         <section class="detail" data-testid="remote-host-detail-section-capacity">
           <app-remote-host-detail-summary label="Capacity and leases" [summary]="capacitySummary()"

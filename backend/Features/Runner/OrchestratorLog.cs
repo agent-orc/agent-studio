@@ -705,4 +705,8 @@ public static class OrchestratorLogTopics
     public const string DistributionStepMove = "distribution_step_move";
     /// <summary>AGT-5244: a reset-tail cap allowance was applied, restored or failed.</summary>
     public const string DistributionAllowance = "distribution_allowance";
+    /// <summary>AGT-5478: a host is paused for new coding work after failed environment preparations.</summary>
+    public const string HostPauseBegan = "host-pause-began";
+    /// <summary>AGT-5478: that pause ended.</summary>
+    public const string HostPauseEnded = "host-pause-ended";
 }
