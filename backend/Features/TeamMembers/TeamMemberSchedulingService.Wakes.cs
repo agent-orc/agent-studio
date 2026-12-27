@@ -81,37 +81,27 @@ public sealed partial class TeamMemberSchedulingService
         var cadence = activation.Descriptor.Cadence;
         var localActivation = TimeZoneInfo.ConvertTimeFromUtc(activation.ActivatedAt, zone);
         var localAfter = TimeZoneInfo.ConvertTimeFromUtc(after, zone);
-        if (UsesFridayWalkRhythm(activation))
+        var first = localAfter.Date > localActivation.Date ? localAfter.Date : localActivation.Date;
+        for (var offset = 0; offset <= TeamMemberReportRhythm.HorizonDays(cadence); offset++)
         {
-            var next = localAfter.Date.AddDays(((int)DayOfWeek.Friday - (int)localAfter.DayOfWeek + 7) % 7)
-                .Add(LocalDueTime(cadence));
-            if (next <= localAfter) next = next.AddDays(7);
-            return LocalToUtc(next, zone);
-        }
-        var period = (int)TeamMemberDescriptorValidator.ReportPeriod(cadence).TotalDays;
-        var day = (localAfter.Date - localActivation.Date).Days;
-        var first = day < 0 ? 0 : day - day % period;
-        // Seven periods cover every reachable weekday in the activation's cadence.
-        for (var n = 0; n <= 7; n++)
-        {
-            var local = localActivation.Date.AddDays(first + n * period).Add(LocalDueTime(cadence));
-            if (IsReportDay(cadence, local) && LocalToUtc(local, zone) is { } at &&
+            var local = first.AddDays(offset).Add(LocalDueTime(cadence));
+            if (IsReportDay(activation, local, zone) && LocalToUtc(local, zone) is { } at &&
                 at >= activation.ActivatedAt && at > after)
                 return at;
         }
         return null;
     }
 
-    private static bool UsesFridayWalkRhythm(TeamMemberActivationV1 activation) =>
-        (activation.RoleId ?? activation.Descriptor.Id) == DesignWalkCapture.Role
-        && activation.Descriptor.Cadence.Report == "P7D"
-        && activation.Descriptor.Cadence.Days is ["friday"];
-
     private static TimeSpan LocalDueTime(TeamMemberCadenceV1 cadence)
         => TimeSpan.TryParse(cadence.DueAtLocal, out var time) ? time : TimeSpan.Zero;
 
-    private static bool IsReportDay(TeamMemberCadenceV1 cadence, DateTime local)
-        => cadence.Days is null || cadence.Days.Contains(local.DayOfWeek.ToString().ToLowerInvariant());
+    private static bool IsReportDay(TeamMemberActivationV1 activation, DateTime local, TimeZoneInfo zone)
+    {
+        var cadence = activation.Descriptor.Cadence;
+        var activationDay = TimeZoneInfo.ConvertTimeFromUtc(activation.ActivatedAt, zone).Date;
+        var dueOnActivationDay = LocalToUtc(activationDay.Add(LocalDueTime(cadence)), zone) >= activation.ActivatedAt;
+        return TeamMemberReportRhythm.IsReportDay(cadence, activationDay, dueOnActivationDay, local);
+    }
 
     private static DateTime? LocalToUtc(DateTime local, TimeZoneInfo zone)
         => zone.IsInvalidTime(local) ? null : TimeZoneInfo.ConvertTimeToUtc(local, zone);
@@ -135,8 +125,7 @@ public sealed partial class TeamMemberSchedulingService
         var elapsed = (local.Date - localActivation.Date).Days;
         if (elapsed >= 0 && LocalToUtc(local, zone) is { } scheduledAt && scheduledAt >= activation.ActivatedAt)
         {
-            if (scheduledAt <= now && (UsesFridayWalkRhythm(activation) || elapsed % TeamMemberDescriptorValidator.ReportPeriod(cadence).TotalDays == 0) &&
-                IsReportDay(cadence, local))
+            if (scheduledAt <= now && IsReportDay(activation, local, zone))
                 Add(scheduledAt, BaseWake, "cadence");
             var investigationAt = scheduledAt.AddSeconds(1);
             if ((activation.Attributes.Thoroughness >= 4 ||
