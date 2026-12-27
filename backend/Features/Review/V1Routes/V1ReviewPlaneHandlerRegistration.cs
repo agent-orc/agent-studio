@@ -22,5 +22,8 @@ internal static class V1ReviewPlaneHandlerRegistration
             .AddTransient<RenewReviewLeaseHandler>()
             .AddTransient<ReclaimReviewLeaseHandler>()
             .AddTransient<CleanupReviewAttemptHandler>()
-            .AddTransient<GetRunResultHandoffHandler>();
+            .AddTransient<GetRunResultHandoffHandler>()
+            .AddTransient<RunScreenshotCatalog>()
+            .AddTransient<ListRunArtifactsHandler>()
+            .AddTransient<GetRunArtifactContentHandler>();
 }

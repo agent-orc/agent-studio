@@ -112,6 +112,31 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
         var verdict = Assert.Single(evidence.Verdicts);
         Assert.Equal("concerns", verdict.Status);
         Assert.Equal("missing-visual-evidence", verdict.Classification);
+        Assert.Equal("Frontend template or style changed without readable screenshot evidence.", verdict.Summary);
+    }
+
+    [Theory]
+    [InlineData(false, "Artifact list failed (HTTP 404)")]
+    [InlineData(true, "Artifact fetch failed (HTTP 503)")]
+    public async Task Worker_names_a_failed_screenshot_transfer_instead_of_missing_evidence(bool listed, string error)
+    {
+        var png = VisualScreenshotFixture.Png(4, 3);
+        var artifact = VisualScreenshotFixture.Artifact("after", SourceRunId, "bars/after.png", "image/png", png);
+        var (options, subject, lease) = await SubjectAsync("attempt-transfer-" + listed);
+
+        var daemon = new RemoteReviewWorkspace(options, subject, lease, _ => { }, new StubVisualAspect());
+        using (var http = new HttpClient(new FailingArtifacts(listed ? artifact : null)) { BaseAddress = new Uri("http://localhost") })
+        using (var client = new TaskServerClient(http, options.RunnerId))
+            await daemon.PrepareAsync(client, default);
+
+        var worker = new RemoteReviewWorkspace(options, subject, lease, _ => { }, new StubVisualAspect());
+        await worker.AdoptPreparedAsync(default);
+        var verdict = Assert.Single((await worker.ExecutePlanAsync(default)).Verdicts);
+
+        Assert.Equal("concerns", verdict.Status);
+        Assert.Equal("visual-evidence-transfer-failed", verdict.Classification);
+        Assert.Equal($"The delivered screenshots could not be loaded from the server: {error}.", verdict.Summary);
+        Assert.Equal("none for the card; the transfer of the screenshots has to work.", verdict.Missing);
     }
 
     private async Task<(RunnerOptions Options, ReviewSubjectDto Subject, ReviewLeaseDto Lease)> SubjectAsync(
@@ -240,6 +265,22 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
                 Content = new StringContent(JsonSerializer.Serialize(body, Json),
                     System.Text.Encoding.UTF8, "application/json"),
             });
+    }
+
+    /// <summary>A server without the list route, or one that lists a screenshot and then fails to send it.</summary>
+    private sealed class FailingArtifacts(ArtifactDto? listed) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (listed is null) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return Task.FromResult(request.RequestUri!.AbsolutePath.EndsWith("/artifacts", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new[] { listed }, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                        System.Text.Encoding.UTF8, "application/json"),
+                }
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
     }
 
     /// <summary>
