@@ -1,4 +1,5 @@
 <app-mobile-page title="Team" [lead]="lead()" data-testid="mobile-page-team">
+  @if (copyAge(); as age) { <p mobileLead class="m-lead m-meta" role="status" data-testid="team-copy-age">This is from {{ age }}.</p> }
   @if (team.brief()) {
     @if (notice(); as notice) {
       <article class="m-card m-card--warning" role="status" data-testid="team-notice">
@@ -6,7 +7,8 @@
         <p>{{ notice.text }}</p>
         @if (notice.renew) {
           <button type="button" class="btn btn--primary" data-testid="team-renew" pendingLabel="Renewing…" [appPendingButton]="busy()"
-                  (click)="renew()">Renew for 7 days</button>
+                  [disabled]="offline()" [attr.aria-describedby]="offline() ? 'team-offline' : null" (click)="renew()">Renew for 7 days</button>
+          @if (offline()) { <p class="m-meta" id="team-offline" data-testid="team-offline">{{ offlineReason }}</p> }
         }
         @if (message(); as message) { <p role="alert" data-testid="team-renew-error">{{ message }}</p> }
       </article>
