@@ -355,23 +355,28 @@ test('one member shows its purpose, results, next run and budget, and the chat o
   await expect(page.getByTestId('mobile-page-title')).toHaveText('Quinn');
 });
 
+async function gallery(page: Page, theme: 'light' | 'dark') {
+  const backend = await mockBackend(page);
+  await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+  mkdirSync(RESULTS_DIR, { recursive: true });
+  const shoot = async (name: string) => {
+    await expectFits(page);
+    await page.evaluate(() => Promise.all(document.getAnimations()
+      .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)));
+    await page.screenshot({ path: path.join(RESULTS_DIR, `${name}--${theme}.png`) });
+  };
+  const show = async (state: State, canRenew = true) => {
+    Object.assign(backend, { state, canRenew });
+    await open(page);
+    await page.reload();
+    await expect(page.getByTestId('team-goal')).toHaveCount(2);
+  };
+  return { backend, shoot, show };
+}
+
 for (const theme of ['light', 'dark'] as const) {
-  test(`screenshots in ${theme}`, async ({ page }) => {
-    const backend = await mockBackend(page);
-    await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
-    mkdirSync(RESULTS_DIR, { recursive: true });
-    const shoot = async (name: string) => {
-      await expectFits(page);
-      await page.evaluate(() => Promise.all(document.getAnimations()
-        .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)));
-      await page.screenshot({ path: path.join(RESULTS_DIR, `${name}--${theme}.png`) });
-    };
-    const show = async (state: State, canRenew = true) => {
-      Object.assign(backend, { state, canRenew });
-      await open(page);
-      await page.reload();
-      await expect(page.getByTestId('team-goal')).toHaveCount(2);
-    };
+  test(`screenshots of the team in ${theme}`, async ({ page }) => {
+    const { shoot, show } = await gallery(page, theme);
     await show('working');
     await shoot('01-working');
     await page.getByTestId('team-limit').first().scrollIntoViewIfNeeded();
@@ -400,6 +405,10 @@ for (const theme of ['light', 'dark'] as const) {
     await shoot('09-renewal-failed');
     await show('paused');
     await shoot('10-paused');
+  });
+
+  test(`screenshots of the chosen permission in ${theme}`, async ({ page }) => {
+    const { backend, shoot, show } = await gallery(page, theme);
     Object.assign(backend, { duration: 'until-ended', verified: false });
     await show('partly-idle');
     await shoot('10-some-members-paused');
@@ -417,6 +426,10 @@ for (const theme of ['light', 'dark'] as const) {
     backend.duration = '30-days';
     await show('ended');
     await shoot('10-renew-for-30-days');
+  });
+
+  test(`screenshots of goals, members and empty states in ${theme}`, async ({ page }) => {
+    const { backend, shoot, show } = await gallery(page, theme);
     await show('working');
     await page.getByTestId('team-goal').first().getByRole('link').tap();
     await expect(page.getByTestId('team-step')).toHaveCount(4);

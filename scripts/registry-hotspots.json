@@ -374,6 +374,13 @@
       "bytes": 135290
     },
     {
+      "path": "docs/operations/operator-api.md",
+      "status": "measured-backlog",
+      "strategy": "Each operator read or setting adds its route contract here. Move the route groups into linked sibling pages: capacity, the shared Claude limit, claim decisions, runner hosts and the ready queue; Attention with its phone reads (what waits for you, how the team works, one decision); Decide one delivery with the Decision Desk steps; and batch triage. Keep studio-op, access and confirmation levels and the route overview here, with links at the existing headings because other pages link to their anchors.",
+      "lines": 969,
+      "bytes": 61572
+    },
+    {
       "path": "docs/system/domains/magazine.md",
       "status": "measured-backlog",
       "strategy": "Move workspace editions, installation issue evidence, and model-call reporting into feature-owned contract pages. Keep the scope and access contract and links to the existing section anchors in the Magazine domain map.",
