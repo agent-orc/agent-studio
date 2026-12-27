@@ -1332,6 +1332,38 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("suite", new[] { "build", "suite", "suite", "suite", "night", "night", "night" })]
+    [InlineData("build", new[] { "build" })]
+    public async Task ARedRoutineSuiteKeepsTheNightlySuitesButAFailedBuildDoesNot(string red, string[] expected)
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        var calls = new List<string>();
+        Task<(int, bool, string)> Execute(string command, CancellationToken _)
+        {
+            calls.Add(command);
+            return Task.FromResult(command == "build" ? (red == "build" ? 1 : 0, false, "")
+                : (1, false, command == "suite" ? "  Failed Product.Tests.Routine [1 ms]" : "  Failed Product.Tests.Process [1 ms]"));
+        }
+        Assert.Equal(1, await DurableWorker(http, calls, executor: Execute).ExecuteJournalAsync(fixture.Journal, default));
+        // A persistent failure runs initially, as the same-tip repeat and in the reference envelope.
+        Assert.Equal(expected, calls);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal("red", receipt.Status);
+        if (red == "build")
+        {
+            Assert.Null(receipt.TestVerdicts);
+            Assert.Null(receipt.FurtherFailures);
+            return;
+        }
+        Assert.Equal([("Product.Tests.Routine", "routine"), ("Product.Tests.Process", "nightly")],
+            receipt.TestVerdicts!.Select(test => (test.Test, test.SuiteCategory)));
+        Assert.Equal(["Product.Tests.Routine"], receipt.Failure!.FailingTests);
+        Assert.Equal(["Product.Tests.Process"], receipt.FailureFor("night")!.FailingTests);
+        Assert.Equal(["routine", "night"], receipt.SuiteSelection!.AttemptedSuites);
+    }
+
     private PostMergeRunCommand DurableWorker(HttpClient http, List<string> executed,
         Func<CancellationToken, Task>? afterCheckpoint = null, Func<CancellationToken, Task>? afterTerminal = null,
         Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? executor = null,
@@ -1346,7 +1378,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             ReceiptDelay = (_, _) => Task.CompletedTask,
         };
 
-    private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture(string? lint = null)
+    private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture(string? lint = null, bool nightly = false)
     {
         var checkout = Path.Combine(_root, "durable");
         Directory.CreateDirectory(checkout);
@@ -1356,6 +1388,12 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var run = new PostMergeRunRecord("durable-run", "demo", "window", new string('a', 40), null,
             Now, Now, 1, lint is null ? ["build", "suite"] : [lint], [], "running", Now, null)
             { SuiteSelection = new(["routine"], [], []) };
+        if (nightly)
+        {
+            definition = definition with { TestSuites = [.. definition.TestSuites, new("night", "nightly", 1, "night")] };
+            run = run with { Kind = "nightly", Commands = ["build", "suite", "night"],
+                SuiteSelection = new(["routine", "night"], [], []) };
+        }
         var owner = Guid.NewGuid().ToString("N");
         var storeRoot = Path.Combine(_root, "store");
         var store = new PostMergeRunStore(storeRoot);
