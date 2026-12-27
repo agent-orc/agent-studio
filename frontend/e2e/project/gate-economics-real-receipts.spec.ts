@@ -2,7 +2,7 @@ import { test, expect } from '../fixtures/dev-backend';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectDestination } from '../helpers/studio-nav';
 
 /**
  * AGT-3070 evidence: the Ops "Gate economics" block and the pipeline-health
@@ -111,12 +111,7 @@ test('gate economics renders the real 28/29 September receipts in both themes', 
   });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 30_000 });
-  await openProjectDirectory(page);
-  const hubRow = page.getByTestId(`studio-explorer-project-deploy-${project}`);
-  if (!(await hubRow.count()) || !(await hubRow.isVisible())) {
-    await page.getByTestId(`studio-explorer-project-${project}`).first().click();
-  }
-  await hubRow.click();
+  await openProjectDestination(page, project, 'deploy');
   await expect(page.getByTestId('project-deploy-area')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('deploy-tab-steps').click();
 

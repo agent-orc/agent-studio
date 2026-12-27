@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectsPage } from '../helpers/studio-nav';
 
 test.use({ launchOptions: { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } });
 test.setTimeout(8 * 60_000);
@@ -140,9 +140,9 @@ test('App-Vermessung v1 real stable sweep', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1_500);
   await dismissRecovery(page);
-  await openProjectDirectory(page);
-  const projectRow = page.getByTestId('studio-explorer-project-Agent Studio');
-  const hubButton = projectRow.getByRole('button', { name: 'Open Deck' });
+  const projects = await openProjectsPage(page);
+  await projects.getByTestId('work-projects-filter').fill('Agent Studio');
+  const hubButton = projects.getByRole('button', { name: 'Open project Agent Studio', exact: true });
   if (await hubButton.isVisible().catch(() => false)) {
     await hubButton.click();
     await page.waitForTimeout(1_200);
@@ -160,7 +160,7 @@ test('App-Vermessung v1 real stable sweep', async ({ page }) => {
       }
     }
   } else {
-    await recordMissing(page, 'Deck', 'overview', 'Agent Studio Deck control was not visible.');
+    await recordMissing(page, 'Deck', 'overview', 'Agent Studio portfolio row was not visible.');
   }
 
   await captureRouteSurface(page, '/#/feed', 'Activity feed');

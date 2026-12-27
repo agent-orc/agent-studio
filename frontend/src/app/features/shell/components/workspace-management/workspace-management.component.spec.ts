@@ -7,6 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { WorkspaceManagementComponent } from './workspace-management.component';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
@@ -201,6 +202,23 @@ describe('WorkspaceManagementComponent workspace-delete gating', () => {
     expect(rows[1].querySelector('[data-testid="settings-project-archive"]')?.textContent).toContain('Restore');
     expect(rows[0].querySelector('[data-testid="settings-project-delete"]')?.textContent).toContain('Delete');
     expect(rows[1].querySelector('[data-testid="settings-project-delete"]')?.textContent).toContain('Delete');
+  });
+
+  // AGT-5388: the Projects page tree was the only entry to the onboarding
+  // dialog for a given workspace; Settings > Workspaces now owns it.
+  it('opens project onboarding for the workspace from its Add project action', () => {
+    component.registryWorkspaces.set([
+      workspace({ id: 'ws-1', displayName: 'Workspace One' }),
+      workspace({ id: 'ws-2', displayName: 'Workspace Two', isDefault: false, sortOrder: 1 }),
+    ]);
+    fixture.detectChanges();
+    const manager = TestBed.inject(WorkspaceManagerService);
+    const buttons = fixture.nativeElement.querySelectorAll('[data-testid="settings-workspace-add-project"]') as NodeListOf<HTMLButtonElement>;
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1].getAttribute('aria-label')).toBe('Add project to Workspace Two');
+    buttons[1].click();
+    expect(manager.onboardProjectOpen()).toBe(true);
+    expect(manager.onboardWorkspaceId()).toBe('ws-2');
   });
 
   it('explains archive and restore consequences in the in-app dialog', async () => {

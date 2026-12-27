@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectDestination } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
@@ -14,7 +14,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   const workspaces = [{
     id: 'WS-1', displayName: 'Fixture Workspace', sortOrder: 0, isDefault: true, color: null,
     createdAt: '2026-07-10T00:00:00Z',
-    projects: [{ id: 'PROJ-1', displayName: PROJECT, shortCode: 'FIX', workspaceId: 'WS-1', color: '#7c6cf2', cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: 'C:/fixtures/project', archived: false, createdAt: '2026-07-10T00:00:00Z' }],
+    projects: [{ id: 'PROJ-1', displayName: PROJECT, shortCode: 'FIX', workspaceId: 'WS-1', color: '#7c6cf2', cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: 'C:/fixtures/project', urls: [], archived: false, createdAt: '2026-07-10T00:00:00Z' }],
   }];
   const grouped = { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], review: [], autoReview: [], humanReview: [], completed: [], archive: [] };
   const calls = { totalCalls: 0, calls7d: 0, lastCalledAt: null, inputTokens: 0, costUsd: 0, costUsd7d: 0, unpricedCalls: 0,
@@ -118,6 +118,30 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
         defaultChangedSinceOverride: true,
       }],
     }));
+    // The project page opens on its overview: wiki pulse, deployment, visual evidence, and review economics.
+    if (url.pathname.endsWith('/visual-evidence')) return route.fulfill(json({
+      project: PROJECT, capturedAt: '2026-07-10T00:00:00Z', unseenCount: 0, items: [],
+    }));
+    if (url.pathname.endsWith('/wiki/pulse')) return route.fulfill(json({
+      projectName: PROJECT, baseDir: 'C:/fixtures/project', exists: true, generatedAtUtc: '2026-07-10T00:00:00Z',
+      feed: { available: true, reason: null, items: [] },
+      inbox: { available: true, reason: null, count: 0, items: [] },
+      drift: { available: true, reason: null, overallGrade: 'Fresh', areas: [], counts: { fresh: 0, aging: 0, stale: 0, graded: 0 } },
+      critical: { available: true, reason: null, count: 0, overallGrade: 'none', items: [] },
+    }));
+    if (url.pathname.endsWith('/deployment/summary')) return route.fulfill(json({
+      project: PROJECT, available: false, reason: 'No history.', source: 'logs/stable-restarts.jsonl',
+      lastDeployment: null, pendingCount: null, pendingCommits: [],
+    }));
+    if (url.pathname.endsWith('/token-usage/reviews')) {
+      const metric = { median: null, p90: null, samples: 0, last7d: [], last30d: [] };
+      return route.fulfill(json({
+        deliveryTokens: metric, deliveryUsd: metric, roundsUntilAcceptance: metric,
+        tokensPerAcceptedCard: metric, usdPerAcceptedCard: metric, reviewSharePercent: metric,
+        byStepTokens: {}, byStepUsd: {}, byModelLevelTokens: {}, byModelLevelUsd: {},
+        acceptedCards: [], reviews: [], warning: null,
+      }));
+    }
     return route.fulfill(json([]));
   });
   await stubMockedStudioSession(page, { auth: false });
@@ -204,41 +228,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   });
 
   await page.goto('/');
-  await openProjectDirectory(page);
-  const projectButton = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-  const boardButton = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
-  await expect(projectButton).toBeVisible({ timeout: 15_000 });
-  if (!(await boardButton.isVisible().catch(() => false))) await projectButton.click();
-  await expect(boardButton).toBeVisible();
-  const parsePx = (v: string) => Number.parseFloat(v) || 0;
-  const [projectInset, destinationInset] = await Promise.all([
-    projectButton.evaluate((el) => getComputedStyle(el).paddingLeft),
-    boardButton.evaluate((el) => getComputedStyle(el).paddingLeft),
-  ]);
-  // AGT-2057: the Explorer hierarchy is workspace -> project -> destinations.
-  // A project's Board / Hub / Wiki / Dossiers rows nest ONE level below the
-  // project row, so the destination inset is deeper than the project inset,
-  // never flush with it. (This assertion previously demanded equality, which
-  // is what let the AGT-2037 flat-layout regression ship.)
-  expect(parsePx(destinationInset)).toBeGreaterThan(parsePx(projectInset));
-  await boardButton.click();
+  // The project page reaches the project's board through the sidebar Taskboard.
+  await openProjectDestination(page, PROJECT, 'board');
   await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
-  await openProjectDirectory(page);
-
-  await setTheme(page, 'dark');
-  await page.mouse.move(800, 50);
-  await page.screenshot({ path: path.join(RESULTS_DIR, 'explorer-nav-after-dark--mocked.png') });
-  // Reference shot of the pre-fix regression: force the destinations flush with
-  // the project row (the flat 8px inset AGT-2037 introduced).
-  await page.addStyleTag({ content: '.studio-tree-children .tree-row { padding-left: 8px !important; }' });
-  await page.screenshot({ path: path.join(RESULTS_DIR, 'explorer-nav-before-dark--mocked.png') });
-  await page.reload();
-  await setTheme(page, 'light');
-  await expect(page.getByTestId('studio-projects')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId(`studio-explorer-project-${PROJECT}`)).toBeVisible({ timeout: 15_000 });
-  const lightBoard = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
-  if (!(await lightBoard.isVisible().catch(() => false))) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
-  await expect(lightBoard).toBeVisible();
-  await page.mouse.move(800, 50);
-  await page.screenshot({ path: path.join(RESULTS_DIR, 'explorer-nav-after-light--mocked.png') });
 });
