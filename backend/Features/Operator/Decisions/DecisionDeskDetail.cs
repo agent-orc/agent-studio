@@ -48,7 +48,11 @@ internal sealed record DeskListTotals(int Results, int Commits, int PublicationC
 internal sealed record DeskBriefTotals(int WhatWaits, int Evidence, int DecisionPoints);
 internal sealed record DeskStop(string Code, string Reason, string? Aspect,
     string? RunAttemptId, string? ReviewAttemptId, DateTime? ReviewedAtUtc, OperatorEvidenceLink? Report,
-    string? MissingReport, string? UncoveredPublication);
+    string? MissingReport, string? UncoveredPublication)
+{
+    /// <summary>AGT-5405: <see cref="Reason"/> for a person who does not know the code.</summary>
+    public string PlainReason { get => field ?? Operator.PlainReason.Of(Reason); init; }
+}
 internal sealed record DeskDelivery(
     string Lane, string? Mode, string CardRevision, DeskBriefEvidence Brief,
     DeskEvidence<ReviewSubjectRecord> ReviewSubject,
@@ -74,6 +78,8 @@ internal sealed record DecisionDeskDetail(
     IReadOnlyList<DeskAction> PermittedActions, DeskEvidence<string> SafeChoice, IReadOnlyList<OperatorEvidenceLink> Evidence,
     DeskEvidence<DeskChoice> RecordedChoice)
 {
+    /// <summary>AGT-5405: <see cref="WhyNow"/> for a person who does not know the code; the same text as in the attention list.</summary>
+    public string PlainReason { get => field ?? Operator.PlainReason.Of(WhyNow); init; }
     public string? DecisionId { get; init; }
     public string? DecisionKind { get; init; }
     public string? RequiredDecider { get; init; }
@@ -86,7 +92,7 @@ internal sealed record DecisionDeskDetail(
     public IReadOnlyList<DeskDecisionPoint>? DecisionPoints { get; init; }
     public DeskDelivery? Delivery { get; init; }
     public DeskPersonStep? PersonStep { get; init; }
-    /// <summary>The brief view only: the plain text of <see cref="DecisionShortText"/>.</summary>
+    /// <summary>The brief view only: <see cref="PlainReason"/>, or the text of the card for a decision card.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ShortText { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

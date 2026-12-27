@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
@@ -33,7 +34,7 @@ import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 @Component({
   selector: 'app-attention-control',
   standalone: true,
-  imports: [CountBadgeComponent, DialogComponent, StudioIconComponent, StatusIndicatorComponent, AppTooltipDirective, BatchPanelComponent],
+  imports: [CountBadgeComponent, DialogComponent, StudioIconComponent, StatusIndicatorComponent, AppTooltipDirective, BatchPanelComponent, TechnicalDetailsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './attention-control.html',
   styleUrl: './attention-control.scss',

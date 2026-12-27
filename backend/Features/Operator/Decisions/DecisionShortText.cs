@@ -12,19 +12,21 @@ internal static partial class DecisionShortText
 {
     internal const int Limit = 280;
 
-    /// <summary>
-    /// The card's summary, or its title. A card field written for readers
-    /// (<c>shortVersion</c>, AGT-5386) belongs in front of the summary here.
-    /// </summary>
-    internal static string Of(TaskInfo card) => Of(card.Summary, card.Title);
-
     /// <summary>The first two sentences of the text, or the fallback when no text remains.</summary>
     internal static string Of(string? text, string? fallback)
     {
-        // A section heading such as "Result" is not a sentence; a text that has only headings keeps them.
-        var body = Plain(text is null ? null : HeadingLine().Replace(text, ""));
-        return Cut(Sentences(body.Length > 0 ? body : Plain(text), 2), Limit) is { Length: > 0 } sentences
+        return Cut(Sentences(Body(text), 2), Limit) is { Length: > 0 } sentences
             ? sentences : Cut(Plain(fallback), Limit);
+    }
+
+    /// <summary>
+    /// The plain text without its headings. A section heading such as "Result" is not a
+    /// sentence; a text that has only headings keeps them.
+    /// </summary>
+    internal static string Body(string? text)
+    {
+        var body = Plain(text is null ? null : HeadingLine().Replace(text, ""));
+        return body.Length > 0 ? body : Plain(text);
     }
 
     /// <summary>The text on one line, without markup and machine identifiers.</summary>
@@ -56,7 +58,8 @@ internal static partial class DecisionShortText
         return text[..end].TrimEnd(' ', ',', ';', ':', '.') + "…";
     }
 
-    private static string Sentences(string text, int count)
+    /// <summary>The first <paramref name="count"/> sentences of a text on one line.</summary>
+    internal static string Sentences(string text, int count)
     {
         var ends = SentenceEnd().Matches(text);
         return ends.Count < count ? text : text[..ends[count - 1].Index].TrimEnd();
@@ -84,7 +87,7 @@ internal static partial class DecisionShortText
     private static partial Regex Emphasis();
 
     private const string Id =
-        @"(?:(?:run\s+)?\brun_[0-9a-z]{8,}\b|(?:\b(?:run|commit|sha|revision)\s+)?\b(?:(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9a-f]{40}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b)";
+        @"(?:(?:run\s+)?\brun_[0-9a-z]{8,}\b|(?:\b(?:run|commit|sha|revision)\s+)?\b(?:(?!ed25519\b)(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9a-f]{40}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b)";
 
     [GeneratedRegex(@"\s*[(\[]\s*" + Id + @"\s*[)\]]", RegexOptions.IgnoreCase)]
     private static partial Regex BracketedId();
@@ -98,7 +101,7 @@ internal static partial class DecisionShortText
     [GeneratedRegex(@" ([.,;:!?])(?=\s|$)")]
     private static partial Regex SpaceBeforeMark();
 
-    // An abbreviation such as "e.g. the" or "v2. next" does not end a sentence.
-    [GeneratedRegex(@"(?<=[\p{L}\p{N})][.!?])\s+(?=[\p{Lu}\p{N}""“(])|(?<=[。！？])")]
+    // An abbreviation or an ordinal such as "e.g. the", "z. B. Caches" or "28. Dezember" does not end a sentence.
+    [GeneratedRegex(@"(?<=[\p{L}\p{N})\]%”][.!?])(?<!\b(?:\p{Ll}|z\. ?B|e\.g|i\.e|Nr|bzw|ca|vs|ggf|evtl|inkl|usw)\.)\s+(?=[\p{Lu}\p{N}""“(…])(?<!\b\d{1,2}\.\s+(?=(?:Jan|Feb|März|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)))|(?<=[。！？])")]
     private static partial Regex SentenceEnd();
 }

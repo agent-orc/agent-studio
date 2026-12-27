@@ -165,6 +165,7 @@ export class StudioShellComponent {
   private readonly projectLookup = inject(ProjectLookupService);
   protected readonly r3 = inject(R3CountsService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  readonly attentionItems = this.operatorAttention.items;
   private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
   private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');

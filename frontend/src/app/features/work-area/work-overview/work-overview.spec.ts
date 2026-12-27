@@ -34,7 +34,7 @@ function numbers(root: HTMLElement, selector: string): number[] {
 describe('WorkOverviewComponent (AGT-5020)', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify({ ignoreCancelled: true }));
 
-  async function render(prepare?: () => void): Promise<HTMLElement> {
+  async function render(prepare?: () => void, inputs: Record<string, unknown> = {}): Promise<HTMLElement> {
     await TestBed.configureTestingModule({
       imports: [WorkOverviewComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
@@ -42,6 +42,7 @@ describe('WorkOverviewComponent (AGT-5020)', () => {
     TestBed.inject(TaskService).grouped.set(GROUPED);
     prepare?.();
     const fixture = TestBed.createComponent(WorkOverviewComponent);
+    for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
     fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
@@ -58,6 +59,34 @@ describe('WorkOverviewComponent (AGT-5020)', () => {
     expect(text(root, 'work-tile-escalated-value')).toBe('1');
     expect(text(root, 'work-tile-human-review-value')).toBe('2');
     expect(text(root, 'work-tile-human-review')).toContain('Oldest B-4');
+  });
+
+  it('says in plain words why the oldest cards wait (AGT-5405)', async () => {
+    const root = await render(() => {
+      const escalated = { ...card('Beta', '5e-escalated', 'B-5'), plainReason: 'The host is gone.',
+        parkedBlocker: { blockerType: 'environmental', reason: '[environmental] The host is gone.' } } as TaskInfo;
+      const review = { ...card('Beta', '5-human-review', 'B-4', '2026-01-01T00:00:00Z'), shortVersion: 'A server is back in one hour.' };
+      TestBed.inject(TaskService).grouped.set({ ...GROUPED, escalated: [escalated], humanReview: [review] });
+    });
+
+    expect(text(root, 'work-tile-escalated')).toContain('The host is gone.');
+    expect(text(root, 'work-tile-escalated')).not.toContain('[environmental]');
+    expect(text(root, 'work-tile-human-review')).toContain('A server is back in one hour.');
+    // The control stands beside the tile link, not inside it.
+    const toggles = [...root.querySelectorAll('[data-testid="work-overview-needs"] button')];
+    expect(toggles.map(toggle => toggle.textContent?.trim())).toEqual(['Technical details']);
+    expect(toggles[0].closest('a')).toBeNull();
+  });
+
+  it('prefers the text of the attention list, which names what the acceptance needs (AGT-5405)', async () => {
+    const plainReason = 'A server is back in one hour. The work is not merged yet.';
+    const root = await render(undefined, { attention: [
+      { type: 'human-review.ready', project: 'Alpha', cardKey: 'B-4', reason: 'Other project.' },
+      { type: 'human-review.ready', project: 'Beta', cardKey: 'B-4', reason: 'Needs human review.', plainReason },
+    ] });
+
+    expect(text(root, 'work-tile-human-review')).toContain(plainReason);
+    expect(text(root, 'work-tile-human-review')).not.toContain('Needs human review.');
   });
 
   it('draws the sum bar legend with counts that add up to the open total (R3)', async () => {

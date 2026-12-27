@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map, switchMap, timer } from 'rxjs';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import type { TaskInfo } from '../../../../models/task.model';
 import { laneAge } from '../../../../models/work-lanes';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
@@ -25,7 +26,8 @@ import { recentDeployRecords } from '../../models/run-deploy-records';
  */
 @Component({
   selector: 'app-run-operations',
-  imports: [BackupStatusPanelComponent, EnvironmentHealthOverviewComponent, HostRecoveryPanelComponent, ServerReadinessPanelComponent, StatusIndicatorComponent],
+  imports: [BackupStatusPanelComponent, EnvironmentHealthOverviewComponent, HostRecoveryPanelComponent, ServerReadinessPanelComponent, StatusIndicatorComponent,
+    TechnicalDetailsComponent],
   templateUrl: './run-operations.html',
   styleUrl: './run-operations.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

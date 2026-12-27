@@ -93,6 +93,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.work-need {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+
+  .work-tile { flex: 1; }
+}
+
+.work-tile__reason {
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .work-tile__of { color: var(--studio-fg-muted); font-size: var(--studio-font-size-md); font-weight: 500; }
 
 .work-tile__sub {

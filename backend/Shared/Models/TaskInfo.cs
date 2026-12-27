@@ -602,6 +602,13 @@ public record TaskInfo
 
     /// <summary>Short server-computed reason a Ready card cannot be claimed; absent without a recorded hold.</summary>
     public string? WaitingReason { get; init; }
+
+    /// <summary>
+    /// AGT-5405: the reason line of an escalated or waiting card for a person who does not know
+    /// the code; the stored reason stays in <see cref="ParkedBlocker"/> and <see cref="WaitingReason"/>.
+    /// Read-time only, never persisted to <c>task.json</c>.
+    /// </summary>
+    public string? PlainReason { get; init; }
     public int? DispatchPlanPosition { get; init; }
 
     /// <summary>

@@ -2,7 +2,7 @@
   [eyebrow]="row().key" [subtitle]="row().title" [closable]="!busy()"
   (closeRequest)="cancel()" (backdropClick)="cancel()">
   <form id="decision-round-form" (submit)="$event.preventDefault(); submit()">
-    @if (row().reason) { <p>{{ row().reason }}</p> }
+    @if (row().plainReason; as reason) { <p>{{ reason }}</p> }
     <p>{{ effect() }}</p>
     @if (continuing()) {
       @if (base.hasValue()) {

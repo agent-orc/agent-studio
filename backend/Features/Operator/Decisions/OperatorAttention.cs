@@ -23,6 +23,12 @@ public sealed record OperatorAttentionItem(
     public const string RunnerEnrollmentPending = "runner-enrollment.pending";
     public RunnerEnrollmentRequestView? EnrollmentRequest { get; init; }
 
+    /// <summary>
+    /// AGT-5405: <see cref="Reason"/> for a person who does not know the code. A finished
+    /// card shows its own text and what is missing for the acceptance instead.
+    /// </summary>
+    public string PlainReason { get => field ?? Operator.PlainReason.Of(Reason); init; }
+
     public bool IsDecision => NeedsDecision(Type, OwnerOptions, RequiresPersonalApproval);
 
     internal static bool NeedsDecision(string type, IReadOnlyList<OperatorOwnerOption>? options, bool requiresApproval) =>
@@ -85,6 +91,7 @@ public static class OperatorAttention
                 fact.Cards ?? (fact.CardKey is { } card ? [card] : []), fact.Reason, fact.ObservedAtUtc,
                 OperatorOperations.For(fact.Type), fact.Evidence, fact.Title, fact.OwnerOptions)
             {
+                PlainReason = fact.PlainReason ?? Operator.PlainReason.Of(fact.Reason),
                 RequiresPersonalApproval = fact.RequiresPersonalApproval,
                 ConceptReview = board?.IsConceptReview(fact) == true,
                 StepCategory = fact.StepCategory,

@@ -55,7 +55,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     internal const int MaxBytes = 58_000;
     private const int TitleLimit = 120;
     private static readonly (int Text, int Title)[] Limits =
-        [(DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
+        [(DecisionShortText.Limit + PlainReasonCatalog.MissingLimit, TitleLimit), (DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
     // The body is JSON for a script, never markup, so quotes and accents stay one character.
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
     {
@@ -127,7 +127,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
             Title(FirstText(native?.Question, parked?.Question, ApprovalTitle(item), card?.Title, item.Title, item.Reason)),
-            card is null ? DecisionShortText.Of(item.Reason, item.Title) : DecisionShortText.Of(card), item.ObservedAt)
+            native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
         {
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,

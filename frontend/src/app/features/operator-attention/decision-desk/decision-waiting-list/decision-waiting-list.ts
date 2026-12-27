@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, viewChildren, type ElementRef } from '@angular/core';
 import { TaskState } from '../../../../models/task.model';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { attentionAge } from '../../models/operator-attention.model';
@@ -8,6 +9,7 @@ import type { decisionWaitingGroups, WaitingRow } from '../decision-waiting';
 
 @Component({
   selector: 'app-decision-waiting-list',
+  imports: [TechnicalDetailsComponent],
   templateUrl: './decision-waiting-list.html',
   styleUrl: './decision-waiting-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
