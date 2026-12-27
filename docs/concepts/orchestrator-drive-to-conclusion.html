@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5385-post-merge-memory">
+          <td>2026-12-26</td>
+          <td><code>AGT-5385</code><br><span class="small">post-merge-memory</span></td>
+          <td>In post-merge run 61722ec3, the backend suite reported ten failures while the host had 36 GB available.</td>
+          <td>The test leaf reached the coding worker's 7.2 GiB reclaim threshold. Full memory pressure reached 31 percent over five minutes.</td>
+          <td>Terminal: inconclusive when a failed command crosses the memory stall threshold. Full suites now use measured peaks and available memory.</td>
+        </tr>
         <tr id="case-agt-5312-claude-quota-trust">
           <td>2026-12-21</td>
           <td><code>AGT-5312</code><br><span class="small">claude-quota-trust</span></td>

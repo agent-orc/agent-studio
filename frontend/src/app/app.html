@@ -1,4 +1,11 @@
-@if (auth.studioAllowed() && !noProjectAccess()) {
+<!-- AGT-5394: while the address names the phone view (`#/m/...`) the phone root replaces the shell; the desktop does not start. -->
+@if (auth.studioAllowed() && !noProjectAccess() && mobileRoute.active()) {
+  <div class="app-phone" data-testid="app-phone">
+    <app-recovery-sign-in-notice />
+    <app-public-demo-banner />
+    @defer (on immediate) { <app-mobile-root /> }
+  </div>
+} @else if (auth.studioAllowed() && !noProjectAccess()) {
     <app-recovery-sign-in-notice />
     @if (terminalSignIn.request(); as terminalSignInRequest) {
       @defer (on immediate) { <app-terminal-sign-in-confirm [linkCode]="terminalSignInRequest.code" /> }
@@ -28,6 +35,7 @@
         }
       </ng-template>
       <app-studio-shell #studioShell data-testid="studio-shell-root"
+                        (phoneViewRequested)="mobileRoute.enter()"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
                         [taskHeaderShown]="!detailPreview() && !!selectedJob()"

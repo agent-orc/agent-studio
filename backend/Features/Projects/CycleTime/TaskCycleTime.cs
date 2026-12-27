@@ -181,7 +181,8 @@ public static class TaskCycleTimeAnalyzer
         CycleTimeBackfillEntry? backfill = null,
         IReadOnlyList<FlowSegment>? gateEvidence = null,
         IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null,
-        IReadOnlyList<ReviewGateTime>? reviewGates = null)
+        IReadOnlyList<ReviewGateTime>? reviewGates = null,
+        IReadOnlyList<LaneFlowSpan>? laneEvidence = null)
     {
         if (RetiredContainerTask.IsRetired(task))
             return new TaskCycleAnalysis(null, TaskCycleAnalysis.ExcludedRetiredContainer);
@@ -422,7 +423,7 @@ public static class TaskCycleTimeAnalyzer
             ? null
             : Math.Max(0, (completedAt.Value - firstClaimedAt.Value).TotalSeconds);
         var flow = FlowEpisodeClassifier.Build(task, ledger, pipeline, createdAt.Value,
-            completedAt.Value, gateEvidence, reviewAuthority);
+            completedAt.Value, gateEvidence, reviewAuthority, laneEvidence);
         if (flow is not null) gaps.AddRange(flow.DataGaps);
 
         return new TaskCycleAnalysis(new TaskCycleTime(

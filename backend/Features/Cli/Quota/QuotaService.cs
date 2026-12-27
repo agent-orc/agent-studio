@@ -352,10 +352,13 @@ public sealed class QuotaService : IQuotaChangeEvidence
         finally { sem.Release(); }
     }
 
+    // Same limit as HostQuotaReader: startup dialogs plus the 25-second usage panel wait.
+    private static readonly TimeSpan ProbeLimit = TimeSpan.FromSeconds(65);
+
     private static async Task<QuotaSnapshot> ProbeOnceAsync(IQuotaProbe probe, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(45));
+        cts.CancelAfter(ProbeLimit);
         return await probe.ProbeAsync(cts.Token);
     }
 

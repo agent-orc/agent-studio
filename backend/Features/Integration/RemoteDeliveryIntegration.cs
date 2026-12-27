@@ -650,6 +650,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             }
             var eligible = admission.Eligible;
             Dictionary<ConflictHoldKey, DateTimeOffset> holdStarts;
+            IReadOnlyList<LaneWaitAppend> laneWaits;
             lock (_gate)
             {
                 if (revision != projectQueue.Revision) continue;
@@ -668,9 +669,10 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     projectQueue.Current = delivery;
                     projectQueue.CurrentSinceUtc = _board.ObservationTime;
                 }
-                PublishBoardSnapshot(project, projectQueue, admission);
+                laneWaits = PublishBoardSnapshot(project, projectQueue, admission);
                 holdStarts = projectQueue.HoldStarts;
             }
+            AppendLaneWaits(laneWaits);
             LogHoldChanges(project, loggedHolds, holdStarts);
             loggedHolds = holdStarts;
             if (delivery is null)
@@ -813,6 +815,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                             CatalogOperatorProbe = false,
                             CatalogWaitReason = result.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting
                                 ? result.Error : null,
+                            LastHeldOutcome = result.Outcome.ToString(),
+                            LastHeldReason = result.Error,
                         });
                         projectQueue.Revision++;
                         projectQueue.Current = null;
@@ -1279,6 +1283,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         public DateTimeOffset? CurrentSinceUtc { get; set; }
         public string CurrentActivity { get; set; } = DeliveryIntegrationQueueBoard.Integrating;
         public Dictionary<ConflictHoldKey, DateTimeOffset> HoldStarts { get; set; } = new();
+        public Dictionary<string, LaneWaitTrack> LaneWaits { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed record QueueAdmission(IReadOnlyList<RemoteDeliveryIntegrationRequest> Eligible,
@@ -1336,17 +1341,19 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             {
                 _logger.LogWarning(ex, "remote-delivery-integration board-order-unavailable project={Project}", project);
             }
+            IReadOnlyList<LaneWaitAppend> laneWaits;
             lock (_gate)
             {
                 if (!_projectQueues.TryGetValue(project, out var current) || !ReferenceEquals(current, queue)) return;
                 if (revision != queue.Revision) continue;
-                PublishBoardSnapshot(project, queue, admission);
-                return;
+                laneWaits = PublishBoardSnapshot(project, queue, admission);
             }
+            AppendLaneWaits(laneWaits);
+            return;
         }
     }
 
-    private void PublishBoardSnapshot(string project, ProjectQueue queue, QueueAdmission? admission)
+    private IReadOnlyList<LaneWaitAppend> PublishBoardSnapshot(string project, ProjectQueue queue, QueueAdmission? admission)
     {
         var rows = new List<DeliveryIntegrationQueueRow>();
         var nextHoldStarts = new Dictionary<ConflictHoldKey, DateTimeOffset>();
@@ -1379,6 +1386,50 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         // An unsuccessful observation cannot establish that a previous hold has ended.
         if (admission is not null) queue.HoldStarts = nextHoldStarts;
         _board.Publish(project, rows, admission?.Reservations ?? []);
+        return admission is null ? [] : LaneWaitChanges(queue, admission);
+    }
+
+    /// <summary>
+    /// AGT-5393: the lane wait of every queued delivery whose reason changed
+    /// since the last stored one. The caller appends them outside <c>_gate</c>.
+    /// A failed admission read establishes no reason, so it stores nothing.
+    /// </summary>
+    private static IReadOnlyList<LaneWaitAppend> LaneWaitChanges(ProjectQueue queue, QueueAdmission admission)
+    {
+        var changes = new List<LaneWaitAppend>();
+        var current = queue.Current;
+        var eligible = admission.Eligible.Where(request => !ReferenceEquals(request, current?.Request)).ToArray();
+        var now = DateTimeOffset.UtcNow;
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        if (current is not null && queue.LaneWaits.TryGetValue(current.DeliveryKey, out var running))
+        {
+            // Dequeued: the next waiting stint stores its reason again, within the same bound.
+            queue.LaneWaits[current.DeliveryKey] = running with { Wait = null };
+            live.Add(current.DeliveryKey);
+        }
+        foreach (var item in queue.Pending)
+        {
+            var request = item.Request;
+            var index = Array.FindIndex(eligible, candidate => ReferenceEquals(candidate, request));
+            var holder = admission.Holds.GetValueOrDefault(request)?.FirstOrDefault()?.CardKey;
+            var wait = IntegrationLaneWaitReasons.Classify(new IntegrationLaneWaitFacts(
+                QuarantineHold: admission.QuarantineHolds.GetValueOrDefault(request),
+                CatalogWait: item.CatalogWaitReason,
+                ConflictHolder: holder,
+                RetryBackoff: item.NotBeforeUtc > now,
+                LastHeldOutcome: item.LastHeldOutcome,
+                LastHeldReason: item.LastHeldReason,
+                Eligible: index >= 0,
+                AheadJobId: current?.Request.JobId ?? (index > 0 ? eligible[0].JobId : null)));
+            live.Add(item.DeliveryKey);
+            var track = queue.LaneWaits.GetValueOrDefault(item.DeliveryKey) ?? new LaneWaitTrack(null, 0);
+            if (IntegrationLaneWaitReasons.NextToStore(wait, track.Wait, track.Stored) is not { } store) continue;
+            queue.LaneWaits[item.DeliveryKey] = new LaneWaitTrack(store, track.Stored + 1);
+            changes.Add(new LaneWaitAppend(item, store));
+        }
+        foreach (var key in queue.LaneWaits.Keys.Where(key => !live.Contains(key)).ToArray())
+            queue.LaneWaits.Remove(key);
+        return changes;
     }
 
     private static DeliveryIntegrationQueueRow BoardRow(RemoteDeliveryIntegrationRequest request,
@@ -1518,6 +1569,21 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         public bool CatalogOperatorProbe { get; init; } = Request.CatalogRetrySourceLane is not null;
         public string? CatalogWaitReason { get; init; }
         public DateTimeOffset NotBeforeUtc { get; init; } = DateTimeOffset.MinValue;
+        public string? LastHeldOutcome { get; init; }
+        public string? LastHeldReason { get; init; }
+    }
+
+    /// <summary>The last stored lane wait of one delivery and how many changes it stored (AGT-5393).</summary>
+    private sealed record LaneWaitTrack(IntegrationLaneWait? Wait, int Stored);
+
+    private sealed record LaneWaitAppend(QueuedDelivery Delivery, IntegrationLaneWait Wait);
+
+    private static void AppendLaneWaits(IReadOnlyList<LaneWaitAppend> waits)
+    {
+        foreach (var (delivery, wait) in waits)
+            IntegrationLaneEvents.Append(delivery.Request.JobFolderPath, delivery.Request.Project,
+                delivery.Request.JobId, IntegrationLaneWaitReasons.EventKind, sequence: delivery.Sequence,
+                reason: wait.Detail, wait: wait);
     }
 
     private sealed record DeliveryReplay(

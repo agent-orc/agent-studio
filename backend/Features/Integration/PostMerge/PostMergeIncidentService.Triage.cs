@@ -61,6 +61,15 @@ public sealed partial class PostMergeIncidentService
     {
         var state = _store.Read(project.Id);
         var quarantine = _quarantines.Read(project.Id);
+        if (MonolithTransitionAdapter.PostMergeMemoryFailure(run) is { } memoryReason)
+        {
+            if (laterRuns is null)
+                _store.SetDevelopDisposition(project.Id, state.LineStop is null ? "inconclusive" : "red", state.LineStop, run.Id);
+            _quarantines.Log(project.Id, new(run.Id + ":applied", nameof(PostMergeEnvironmentFaultPolicy), "receipt.v1",
+                Digest(JsonSerializer.Serialize(run)), "Environment", null, [nameof(RedTestAction.MarkInconclusive)],
+                [], LiftCondition, memoryReason, run.Id, run.TipSha, "", run.Id, SystemPrincipal, _clock.GetUtcNow()));
+            return;
+        }
         if (run.HasMissingEnvelopeEvidence())
         {
             var test = run.TestVerdicts?.FirstOrDefault()?.Test ?? TestEnvelope.CanaryName;
