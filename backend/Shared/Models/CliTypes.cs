@@ -17,18 +17,7 @@ public static class AgentTypes
         !string.Equals(agent, Human, StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>Studio retains its persisted Google family key while CAR uses the Agy driver.</summary>
-public static class StudioCliTypes
-{
-    public const string Claude = CodingAgentRunner.Model.CliTypes.Claude;
-    public const string Codex = CodingAgentRunner.Model.CliTypes.Codex;
-    public const string Gemini = AgentTypes.Gemini;
-    public const string Agy = CodingAgentRunner.Model.CliTypes.Agy;
-    public static readonly string[] All = [Claude, Codex, Gemini];
-
-    public static bool IsValid(string? type) => All.Contains(type?.Trim(), StringComparer.OrdinalIgnoreCase);
-    public static string Normalize(string? type) => IsValid(type) ? type!.Trim().ToLowerInvariant() : Claude;
-}
+// CliTypes now comes from the CodingAgentRunner package (aliased in the csproj).
 
 /// <summary>
 /// How a project's CLI sessions are managed when a job starts.
