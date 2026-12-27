@@ -25,6 +25,10 @@
     </p>
   }
 
+  @if (stale(); as since) {
+    <p class="dist-stale" role="status" data-testid="distribution-stale">Not refreshed since {{ utcTime(since) }}. The last values are shown.</p>
+  }
+
   <section class="run-panel run-panel--flush" data-testid="distribution-windows" aria-labelledby="dist-windows-title">
     <header class="run-panel__head">
       <h3 class="run-panel__title" id="dist-windows-title">Provider windows@if (outlookRead.loadedAt() !== null) {<span class="run-count">{{ windows().length }}</span>}</h3>
@@ -65,9 +69,10 @@
 
   <section class="run-panel run-panel--flush" data-testid="distribution-moves" aria-labelledby="dist-moves-title">
     <header class="run-panel__head">
-      <h3 class="run-panel__title" id="dist-moves-title">Active moves@if (activeRead.loadedAt() !== null) {<span class="run-count" data-testid="distribution-moves-count">{{ moves().length }}</span>}</h3>
-      <p class="run-panel__sub">Card routes moved for this run only; the card keeps its own route</p>
+      <h3 class="run-panel__title" id="dist-moves-title">Active moves@if (movesRead.loadedAt() !== null) {<span class="run-count" data-testid="distribution-moves-count">{{ moves().length + stepMoves().length }}</span>}</h3>
+      <p class="run-panel__sub">A card or review step returns to its own route at the end time</p>
     </header>
+    <h4 class="dist-group">Cards</h4>
     <app-first-load [read]="activeRead" kind="list" label="active moves">
       @if (moves().length) {
         <div class="run-table-wrap">
@@ -90,8 +95,8 @@
                     @if (move.endsAtUsedPct; as ceiling) { <div class="run-dim">or at {{ ceiling }} % used</div> }</td>
                   <td>
                     <button type="button" class="dist-btn" data-testid="distribution-move-undo"
-                            [disabled]="pendingMoves().has(move.id)" [attr.aria-label]="'Undo the move of ' + move.cardKey"
-                            (click)="undoMove(move)">{{ pendingMoves().has(move.id) ? 'Undoing…' : 'Undo' }}</button>
+                            [appPendingButton]="pendingMoves().has(move.id)" pendingLabel="Undoing…" [attr.aria-label]="'Undo the move of ' + move.cardKey"
+                            (click)="undoMove(move)">Undo</button>
                   </td>
                 </tr>
               }
@@ -100,6 +105,32 @@
         </div>
       } @else {
         <p class="run-empty" data-testid="distribution-moves-empty">No card is moved.</p>
+      }
+    </app-first-load>
+    <h4 class="dist-group dist-group--next">Review steps</h4>
+    <app-first-load [read]="stepsRead" kind="list" label="moved review steps">
+      @if (stepMoves().length) {
+        <ul class="dist-steps">
+          @for (move of stepMoves(); track move.id) {
+            <li class="dist-step" data-testid="distribution-step-row" [attr.data-move-id]="move.id">
+              <div class="dist-step__text">
+                <div><span class="run-strong">{{ stepLabel(move) }}</span>&ngsp;<span class="run-dim">{{ move.project }}</span></div>
+                <div class="run-mono">
+                  <span class="dist-route">{{ move.from ? route(move.from) : 'not recorded' }}</span>&ngsp;→&ngsp;<span class="dist-route">{{ target(move) }}</span>
+                </div>
+              </div>
+              <div class="dist-step__end">
+                <span class="run-nowrap">{{ utc(move.until) }}</span>
+                <button type="button" class="dist-btn" data-testid="distribution-step-undo"
+                        [appPendingButton]="pendingMoves().has(move.id)" pendingLabel="Undoing…"
+                        [attr.aria-label]="'Undo the move of ' + stepLabel(move) + ' in ' + move.project"
+                        (click)="undoStep(move)">Undo</button>
+              </div>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="run-empty" data-testid="distribution-steps-empty">No review step is moved.</p>
       }
     </app-first-load>
   </section>
@@ -137,8 +168,8 @@
                   <td>
                     @if (round.undoable) {
                       <button type="button" class="dist-btn" data-testid="distribution-round-undo"
-                              [disabled]="pendingRounds().has(round.id)" [attr.aria-label]="'Undo round ' + round.id"
-                              (click)="undoRound(round.id)">{{ pendingRounds().has(round.id) ? 'Undoing…' : 'Undo round' }}</button>
+                              [appPendingButton]="pendingRounds().has(round.id)" pendingLabel="Undoing…" [attr.aria-label]="'Undo round ' + round.id"
+                              (click)="undoRound(round.id)">Undo round</button>
                     }
                   </td>
                 </tr>

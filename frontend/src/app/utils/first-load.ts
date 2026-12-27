@@ -106,6 +106,12 @@ export function settledBy(figure: FirstLoadRead, scope: FirstLoadRead): FirstLoa
   );
 }
 
+/** ISO time of the oldest value still shown after a failed refresh, or null while every shown value is current. */
+export function staleSince(reads: readonly FirstLoadRead[]): string | null {
+  const times = reads.flatMap(read => read.state() === 'failed' ? read.loadedAt() ?? [] : []);
+  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}
+
 function derivedRead(state: () => FirstLoadState, loadedAt: () => number | null, retry: () => void): FirstLoadRead {
   return { state: computed(state), loadedAt: computed(loadedAt), retry };
 }

@@ -50,8 +50,12 @@ public sealed partial class GoalJournal(GoalService goals, StudioDecisionStore d
     /// </summary>
     public GoalJournalPage? Read(string project, string key, GoalJournalCursor? before, int limit,
         Func<StudioDecisionRecord, bool> canRead)
+        => goals.Get(project, key) is { } goal ? Read(project, goal, before, limit, canRead) : null;
+
+    /// <summary>One page of the journal of a goal the caller already read.</summary>
+    internal GoalJournalPage Read(string project, GoalView goal, GoalJournalCursor? before, int limit,
+        Func<StudioDecisionRecord, bool> canRead)
     {
-        if (goals.Get(project, key) is not { } goal) return null;
         var entries = Derive(goal,
             decisions.ListGoal(project, goal.Key).Where(canRead),
             milestones.List(project).Where(milestone => milestone.SourceKind == MilestoneSourceKinds.Goal

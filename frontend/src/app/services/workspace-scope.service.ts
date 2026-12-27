@@ -21,7 +21,7 @@ const ALL_WORKSPACES = '';
 export class WorkspaceScopeService {
   private readonly lookup = inject(ProjectLookupService);
   private readonly tasks = inject(TaskService);
-  private readonly chosen = signal<string | null>(readStoredScope());
+  private readonly chosen = signal<string | null>(readStoredWorkspaceScope());
   private readonly settledDefault = signal<string | null>(null);
 
   readonly workspaceId = computed<string>(() => {
@@ -106,7 +106,8 @@ export class WorkspaceScopeService {
   }
 }
 
-function readStoredScope(): string | null {
+/** The workspace chosen on this device: `''` for All workspaces, null without a choice. */
+export function readStoredWorkspaceScope(): string | null {
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 

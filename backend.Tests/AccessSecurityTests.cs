@@ -454,6 +454,7 @@ public sealed class AccessSecurityTests : IDisposable
             ("POST", "/api/v1/runs/run/lease/release", RunnerScopes.Lease),
             ("POST", "/api/v1/runs/run/events", RunnerScopes.Events),
             ("POST", "/api/v1/runs/run/artifacts", RunnerScopes.Artifacts),
+            ("GET", "/api/v1/runs/run/artifacts", RunnerScopes.Artifacts),
             ("GET", "/api/v1/runs/run/artifacts/artifact/content", RunnerScopes.Artifacts),
             ("GET", "/api/v1/artifact-limits", RunnerScopes.Claim),
             ("POST", "/api/v1/runs/run/completion", RunnerScopes.Completion),

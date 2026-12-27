@@ -271,7 +271,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-5164 adds fenced chat progress on Continue.
         // AGT-5167 adds the steer follow-up route for the three contexts on Chat.
         // AGT-5420 adds the failure fingerprint report of a review runner on PostStep.
-        Assert.Equal(219, routes.Count);
+        // AGT-5103 adds the second-opinion preview, start and ask routes for the
+        // three contexts on Chat; the owner override starts no turn and stays unmarked.
+        Assert.Equal(228, routes.Count);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/runner/project-chat/progress"
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Continue);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
@@ -375,6 +377,15 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
             ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
             ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
             ("/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
@@ -450,7 +461,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 [ExecutionAdmissionPath.Start] = 51,
                 [ExecutionAdmissionPath.Continue] = 46,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 33,
+                [ExecutionAdmissionPath.Chat] = 42,
                 [ExecutionAdmissionPath.Preview] = 35,
                 [ExecutionAdmissionPath.PostStep] = 28,
             },

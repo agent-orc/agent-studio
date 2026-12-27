@@ -76,7 +76,8 @@ export class MobileRouteService {
   }
 
   /**
-   * The in-app back button of a sub-page: return to the parent path. When the
+   * The in-app back button of a sub-page: return to the parent path, by default
+   * one segment up. When the
    * parent is the entry before this one, go back in history so the browser
    * Back button does not return to the sub-page; otherwise replace the address.
    * `target` names a parent further up, for an address whose middle has no page.

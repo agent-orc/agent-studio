@@ -2,8 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { CardMove, DistributionRound, QuotaOutlookWindow } from '../../models/run-distribution';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CardMove, DistributionRound, QuotaOutlookWindow, StepMove } from '../../models/run-distribution';
 import { RunDistributionComponent } from './run-distribution';
 
 const OUTLOOK: QuotaOutlookWindow[] = [
@@ -17,6 +17,12 @@ function move(id: string, cardKey: string, until: string): CardMove {
   return { id, cardKey, project: 'PROJ-001', targetCli: 'claude', model: 'claude-opus-5', thinkingLevel: 'high', until,
     endsAtUsedPct: null, roundId: 'r-1', decisionRecordId: 'DEC-INST-12', reason: 'use-before-reset', setBy: 'system',
     setAt: '2026-12-15T10:00:00Z', from: { cliType: 'codex', model: 'gpt-6.2-sol', thinkingLevel: 'high' } };
+}
+
+function stepMove(id: string, status = 'active'): StepMove {
+  return { id, project: 'PROJ-001', pipelineType: 'task', stepId: 'aspect-code-quality', stepName: 'Code quality', status,
+    from: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'high' }, targetCli: 'codex', model: 'gpt-6-sol',
+    thinkingLevel: 'medium', until: '2026-12-15T12:00:00Z' };
 }
 
 function round(id: string, status: string, applied = true): DistributionRound {
@@ -36,7 +42,7 @@ describe('RunDistributionComponent (AGT-5248)', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify());
 
   async function render(mode = { mode: 'rules', canChange: true }, moves = [move('m-2', 'AGT-2', '2026-12-15T12:00:00Z'), move('m-1', 'AGT-1', '2026-12-15T11:00:00Z')],
-    rounds = [round('r-1', 'applied')]): Promise<{ fixture: ComponentFixture<RunDistributionComponent>; root: HTMLElement; http: HttpTestingController }> {
+    rounds = [round('r-1', 'applied')], steps: StepMove[] = []): Promise<{ fixture: ComponentFixture<RunDistributionComponent>; root: HTMLElement; http: HttpTestingController }> {
     await TestBed.configureTestingModule({
       imports: [RunDistributionComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
@@ -46,6 +52,7 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('/api/cli/quota/outlook').flush(OUTLOOK);
     http.expectOne('/api/quota-distribution/active').flush(moves);
+    http.expectOne('/api/quota-distribution/step-moves').flush(steps);
     http.expectOne('/api/quota-distribution/rounds?limit=20').flush(rounds);
     http.expectOne('/api/model-selection/policy/quota-distribution').flush(mode);
     fixture.detectChanges();
@@ -53,9 +60,10 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     return { fixture, root: fixture.nativeElement as HTMLElement, http };
   }
 
-  function flushRefresh(http: HttpTestingController, moves: CardMove[], rounds: DistributionRound[]): void {
+  function flushRefresh(http: HttpTestingController, moves: CardMove[], rounds: DistributionRound[], steps: StepMove[] = []): void {
     http.expectOne('/api/cli/quota/outlook').flush(OUTLOOK);
     http.expectOne('/api/quota-distribution/active').flush(moves);
+    http.expectOne('/api/quota-distribution/step-moves').flush(steps);
     http.expectOne('/api/quota-distribution/rounds?limit=20').flush(rounds);
     http.expectOne('/api/model-selection/policy/quota-distribution').flush({ mode: 'rules', canChange: true });
   }
@@ -129,6 +137,7 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     http.expectOne('/api/quota-distribution/moves/m-1/undo').flush(move('m-1', 'AGT-1', '2026-12-15T11:00:00Z'));
     http.expectOne('/api/cli/quota/outlook').flush(OUTLOOK);
     http.expectOne('/api/quota-distribution/active').flush([]);
+    http.expectOne('/api/quota-distribution/step-moves').flush([]);
     http.expectOne('/api/quota-distribution/rounds?limit=20').flush([]);
     http.expectOne('/api/model-selection/policy/quota-distribution').flush({ mode: 'team', canChange: true });
     fixture.detectChanges();
@@ -149,26 +158,100 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     const fixture = TestBed.createComponent(RunDistributionComponent);
     const root = fixture.nativeElement as HTMLElement;
     const http = TestBed.inject(HttpTestingController);
-    const paths = ['/api/cli/quota/outlook', '/api/quota-distribution/active', '/api/quota-distribution/rounds?limit=20',
-      '/api/model-selection/policy/quota-distribution'];
+    const paths = ['/api/cli/quota/outlook', '/api/quota-distribution/active', '/api/quota-distribution/step-moves',
+      '/api/quota-distribution/rounds?limit=20', '/api/model-selection/policy/quota-distribution'];
     const nothingClaimed = () => {
       expect(root.querySelectorAll('.run-count')).toHaveLength(0);
-      expect(root.textContent).not.toMatch(/No card is moved|No round recorded|No provider reports/);
+      expect(root.textContent).not.toMatch(/No card is moved|No review step is moved|No round recorded|No provider reports/);
     };
     fixture.detectChanges();
-    expect(root.querySelectorAll('[data-testid="first-load-skeleton"]')).toHaveLength(4);
+    expect(root.querySelectorAll('[data-testid="first-load-skeleton"]')).toHaveLength(5);
     nothingClaimed();
 
     paths.forEach(path => http.expectOne(path).flush('down', { status: 500, statusText: 'Error' }));
     fixture.detectChanges();
-    expect(root.querySelectorAll('[data-testid="first-load-failed"]')).toHaveLength(4);
+    expect(root.querySelectorAll('[data-testid="first-load-failed"]')).toHaveLength(5);
     nothingClaimed();
+    // Without earlier values there is no time to name.
+    expect(root.querySelector('[data-testid="distribution-stale"]')).toBeNull();
 
     root.querySelectorAll<HTMLButtonElement>('[data-testid="first-load-retry"]').forEach(button => button.click());
-    paths.slice(0, 3).forEach(path => http.expectOne(path).flush([]));
-    http.expectOne(paths[3]).flush({ mode: 'rules', canChange: false });
+    paths.slice(0, 4).forEach(path => http.expectOne(path).flush([]));
+    http.expectOne(paths[4]).flush({ mode: 'rules', canChange: false });
     fixture.detectChanges();
     expect(text(root, 'distribution-moves-count')).toBe('0');
     expect(text(root, 'distribution-moves-empty')).toBe('No card is moved.');
+    expect(text(root, 'distribution-steps-empty')).toBe('No review step is moved.');
+  });
+
+  it('shows card and step moves in their groups and undoes a step move (AGT-5440)', async () => {
+    const { fixture, root, http } = await render(undefined, [move('m-1', 'AGT-1', '2026-12-15T11:00:00Z')], undefined,
+      [stepMove('s-0', 'restored'), stepMove('s-1')]);
+    expect(root.querySelectorAll('[data-testid="distribution-move-row"]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-testid="distribution-step-row"]')).toHaveLength(1);
+    expect(text(root, 'distribution-moves-count')).toBe('2');
+    const row = text(root, 'distribution-step-row');
+    expect(row).toContain('Code quality PROJ-001');
+    expect(row).toContain('claude/claude-opus-5-5/high → codex/gpt-6-sol/medium');
+    expect(row).toContain('15 Dec, 12:00 UTC');
+
+    const button = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>('[data-testid="distribution-step-undo"]')!;
+    button().click();
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+    expect(button().dataset['pendingLabel']).toBe('Undoing…');
+    http.expectOne('/api/quota-distribution/step-moves/s-1/undo').flush(null, { status: 404, statusText: 'Not Found' });
+    fixture.detectChanges();
+    expect(button().disabled).toBe(false);
+    expect(text(root, 'distribution-error')).toContain('Could not undo the move of Code quality in PROJ-001: not found');
+
+    button().click();
+    const undo = http.expectOne('/api/quota-distribution/step-moves/s-1/undo');
+    expect(undo.request.method).toBe('POST');
+    undo.flush(stepMove('s-1', 'restored'));
+    fixture.detectChanges();
+    expect(text(root, 'distribution-steps-empty')).toBe('No review step is moved.');
+    expect(root.querySelector('[data-testid="distribution-error"]')).toBeNull();
+    flushRefresh(http, [move('m-1', 'AGT-1', '2026-12-15T11:00:00Z')], [], [stepMove('s-1', 'restored')]);
+    fixture.detectChanges();
+    expect(text(root, 'distribution-steps-empty')).toBe('No review step is moved.');
+    expect(text(root, 'distribution-moves-count')).toBe('1');
+  });
+
+  describe('when a refresh fails (AGT-5440)', () => {
+    const URLS = ['/api/cli/quota/outlook', '/api/quota-distribution/active', '/api/quota-distribution/step-moves',
+      '/api/quota-distribution/rounds?limit=20', '/api/model-selection/policy/quota-distribution'];
+
+    function failAll(http: HttpTestingController): void {
+      for (const url of URLS) http.expectOne(url).flush(null, { status: 503, statusText: 'Unavailable' });
+    }
+
+    afterEach(() => vi.useRealTimers());
+
+    it('keeps the last values with their time until a read succeeds', async () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: new Date('2026-12-15T05:41:20Z') });
+      const { fixture, root, http } = await render({ mode: 'shadow', canChange: true }, undefined, undefined, [stepMove('s-1')]);
+      expect(root.querySelector('[data-testid="distribution-stale"]')).toBeNull();
+      root.querySelector<HTMLButtonElement>('[data-testid="distribution-mode-rules"]')!.click();
+      http.expectOne(URLS[4]).flush({ mode: 'rules' });
+
+      for (let failures = 0; failures < 2; failures++) {
+        vi.advanceTimersByTime(60_000);
+        failAll(http);
+        fixture.detectChanges();
+        expect(text(root, 'distribution-stale')).toBe('Not refreshed since 05:41 UTC. The last values are shown.');
+        expect(root.querySelectorAll('[data-testid="distribution-window-row"]')).toHaveLength(2);
+        expect(root.querySelectorAll('[data-testid="distribution-move-row"]')).toHaveLength(2);
+        expect(root.querySelectorAll('[data-testid="distribution-step-row"]')).toHaveLength(1);
+        // The mode read before the switch does not come back.
+        expect(root.querySelector('[data-testid="distribution-mode-rules"]')?.getAttribute('aria-pressed')).toBe('true');
+      }
+
+      vi.advanceTimersByTime(60_000);
+      flushRefresh(http, [], [], [stepMove('s-1')]);
+      fixture.detectChanges();
+      expect(root.querySelector('[data-testid="distribution-stale"]')).toBeNull();
+      expect(root.querySelectorAll('[data-testid="distribution-step-row"]')).toHaveLength(1);
+    });
   });
 });

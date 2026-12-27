@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Observable, Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ReadStatus, combineReads, firstLoad, settledBy } from './first-load';
+import { ReadStatus, combineReads, firstLoad, settledBy, staleSince } from './first-load';
 
 describe('ReadStatus', () => {
   it('starts not loaded, and keeps the time of the last answer through a later failure', () => {
@@ -92,6 +92,24 @@ describe('combined reads', () => {
     expect(againSecond).toHaveBeenCalledOnce();
     second.succeed();
     expect([read.state(), read.loadedAt()]).toEqual(['loaded', first.loadedAt()]);
+  });
+
+  it('staleSince names the oldest value shown after a failed refresh', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T05:41:00Z') });
+    try {
+      second.fail();
+      expect(staleSince([first, second])).toBeNull();
+      first.succeed();
+      vi.setSystemTime(new Date('2026-12-15T05:42:00Z'));
+      second.succeed();
+      expect(staleSince([first, second])).toBeNull();
+      second.fail();
+      expect(staleSince([first, second])).toBe('2026-12-15T05:42:00.000Z');
+      first.fail();
+      expect(staleSince([first, second])).toBe('2026-12-15T05:41:00.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('settledBy waits for the scope, and a failed scope does not hide the figure', () => {

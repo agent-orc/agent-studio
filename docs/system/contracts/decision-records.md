@@ -286,6 +286,16 @@ The Decision Desk links to that page from its queue, receipts and journal.
   choice. The
   [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
   defines the chat projection and refusal responses.
+- A second opinion asked in the chat opens one record with a
+  `team-chat-opinion` step, the question, its listed options (or `yes`, `no`
+  and `conditional`) and the addressed member. Its idempotency key is the chat
+  context and the question's turn, plus an attempt number that rises only
+  after the giver gave no verdict. The team steps follow on that record. The
+  Owner overrides it through
+  `POST /api/runner/{contextKey}/orchestrator-chat/opinions/{decisionId}/override`,
+  which appends the same `owner-override` step and lessons as below and also
+  accepts an open split. See
+  [second opinions](../../concepts/orchestrator-chat.md#second-opinions-agt-5103).
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.

@@ -9,7 +9,7 @@
 // statistics views have data.
 //
 // Usage:
-//   node scripts/seed-demo-workspace.mjs [--root <path>] [--owner-day] [--state-root <path>]
+//   node scripts/seed-demo-workspace.mjs [--root <path>] [--owner-day] [--state-root <path>] [--opinion-team]
 //
 // Default root: C:\Projects\agent-taskboard-workspace-demo
 //   (override with --root <path> or the ATP_DEMO_ROOT env var).
@@ -35,10 +35,11 @@ const OWNER = 'local-default';
 const PROVENANCE = 'pinned-demo-simulated';
 
 function parseArgs(argv) {
-  const args = { root: process.env.ATP_DEMO_ROOT || DEFAULT_ROOT, ownerDay: false, stateRoot: null };
+  const args = { root: process.env.ATP_DEMO_ROOT || DEFAULT_ROOT, ownerDay: false, stateRoot: null, opinionTeam: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--root') args.root = argv[++i];
     else if (argv[i] === '--owner-day') args.ownerDay = true;
+    else if (argv[i] === '--opinion-team') args.opinionTeam = true;
     else if (argv[i] === '--state-root') args.stateRoot = argv[++i];
     else throw new Error(`Unknown seed option: ${argv[i]}`);
   }
@@ -894,42 +895,52 @@ const DEMO_TEAM_MEMBER_DESCRIPTOR = {
 };
 const DEMO_TEAM_MEMBER_DIGEST = 'sha256:0ca0c9b14792a9c3c064220657bbe65b17d169f80cd958143fc6f3005321b4c3';
 
+// AGT-5103: `--opinion-team` adds three members to Demo Platform, so a live chat spec has someone who
+// answers, someone who gives the second opinion and someone who decides a dispute. The spec commits
+// the team file that relates them.
+const OPINION_TEAM = [['avery', 'Avery'], ['blake', 'Blake'], ['casey', 'Casey']];
+
 function writeTeamMembers(root) {
   const descriptor = DEMO_TEAM_MEMBER_DESCRIPTOR;
   const activatedAt = iso(0);
+  // Demo App is PROJ-001 and Demo Platform is PROJ-002 in writeProjectRegistry.
+  const activation = (project, instanceId, handle, name) => ({
+    teamMemberId: descriptor.id,
+    source: 'catalogue',
+    state: 'active',
+    activationRevision: 1,
+    descriptorRevision: descriptor.revision,
+    descriptorDigest: DEMO_TEAM_MEMBER_DIGEST,
+    descriptor,
+    settings: { attributes: null, allowance: null, scope: null },
+    attributes: descriptor.attributes,
+    allowance: descriptor.budget,
+    scope: { projects: [project], areas: descriptor.scope.areas },
+    operations: descriptor.operations,
+    activatedAt,
+    activatedBy: 'owner',
+    shadowUntil: activatedAt,
+    pausedAt: null,
+    deactivatedAt: null,
+    history: [{
+      at: activatedAt, actor: 'owner', action: 'activate', state: 'active', activationRevision: 1,
+      descriptorRevision: descriptor.revision, descriptorDigest: DEMO_TEAM_MEMBER_DIGEST, reason: 'Demo team member.',
+    }],
+    instanceId,
+    roleId: descriptor.id,
+    place: { kind: 'project', id: project },
+    displayName: name,
+    name,
+    handle,
+  });
   writeJson(join(root, '.metadata', 'team-members', 'ws-default.json'), {
     schemaVersion: 1,
     workspaceId: 'ws-default',
-    activations: [{
-      teamMemberId: descriptor.id,
-      source: 'catalogue',
-      state: 'active',
-      activationRevision: 1,
-      descriptorRevision: descriptor.revision,
-      descriptorDigest: DEMO_TEAM_MEMBER_DIGEST,
-      descriptor,
-      settings: { attributes: null, allowance: null, scope: null },
-      attributes: descriptor.attributes,
-      allowance: descriptor.budget,
-      // Demo App is PROJ-001 in writeProjectRegistry.
-      scope: { projects: ['PROJ-001'], areas: descriptor.scope.areas },
-      operations: descriptor.operations,
-      activatedAt,
-      activatedBy: 'owner',
-      shadowUntil: activatedAt,
-      pausedAt: null,
-      deactivatedAt: null,
-      history: [{
-        at: activatedAt, actor: 'owner', action: 'activate', state: 'active', activationRevision: 1,
-        descriptorRevision: descriptor.revision, descriptorDigest: DEMO_TEAM_MEMBER_DIGEST, reason: 'Demo team member.',
-      }],
-      instanceId: 'quality-lead-demo-app',
-      roleId: descriptor.id,
-      place: { kind: 'project', id: 'PROJ-001' },
-      displayName: 'Quinn',
-      name: 'Quinn',
-      handle: '@quinn-demo',
-    }],
+    activations: [
+      activation('PROJ-001', 'quality-lead-demo-app', '@quinn-demo', 'Quinn'),
+      ...(ARGS.opinionTeam ? OPINION_TEAM.map(([key, name]) =>
+        activation('PROJ-002', `quality-lead-${key}-platform`, `@${key}-platform`, name)) : []),
+    ],
     forks: [],
   });
 }

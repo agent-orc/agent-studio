@@ -277,7 +277,20 @@ Apply, restore, supersede and failure append operator feed entries with topic
 id `<topic>:<id>:<apply|restored|superseded|failed>`, and failures are alerts.
 `GET /api/quota-distribution/step-moves` and
 `GET /api/quota-distribution/allowances` (`workspace.operate`) return all
-records of each kind.
+records of each kind, ended ones included. A step move also carries `from`
+(`cliType`, `model`, `thinkingLevel`), the route the step had when the move
+was set, and `stepName`, its display name. Both are null in records written
+before AGT-5440.
+
+`POST /api/quota-distribution/step-moves/{id}/undo` (`workspace.operate`,
+operator operation `routing.distribution.apply`, no body) ends one step move
+before `until` (AGT-5440). It returns the step move record with HTTP 200:
+status `restored` with `endReason` `undone`, `superseded` when a later write
+changed the step and stays in place, or `failed` when the route change is no
+longer known. A move that has already ended is returned unchanged with HTTP
+200, so a repeated undo gives the same answer. An unknown ID returns HTTP 404.
+The Operations Distribution view lists the `active` records under
+"Review steps" and offers this undo.
 
 ## Distribution rounds and the mode switch (AGT-5246)
 

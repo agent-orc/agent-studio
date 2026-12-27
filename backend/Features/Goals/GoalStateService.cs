@@ -1,3 +1,4 @@
+using System.Globalization;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Docs;
 using AgentStudio.Gates;
@@ -11,6 +12,17 @@ public sealed record GoalStatusResponse(string Key, string? State, string? Rule,
 {
     /// <summary>AGT-5283: the goal's problems, collected at read time and sorted by <c>since</c>.</summary>
     public IReadOnlyList<GoalProblem> Problems { get; init; } = [];
+}
+
+/// <summary>One open wait of a goal: a question or the title of a card in review.</summary>
+internal sealed record GoalWait(string? Title, DateTime SinceUtc);
+
+/// <summary>Where a goal stands: its computed or stored state, since when, and what it waits for.</summary>
+internal sealed record GoalStanding(string State, DateTime? SinceUtc, IReadOnlyList<GoalWait> Waits)
+{
+    /// <summary>A time as a goal file stores it; null when the text is not a time.</summary>
+    internal static DateTime? Date(string? text) => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+        DateTimeStyles.AssumeUniversal, out var at) ? at.UtcDateTime : null;
 }
 
 /// <summary>
@@ -63,6 +75,40 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
         };
     }
 
+    /// <summary>
+    /// AGT-5397: where each goal stands, in values a page can put into words: the state, its start when
+    /// the facts name one, and the question or card title an open wait names. Another goal than an active
+    /// or paused Outcome keeps its stored state.
+    /// </summary>
+    internal IReadOnlyDictionary<string, GoalStanding> Standings(string projectName, IReadOnlyList<GoalView> items,
+        Func<StudioDecisionRecord, bool> canRead)
+    {
+        if (items.Count == 0) return new Dictionary<string, GoalStanding>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var steered = items.Where(Steered).ToArray();
+        var context = steered.Length == 0 ? null
+            : Context(projectName, steered, steered.Select(goal => goal.Key).ToHashSet(StringComparer.Ordinal));
+        return items.ToDictionary(goal => goal.Key, goal =>
+        {
+            var changed = GoalStanding.Date(goal.LastStateChange?.At);
+            if (context is null || !Steered(goal)) return new GoalStanding(goal.State, changed, []);
+            var facts = Facts(goal, context, now);
+            var state = GoalStatePolicy.Evaluate(facts).State ?? goal.State;
+            var waits = state == GoalSteeringStates.WaitingForOwner ? Waits(goal, context, facts, canRead) : [];
+            return new GoalStanding(state, GoalStatePolicy.Since(state, facts, changed,
+                waits.Min(wait => (DateTime?)wait.SinceUtc)), waits);
+        }, StringComparer.Ordinal);
+    }
+
+    /// <summary>What the goal waits for, longest wait first; a decision the caller may not read has no title.</summary>
+    private static IReadOnlyList<GoalWait> Waits(GoalView goal, ProjectContext context, GoalStateFacts facts,
+        Func<StudioDecisionRecord, bool> canRead) =>
+        facts.OpenDecisions.Select(open => context.Decisions[open.Id])
+            .Select(record => new GoalWait(canRead(record) ? record.Question : null, Utc(record.Timeline[0].AtUtc)))
+            .Concat(context.GoalTasks[goal.Key].Where(card => card.State == TaskStates.HumanReview)
+                .Select(card => new GoalWait(card.Title, Utc(card.EnteredLaneAt))))
+            .OrderBy(wait => wait.SinceUtc).ToArray();
+
     private static IReadOnlyList<GoalProblem> Problems(GoalView goal, ProjectContext context,
         IReadOnlyList<GoalView> guardrails, DateTime now) =>
         GoalProblems.Collect(new(goal, context.GoalTasks[goal.Key].ToArray(), context.RedPreChecks, guardrails, now));
@@ -71,7 +117,12 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
 
     private sealed record ProjectContext(ILookup<string, GoalCardFacts> GoalCards, IReadOnlyList<GoalCardFacts> ProjectCards,
         IReadOnlyList<StudioDecisionRecord> CardDecisions, string? ProjectId,
-        ILookup<string, TaskInfo> GoalTasks, IReadOnlyList<GoalRedPreCheck> RedPreChecks);
+        ILookup<string, TaskInfo> GoalTasks, IReadOnlyList<GoalRedPreCheck> RedPreChecks)
+    {
+        /// <summary>The open decision records the facts of the goals name, by id.</summary>
+        public Dictionary<string, StudioDecisionRecord> Decisions { get; } =
+            CardDecisions.ToDictionary(record => record.Id, StringComparer.Ordinal);
+    }
 
     /// <summary>The cards of <paramref name="listed"/>; card facts and decisions only for the goals of <paramref name="evaluated"/>.</summary>
     private ProjectContext Context(string projectName, IReadOnlyList<GoalView> listed, IReadOnlySet<string> evaluated)
@@ -123,6 +174,7 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
         var named = context.ProjectId is { } project
             ? decisions.ListGoal(project, goal.Key).Where(record => record.Status == StudioDecisionStatuses.Open).ToArray()
             : [];
+        foreach (var record in named) context.Decisions[record.Id] = record;
         var open = named.Select(record => Decision(record, namesGoal: true, cardKeys))
             .Concat(context.CardDecisions.Where(record => named.All(other => other.Id != record.Id)
                     && record.Places.CardKeys.Any(cardKeys.Contains))
