@@ -23,8 +23,13 @@ internal sealed record GateSuiteEstimate(int Seconds, string Source)
     public const string Default = "default";
 }
 
+/// <summary>AGT-5442: how one check runs its phases.</summary>
+/// <param name="ParallelGroups">Phases use the declared parallel groups and the host share.</param>
+/// <param name="FullSuiteRules">Suite durations, omitted covered guards and no contention extension apply.</param>
+internal readonly record struct GatePhaseRules(bool ParallelGroups, bool FullSuiteRules);
+
 /// <summary>Only adjacent, explicitly independent commands of the same kind
-/// share a full-gate phase. All other commands retain their order.</summary>
+/// share a gate phase. All other commands retain their order.</summary>
 internal static class GateFullSuiteSchedule
 {
     /// <summary>A share that gives each lane this many processors runs at least <see cref="MinimumLanes"/> lanes.</summary>
@@ -84,14 +89,32 @@ internal static class GateFullSuiteSchedule
             : new(60, GateSuiteEstimate.Default);
     }
 
+    /// <summary>
+    /// The levels full, compile-only and build-only use declared parallel groups; the
+    /// full-suite rules stay with full. A narrow check and a part of a run
+    /// sharded across hosts keep one command per phase.
+    /// </summary>
+    internal static GatePhaseRules PhaseRules(
+        string? level, bool narrowCheck, bool hostPart, IReadOnlyList<VerifyCommand> commands)
+    {
+        var parallel = level is TestExecutionLevels.Full or TestExecutionLevels.CompileOnly or TestExecutionLevels.BuildOnly
+            && !narrowCheck && !hostPart
+            && commands.Any(command => command.Stage?.ParallelGroup is not null);
+        return new(parallel, parallel && level == TestExecutionLevels.Full);
+    }
+
+    /// <param name="commands">The commands in their declared order.</param>
+    /// <param name="parallel">Whether declared parallel groups form shared phases.</param>
+    /// <param name="buildsOnly">Only build groups share a phase; lint and tests keep one command per phase.</param>
     internal static IEnumerable<IReadOnlyList<VerifyCommand>> Groups(
-        IReadOnlyList<VerifyCommand> commands, bool parallel)
+        IReadOnlyList<VerifyCommand> commands, bool parallel, bool buildsOnly = false)
     {
         for (var start = 0; start < commands.Count;)
         {
             var first = commands[start];
             var end = start + 1;
-            if (parallel && first.Stage?.ParallelGroup is { } group
+            if (parallel && (!buildsOnly || first.Kind == VerifyCommandKind.Build)
+                && first.Stage?.ParallelGroup is { } group
                 && !GuardFirstGatePlan.IsGuardStep(first))
             {
                 while (end < commands.Count && commands[end].Kind == first.Kind

@@ -298,7 +298,7 @@ this schema.
 | `maxPerHost` | Optional integer from 1 to 64. Limits simultaneous instances of this project and stage across gate workers on the same host. |
 | `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. If this estimate exceeds the merge-gate host's admission cap, the request clamps to the cap and takes every host memory lease unit exclusively. The stage receipt records source `measured-clamped`, and the worker logs the stage, sample and cap once on admission. |
 | `measurementGroup` | Optional ID in the same format as `id`. Requires the measurement pair. Compatible stages sharing the group share peak evidence, including suite and shard invocations. |
-| `parallelGroup` | Optional ID in the same format as `id`. Adjacent commands of the same kind that share this ID may run concurrently in a single-host full gate. The project must ensure they can safely share a workspace. Other commands form barriers, and narrow runs keep their original ordering. |
+| `parallelGroup` | Optional ID in the same format as `id`. Adjacent commands of the same kind that share this ID may run concurrently on a single gate host: builds, lint and tests at level `full`, and builds only at the levels `compile-only` and `build-only`. The project must ensure they can safely share a workspace. Other commands form barriers, and all other levels and narrow runs keep their original ordering. |
 | `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. Remote review carries the value into the stage's review command, clamped to its 7,200-second ceiling; commands without a declaration, and preparation, keep 7,200 seconds. |
 | `environment` | Optional indented mapping of non-secret scalar strings. Names have 1 to 64 ASCII letters, digits or underscores and start with a letter or underscore. Names are unique regardless of case, and values are at most 4,096 characters with no control characters. Credential names, executor-owned variables and loader injection variables are reserved. Remote review starts the stage's review command, and its baseline and repeat runs, with these variables over the top-level `environment`; runner-owned variables such as ports and temp paths keep their values. |
 
@@ -334,7 +334,9 @@ admission (GP-D7 B). A project without declarations runs every stage on the
 shared default.
 
 A single-host full gate that declares parallel groups acquires free eligible gate slots at each phase
-boundary. The processor partition includes the dedicated integration lane:
+boundary. A `compile-only` or `build-only` check does the same for its build
+phases and returns the borrowed slots when the phase ends (AGT-5442); its lint
+and test commands run one after another without borrowed slots. The processor partition includes the dedicated integration lane:
 the host's cores split into one share per gate slot plus one for the lane.
 At each phase boundary the gate takes every processor that no other admitted
 check holds (AGT-5342): its own share, the borrowed slots, free slots it may
@@ -350,7 +352,13 @@ each phase (`# full-check plan:` with cores, slot share, borrowed slots,
 shares held by other checks, processors, lanes and the modelled duration) and
 one `# full-check suite:` line per command with its lane, processors,
 estimate and source, start, end and result. Each command still needs its own
-memory admission. A full,
+memory admission: a command whose reservation does not fit beside the running
+ones starts when enough memory is free again. Stage durations are reported per
+command, so in a parallel phase their sum exceeds the wall time of the phase.
+Recorded suite durations, the omitted guard-only invocation and the missing
+contention extension apply only to the full level. A short check keeps its one
+contention extension, and CPU used by a sibling build counts as external load
+in that measurement. A full,
 explicitly grouped test command includes the tests its narrower guard-only
 invocation would select, so the redundant guard-only invocation is omitted. Full gates with no group declaration keep command ordering.
 

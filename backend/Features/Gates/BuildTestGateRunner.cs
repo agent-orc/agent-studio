@@ -1094,6 +1094,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                                 VerifyEcosystem.Custom, "", command, VerifyCommandShell.Bash, [])).ToArray()
                             : GatePreparationPlanner.Plan(workspace!, profile, commands);
                     IReadOnlyList<VerifyCommand> executionCommands = useTrainArtifact ? [IntegrationBackendGuardCheck.Command] : commands;
+                    var phaseRules = GateFullSuiteSchedule.PhaseRules(staged.Audit.Level,
+                        narrowCheck: request.NarrowCheck is not null,
+                        hostPart: request.Sharding?.Part is not null, executionCommands);
                     if (completed is null && executionCommands.Count > 0) deadline.Enter(GateRunPhases.Verification);
                     completed ??= executionCommands.Count == 0
                         ? Skipped(request.NarrowCheck is { } empty
@@ -1109,9 +1112,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                             [], projectPreparation, ct, ShardContext(request),
                             guardFirst: request.NarrowCheck is null, serverQuarantines: request.Quarantines,
                             stageContext: StageContext(request, plan),
-                            accelerateFullSuite: staged.Audit.Level == TestExecutionLevels.Full
-                                && request.NarrowCheck is null && request.Sharding?.Part is null
-                                && executionCommands.Any(command => command.Stage?.ParallelGroup is not null))
+                            parallelPhases: phaseRules.ParallelGroups,
+                            fullSuiteRules: phaseRules.FullSuiteRules)
                             .ConfigureAwait(false);
                     if (completed.VerdictSource != GateVerdictSource.CacheHit)
                     {
@@ -2074,7 +2076,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         bool guardFirst = true,
         IReadOnlyList<ProjectTestQuarantine>? serverQuarantines = null,
         GateStageContext? stageContext = null,
-        bool accelerateFullSuite = false,
+        bool parallelPhases = false,
+        bool fullSuiteRules = false,
         bool compareFailedTests = false,
         bool diagnostic = false)
     {
@@ -2085,7 +2088,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var budget = new GateContentionBudget(timeout, runDeadline)
         {
             Stages = stageContext,
-            AllowExtension = !accelerateFullSuite && !diagnostic,
+            AllowExtension = !fullSuiteRules && !diagnostic,
             Extended = runDeadline is null ? null : runDeadline.Extend,
         };
         var output = new RingOutput(MaxOutputLines);
@@ -2103,11 +2106,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var quarantined = new List<TestQuarantineHit>();
         foreach (var issue in quarantine.Issues) output.AppendLine($"# test quarantine issue: {issue}");
         // A narrow check is already exactly the steps it repeats.
-        if (guardFirst) commands = GuardFirstGatePlan.Apply(commands, omitCoveredGuards: accelerateFullSuite);
+        if (guardFirst) commands = GuardFirstGatePlan.Apply(commands, omitCoveredGuards: fullSuiteRules);
         var shardSuites = sharding is null ? [] : stageContext?.Plan.Definition?.TestSuites ?? [];
         var testShards = new List<GateShardSuiteEvidence>();
         int? grantedProcessors = null;
-        var suiteHistory = accelerateFullSuite && stageContext is not null
+        var suiteHistory = fullSuiteRules && stageContext is not null
             ? _suiteDurations.Read(stageContext.Project)
             : null;
 
@@ -2201,9 +2204,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
         }
 
-        foreach (var group in GateFullSuiteSchedule.Groups(commands, accelerateFullSuite))
+        foreach (var group in GateFullSuiteSchedule.Groups(commands, parallelPhases, buildsOnly: !fullSuiteRules))
         {
-            using var capacity = accelerateFullSuite && sharding is not null
+            // Outside the full level only build phases take the host share;
+            // lint and tests keep the processors they had.
+            using var capacity = parallelPhases && sharding is not null
+                && (fullSuiteRules || group[0].Kind == VerifyCommandKind.Build)
                 ? await sharding.AcquireFullGateCapacity(ct).ConfigureAwait(false)
                 : null;
             if (capacity?.Processors is { } granted)
@@ -2226,7 +2232,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 .ConfigureAwait(false);
             var timeline = runs.SelectMany(run => run).OrderBy(item => item.Index).ToArray();
             var steps = timeline.Select(item => item.Step).ToArray();
-            if (accelerateFullSuite && sharding?.Part is null && suiteHistory is not null)
+            if (fullSuiteRules && sharding?.Part is null && suiteHistory is not null)
             {
                 var green = timeline
                     .Where(item => item.Step.FailureKind == BuildTestGateFailureKind.None && item.Step.Findings.Count == 0)
