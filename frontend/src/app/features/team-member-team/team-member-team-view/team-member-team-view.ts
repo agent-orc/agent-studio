@@ -202,11 +202,6 @@ export class TeamMemberTeamViewComponent {
     effect(() => { this.current(); this.pendingChange.set(null); this.pendingRetire.set(null); });
   }
 
-  private refreshOverview(): void {
-    this.load();
-    this.overviewRefresh.update(value => value + 1);
-  }
-
   changeWorkspace(id: string): void {
     this.steeringPreview.set(null);
     this.tabs.open({ kind: 'team', teamMemberId: null, workspaceId: id });
@@ -356,7 +351,8 @@ export class TeamMemberTeamViewComponent {
         { headers: changePreviewHeaders(previewId) }));
       if (workspace !== this.workspaceId()) return;
       this.pendingChange.set(null); this.pendingRetire.set(null);
-      this.refreshOverview();
+      this.load();
+      this.overviewRefresh.update(value => value + 1);
     } catch (failure) {
       if (workspace !== this.workspaceId()) return;
       rollback?.();

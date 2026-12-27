@@ -13,6 +13,7 @@ public sealed partial class TeamMemberRunReasonsTests
     [
         "backend/Features/TeamMembers/TeamMemberSchedulingService.cs",
         "backend/Features/TeamMembers/TeamMemberSchedulingService.RunRequests.cs",
+        "backend/Features/TeamMembers/TeamMemberSchedulingService.ClaimSkips.cs",
         "backend/Features/TeamMembers/TeamMemberOccurrence.cs",
         "backend/Features/TeamMembers/TeamMemberGoals.cs",
         "backend/Features/TeamMembers/TeamMemberCardPlanning.cs",
@@ -39,6 +40,7 @@ public sealed partial class TeamMemberRunReasonsTests
             "response-schema-invalid", "team-member-ground-cap-exceeded", "item-count-exceeded",
             "grounds-persist-failed", "workspace-quota-warning", "team-member-lease-expired", "distribution-plan-invalid",
             "card-plan-limit", "goal-draft-invalid", "team-member-call-failed", "no-current-unresolved-cases",
+            "session-instructions-too-long",
         }, reasons);
         Assert.Empty(reasons.Where(reason => !TeamMemberRunReasons.Describes(reason)));
     }
@@ -50,7 +52,7 @@ public sealed partial class TeamMemberRunReasonsTests
         var ending = typeof(TeamMemberClaimSkip)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
             .Where(field => field.IsLiteral).Select(field => (string)field.GetRawConstantValue()!)
-            .Where(TeamMemberClaimSkip.EndsSession).Append("session-instructions-too-long").ToArray();
+            .Where(TeamMemberClaimSkip.EndsSession).ToArray();
 
         Assert.Contains("goal-lead-changed", ending);
         Assert.All(ending, reason => Assert.True(TeamMemberRunReasons.Describes(reason), reason));
@@ -65,6 +67,6 @@ public sealed partial class TeamMemberRunReasonsTests
     }
 
     // A code directly after a construct that returns, assigns or stores a reason.
-    [GeneratedRegex("""(?:\breturn\s(?:\(false,\s*)?|\bFail\(|\bReason\s*=\s*|\bError\s*=\s*|[Ff]ailure\s*\?\?=\s*|\?\?\s*|InvalidDataException\(|DeclineFleet\(receipt, now,\s*|claimed\.ClaimToken!, false,\s*|\?\s|:\s|lease\.Model,\s*)"([a-z]+(?:-[a-z]+)+)["]""")]
+    [GeneratedRegex("""(?:\breturn\s(?:\(false,\s*)?|\bFail\(|\bReason\s*=\s*|\bconst string reason\s*=\s*|\bError\s*=\s*|[Ff]ailure\s*\?\?=\s*|\?\?\s*|InvalidDataException\(|DeclineFleet\(receipt, now,\s*|claimed\.ClaimToken!, false,\s*|\?\s|:\s|lease\.Model,\s*)"([a-z]+(?:-[a-z]+)+)["]""")]
     private static partial Regex WrittenReason();
 }
