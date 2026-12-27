@@ -9,7 +9,7 @@ using AgentStudio.Projects;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
-using AgentStudio.StudioData;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -94,6 +94,7 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         Skip.If(OperatingSystem.IsWindows(), "The fake CLIs are Python over POSIX stdio.");
         using var factory = CreateFactory();
         using var client = CreateClient(factory);
+        RegisterProject(factory);
 
         var first = await StartTurnAsync(client, cli, "First question");
         Assert.Equal("Answer: First question", await ReplyTextAsync(client, await WaitForTerminalAsync(client, first)));
@@ -111,6 +112,10 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         var prompts = Prompts(cli.Cli);
         Assert.Equal(2, prompts.Count);
         Assert.Contains(PreambleMarker, prompts[0]);
+        // Only the CLIs that can write a scratch folder show the Artifact switch and are told about it.
+        Assert.Equal(cli.Cli == "agy" ? 0 : 1, prompts[0].Split(ChatArtifactRules.SwitchHint).Length - 1);
+        Assert.DoesNotContain("=== ARTIFACTS ===", prompts[0]);
+        Assert.False(Directory.Exists(Path.Combine(OrchestratorChatService.LocalArtifactScratchRoot, first)));
         Assert.DoesNotContain(PreambleMarker, prompts[1]);
         Assert.EndsWith("Second question", prompts[1].TrimEnd());
 
@@ -333,6 +338,93 @@ public sealed class ChatSessionRuntimeTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task An_artifact_turn_keeps_the_session_and_the_next_turn_tells_it_once_what_was_stored()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake CLIs are Python over POSIX stdio.");
+        using var factory = CreateFactory();
+        using var client = CreateClient(factory);
+        RegisterProject(factory);
+        async Task<JsonElement> TurnAsync(string text, bool artifact = false)
+        {
+            var done = await WaitForTerminalAsync(client, await StartTurnAsync(client, Codex, text, artifact: artifact));
+            Assert.True(done.Status == "completed", JsonSerializer.Serialize(done));
+            return await ReadReplyAsync(client, done.Events[^1].ReplyTurnId!);
+        }
+        static string? Session(JsonElement reply) => reply.GetProperty("metadata").GetProperty("providerThreadId").GetString();
+
+        var first = await TurnAsync("First question");
+        var artifact = await TurnAsync("Build a pomodoro timer", artifact: true);
+        var third = await TurnAsync("Third question");
+        await TurnAsync("Fourth question");
+
+        Assert.Contains("Wrote pomodoro/v1.", artifact.GetProperty("text").GetString());
+        var oneShot = JsonSerializer.Deserialize<string>(Assert.Single(File.ReadAllLines(Path.Combine(_bin, "codex-exec-input.log"))))!;
+        Assert.Contains("=== ARTIFACTS ===", oneShot);
+        Assert.DoesNotContain(ChatArtifactRules.SwitchHint, oneShot);
+        Assert.NotNull(Session(first));
+        Assert.Equal(Session(first), Session(third));
+        Assert.NotEqual(Session(first), Session(artifact));
+        Assert.Single(Launches("codex"));
+        Assert.Single(Launches("codex-exec"));
+
+        var prompts = Prompts("codex");
+        Assert.Equal(3, prompts.Count);
+        Assert.Contains("\"Build a pomodoro timer\". Stored: pomodoro version 1 (prototype).", prompts[1]);
+        Assert.EndsWith("=== USER MESSAGE ===\nThird question", prompts[1]);
+        Assert.DoesNotContain("pomodoro version 1", prompts[2]);
+    }
+
+    [SkippableFact]
+    public async Task An_artifact_request_during_a_session_turn_waits_and_send_now_runs_it_in_its_own_process()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake CLIs are Python over POSIX stdio.");
+        using var factory = CreateFactory();
+        using var client = CreateClient(factory);
+        RegisterProject(factory);
+        var held = await StartTurnAsync(client, Codex, "HOLD");
+        await WaitForTextAsync(client, held);
+        await WaitForAsync(async () => (await ListFollowUpsAsync(client)).Steer);
+
+        using var steer = await client.PostAsJsonAsync(FollowUpsRoute + "/steer",
+            new SendOrchestratorChatRequest("Build a pomodoro timer", null, CliType: Codex.Cli, Model: Codex.Model,
+                ThinkingLevel: Codex.ThinkingLevel, Artifact: true));
+        steer.EnsureSuccessStatusCode();
+        var queued = (await steer.Content.ReadFromJsonAsync<OrchestratorChatFollowUpQueued>())!;
+        Assert.Null(queued.Item.Delivery);
+        Assert.True(Assert.Single((await ListFollowUpsAsync(client)).Items).Request.Artifact);
+
+        using var sendNow = await client.PostAsync($"{FollowUpsRoute}/{queued.Item.Id}/send-now", null);
+        var accepted = (await sendNow.Content.ReadFromJsonAsync<OrchestratorChatSendNowAccepted>())!;
+        Assert.Equal((held, false), (accepted.StoppedTurnId, accepted.SessionSend));
+        Assert.Contains("Wrote pomodoro/v1.", await ReplyTextAsync(client, await WaitForTerminalAsync(client, accepted.TurnId)));
+
+        var next = await StartTurnAsync(client, Codex, "After the artifact");
+        Assert.Equal("Answer: After the artifact", await ReplyTextAsync(client, await WaitForTerminalAsync(client, next)));
+        Assert.Single(Launches("codex"));
+        Assert.Contains("pomodoro version 1", Prompts("codex")[^1]);
+    }
+
+    [Fact]
+    public void Artifact_notes_name_the_turns_of_one_session_only()
+    {
+        var receipt = new OrchestratorContextReceipt("project", $"project:{Project}", null, [], CapturedAt, UserTurnId: "ask");
+        var ask = new OrchestratorChatTurn { Id = "ask", Text = "Build\n" + new string('x', 400) };
+        var studio = new OrchestratorChatTurn { Id = "r1", Role = "orchestrator", ArtifactTurn = true, ContextReceipt = receipt };
+        var member = studio with
+        {
+            Id = "r2", MemberInstanceId = "prs_1",
+            Artifacts = [new("report", 3, "report"), new("big", Rejection: "big was not saved.")],
+        };
+        var normal = studio with { Id = "r3", ArtifactTurn = false };
+        OrchestratorChatTurn[] history = [ask, studio, member, normal];
+
+        var note = Assert.Single(ChatArtifactNotes.For(history, null)!);
+        Assert.Equal(("r1", "- The person wrote: \"Build " + new string('x', 294) + "...\". No artifact was stored."), (note.TurnId, note.Text));
+        Assert.EndsWith("Stored: report version 3 (report).", Assert.Single(ChatArtifactNotes.For(history, "prs_1")!).Text);
+        Assert.Null(ChatArtifactNotes.For(history, "prs_2"));
+    }
+
+    [SkippableFact]
     public async Task Members_in_one_context_keep_separate_sessions()
     {
         Skip.If(OperatingSystem.IsWindows(), "The fake CLIs are Python over POSIX stdio.");
@@ -374,8 +466,7 @@ public sealed class ChatSessionRuntimeTests : IDisposable
         }
         using var factory = CreateFactory();
         using var client = CreateClient(factory);
-        var projects = factory.Services.GetRequiredService<ProjectRegistry>();
-        var project = projects.EnsureProjectForStorage(_watchPath, Project, "default");
+        var (projects, project) = RegisterProject(factory);
         projects.AddUrl(project.Id, "repo", "https://example.invalid/chat.git", actor: new StudioUser
         {
             Id = "usr_test_owner", Username = "test.owner", DisplayName = "Test Owner",
@@ -406,8 +497,10 @@ public sealed class ChatSessionRuntimeTests : IDisposable
             RemoteChatWorkItem? work = null;
             await WaitForAsync(() => Task.FromResult((work = broker.TryClaim(claimRequest).Work) is not null));
             Assert.NotNull(work!.Session);
-            // A turn offered artifacts runs one-shot (AGT-5165); these turns model one that was not.
-            work = work with { RepositoryUrl = origin, Artifacts = false };
+            Assert.False(work.Artifacts);
+            Assert.Contains(ChatArtifactRules.SwitchHint, work.Prompt);
+            Assert.DoesNotContain("=== ARTIFACTS ===", work.Prompt);
+            work = work with { RepositoryUrl = origin };
             var run = new RunnerApi.RemoteProjectChatRunner(options, runnerClient, _output.WriteLine, sessions)
                 .RunAsync(work, CancellationToken.None);
             return (turnId, run);
@@ -502,14 +595,6 @@ public sealed class ChatSessionRuntimeTests : IDisposable
             }));
             builder.ConfigureTestServices(services =>
             {
-                // A turn that may write artifacts runs one-shot (AGT-5165, ChatArtifactTurnTests);
-                // these tests cover the session runtime, so the artifact store knows no project.
-                services.RemoveAll<ChatArtifactStore>();
-                services.AddSingleton(provider => new ChatArtifactStore(provider.GetRequiredService<StudioDataRepository>(),
-                    new ProjectRegistry(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["TaskRepository"] = Path.Combine(_root, "no-artifact-projects"),
-                    }).Build(), NullLogger<ProjectRegistry>.Instance), NullLogger<ChatArtifactStore>.Instance));
                 services.RemoveAll<ChatSessionRuntime>();
                 services.AddSingleton(provider =>
                 {
@@ -535,6 +620,13 @@ public sealed class ChatSessionRuntimeTests : IDisposable
             });
         });
 
+    /// <summary>A registered project, whose chat can write artifacts.</summary>
+    private (ProjectRegistry Projects, ProjectRecord Project) RegisterProject(WebApplicationFactory<Program> factory)
+    {
+        var projects = factory.Services.GetRequiredService<ProjectRegistry>();
+        return (projects, projects.EnsureProjectForStorage(_watchPath, Project, "default"));
+    }
+
     private static HttpClient CreateClient(WebApplicationFactory<Program> factory)
     {
         var client = factory.CreateClient();
@@ -543,10 +635,11 @@ public sealed class ChatSessionRuntimeTests : IDisposable
     }
 
     private static async Task<string> StartTurnAsync(HttpClient client, CliCase cli, string text,
-        string scope = $"project:{Project}")
+        string scope = $"project:{Project}", bool artifact = false)
     {
         using var response = await client.PostAsJsonAsync($"/api/runner/{scope}/orchestrator-chat/turns",
-            new SendOrchestratorChatRequest(text, null, Model: cli.Model, ThinkingLevel: cli.ThinkingLevel, CliType: cli.Cli));
+            new SendOrchestratorChatRequest(text, null, Model: cli.Model, ThinkingLevel: cli.ThinkingLevel, CliType: cli.Cli,
+                Artifact: artifact));
         Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<OrchestratorChatTurnAccepted>())!.TurnId;
     }

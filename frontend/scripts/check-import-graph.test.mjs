@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,19 +70,26 @@ function report(dir) {
 }
 
 /**
- * Run the guard on the allowed app plus the given changes. The recorded graph
- * matches the fixture unless options.graph overrides it, so a run only fails
- * for rule violations or the scenario under test.
+ * Record the baseline of the allowed app plus `recorded`, then run the guard on
+ * the allowed app plus `changes`. Both trees are the same unless
+ * options.recorded says otherwise, so a run only fails for rule violations or
+ * the scenario under test.
  */
 function run(changes = {}, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'import-graph-'));
   try {
-    writeApp(dir, { ...allowedApp, ...changes });
-    const { features, featureEdges, directSccs, projectedSccs } = report(dir);
-    const graph = options.graph ? options.graph({ features, featureEdges, directSccs, projectedSccs }) : { features, featureEdges, directSccs, projectedSccs };
+    const files = ['--policy', 'policy.json', '--baseline', 'baseline.json'];
+    const baselinePath = join(dir, 'baseline.json');
     writeFileSync(join(dir, 'policy.json'), JSON.stringify(options.policy ?? policy));
-    writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ graph, exceptions: options.exceptions ?? [] }));
-    return exec(dir, ['--policy', 'policy.json', '--baseline', 'baseline.json']);
+    writeApp(dir, { ...allowedApp, ...(options.recorded ?? changes) });
+    // The exit code reports failures of the tree that a baseline cannot allow; the baseline is written anyway.
+    exec(dir, ['--update-baseline', ...files]);
+    const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+    baseline.exceptions = options.exceptions ?? [];
+    writeFileSync(baselinePath, JSON.stringify(options.edit ? options.edit(baseline) : baseline));
+    rmSync(join(dir, 'src'), { recursive: true });
+    writeApp(dir, { ...allowedApp, ...changes });
+    return exec(dir, files);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -204,10 +211,95 @@ test('an exact baseline exception allows an existing edge and a stale one fails'
   assert.match(ownerless.out, /needs an owner/);
 });
 
-test('fails when the recorded graph counts drift', () => {
-  const result = run({}, { graph: (graph) => ({ ...graph, featureEdges: graph.featureEdges + 1 }) });
+/** A feature with one file that imports the public entries of other features. */
+const feature = (...targets) => [...targets.map((target) => `import '../${target}/index';`), 'export {};', ''].join('\n');
+const cycleEdge = (source, target) => ({
+  source: `features/${source}/index.ts`, target: `features/${target}/index.ts`, kind: 'import', rule: 'feature-cycle', owner: 'F25',
+});
+const cyclePolicy = {
+  ...policy,
+  publicEntries: { ...policy.publicEntries, ...Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [name, [`features/${name}/index.ts`]])) },
+};
+/** a -> b -> c -> a is a cycle; d stands outside and only imports a. */
+const cycleApp = {
+  'features/a/index.ts': feature('b'),
+  'features/b/index.ts': feature('c'),
+  'features/c/index.ts': feature('a'),
+  'features/d/index.ts': feature('a'),
+};
+const cycleExceptions = [cycleEdge('a', 'b'), cycleEdge('b', 'c'), cycleEdge('c', 'a')];
+
+test('an additional feature edge inside a cycle needs only its exception', () => {
+  const changes = { ...cycleApp, 'features/a/index.ts': feature('b', 'c') };
+  const options = { recorded: cycleApp, policy: cyclePolicy };
+  const result = run(changes, { ...options, exceptions: [...cycleExceptions, cycleEdge('a', 'c')] });
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, /direct feature SCC: 3 folders, 4 internal edges/);
+  const unlisted = run(changes, { ...options, exceptions: cycleExceptions });
+  assert.equal(unlisted.code, 1);
+  assert.match(unlisted.out, /features\/a\/index\.ts:2: import of features\/c\/index\.ts breaks feature-cycle/);
+});
+
+test('an additional allowed edge inside a projected cycle passes without a new baseline', () => {
+  // board -> services -> models -> board is the cycle; board -> models is new and breaks no rule.
+  const recorded = {
+    'services/task.service.ts': "import '../models/task.model';\nexport const service = () => 1;\n",
+    'models/task.model.ts': "import '../features/board/index';\nexport const model = 1;\n",
+  };
+  const exception = { source: 'models/task.model.ts', target: 'features/board/index.ts', kind: 'import', rule: 'legacy-shared-to-feature', owner: 'F14' };
+  const before = run(recorded, { exceptions: [exception] });
+  assert.equal(before.code, 0, before.out);
+  assert.match(before.out, /projected area SCC: 3 areas \(1 features\), 3 internal edges/);
+  const result = run({ ...recorded, 'features/board/board-detail.ts': "import '../../models/task.model';\nexport const detail = 1;\n" },
+    { recorded, exceptions: [exception] });
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, /projected area SCC: 3 areas \(1 features\), 4 internal edges/);
+});
+
+test('a feature that joins a cycle fails with its name', () => {
+  const result = run({ ...cycleApp, 'features/c/index.ts': feature('a', 'd') }, {
+    recorded: cycleApp, policy: cyclePolicy, exceptions: [...cycleExceptions, cycleEdge('c', 'd'), cycleEdge('d', 'a')],
+  });
   assert.equal(result.code, 1);
-  assert.match(result.out, /recorded graph counts or SCC membership differ/);
+  assert.match(result.out, /check FAILED \(2\)/);
+  assert.match(result.out, /cycles: d joined the recorded direct cycle of a;/);
+  assert.match(result.out, /cycles: features\/d joined the recorded projected cycle of features\/a;/);
+});
+
+test('a feature that left a cycle fails with its name', () => {
+  const result = run({ ...cycleApp, 'features/b/index.ts': feature('c', 'a'), 'features/c/index.ts': feature() }, {
+    recorded: cycleApp, policy: cyclePolicy, exceptions: [cycleEdge('a', 'b'), cycleEdge('b', 'a')],
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /check FAILED \(2\)/);
+  assert.match(result.out, /cycles: c left the recorded direct cycle of a;/);
+  assert.match(result.out, /cycles: features\/c left the recorded projected cycle of features\/a;/);
+});
+
+test('two cycles that merge, split or appear are named', () => {
+  const pairs = {
+    'features/a/index.ts': feature('b'), 'features/b/index.ts': feature('a'),
+    'features/c/index.ts': feature('d'), 'features/d/index.ts': feature('c'),
+  };
+  const merged = { ...pairs, 'features/b/index.ts': feature('a', 'c'), 'features/d/index.ts': feature('c', 'a') };
+  const pairExceptions = [cycleEdge('a', 'b'), cycleEdge('b', 'a'), cycleEdge('c', 'd'), cycleEdge('d', 'c')];
+  const mergedExceptions = [...pairExceptions, cycleEdge('b', 'c'), cycleEdge('d', 'a')];
+  const merge = run(merged, { recorded: pairs, policy: cyclePolicy, exceptions: mergedExceptions });
+  assert.equal(merge.code, 1);
+  assert.match(merge.out, /cycles: c joined the recorded direct cycle of a;/);
+  const split = run(pairs, { recorded: merged, policy: cyclePolicy, exceptions: pairExceptions });
+  assert.equal(split.code, 1);
+  assert.match(split.out, /cycles: c left the recorded direct cycle of a;/);
+  const appeared = run(pairs, { recorded: {}, policy: cyclePolicy, exceptions: pairExceptions });
+  assert.equal(appeared.code, 1);
+  assert.match(appeared.out, /cycles: a joined a new direct cycle \(a, b\);/);
+});
+
+test('recorded cycle members must be sorted', () => {
+  const edit = (baseline) => ({ ...baseline, cycles: { ...baseline.cycles, direct: baseline.cycles.direct.map((cycle) => [...cycle].reverse()) } });
+  const result = run(cycleApp, { policy: cyclePolicy, exceptions: cycleExceptions, edit });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /recorded members are not sorted or not unique/);
 });
 
 test('rejects a public entry outside its feature', () => {

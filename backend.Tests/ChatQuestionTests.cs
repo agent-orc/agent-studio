@@ -135,11 +135,12 @@ public sealed class ChatQuestionTests : IDisposable
         var queuedAt = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
         var combined = OrchestratorChatFollowUpPrompt.Combine(
         [
-            new("f1", queuedAt, new SendOrchestratorChatRequest("Answer to question `q1`: A", null, Answer: answer)),
+            new("f1", queuedAt, new SendOrchestratorChatRequest("Answer to question `q1`: A", null, Answer: answer, Artifact: true)),
             new("f2", queuedAt.AddSeconds(1), new SendOrchestratorChatRequest("And one more thing", null)),
         ]);
 
         Assert.Equal(answer, combined.Answer);
+        Assert.True(combined.Artifact);
     }
 
     // ---- route round trip ---------------------------------------------------

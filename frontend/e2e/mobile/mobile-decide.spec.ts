@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
+import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -413,6 +414,7 @@ test('shows an empty list and a server error', async ({ page }) => {
   await expect(page.getByTestId('decide-start')).toHaveCount(0);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveCount(0);
   backend.briefStatus = 500;
+  await emptyCopy(page);
   await page.reload();
   await expect(page.getByTestId('mobile-state-error')).toBeVisible();
   backend.briefStatus = 200;
@@ -510,6 +512,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-state-empty')).toBeVisible();
     await shoot('16-empty');
     backend.briefStatus = 500;
+    await emptyCopy(page);
     await page.reload();
     await expect(page.getByTestId('mobile-state-error')).toBeVisible();
     await shoot('17-error');

@@ -122,6 +122,29 @@ test('Ready move reports the observed later lane and settled brief check in JSON
   assert.equal(answer.moved, true);
 });
 
+test('move prints the sentence of the Studio when the delivery is already being merged', async t => {
+  const moveNotice = 'This delivery is already being merged into develop. Moving the card does not stop it.';
+  const { run } = await fixture(t, {
+    'AGT-5487': { card: card('AGT-5487', { state: '4-auto-review' }), moveNotice },
+    'AGT-5488': { card: card('AGT-5488', { state: '4-auto-review' }) },
+    'AGT-5489': { card: card('AGT-5489', { state: '4-auto-review' }), moveNotice, detailReads: [{}, {}] },
+  });
+  const plain = await run(['move', '5e-escalated', 'AGT-5487', 'AGT-5488'], { json: false });
+  assert.equal(plain.code, 0, plain.stderr);
+  const lines = plain.stdout.trimEnd().split('\n');
+  assert.equal(lines.length, 3, 'only the card with a started merge gets the sentence');
+  assert.match(lines[0], /^AGT-5487 done/);
+  assert.equal(lines[1], moveNotice);
+  assert.match(lines[2], /^AGT-5488 done/);
+
+  const ready = await run(['move', '2-ready', 'AGT-5489'], { json: false });
+  assert.equal(ready.code, 0, ready.stderr);
+  assert.ok(ready.stdout.includes(moveNotice), 'a Ready move keeps the sentence next to the brief check');
+
+  const json = await run(['move', '5e-escalated', 'AGT-5487']);
+  assert.equal(json.data.items[0].answer.notice, moveNotice);
+});
+
 test('card shows brief-check status and findings and preserves the brief-check record in JSON', async t => {
   const pass = { status: 'pass', findings: [] };
   const keys = ['AGT-4900', 'AGT-4901', 'AGT-4904'];

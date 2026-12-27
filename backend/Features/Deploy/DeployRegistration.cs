@@ -38,6 +38,8 @@ internal static class DeployRegistration
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(390, () => registrations.AddHostedService<IntegrationReleaseReconciler>());
         registrations.AddSingleton<ReleaseCandidateEvidence>();
+        registrations.AddSingleton<FullCheckEvidence>();
+        registrations.AddSingleton<ProductionReleaseEvidence>();
         registrations.AddSingleton<RunbookVerifier>();
         registrations.AddSingleton<RunbookService>();
         registrations.AddSingleton<CardPreviewService>();

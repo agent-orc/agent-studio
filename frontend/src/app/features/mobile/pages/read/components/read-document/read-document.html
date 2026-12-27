@@ -63,9 +63,13 @@
     </div>
   } @else if (segment() === 'short' && toSend().length > 0) {
     <div class="m-actions">
-      @if (sendError(); as text) { <p class="read-send-error" role="alert" data-testid="read-send-error">{{ text }}</p> }
-      <button type="button" class="btn btn--primary" data-testid="read-send" [disabled]="busy()" [appPendingButton]="busy()"
-              pendingLabel="Sending…" (click)="send()">Send {{ plural(toSend().length, 'answer') }}</button>
+      @if (sendError(); as text) {
+        <p class="read-send-error" role="alert" data-testid="read-send-error"><b>Not sent.</b> {{ text }}</p>
+      }
+      <button type="button" class="btn btn--primary" data-testid="read-send" [disabled]="busy() || offline()" [appPendingButton]="busy()"
+              [attr.aria-describedby]="offline() ? 'read-offline' : null"
+              pendingLabel="Sending…" (click)="send()">{{ notSent() ? 'Try again' : 'Send ' + plural(toSend().length, 'answer') }}</button>
+      @if (offline()) { <p class="m-meta" id="read-offline" data-testid="read-offline">{{ offlineReason }}</p> }
     </div>
   }
 }

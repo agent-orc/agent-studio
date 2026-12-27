@@ -19,6 +19,15 @@ public sealed partial class AccessSecurityStore
     /// <summary>Refuses anyone but an active Owner with <c>403 owner-required</c>.</summary>
     public void RequireTeamMemberOwner(HumanPrincipal principal) => RequireTeamMemberOwner(principal.User.Id);
 
+    internal bool IsActiveOwner(string userId)
+    {
+        lock (_gate)
+        {
+            var state = StateLocked();
+            return ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(userId);
+        }
+    }
+
     internal void RequireTeamMemberOwner(string ownerId)
     {
         lock (_gate)

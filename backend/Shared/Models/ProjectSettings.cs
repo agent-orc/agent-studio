@@ -21,6 +21,13 @@ public record ProjectSettings
     public DateOnly? AcceptanceRailUsageDay { get; init; }
     public int AcceptanceRailUsedToday { get; init; }
 
+    /// <summary>
+    /// AGT-5469: a finished card that open cards wait for is released once its
+    /// current delivery runs in production with a green full check. Off by
+    /// default; only the Owner changes it, with a verified second factor.
+    /// </summary>
+    public bool ReleaseAfterGreenDeploy { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }
 

@@ -175,6 +175,10 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
     public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
         => IntegrationConflictPolicy.Precheck(facts);
+    public static QueuedDeliveryLaneAction QueuedDeliveryLane(QueuedDeliveryLaneFacts facts)
+        => QueuedDeliveryLanePolicy.Decide(facts);
+    public static string QueuedDeliveryExpectedLane(string? catalogRetrySourceLane)
+        => QueuedDeliveryLanePolicy.ExpectedLane(catalogRetrySourceLane);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
     public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,
