@@ -130,6 +130,7 @@ public static class V1ReviewPlaneEndpoints
             ILoggerFactory loggerFactory,
             QuotaAdmissionService quotaAdmission,
             QuotaAdmissionRecorder quotaAdmissionRecorder,
+            RunnerSignInRegistry signIns,
             AgentStudio.Quota.WorkspaceQuotaService workspaceQuota,
             ReviewClaimUnclaimableLog unclaimableLog,
             ReviewQueueEvidence queueEvidence,
@@ -693,6 +694,9 @@ public static class V1ReviewPlaneEndpoints
                 // route against live quota before handing out the lease.
                 string? quotaDeferredReason;
                 string? hostCapabilityDeferredCode;
+                var claudeCapReached = false;
+                bool BookClaude() => authority.TryBookClaudeReview(review.AttemptId, review.LastFence,
+                    signIns.Use(runnerId, CliTypes.Claude));
                 var checkoutRouteUnavailable = false;
                 var deniedSteps = new List<ReviewStepRequirement>();
                 var missingModelAcceptance = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -716,12 +720,18 @@ public static class V1ReviewPlaneEndpoints
                         out quotaDeferredReason,
                         out hostCapabilityDeferredCode,
                         out checkoutRouteUnavailable,
+                        out claudeCapReached,
+                        BookClaude,
                         deniedSteps,
                         immutablePlan: subject.Plan.Commands.Any(command => command.LibraryStep is not null),
                         decisionIdentity: review.AttemptId);
                 else
                 {
-                    quotaDeferredReason = null;
+                    claudeCapReached = subject.Plan.Commands.Any(command =>
+                            Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                            && CliTypes.Normalize(command.CliType ?? command.FileName) == CliTypes.Claude)
+                        && !BookClaude();
+                    quotaDeferredReason = claudeCapReached ? ClaudeParallelCap.Reason : null;
                     hostCapabilityDeferredCode = null;
                 }
                 if (!string.IsNullOrWhiteSpace(quotaDeferredReason))
@@ -733,7 +743,8 @@ public static class V1ReviewPlaneEndpoints
                             "review-quota-defer-failed",
                             "Review quota admission deferred the claim, but its lease could not be relinquished."));
                     }
-                    if (checkoutRouteUnavailable)
+                    // A full Claude sign-in must not hold the Codex reviews behind this one.
+                    if (checkoutRouteUnavailable || claudeCapReached)
                         deferredAttempts.Add(review.AttemptId);
                     if (modelAcceptanceDeferred)
                     {
@@ -757,12 +768,12 @@ public static class V1ReviewPlaneEndpoints
                     }
                     var quotaRefusal = new Contract.ReviewUnclaimableAttemptDto(
                         review.AttemptId, review.TaskKey, review.CreatedAt, [quotaDeferredReason]);
-                    unclaimableLog.Record(runnerId, [quotaRefusal], Contract.ReviewClaimEmptyReasons.QuotaDeferred);
-                    RecordEvidence(quotaRefusal with { MissingCapabilities = [] }, review.Subject.Plan,
-                        Contract.ReviewClaimEmptyReasons.QuotaDeferred);
-                    return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
-                        Contract.ReviewClaimEmptyReasons.QuotaDeferred,
-                        quotaDeferredReason));
+                    var waitCode = claudeCapReached
+                        ? Contract.ReviewClaimEmptyReasons.ClaudeParallelCap
+                        : Contract.ReviewClaimEmptyReasons.QuotaDeferred;
+                    unclaimableLog.Record(runnerId, [quotaRefusal], waitCode);
+                    RecordEvidence(quotaRefusal with { MissingCapabilities = [] }, review.Subject.Plan, waitCode);
+                    return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(waitCode, quotaDeferredReason));
                 }
                 if (subject.Plan.Commands.Any(command => !Contract.ReviewCheckoutReadPolicy.Allows(
                         command, command.CliType ?? command.FileName, executor.Capabilities)))
@@ -3044,6 +3055,8 @@ public static class V1ReviewPlaneEndpoints
         out string? deferredReason,
         out string? hostCapabilityDeferredCode,
         out bool checkoutRouteUnavailable,
+        out bool claudeCapReached,
+        Func<bool> bookClaude,
         List<ReviewStepRequirement> deniedSteps,
         bool immutablePlan = false,
         string? decisionIdentity = null)
@@ -3054,6 +3067,7 @@ public static class V1ReviewPlaneEndpoints
         var checkoutUnavailable = false;
         QuotaAdmissionPlan? deferredPlan = null;
         QuotaAdmissionPlan? launchedPlan = null;
+        QuotaAdmissionPlan? claudeRoute = null;
         QuotaAdmissionPlan? lastSwitch = null;
         string? lastPrimaryCli = null;
         string? lastPrimaryModel = null;
@@ -3125,6 +3139,7 @@ public static class V1ReviewPlaneEndpoints
                 return command;
             }
             launchedPlan ??= plan;
+            if (plan.CliType == CliTypes.Claude) claudeRoute ??= plan;
             if (!plan.IsFallback) return command with { ModelSelection = plan.Selection };
             if (!operatorSwitch
                 && string.Equals(command.Aspect, "deep-review", StringComparison.OrdinalIgnoreCase))
@@ -3156,6 +3171,19 @@ public static class V1ReviewPlaneEndpoints
         deferredReason = deferred;
         hostCapabilityDeferredCode = capabilityDeferred;
         checkoutRouteUnavailable = checkoutUnavailable;
+        // AGT-5225: count the routes that will run, after every fallback, and
+        // before a switch is announced that this claim would not carry out.
+        claudeCapReached = string.IsNullOrWhiteSpace(deferred) && claudeRoute is not null && !bookClaude();
+        if (claudeCapReached)
+        {
+            deferredReason = ClaudeParallelCap.Reason;
+            // Its own identity: the launch decision of a later claim must not
+            // reset the de-duplication of this wait.
+            recorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(claudeRoute!), source: "review-claim",
+                decisionIdentity: $"{decisionIdentity}:{ClaudeParallelCap.Code}",
+                host: claimingHost, attemptId: decisionIdentity);
+            return subject;
+        }
         if (deferredPlan is { Outcome: not QuotaAdmissionOutcome.HostCapabilityMissing })
             recorder.EmitAdmissionDecision(task, deferredPlan, source: "review-claim", decisionIdentity: decisionIdentity,
                 host: claimingHost, attemptId: decisionIdentity);

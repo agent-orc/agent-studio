@@ -286,6 +286,7 @@ public sealed class EnvironmentFlowService(TaskScannerService scanner, TimelineL
         PickupHoldMechanisms.HostCapabilityMissing => "Host capability missing",
         PickupHoldMechanisms.DispatchRejection => "Dispatch rejection",
         PickupHoldMechanisms.QuotaWait => "Provider quota",
+        PickupHoldMechanisms.ClaudeParallelCap => "Claude slots",
         PickupHoldMechanisms.PickupPolicy => "Pickup policy",
         PickupHoldMechanisms.GoalPaused => "Goal paused",
         _ => "Pickup hold",

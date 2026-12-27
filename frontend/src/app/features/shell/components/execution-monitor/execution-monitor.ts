@@ -5,6 +5,7 @@ import { forkJoin } from 'rxjs';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { TaskState } from '../../../../models/task.model';
 import { laneName } from '../../../../models/lane-presentation';
+import { CLAUDE_CAP_HEADLINE } from '../../../../models/ready-wait-reason';
 import { executionHostRoute } from '../../../../models/remedy-action.model';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
@@ -20,6 +21,7 @@ const QUEUE_CAUSES: Readonly<Record<string, string>> = {
   'dependency-cycle': 'Dependency cycle',
   'unclaimable-plan-requirements': 'Required capability refused',
   'quota-deferred': 'Waiting for quota',
+  'claude-parallel-cap': CLAUDE_CAP_HEADLINE,
 };
 
 const COVERAGE_LABELS: Readonly<Partial<Record<string, string>>> = {

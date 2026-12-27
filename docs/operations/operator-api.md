@@ -269,9 +269,10 @@ Each item has `kind`, `runnerId`, `runnerName`, `project`, `taskKey`, `code`,
 - `rejected`: the claim skipped the card with a refusal `code` and `reason`,
   the same values the card's `remoteDispatchRejection` records (for example
   `completion-pending`, `earlier-run-still-leased`, `host-capability-missing`,
-  `quota-admission`, `project-concurrency-full`, `parallel-conflict`).
+  `quota-admission`, `claude-parallel-cap`, `project-concurrency-full`,
+  `parallel-conflict`).
 - `lease-refused`: the scan chose the card and the lease authority refused the
-  lease (`completion-pending` or `lease-acquire-refused`).
+  lease (`completion-pending`, `claude-parallel-cap`, or `lease-acquire-refused`).
 - `starvation`: a fleet-wide summary of the starvation watchdog, written when
   it emits its `remote-ready-starvation` warning. `runnerId`, `runnerName`,
   `project` and `taskKey` are null; `waitingTasks`, `availableSlots` and

@@ -1020,7 +1020,9 @@ public partial class ProjectRunner
                DateTime.UtcNow,
                _activeRuns.Count,
                _quotaWaitPolicy?.Resolve(_projectSettings.Get(ConfiguredName)));
-        return ApplyPendingModelRoute(plan, pending);
+        var route = ApplyPendingModelRoute(plan, pending);
+        return route.ShouldLaunch && _localRunClaims?.HasClaudeRoom(route.CliType) == false
+            ? ClaudeParallelCap.Hold(route) : route;
     }
 
     internal static (string? Cli, string? Model, string? Thinking) RequestedRoute(
@@ -1278,7 +1280,7 @@ public partial class ProjectRunner
                 Consumer = "local-coding-launch", Project = ProjectName, TaskKey = info.TaskKey,
                 From = new ModelSelectionRoute(info.CliType, info.Model, info.ThinkingLevel),
                 To = plan.IsFallback ? new ModelSelectionRoute(plan.CliType, plan.Model, plan.ThinkingLevel) : null,
-                Rule = plan.ModelFallback?.Reason ?? (plan.IsFallback ? "quota-cap" : plan.Outcome.ToString()),
+                Rule = plan.ModelFallback?.Reason ?? (plan.IsFallback ? "quota-cap" : plan.ReasonCode ?? plan.Outcome.ToString()),
                 Reason = plan.Reason, ReturnToPrimaryAt = plan.NextResetAt,
                 Quota = proj is null ? null : new ModelSelectionQuota(info.CliType, proj.WindowLabel,
                     proj.CurrentUsedPct, proj.CapPct, proj.ProjectedUsedPct, proj.ResetAt, null),
@@ -1336,6 +1338,7 @@ public partial class ProjectRunner
                     ? string.Empty
                     : System.Text.Json.JsonSerializer.Serialize(plan.ModelFallback),
                 ["selectionEventId"] = selectionEventId ?? string.Empty,
+                ["reasonCode"] = plan.ReasonCode ?? string.Empty,
             });
 
         // AGT-2055 req 3 ("+ Feed-Zeile") + req 7: every load-steering decision
@@ -3185,13 +3188,17 @@ public partial class ProjectRunner
                 {
                     try { _router.Get(info.CliType).Stop(GetJobKey(jobId), RunStopReason.Cancelled); }
                     catch (Exception exception) { _logger.LogWarning(exception, "Could not stop task after authority loss: {JobId}", jobId); }
-                }, info with { FolderPath = jobFolder }, _projectSettings.Get(ConfiguredName).IntegrationBranch);
+                }, info with { FolderPath = jobFolder }, _projectSettings.Get(ConfiguredName).IntegrationBranch,
+                    cli.CliType);
                 if (!claim.Granted)
                 {
                     if (acquiredPickupLockFolder is not null)
                         ReleasePickupLockIfHeld(acquiredPickupLockFolder);
                     if (movedToProgressThisCall)
                         RevertFailedStartFromProgress(jobId, info, intent);
+                    if (claim.Outcome == ClaudeParallelCap.Code)
+                        return RunOutcome.Reject(new RunRejection(
+                            RunRejectReason.QuotaCapExceeded, ClaudeParallelCap.Reason));
                     return RunOutcome.Reject(new RunRejection(
                         RunRejectReason.ProjectBusy,
                         $"Task authority is held by another runner: {claim.Message ?? claim.Outcome}"));

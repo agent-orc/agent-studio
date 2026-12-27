@@ -90,6 +90,7 @@ carries a typed `reason`:
 | `executor-paused` | A drained capability paused this executor until its cooldown ends. | See the capability failure in Execution Hosts. |
 | `checkout-retry-different-host-required` | This host already failed to open the sandbox for the review chain, and the executor needs a checkout-read proof issued after that failure. | Repair the sandbox and restart the review daemon: its startup probe renews the proof and the retry returns to the host at the next claim. Otherwise check checkout-read readiness on another review host. |
 | `quota-deferred` | Quota admission deferred a legacy plan. | Wait for the quota window. |
+| `claude-parallel-cap` | Six heavy Claude attempts already hold a lease for this Claude sign-in across all hosts. Codex reviews are still handed out. | None. The review is offered again after a lease ends, see [Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission). |
 | `capability-admission` | Standalone Task Server only: an advertised capability is stale, missing, or not ready. | Read `message`. |
 | `unclaimable-plan-requirements` | Pending attempts exist, but their sealed plans require capabilities this executor did not register. | Add the named keys (see above). |
 

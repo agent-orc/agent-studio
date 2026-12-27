@@ -366,9 +366,36 @@ entries, with `credentialHealth` reporting `valid` or `invalid` and `signal`
 reporting `busy`, `ok` or `signed-out`. An invalid credential digest excludes
 that entry from heavy work until its credential changes.
 
-Claude heavy work uses six slots per local sign-in home on each host. AGT-5225
-will add a shared count across hosts for the same Claude sign-in. New heavy work waits
-with `claude-parallel-cap`. The independent chat safety brake is twenty turns.
-A chat turn that becomes heavy reserves an additional heavy-process count while
-keeping its chat slot, so it never waits behind heavy work. These are code
-constants in `ProviderProcessAdmission`.
+Claude heavy work has two limits of six, both with the reason `claude-parallel-cap`:
+
+1. The claim in Studio applies first (AGT-5225). A coding run or a review with
+   a Claude step is claimed only while fewer than six such leases are live for
+   the same Claude sign-in, over all hosts. Studio reads the CLI from the
+   resolved route, after any fallback, and counts in the step that books the
+   lease, so two hosts cannot both take the last place. A refused card stays in
+   its lane and queue position. The scan continues, so a Codex card behind it is
+   still claimed. A coding card can be claimed at the next poll after a lease
+   ends or expires. The same review executor retries a refused review after one minute.
+2. The host applies second, when the claimed work starts a process (AGT-5130):
+   six slots per local sign-in home.
+
+The sign-in is the subscription digest the runner names in its quota claim. A
+host whose sign-in names no account counts together with every other Claude
+sign-in. This applies to a managed host with an environment token, to the
+backend's own local runs, and to every runner until its first quota claim after
+a backend restart. Only two different identified accounts are counted apart. A
+project with federated provider authentication uses its own credential and is
+not counted by the claim.
+
+The claim counts leases, not processes. One review lease counts once, although
+its Claude steps can run side by side, so review processes on several hosts can
+still exceed six together while each host stays within its own six. Batch gate
+claims run commands without a model CLI and take no place. Chat turns and
+one-shot model calls hold no such lease and are not counted by the claim. A lease taken
+before this rule was installed records no CLI and is not counted until it ends.
+The claims of the standalone Task Server do not apply the first limit.
+
+The independent chat safety brake is twenty turns. A chat turn that becomes
+heavy reserves an additional heavy-process count on its host while keeping its
+chat slot, so it never waits behind heavy work. The limits are code constants in
+`ProviderProcessAdmission`; `ClaudeParallelCap` applies the first one.
