@@ -71,11 +71,11 @@ describe('MobileRootComponent', () => {
   });
 
   it('shows the badge a page sets on its tab', async () => {
-    TestBed.inject(MobileBadgesService).set('decide', 6);
+    fixture.debugElement.injector.get(MobileBadgesService).set('decide', 6);
     await waitForPage(fixture, () => {
       expect(root.querySelector('[data-testid="mobile-tab-decide"] .count-badge')?.textContent?.trim()).toBe('6');
     });
-    TestBed.inject(MobileBadgesService).set('decide', 0);
+    fixture.debugElement.injector.get(MobileBadgesService).set('decide', 0);
     await waitForPage(fixture, () => {
       expect(root.querySelector('[data-testid="mobile-tab-decide"] .count-badge')).toBeNull();
     });

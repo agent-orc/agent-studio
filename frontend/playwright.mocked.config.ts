@@ -69,6 +69,7 @@ export default defineConfig({
       '**/mobile/mobile-now.spec.ts',
       '**/mobile/mobile-decide.spec.ts',
       '**/mobile/mobile-read.spec.ts',
+      '**/mobile/mobile-offline.spec.ts',
     ],
     use: { ...devices['Desktop Chrome'], channel: undefined, serviceWorkers: 'block' },
   }],
