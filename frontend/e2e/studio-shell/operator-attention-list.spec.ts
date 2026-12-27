@@ -97,7 +97,7 @@ test.describe('Operator attention list', () => {
     const trigger = page.getByTestId('studio-attention-trigger');
     await expect(trigger).toHaveAccessibleName(/Partial coverage/);
     await expect(page.getByTestId('attention-trigger-coverage')).toHaveText('Partial');
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveCount(0);
+    await expect(page.getByTestId('studio-attention-trigger')).not.toHaveAccessibleName(/Other decisions/);
     await openShortcuts(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Attention: unavailable');
     await expect(page.getByTestId('attention-list-empty')).toHaveCount(0);
@@ -124,7 +124,7 @@ test.describe('Operator attention list', () => {
     fail = true;
     await openShortcuts(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Attention: stale');
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveCount(0);
+    await expect(page.getByTestId('studio-attention-trigger')).not.toHaveAccessibleName(/Other decisions/);
     await expect(page.getByTestId('attention-list-empty')).toHaveCount(0);
     await page.keyboard.press('Escape');
     const fact = (id: string, observedAt: number) => ({ id, type: 'decision-card.opened',
@@ -140,7 +140,7 @@ test.describe('Operator attention list', () => {
     backupFail = true;
     await openAndReconcile(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Backups: stale');
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
     await expect(page.getByTestId('attention-group-installation')).toContainText('Backups off');
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize(viewport);
@@ -361,8 +361,10 @@ test.describe('Operator attention list', () => {
     }));
     await gotoStudio(page);
     await setTheme(page, 'light');
-    await expect(page.getByTestId('review-host-drift-cue')).toBeVisible();
+    // AGT-5402: the button names the drift in its tooltip; the shortcuts panel shows the cue.
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/review host differs from Stable/);
     await openShortcuts(page);
+    await expect(page.getByTestId('review-host-drift-cue')).toBeVisible();
     await expect(page.locator('[data-attention-type="review-host.drift"]')).toContainText('AGT-3648');
     await expect(page.locator('[data-attention-type="review-host.drift"] [data-testid="attention-row-reason"]'))
       .toHaveCSS('display', 'block');
@@ -557,7 +559,7 @@ test.describe('Operator attention list', () => {
       } }));
       await gotoStudio(page);
       await expect(page.getByTestId('studio-attention-count')).toHaveText('2', { timeout: 45_000 });
-      await expect(page.getByTestId('studio-attention-notice-count')).toHaveText('1');
+      await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Notices 1\b/);
       for (const surface of ['header', 'list']) {
         if (surface === 'list') await openAndReconcile(page);
         for (const width of [1024, 390]) {
@@ -574,7 +576,7 @@ test.describe('Operator attention list', () => {
       await page.getByTestId('confirm-dialog-confirm').click();
       await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
       await page.reload({ waitUntil: 'commit', timeout: 90_000 });
-      await expect(page.getByTestId('studio-attention-notice-count')).toHaveText('1', { timeout: 60_000 });
+      await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Notices 1\b/, { timeout: 60_000 });
       await openAndReconcile(page);
       await expect(page.getByTestId('attention-group-escalation')).toHaveCount(0);
       await expect(page.getByTestId('attention-row')).toHaveCount(1);
@@ -618,7 +620,7 @@ test.describe('Operator attention list', () => {
       status: 200, contentType: 'application/json', body: JSON.stringify({ items, count: items.length }),
     }));
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('2');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 2 Notices/);
 
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -711,7 +713,7 @@ test.describe('Operator attention list', () => {
         state: 'expiring', detail: 'Expires soon.' }] }),
     }));
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       for (const theme of ['light', 'dark'] as const) {
@@ -850,7 +852,7 @@ test.describe('Decision Desk', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoStudio(page);
     await expect(page.getByTestId('studio-attention-count')).toHaveText('2');
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
     await page.getByTestId('studio-attention-trigger').press('Enter');
     await expect(page).toHaveURL(/#\/decisions$/);
     const question = page.getByTestId('decision-question');
@@ -929,7 +931,7 @@ test.describe('Decision Desk', () => {
     await expect(question).toHaveText(older.title + '?');
     await expect(question).toBeFocused();
     await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
 
     detailStatus = 503;
     await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
@@ -999,7 +1001,7 @@ test.describe('Decision Desk', () => {
     });
 
     await gotoStudio(page);
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
     await page.getByTestId('studio-attention-trigger').press('Enter');
     const question = page.getByTestId('decision-question');
     const picker = page.getByRole('combobox', { name: 'Dossier question' });
@@ -1028,7 +1030,7 @@ test.describe('Decision Desk', () => {
     await refresh.press('Enter');
     await expect(question).toHaveText(deadline.question);
     await expect(picker).toBeHidden();
-    await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1');
+    await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/);
 
     open = [rollback, deadline];
     revision++;

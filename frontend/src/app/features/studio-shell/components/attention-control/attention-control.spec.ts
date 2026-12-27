@@ -179,11 +179,13 @@ describe('AttentionControlComponent', () => {
       evidence: [{ label: 'Review host', href: '/workspace/settings/environment?host=first-run-review' }],
     };
     const { fixture, http, overlays } = await setup('ok', 0, [drift]);
-    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="review-host-drift-cue"]')?.textContent)
-      .toContain('Review host');
+    // AGT-5402: the header button names the drift in its tooltip; the panel shows the cue.
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="review-host-drift-cue"]')).toBeNull();
+    expect(fixture.componentInstance.triggerLabel()).toContain('review host differs from Stable');
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: [drift], count: 1 });
     await fixture.whenStable();
+    expect(document.querySelector('[data-testid="review-host-drift-cue"]')?.textContent).toContain('Differs from Stable');
     expect(document.querySelector('[data-testid="attention-row"]')?.textContent).toContain('AGT-1');
     document.querySelector<HTMLButtonElement>('[data-testid="attention-row-action"]')!.click();
     expect(overlays.open).toHaveBeenCalledWith('remote-hosts');
@@ -226,19 +228,21 @@ describe('AttentionControlComponent', () => {
     expect(rows()[0].textContent).toContain('Decision recorded.');
   });
 
-  it('shows the task decision and other decision counts alongside notices', async () => {
+  it('shows only Needs you on the button and the other counts in its panel', async () => {
     const { fixture, http } = await setup();
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('1');
-    expect(host.querySelector('[data-testid="studio-attention-other-count"]')?.textContent?.trim()).toBe('1');
     const trigger = host.querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!;
-    expect(host.querySelector('[data-testid="studio-attention-notice-count"]')?.textContent?.trim()).toBe('1');
+    expect(trigger.textContent?.replace(/\s+/g, ' ').trim()).toBe('Needs you 1');
+    expect(host.querySelector('[data-testid="studio-attention-other-count"]')).toBeNull();
+    expect(host.querySelector('[data-testid="studio-attention-notice-count"]')).toBeNull();
     expect(trigger.getAttribute('aria-label')).toBe('Needs you 1 Other decisions 1 Notices 1, 1 decision needs you');
 
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
     flushReadiness(http);
     await fixture.whenStable();
+    expect(document.querySelector('[data-testid="studio-attention-other-count"]')?.textContent?.trim()).toBe('1');
+    expect(document.querySelector('[data-testid="studio-attention-notice-count"]')?.textContent?.trim()).toBe('1');
 
     expect(rows()).toHaveLength(3);
     const groups = Array.from(document.querySelectorAll('[data-testid^="attention-group-"]'))
@@ -292,14 +296,13 @@ describe('AttentionControlComponent', () => {
 
   it('adds open Dossier gates with their decision count and opens the Dossier', async () => {
     const { fixture, http, openTab } = await setup('ok', 2);
-    const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('[data-testid="studio-attention-other-count"]')?.textContent?.trim()).toBe('2');
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/backups').flush({ state: 'ok', stale: false,
       generatedAt: '2026-11-09T09:00:00Z', warnings: [], backups: [], offHost: {} });
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
     flushReadiness(http);
     await fixture.whenStable();
+    expect(document.querySelector('[data-testid="studio-attention-other-count"]')?.textContent?.trim()).toBe('2');
     const group = document.querySelector('[data-testid="attention-group-dossier"]') as HTMLElement;
     expect(group.textContent).toContain('2 open decisions');
     (group.querySelector('[data-testid="attention-row-action"]') as HTMLButtonElement).click();
@@ -337,7 +340,8 @@ describe('AttentionControlComponent', () => {
     expect(fixture.componentInstance.attention.count() + fixture.componentInstance.attention.noticeCount()).toBe(rows().length);
     expect(document.querySelector('[data-testid="attention-list-coverage"]')?.textContent).toContain('stale');
     expect(document.querySelector('[data-testid="attention-list-coverage"]')?.textContent).toContain('Backups');
-    expect(fixture.componentInstance.triggerLabel()).toContain('Partial coverage');
+    expect(fixture.componentInstance.triggerLabel()).toContain('Partial coverage (Attention: stale; Backups: stale)');
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="attention-trigger-incomplete"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="attention-list-empty"]')).toBeNull();
     fixture.componentInstance.attention.refresh();
     http.expectOne('/api/operator/attention').flush({ items: [], count: 999 });

@@ -104,7 +104,7 @@ test('Environment view lists application health across the workspace', async ({ 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   // The Environment dialog is a view tab of the sidebar Operations area.
-  await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible();
+  await expect(page.getByTestId('studio-titlebar-account')).toBeVisible();
   await openAreaView(page, 'operations', 'environment');
   const overview = page.getByTestId('environment-health-overview');
   await expect(overview).toBeVisible();
@@ -146,7 +146,7 @@ test('Production without telemetry reads not observed in Operations and Environm
     await production.screenshot({ path: path.join(results, `production-telemetry-not-observed-${theme}.png`) });
   }
   await page.goto('/');
-  await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible();
+  await expect(page.getByTestId('studio-titlebar-account')).toBeVisible();
   await openAreaView(page, 'operations', 'environment');
   await expect(page.getByTestId('health-overview-' + projectName + '-production'))
     .toContainText('Not observed');
