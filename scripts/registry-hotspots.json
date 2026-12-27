@@ -318,6 +318,13 @@
       "bytes": 136051
     },
     {
+      "path": "docs/operations/operator-api.md",
+      "status": "measured-backlog",
+      "strategy": "Split the route reference by feature into linked pages under docs/operations/operator-api/: capacity with the shared Claude limit, queue evidence and Ready order; Now; runner hosts; attention with decisions and the operator log; and deploy preflight with batch triage. Keep the studio-op overview, access and confirmation levels and links from the existing section anchors in this page.",
+      "lines": 911,
+      "bytes": 57275
+    },
+    {
       "path": "docs/operations/setup/linux-runner-host.md",
       "status": "measured-backlog",
       "strategy": "Move provider authentication, worker resource and cache settings, and restart and deploy procedures into linked guide pages. Keep provisioning and enrolment in the host guide and preserve existing anchor targets.",
