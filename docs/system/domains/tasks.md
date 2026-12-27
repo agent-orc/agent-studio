@@ -1656,6 +1656,9 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   (`lane-changed`) before changing lane, order, version or run authority.
   Omitting the field keeps the existing move behavior. Decisions uses
   `5e-escalated` when retrying a card by moving it to Ready.
+- The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
+  the zero-based position in the target lane, applied both for a change of lane
+  and inside the lane.
 - AGT-4743: archive is routine for operator principals (API tokens and operator
   sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
   to 500 characters (400 `archive-reason-required`), is recorded on the lane

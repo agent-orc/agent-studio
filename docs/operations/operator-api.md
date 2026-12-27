@@ -391,9 +391,11 @@ in its project and still appear far down a board list that spans projects.
 To change the order, `POST /api/tasks/reorder` with
 `{ "jobs": [{ "jobId": "<id or key>", "watchPath": "<path>" }, ...] }` writes
 `order` 1..N in the given sequence. This is the call a drag and drop within a
-board lane sends. A move with `targetIndex` applies the slot only when the lane
-changes. The move routes, `move-to-top` and the reorder accept a card key or
-its `id`.
+board lane sends. A move with `targetIndex` puts the card at that zero-based
+position in the target lane, also when the card is already in that lane. If the
+position cannot be saved inside the lane, the move answers with an error that
+names the card. The move routes, `move-to-top` and the reorder accept a card
+key or its `id`.
 
 ## Attention
 
