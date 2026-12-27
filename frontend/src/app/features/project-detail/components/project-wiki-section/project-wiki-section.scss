@@ -1568,6 +1568,8 @@
   .pwiki__tree {
     max-height: 280px;
   }
+  // Without pages the navigation is short: the viewer follows it directly (AGT-5441).
+  .pwiki__body:has(> .pwiki__tree > app-wiki-no-pages) { grid-template-rows: auto minmax(0, 1fr); }
 }
 
 @media (max-width: 680px) {
