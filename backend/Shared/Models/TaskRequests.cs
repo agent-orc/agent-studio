@@ -211,6 +211,11 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
     public string? UncoveredPublication { get; init; }
     /// <summary>
+    /// What a successful move could not do, in one sentence for the person who
+    /// moved the card (AGT-5487). Null for an ordinary move.
+    /// </summary>
+    public string? Notice { get; init; }
+    /// <summary>
     /// AGT-5318: the lane-entry instant the move wrote, under the lane lock.
     /// Orders the provenance anchors of one card that are written after the answer.
     /// </summary>

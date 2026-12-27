@@ -923,7 +923,7 @@ public sealed partial class BatchGatePilotService
             var projection = _authority.GetTaskProjection(AuthorityKey(task));
             if (projection.CurrentReviewAttempt is not { } review
                 || projection.CurrentRunAttempt is not { } source
-                || !BatchEnabled(task.ProjectName)
+                || !BatchEnabled(task.ProjectName) && !UsesPostMerge(task.ProjectName)
                 || source.State != AttemptLifecycleState.Completed
                 || review.SourceRunAttemptId != source.AttemptId
                 || review.Subject.Plan?.BuildTestDeferredToBatch != true
@@ -932,7 +932,17 @@ public sealed partial class BatchGatePilotService
                 || !string.Equals(review.TestedResultSha,
                     source.ResultEnvelope?.ResultSha, StringComparison.OrdinalIgnoreCase)
                 || _store.IsQueued(review.AttemptId)) continue;
+            // AGT-5487: the card came back after a move took its delivery out of
+            // the integration queue, or out of this queue before the handoff.
+            var returned = DeliveryLaneRule.LastWithdrawn(task.FolderPath);
+            if (!BatchEnabled(task.ProjectName) && !returned
+                && _store.ReadPendingOutcome(review.AttemptId) != "superseded") continue;
             var ownership = BatchGateOwnershipStore.Read(task.FolderPath);
+            if (returned && ownership?.ReviewAttemptId == review.AttemptId && ownership.BatchId is null)
+            {
+                BatchGateOwnershipStore.ClearIfReviewAttempt(task.FolderPath, review.AttemptId);
+                ownership = null;
+            }
             if (ownership?.ReviewAttemptId == review.AttemptId
                 && (ownership.BatchId is not null || ownership.FallbackGateActive
                     || ownership.FallbackTestedSha is not null || ownership.FallbackIntegrated))

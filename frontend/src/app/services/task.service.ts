@@ -113,6 +113,7 @@ import type { RegressionRadarResult } from '../features/regression-radar';
 import { ErrorDialogService } from './error-dialog.service';
 import { ShellAccessService } from './shell-access.service';
 import { JobsHubClient } from './jobs-hub-client.service';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import type {
   ProjectDeploymentSummary,
   ProjectEnvironments,
@@ -441,6 +442,9 @@ export interface BriefCheckSettings {
   } | null;
 }
 
+/** What a successful move answers; `message` says what the move could not do. */
+interface MoveAnswer { message?: string }
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly session = inject(AuthSessionState);
@@ -449,6 +453,7 @@ export class TaskService {
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
   private jobsHub = inject(JobsHubClient);
+  private readonly notifications = inject(NotificationService);
 
   private readonly baseUrl = '/api';
 
@@ -1078,7 +1083,22 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       body,
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, targetState));
+    ).pipe(this.afterMutation(jobId, watchPath, targetState),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
+  }
+
+  /**
+   * AGT-5487: a move can succeed and still not do what the person expects, for
+   * example when the card's delivery is already being merged. The server says
+   * so in one sentence. It stays until it is closed, because the detail may
+   * already show the next card.
+   */
+  private showMoveNotice(jobId: string, message?: string, watchPath?: string): void {
+    if (!message) return;
+    const card = this.jobs().find(job => job.id === jobId && (!watchPath || job.watchPath === watchPath));
+    this.notifications.notify({
+      kind: 'warning', title: card?.key || jobId, message, position: 'bottom-right',
+    });
   }
 
   /**
@@ -1091,7 +1111,8 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       { targetState: TaskState.Archive, archiveOverride: true, reason },
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
   }
 
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {

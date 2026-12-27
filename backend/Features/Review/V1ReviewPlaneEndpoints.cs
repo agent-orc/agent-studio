@@ -2324,6 +2324,10 @@ public static class V1ReviewPlaneEndpoints
                     request,
                     integrationDecision.BuildTestGate,
                     receivedAt);
+                // AGT-5487: a person took the card out before the publication. The
+                // passed review and the pending settlement stay as they are, so
+                // the delivery integrates without a new review when it returns.
+                var withdrawn = false;
                 if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
                 {
                     var projectSettings = settings.Get(task.ProjectName);
@@ -2389,15 +2393,23 @@ public static class V1ReviewPlaneEndpoints
                         // published merge is recorded as such, and the lane move below
                         // is what a successor still refuses.
                         var integrated = await remoteIntegration.EnqueueAsync(integrationRequest).ConfigureAwait(false);
-                        integrationOutcome = integrated.Outcome.ToString();
-                        integrationParkReason = RemoteDeliveryParkReason.For(integrated);
-                        deliverySettlement = AdvanceDeliverySettlement(
-                            task.FolderPath,
-                            deliverySettlement!,
-                            RemoteDeliverySettlementStage.IntegrationSettled,
-                            integrationOutcome,
-                            integrationParkReason,
-                            logger);
+                        withdrawn = integrated.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane;
+                        if (withdrawn)
+                        {
+                            task = FindTask(scanner, settled.ReviewAttempt.TaskKey) ?? task;
+                        }
+                        else
+                        {
+                            integrationOutcome = integrated.Outcome.ToString();
+                            integrationParkReason = RemoteDeliveryParkReason.For(integrated);
+                            deliverySettlement = AdvanceDeliverySettlement(
+                                task.FolderPath,
+                                deliverySettlement!,
+                                RemoteDeliverySettlementStage.IntegrationSettled,
+                                integrationOutcome,
+                                integrationParkReason,
+                                logger);
+                        }
                         if (deliverySettlement is null)
                             return Results.Json(new Contract.ApiError("review-settlement-repair-required",
                                 "The delivery settlement changed or could not be persisted. Recovery will reconcile it."),
@@ -2459,7 +2471,8 @@ public static class V1ReviewPlaneEndpoints
                     }
                 }
 
-                if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
+                if (!withdrawn
+                    && string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
                     && !(EngineDecisionWaitMarker.Read(task.FolderPath) is { } waitingRunId
                         && orchestration.GetOccurrence(waitingRunId)?.Run.CurrentStage
                             == Contract.OrchestrationStage.ReviewInputDecision))
