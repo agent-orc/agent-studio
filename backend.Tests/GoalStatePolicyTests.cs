@@ -169,6 +169,33 @@ public sealed class GoalStatePolicyTests
         Assert.Equal(GoalSteeringStates.Stalled, stalled.State);
     }
 
+    [Theory]
+    [InlineData(GoalSteeringStates.WaitingForOwner, -30)]
+    [InlineData(GoalSteeringStates.AtRisk, null)]
+    [InlineData(GoalSteeringStates.Stalled, -26)]
+    [InlineData(GoalSteeringStates.Running, -90)]
+    [InlineData(GoalSteeringStates.Paused, -90)]
+    public void Each_state_has_its_own_start(string state, int? hours)
+    {
+        // A time after now, for example of a host whose clock is ahead, is no progress.
+        var facts = Facts(cards: [Card("AGT-1", TaskStates.Progress, claimed: [Now.AddHours(-50), Now.AddHours(1)], integrated: [Now.AddHours(-26)])],
+            lastTeamLeadRun: Now.AddHours(-40));
+
+        Assert.Equal(hours is { } offset ? Now.AddHours(offset) : null,
+            GoalStatePolicy.Since(state, facts, Now.AddHours(-90), Now.AddHours(-30)));
+    }
+
+    [Fact]
+    public void A_stall_starts_with_the_latest_of_progress_team_lead_run_and_state_change()
+    {
+        var old = Card("AGT-1", TaskStates.Progress, claimed: [Now.AddHours(-50)]);
+        DateTime? Stalled(GoalStateFacts facts, DateTime? changed) => GoalStatePolicy.Since(GoalSteeringStates.Stalled, facts, changed, null);
+
+        Assert.Equal(Now.AddHours(-30), Stalled(Facts(cards: [old], lastTeamLeadRun: Now.AddHours(-30)), Now.AddHours(-90)));
+        Assert.Equal(Now.AddHours(-25), Stalled(Facts(cards: [old]), Now.AddHours(-25)));
+        Assert.Null(Stalled(Facts(), null));
+    }
+
     [Fact]
     public void The_forecast_uses_the_goal_median_with_five_accepted_goal_cards()
     {

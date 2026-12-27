@@ -20,6 +20,11 @@ export class ChatComposerHandoffService {
     void copyTextToClipboard(value);
   }
 
+  /** Start a message to a team member: the composer opens with the member's `@handle`. */
+  address(handle: string): void {
+    this._pending.set(`${handle} `);
+  }
+
   /** The waiting text, removed from the queue; null when nothing waits. */
   take(): string | null {
     const value = this._pending();
