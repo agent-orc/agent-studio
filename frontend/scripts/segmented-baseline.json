@@ -1,5 +1,11 @@
 {
   "documented": {
+    "src/app/features/mobile/pages/now/now.html": {
+      "reason": "AGT-5398: the day bars are chart marks. A tap shows the number of that day and a second tap hides it; they are not a compact preference.",
+      "controls": [
+        "testid:mobile-now-day:pressed"
+      ]
+    },
     "src/app/features/mobile/pages/decide/decide-question/decide-question.html": {
       "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
       "controls": [

@@ -240,6 +240,39 @@ event carries the provider, window and reset in `reason`, with a link to
 hour, and a new event starts a distribution round at once. See
 [Distribution rounds](../system/contracts/model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
 
+## Now
+
+`GET /api/operator/now` (AGT-5398) answers the Now page of the
+[phone view](../system/domains/frontend.md#phone-view-agt-5394) in one read: is
+everything all right, and what is happening. It requires `project.read`, like
+the capacity route, and covers the projects the caller can read. It only reads,
+is sent with `Cache-Control: no-store` and stays below 20 KB; long titles and
+short versions are shortened to keep that size. It joins read models that exist
+already and never refreshes the task index.
+
+| Field | Content |
+|---|---|
+| `at`, `timeZone` | Time of the answer in UTC, and the workspace time zone that sets the day boundaries: the usage time zone from the workspace settings, UTC while none is set |
+| `health` | `state` is `good`, `slow` or `broken`; `problems` holds at most three, worst first, each with `level`, one plain sentence in `text` and the Studio page that helps in `target` |
+| `counts` | `running`: cards somebody works on now. `waiting`: cards in Ready, coding or review that nobody works on now, without parked cards. `inReview`: every card in automatic review, so it overlaps the other two. `finishedToday`: the last entry of `days` |
+| `days` | `date` and `finished` for the last seven local days, oldest first, today last. A card counts on the day it was finished, also after it moved to the archive |
+| `running` | At most 20 cards, latest step first: `key`, `title`, `project`, `step` (`coding`, `review` or `merge`), `minutes` in that step, `steps` with their times, and `summary`, the short version of the card, when it has one |
+| `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
+| `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
+| `unavailable` | Names of the parts that could not be read |
+
+A part that cannot be read is `null` and named in `unavailable`; the route still
+answers 200 with the other parts. The names are `timeZone`, `running`, `counts`,
+`days`, `health`, `version` and `subscriptions`. `health` can be named and still
+carry a value: then some of its checks did not answer, and `good` means only
+that the others found nothing.
+
+Host, server load and subscription facts belong to the installation. A caller
+without installation-wide `workspace.operate` gets an empty `subscriptions`
+list and a `health` built from the readable attention items; neither is named
+as unavailable. A caller who cannot read the project this server is deployed
+from gets no switch record in `version`.
+
 ## Queue evidence
 
 `GET /api/watcher/queue-evidence?limit=50` reads Ready cards, current pending

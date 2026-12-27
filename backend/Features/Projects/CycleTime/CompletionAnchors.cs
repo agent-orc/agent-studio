@@ -33,6 +33,20 @@ public static class CompletionAnchors
         return new Result(real, artefacts);
     }
 
+    /// <summary>
+    /// When an accepted or archived card was finished: its last real completion
+    /// anchor, or for a card without one its entry into the completed lane while
+    /// it still sits there. Null for every other card.
+    /// </summary>
+    public static DateTime? CompletedAt(TaskInfo task, Result anchors)
+    {
+        if (RetiredContainerTask.IsRetired(task)) return null;
+        var completed = string.Equals(task.State, TaskStates.Completed, StringComparison.OrdinalIgnoreCase);
+        if (!completed && !string.Equals(task.State, TaskStates.Archive, StringComparison.OrdinalIgnoreCase)) return null;
+        return anchors.LastReal?.At
+            ?? (completed && task.EnteredLaneAt != default ? task.EnteredLaneAt.ToUniversalTime() : null);
+    }
+
     private static DateTime Utc(DateTime value) => value.Kind switch
     {
         DateTimeKind.Utc => value,

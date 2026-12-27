@@ -413,6 +413,7 @@ AgentStudio.Operator.OperatorDecisionOptions | Singleton | factory -> AgentStudi
 AgentStudio.Operator.OperatorDecisionPublisher | Singleton | AgentStudio.Operator.OperatorDecisionPublisher
 AgentStudio.Operator.OperatorFamilyEffects | Singleton | AgentStudio.Operator.OperatorFamilyEffects
 AgentStudio.Operator.OperatorFamilyReviewService | Singleton | AgentStudio.Operator.OperatorFamilyReviewService
+AgentStudio.Operator.OperatorNowReader | Singleton | AgentStudio.Operator.OperatorNowReader
 AgentStudio.Operator.OperatorPressureReader | Singleton | AgentStudio.Operator.OperatorPressureReader
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
