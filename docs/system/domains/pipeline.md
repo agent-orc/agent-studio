@@ -599,10 +599,27 @@ Each member's decision is stored beside the card in `post-merge-train.json`
 (train id, position, members, base, planned merged tree, the compiled tip,
 reason). Every card still integrates through its own merge, merge commit,
 receipts and push. Its gate reuses the train compile (`gate-finished`
-level `post-merge-train`, verdict source `CacheHit`) only when its merge
-commit has exactly the planned tree and merges the planned delivery. Otherwise,
-for example after develop moved or a card in front was ejected, the card runs
-its own compile-only gate. A card that turned the train red also runs its own
+level `post-merge-train`, verdict source `CacheHit`) when its merge commit has
+the planned tree, whatever its parents are, because a compile result belongs to
+a tree. It also reuses the compile when the two trees differ only in added or
+modified documents (`DocsOnlyDeliveryPolicy.IsDocsPath`); the gate reason then
+ends with `since then only documents changed (<n> files)`. A deleted document
+counts as code, because some documents are embedded in assemblies. A tree Git
+cannot read proves nothing. In every other case the card runs its own
+compile-only gate.
+
+Before each head merges, the planning lays its merge out on the current tip and
+asks the same question. While the train still proves the head, nothing is
+planned. When it no longer does, for example after another delivery landed or a
+card in front was ejected, all waiting cards get one new train, and the log has
+`post-merge-train replanned project=… train=<old id> reason=…`. A single waiting
+card gets no train.
+
+A train whose combined diff has only added or modified documents runs no build.
+Its members are `covered` with the reason `no build ran: the train changes only
+documents (<n> files)` and compile count 0.
+
+A card that turned the train red also runs its own
 compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
