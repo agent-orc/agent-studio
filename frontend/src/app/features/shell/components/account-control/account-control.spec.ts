@@ -44,7 +44,7 @@ describe('AccountControlComponent', () => {
 
     trigger.click();
     await fixture.whenStable();
-    expect(rows().map(row => row.textContent?.trim())).toEqual(['Light', 'Dark', 'System', 'Sessions', 'Sign out']);
+    expect(rows().map(row => row.textContent?.trim())).toEqual(['Light', 'Dark', 'System', 'Morning roundExperiment', 'Sessions', 'Sign out']);
     expect(rows()[2].getAttribute('aria-current')).toBe('true');
     rows()[1].click();
     await fixture.whenStable();
@@ -52,7 +52,7 @@ describe('AccountControlComponent', () => {
 
     trigger.click();
     await fixture.whenStable();
-    rows()[3].click();
+    rows()[4].click();
     await fixture.whenStable();
     expect(auth.listSessions).toHaveBeenCalled();
     expect(document.querySelector('[data-testid="session-manager-panel"]')).not.toBeNull();
@@ -65,7 +65,7 @@ describe('AccountControlComponent', () => {
     expect(trigger.getAttribute('aria-label')).toBe('Theme and account');
     trigger.click();
     await fixture.whenStable();
-    expect(rows().map(row => row.textContent?.trim())).toEqual(['Light', 'Dark', 'System']);
+    expect(rows().map(row => row.textContent?.trim())).toEqual(['Light', 'Dark', 'System', 'Morning roundExperiment']);
     fixture.destroy();
   });
 

@@ -49,6 +49,11 @@ sed "s|172\.30\.83\.2/32|$edge_ip/32|" "$stack/Caddyfile.frontend" > "$work/Cadd
 grep -q "$edge_ip/32" "$work/Caddyfile.frontend"
 mkdir -p "$work/studio"
 printf '<!doctype html><app-root></app-root>\n' > "$work/studio/index.html"
+# Files of the version before, as studio-deploy leaves them for open tabs (AGT-5501).
+mkdir -p "$work/retained"
+printf 'current part\n' > "$work/studio/chunk-CURRENTA.js"
+printf 'earlier part\n' > "$work/retained/chunk-EARLIERA.js"
+printf 'earlier shell\n' > "$work/retained/index.html"
 cat > "$work/Caddyfile.api" <<'CADDY'
 :5031 {
 	header /api/sandboxed Content-Security-Policy "sandbox allow-scripts"
@@ -73,7 +78,7 @@ docker run -d --name "$run_id-api" --network "$net" --ip "$prefix.4" --network-a
   -v "$work/Caddyfile.api:/etc/caddy/Caddyfile:ro" "$caddy_image" > /dev/null
 docker run -d --name "$run_id-frontend" --network "$net" --ip "$prefix.3" --network-alias frontend \
   -v "$work/Caddyfile.frontend:/etc/caddy/Caddyfile:ro" -v "$work/studio:/srv/studio:ro" \
-  "$caddy_image" > /dev/null
+  -v "$work/retained:/srv/retained:ro" "$caddy_image" > /dev/null
 cat > "$work/Caddyfile.auth" <<'CADDY'
 :9000 {
     @verified header Cookie access=verified
@@ -182,6 +187,11 @@ if [ "$(grep -ci '^strict-transport-security:' <<< "$response")" -ne 1 ]; then
   echo "Shell: expected one Strict-Transport-Security header in\n$response" >&2
   exit 1
 fi
+response="$(request "$cloudflare_peer" /chunk-EARLIERA.js)"
+expect 'Part of the earlier version' "$response" '^content-type: text/javascript'
+expect 'Part of the earlier version' "$response" '^earlier part$'
+expect 'Part of this version' "$(request "$cloudflare_peer" /chunk-CURRENTA.js)" '^current part$'
+reject 'Shell of the earlier version' "$(request "$cloudflare_peer" /index.html)" 'earlier shell'
 response="$(request "$cloudflare_peer" /api/sandboxed)"
 expect 'Sandboxed API route' "$response" '^content-security-policy: sandbox allow-scripts'
 reject 'Sandboxed API route' "$response" '^x-frame-options:'

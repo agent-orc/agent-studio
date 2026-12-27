@@ -55,8 +55,9 @@
         <button type="button"
                 class="result__action"
                 data-testid="protocol-copy-markdown"
-                [cacTooltip]="'Copy protocol markdown'"
-                (click)="copyRequested.emit()">{{ copyLabel() }}</button>
+                [cacTooltip]="copyAction().text"
+                [attr.aria-label]="copyAction().text"
+                (click)="copyRequested.emit()">@if (copyAction().icon; as icon) { <app-icon [name]="icon" /> }</button>
         <button type="button"
                 class="result__action"
                 data-testid="protocol-more-actions"

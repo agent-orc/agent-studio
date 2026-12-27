@@ -765,9 +765,11 @@ the merge identified in the receipt.
 
 Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
 suite on the same exact-tip rule, using AGT-3232 class partitions across free
-local host slots.
-T3 treats a suite without `shards` as `auto`; a declared shard count still
-controls that suite. T1's opt-in sharding policy is unchanged.
+local host slots. Suites with the category `nightly` follow, also after a red
+routine suite; see
+[which test suites run when](../../operations/gates/batch-gate.md#which-test-suites-run-when-agt-5506).
+T3 treats a suite without `shards` as `auto`, except a `nightly` suite, which
+then stays in one process; a declared shard count still controls that suite. T1's opt-in sharding policy is unchanged.
 The worker uses a dedicated checkout and a local exclusive claim file. The
 server grants access before checkout and fences the active run ID. AGT-4117 adds durable
 host custody in `.post-merge-journal.json` in that dedicated checkout. The host
@@ -1089,6 +1091,10 @@ so receipts of older runners stay valid, and the run route bounds them:
 - `failure.attribution`: last green SHA, control results, tested points in
   candidate order with their two results and verdict, the bisect
   classification, the stop reason and the partial build command.
+- `failure.suiteId` and `furtherFailures[]`: the red suite that `failure`
+  describes, and the same evidence for every further red suite of a nightly
+  run (AGT-5506). A test uses the evidence of its own suite, and separately
+  attributed suites get separate repair cards.
 - `testVerdicts[]`: one entry per failed test with suite id and category,
   every attempt (`initial`, `repeat`, `reference`, `control`, `bisect`) with result, SHA and
   the duration of the run that produced it, `quarantined`, and the RT-2

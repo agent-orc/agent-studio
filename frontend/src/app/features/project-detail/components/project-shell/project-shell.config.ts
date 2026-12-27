@@ -64,8 +64,8 @@ export interface ProjectRailItem {
   description: string;
   /** Empty-state copy for the placeholder body. */
   empty: string;
-  /** Glyph used in the placeholder panel header. */
-  icon: string;
+  /** Glyph before the title in the placeholder panel header; optional decoration. */
+  icon?: string;
   /** SVG glyph used by the shared tree-row navigation control. */
   railIcon?: StudioIconName | null;
   /**
@@ -262,7 +262,6 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     panelTitle: 'Wiki',
     description: 'Browse the project wiki: categories, Markdown pages, HTML pages, and accumulated learnings',
     empty: 'No pages found. Once the project has a wiki, its categories and rendered pages appear here.',
-    icon: '📚',
     railIcon: 'book',
   },
   {
@@ -276,7 +275,6 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     panelTitle: 'Agent Docs',
     description: 'Instruction files agents read on their own (AGENTS.md and the agent-facing domain docs), with human summary and drift warnings',
     empty: 'No agent-doc inventory yet. The slice lists AGENTS.md, frontend/AGENTS.md, README, ROADMAP, the task contract, the skills lookup, and the ADR archive.',
-    icon: '🧭',
     railIcon: 'file',
   },
   {

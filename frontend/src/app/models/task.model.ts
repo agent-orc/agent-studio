@@ -843,7 +843,7 @@ export interface TaskInfo {
    * count - the commit total derives strictly from `commits[]` (SSOT).
    */
   codeActivityDetected?: boolean;
-  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as a ⏳ badge. */
+  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as an hourglass badge. */
   pendingIntent?: PendingIntent | null;
   /** Durable question that caused a NeedsInput completion or queued steer. */
   needsInput?: NeedsInputStatus | null;

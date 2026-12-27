@@ -1,7 +1,10 @@
 <app-mobile-page title="Now" data-testid="mobile-page-now">
-  @if (response()) {
+  <!-- Without a fresh answer nobody knows whether everything runs; the line at the top names the time of the copy. -->
+  @if (response() && !offline()) {
     <p mobileLead class="m-lead m-meta" role="status" data-testid="mobile-now-state">
-      @if (failed()) {
+      @if (fromCopy() && !failed()) {
+        <span>This is from {{ age() }}.</span>
+      } @else if (failed()) {
         <app-status-indicator tone="neutral" label="Could not refresh." [compact]="true" />
         <span>This is from {{ age() }}.</span>
       } @else {
@@ -93,7 +96,7 @@
       </article>
     }
   } @else {
-    <app-mobile-state [kind]="failed() ? 'error' : 'loading'" (retry)="retry()" />
+    <app-mobile-state [kind]="failed() ? offline() ? 'offline' : 'error' : 'loading'" (retry)="retry()" />
   }
 </app-mobile-page>
 

@@ -55,7 +55,6 @@ export interface ChatMessage {
   id: string;
   role: ChatRole;
   author: string;
-  avatar: string;
   kindLabel: string;
   title: string;
   subtitle: string;
@@ -101,23 +100,12 @@ function groupToChatMessage(group: ActivityLogGroup, index: number): ChatMessage
           ? 'Tool call'
           : 'Agent';
 
-  const avatar = isOrchestrator
-    ? '⚙'
-    : isUser
-      ? '🧑'
-      : isError && !isTool
-        ? '!'
-        : isTool
-          ? toolAvatarFor(group.kind)
-          : '🤖';
-
   const kindLabel = isTool ? activityKindLabel(group.kind) : (isError ? 'Error' : '');
 
   return {
     id: `chat-${index}-${group.id}`,
     role,
     author,
-    avatar,
     kindLabel,
     title: group.title,
     subtitle: group.subtitle,
@@ -436,18 +424,6 @@ function inferBatchSize(group: ActivityLogGroup): number {
 function sampleLabelFor(group: ActivityLogGroup): string {
   if (group.subtitle) return group.subtitle;
   return group.title.replace(BATCH_COUNT_RE, '').trimEnd();
-}
-
-function toolAvatarFor(kind: ActivityLogKind): string {
-  switch (kind) {
-    case 'read': return '📖';
-    case 'search': return '🔎';
-    case 'command': return '⚙';
-    case 'edit': return '✎';
-    case 'task': return '◆';
-    case 'todo': return '☐';
-    default: return '⚙';
-  }
 }
 
 export function activityKindLabel(kind: ActivityLogKind): string {

@@ -1,5 +1,9 @@
+using AgentStudio.Cli;
+using AgentStudio.CliHosting;
 using AgentStudio.Pipeline;
+using AgentStudio.TaskServer.Contracts;
 using LocalCliOutputLine = CodingAgentRunner.Model.CliOutputLine;
+using WireCliOutputLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
 
 namespace AgentStudio.RunnerProtocol;
 
@@ -33,7 +37,10 @@ public static class LogIngestionEndpoints
             AgentStudio.Docs.WikiAgentReadService wikiReads,
             AgentStudio.Secrets.SecretValueScrubber secretValues,
             ResultPushJournal resultPushes,
-            AgentStudio.Registry.ProjectRegistry projects) =>
+            AgentStudio.Registry.ProjectRegistry projects,
+            HostQuotaCoordinator hostQuota,
+            QuotaService quota,
+            TimeProvider clock) =>
         {
             if (req.ResultPush is { } receipt)
             {
@@ -129,8 +136,41 @@ public static class LogIngestionEndpoints
                 SilentCatch.Note(ex, "WikiAgentReadService: remote log attribution failed.");
             }
 
+            try
+            {
+                if (RunnerProjectBinding.Runner(context) is { } runner)
+                    ObserveClaudeUsage(runner.RunnerId, req.Lines, hostQuota, quota, clock.GetUtcNow().UtcDateTime);
+            }
+            catch (Exception ex)
+            {
+                SilentCatch.Warn(ex, "LogIngestionEndpoints: reading the Claude usage of a run failed.");
+            }
+
             return Results.Ok(new LogIngestResponse(req.TaskKey, req.Lines.Count));
         });
+    }
+
+    /// <summary>
+    /// Takes the account usage from the last <c>rate_limit_event</c> line with windows.
+    /// The coordinator ignores a line it already knows, so a repeated delivery changes nothing.
+    /// </summary>
+    private static void ObserveClaudeUsage(string runnerId, List<WireCliOutputLine> lines,
+        HostQuotaCoordinator hostQuota, QuotaService quota, DateTime nowUtc)
+    {
+        for (var index = lines.Count - 1; index >= 0; index--)
+        {
+            var line = lines[index];
+            if (line.Stream != "stdout" || !line.Text.Contains("\"rate_limit_event\"", StringComparison.Ordinal)) continue;
+            var windows = ClaudeUsageMessage.Read(line.Text);
+            if (windows.Count == 0) continue;
+            if (hostQuota.LastClaimKey(runnerId, CliTypes.Claude) is { } key
+                && hostQuota.ObserveRun(runnerId, CliTypes.Claude, key, line.Timestamp.ToUniversalTime(),
+                    windows.Select(window => new HostQuotaWindowDto(
+                        window.Label, window.UsedPct, window.ResetAt, window.ResetLabel)).ToArray(),
+                    nowUtc) is { } reading)
+                quota.IngestHostReading(reading);
+            return;
+        }
     }
 
     private static AttemptWriteResult? Authorize(
