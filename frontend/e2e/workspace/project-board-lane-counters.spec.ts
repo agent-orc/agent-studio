@@ -1,7 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { openProjectDirectory } from '../helpers/studio-nav';
 
 const PROJECT = 'Lane Counter Project';
 const WATCH_PATH = 'C:/fixtures/lane-counter-project';
@@ -230,100 +229,14 @@ async function boot(page: Page, grouped: () => typeof GROUPED = () => GROUPED): 
       tabs: [{ kind: 'board', projectName: project }],
       activeKey: `board:${project}`,
     }));
-    localStorage.setItem('atp.studio.explorer.expanded', JSON.stringify([project]));
-    localStorage.removeItem('atp.studio.explorerSections');
   }, PROJECT);
   await installRoutes(page, grouped);
-  await page.goto('/');
+  // The shell parks on its start view; the board route shows the cards.
+  await page.goto('/#/board');
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 15_000 });
 }
-
-test('Explorer Project Board row shows subtle live lane counters', async ({ page }) => {
-  await boot(page);
-  await openProjectDirectory(page);
-
-  const board = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
-  await expect(board).toBeVisible();
-  await expect(board).toHaveAttribute('aria-label', 'Board, 3 ready, 2 in progress, 5 human review');
-  await expect(page.getByTestId(`studio-explorer-project-board-counts-${PROJECT}`))
-    .toHaveAttribute('aria-label', '3 ready, 2 in progress, 5 human review');
-  await expect(page.getByTestId(`studio-explorer-project-board-count-ready-${PROJECT}`)).toHaveText('3');
-  await expect(page.getByTestId(`studio-explorer-project-board-count-progress-${PROJECT}`)).toHaveText('2');
-  await expect(page.getByTestId(`studio-explorer-project-board-count-human-review-${PROJECT}`)).toHaveText('5');
-
-  const styles = await page.getByTestId(`studio-explorer-project-board-count-ready-${PROJECT}`).evaluate((el) => {
-    const computed = getComputedStyle(el);
-    return {
-      color: computed.color,
-      background: computed.backgroundColor,
-      border: computed.borderColor,
-    };
-  });
-
-  expect(styles.color).not.toBe(styles.background);
-  expect(styles.border).not.toBe(styles.background);
-
-  const screenshotPath = test.info().outputPath('project-board-lane-counters.png');
-  await board.screenshot({ path: screenshotPath });
-  await test.info().attach('project-board-lane-counters', {
-    path: screenshotPath,
-    contentType: 'image/png',
-  });
-});
-
-test('project context menu is scoped to the project row', async ({ page }) => {
-  await boot(page);
-  await openProjectDirectory(page);
-
-  const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-  const boardRow = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
-  const menu = page.getByTestId('studio-explorer-proj-ctx-panel');
-
-  // The dev-only NG0919 dialog may overlay the shell under ng serve. A forced
-  // browser click still dispatches the real right-click event to the row.
-  await projectRow.click({ button: 'right', force: true });
-  await expect(menu).toBeVisible();
-  await expect(page.getByTestId('studio-explorer-proj-ctx-item-rename')).toBeVisible();
-  await expect(page.getByTestId('studio-explorer-proj-ctx-item-delete')).toBeVisible();
-
-  await page.getByTestId('app-menu-backdrop').dispatchEvent('mousedown');
-  await expect(menu).not.toBeVisible();
-
-  await boardRow.click({ button: 'right', force: true });
-  await expect(menu).not.toBeVisible();
-});
-
-test('each lane counter explains its lane via the canonical appTooltip', async ({ page }) => {
-  await boot(page);
-  await openProjectDirectory(page);
-
-  await expect(page.getByTestId(`studio-explorer-project-board-counts-${PROJECT}`)).toBeVisible();
-
-  const tip = page.getByTestId('cac-tooltip');
-
-  // Grey counter = Ready (2-ready).
-  await page.getByTestId(`studio-explorer-project-board-count-ready-${PROJECT}`).hover();
-  await expect(tip).toBeVisible({ timeout: 5_000 });
-  await expect(tip).toHaveText(/Ready.*queued for a coding agent/);
-
-  // Orange counter = In Progress (3-progress).
-  await page.getByTestId(`studio-explorer-project-board-count-progress-${PROJECT}`).hover();
-  await expect(tip).toBeVisible({ timeout: 5_000 });
-  await expect(tip).toHaveText(/In Progress.*actively running/);
-
-  // Review-hue counter = Human Review (5-human-review).
-  await page.getByTestId(`studio-explorer-project-board-count-human-review-${PROJECT}`).hover();
-  await expect(tip).toBeVisible({ timeout: 5_000 });
-  await expect(tip).toHaveText(/Human review.*waiting for your review/);
-
-  const tipShot = test.info().outputPath('project-board-lane-counter-tooltip.png');
-  await tip.screenshot({ path: tipShot });
-  await test.info().attach('project-board-lane-counter-tooltip', {
-    path: tipShot,
-    contentType: 'image/png',
-  });
-});
 
 test('missing test evidence is lane-aware while recorded evidence remains visible', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1300 });

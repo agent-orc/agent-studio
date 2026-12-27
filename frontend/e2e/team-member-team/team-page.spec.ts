@@ -357,6 +357,12 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/issues')) return route.fulfill({ json: [issue, priorIssue] });
     if (path.endsWith('/decision-lessons')) return route.fulfill({ json: [] });
     if (path.endsWith('/sheet')) return route.fulfill({ json: { experience: 72.4, rank: 'Member',
+      sessions: [
+        { key: 's-2', wakeCause: 'base-rhythm', state: 'admitted', reason: null, createdAtUtc: '2026-12-27T03:00:00Z',
+          lastNoCallAtUtc: '2026-12-27T03:05:00Z', noCalls: [{ atUtc: '2026-12-27T03:01:00Z', reason: 'member-not-onboarded' }] },
+        { key: 's-1', wakeCause: 'base-rhythm', state: 'failed', reason: 'runner-lease-unclaimed', createdAtUtc: '2026-12-27T02:21:58Z',
+          lastNoCallAtUtc: '2026-12-27T02:52:00Z', noCalls: [{ atUtc: '2026-12-27T02:22:00Z', reason: 'no-model-route' }] },
+      ],
       eligibility: 'Rank does not change grants or allowance',
       value: { weightedAcceptedPer100kTokens: 112.5, costPerAcceptedUsd: .12,
         teamMedianWeightedPer100kTokens: 80, teamMedianCostPerAcceptedUsd: .1,
@@ -1086,6 +1092,22 @@ test('character sheet shows distinct time-window and revision statistics in both
   await expect(legacy.getByText('Median Unavailable h · p90 Unavailable h', { exact: true })).toBeVisible();
   await expect(legacy.getByText('2 recorded', { exact: true })).toBeVisible();
   await expect(sheet.getByText('Focus weights · 100 / 100')).toBeVisible();
+  const sessions = sheet.getByTestId('team-member-sessions');
+  await expect(sessions.getByText('No host took this session within 30 minutes.')).toBeVisible();
+  await expect(sessions.getByText('The host offers no model that this member may use.')).toBeVisible();
+  await expect(sessions.getByText('The hiring of this member is not finished.')).toBeVisible();
+  await expect(sessions.getByTestId('status-indicator').first()).toHaveAttribute('data-tone', 'neutral');
+  await expect(sessions.getByTestId('status-indicator').last()).toHaveAttribute('data-tone', 'warning');
+  for (const [size, width] of [['phone', 390], ['desktop', 1280]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await sessions.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await sessions.scrollIntoViewIfNeeded();
+      await sessions.screenshot({ path: join(resultDir, `team-member-sheet-sessions-${size}-${theme}--mocked.png`) });
+      await page.screenshot({ path: join(resultDir, `team-member-sheet-sessions-page-${size}-${theme}--mocked.png`) });
+    }
+  }
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(resultDir, `team-member-sheet-${theme}--mocked.png`), fullPage: true });

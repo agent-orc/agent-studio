@@ -5,12 +5,12 @@ import { resolve } from 'node:path';
 const routes = [
   { path: 'overview', title: 'Overview' },
   { path: 'board', title: 'Board' },
-  { path: 'decision-desk', title: 'Decision desk' },
+  { path: 'decision-desk', title: 'Decisions' },
 ] as const;
 const results = resolve(process.env['JOB_RESULTS_DIR'] ?? 'test-results', 'responsive-shell');
 const controls = [
   'studio-nav-menu', 'studio-project-picker-trigger', 'studio-titlebar-auto-toggle', 'studio-global-search-trigger',
-  'studio-deploy-state', 'studio-titlebar-defaults', 'studio-titlebar-theme',
+  'studio-live-deploy', 'studio-deploy-state', 'studio-titlebar-defaults', 'studio-titlebar-theme',
   'session-manager-toggle', 'studio-titlebar-account', 'studio-attention-trigger', 'studio-topbar-more',
 ];
 
@@ -85,13 +85,19 @@ for (const theme of ['light', 'dark']) {
         const topbar = page.getByTestId('studio-titlebar');
         const footer = page.getByTestId('studio-statusbar');
         const nav = page.getByTestId('studio-nav-overview');
-        const gate = page.getByTestId('studio-deploy-state');
+        // AGT-5402: the desktop live state button carries develop; the phone keeps the gate in More.
+        const gate = page.getByTestId(width === 390 ? 'studio-deploy-state' : 'studio-live-state');
         await expect(title).toBeVisible();
         await expect(title).toContainText(new RegExp(viewTitle, 'i'));
         await expect(banner).toBeVisible();
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
-        await expect(gate).toContainText('Develop green');
-        await expect(gate).toBeVisible({ visible: width > 390 });
+        if (width === 390) {
+          await expect(gate).toContainText('Develop green');
+          await expect(gate).toBeHidden();
+        } else {
+          await expect(gate).toBeVisible();
+          await expect(gate).toHaveAttribute('data-tone', 'success');
+        }
         const blockedAction = page.getByRole('status').filter({
           has: page.getByTestId('notification-title').filter({ hasText: 'Action blocked' }),
         });
@@ -135,8 +141,10 @@ for (const theme of ['light', 'dark']) {
       }
 
       const status = page.getByTestId(width === 390 ? 'status-bar-summary' : 'status-bar-stale');
-      await expect(status).toContainText('2 stale');
-      if (width === 390) {
+      if (width === 1440) {
+        await expect(status).toHaveAccessibleName('Two accounts have only old quota readings.');
+      } else {
+        await expect(status).toContainText('2 stale');
         await expect(status).toContainText('2 recoveries');
         await expect(status).toContainText('Review idle');
         await expect(status).toContainText('40% left');

@@ -27,6 +27,18 @@ internal static class DecisionDeskDelivery
             : DeskEvidence<IReadOnlyList<DeskResult>>.Known(results);
     }
 
+    /// <summary>
+    /// The brief view lists few files. Reports and then pictures come first, so
+    /// a long list of logs does not hide them.
+    /// </summary>
+    public static DeskEvidence<IReadOnlyList<DeskResult>> PicturesFirst(DeskEvidence<IReadOnlyList<DeskResult>> results)
+        => results.Value is { } files ? results with { Value = files.OrderBy(file => Path.GetExtension(file.Path).ToLowerInvariant() switch
+        {
+            ".html" or ".pdf" => 0,
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => 1,
+            _ => 2,
+        }).ToArray() } : results;
+
     public static bool HasConcern(ReviewAttempt? attempt)
         => attempt is null || attempt.Aspects.Any(aspect =>
             AgentStudio.TestRuns.TaskScopedTestEvidenceReader.IsBlocking(aspect.Status));
@@ -39,13 +51,13 @@ internal static class DecisionDeskDelivery
     /// each commit's file route serves its complete list.
     /// </summary>
     public static DeskEvidence<IReadOnlyList<DeskCommit>> Commits(IReadOnlyList<TaskCommitInfo> commits,
-        bool integrationRequired, Func<string, string> taskUrl, int limit,
+        bool integrationRequired, Func<string, string> taskUrl, int limit, int fileNames,
         Func<IReadOnlyList<string>, IReadOnlyDictionary<string, string>> authors)
     {
         if (commits.Count == 0 && !integrationRequired) return DeskEvidence<IReadOnlyList<DeskCommit>>.Inapplicable();
         var listed = DecisionDeskLimits.First(commits, limit);
         var names = authors(listed.Select(commit => commit.Sha).ToArray());
-        var left = DecisionDeskLimits.Entries;
+        var left = fileNames;
         var rows = new List<DeskCommit>(listed.Count);
         foreach (var commit in listed)
         {

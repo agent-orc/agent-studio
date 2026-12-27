@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { setTheme } from '../helpers/theme';
 import { test } from '../fixtures/dev-backend';
-import { openProjectDirectory, openDocumentsList } from '../helpers/studio-nav';
+import { openDocumentsList } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Naming Evidence';
@@ -529,16 +529,9 @@ async function installMocks(
   return captured;
 }
 
-/** The Dossier groups of the project in the project directory (the former Explorer tree). */
+/** The Dossier sections of the Documents list (Proposed, In delivery). */
 async function openDossierGroups(page: Page): Promise<void> {
-  await openProjectDirectory(page);
-  const section = page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`);
-  if (!(await section.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
-  if (!(await page.getByTestId(`studio-explorer-workbench-list-${PROJECT}`).isVisible())) {
-    // The row expands the Dossier list and opens the overview; come back to the directory.
-    await section.click();
-    await openProjectDirectory(page);
-  }
+  await openDocumentsList(page);
 }
 
 /** Back to the seeded Dossier viewer: a route-less load restores the stored view. */
@@ -636,8 +629,7 @@ test('inline Dossier decision starts a Ready task with the selected agent', asyn
   await expect(page.getByTestId('workbench-viewer')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('workbench-viewer-open-decisions')).toHaveText('1 open');
   await openDossierGroups(page);
-  await expect(page.getByTestId(`studio-explorer-workbench-group-${PROJECT}-needs-decision`))
-    .toContainText('1');
+  await expect(page.getByTestId('workbench-overview-decision-count')).toHaveText('1');
   await returnToSeededDossier(page);
 
   const cardList = page.getByTestId('dossier-card-list');
@@ -754,10 +746,8 @@ test('inline Dossier decision starts a Ready task with the selected agent', asyn
   await expect(page.getByTestId('workbench-viewer')).toBeVisible();
   await expect(page.getByTestId('workbench-viewer-open-decisions')).toHaveText('0 open');
   await openDossierGroups(page);
-  await expect(page.getByTestId(`studio-explorer-workbench-group-${PROJECT}-needs-decision`))
-    .not.toContainText('1');
-  await expect(page.getByTestId(`studio-explorer-workbench-group-${PROJECT}-in-implementation`))
-    .toContainText('1');
+  await expect(page.getByTestId('workbench-overview-decision-pending')).toHaveCount(0);
+  await expect(page.getByTestId('workbench-overview-active-count')).toHaveText('1');
   await returnToSeededDossier(page);
   const reloadedCards = page.getByTestId('dossier-card-list');
   await reloadedCards.getByTestId('dossier-cards-toggle').click();

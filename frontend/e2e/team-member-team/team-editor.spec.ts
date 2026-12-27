@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
 import { expect, test, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 import { totp } from '../helpers/totp';
 import type { TeamDefinition, TeamEditorState, TeamPublication } from '../../src/app/features/team-member-team/team-editor.model';
 
@@ -483,10 +483,12 @@ test('the owner checks and publishes a project team and sees both members of a h
   expect(errors).toEqual([]);
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await openProjectDirectory(page);
+  // Projects are added in Settings > Workspaces (AGT-5388: the Projects page tree is gone).
+  const management = await openWorkspaceManagement(page);
   // The disposable stack has no coding hosts. No checkout or coding run is requested.
   await page.route('**/api/projects/execution-capability', route => route.fulfill({ json: { localCodingAdmitted: true } }));
-  await page.getByTestId(`studio-workspace-${workspace.id}-add-project`).click();
+  await management.locator(`[data-testid="settings-workspace-row"][data-workspace-id="${workspace.id}"]`)
+    .getByTestId('settings-workspace-add-project').click();
   const dialog = page.getByTestId('onboard-project-dialog');
   const starter = dialog.getByTestId('onboard-project-starter-team');
   await expect(starter).toHaveValue('');

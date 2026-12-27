@@ -6,6 +6,10 @@ namespace AgentStudio.TaskServer.Contracts;
 public sealed class HostQuotaCoordinator
 {
     public const int DefaultTtlSeconds = 600;
+    /// <summary>How long a reading with much quota left counts for admission.</summary>
+    public const int RelaxedTtlSeconds = 2700;
+    /// <summary>Every window must be below this percentage for <see cref="RelaxedTtlSeconds"/>.</summary>
+    public const double RelaxedBelowPercent = 70;
     // Allow time for the 90-second lease, one 30-second sync pull, and scheduling slack.
     private static readonly TimeSpan RefreshLead = TimeSpan.FromSeconds(150);
     private static readonly TimeSpan ProbeLease = TimeSpan.FromSeconds(90);
@@ -43,7 +47,8 @@ public sealed class HostQuotaCoordinator
         {
             var key = canonicalKey ?? request.SubscriptionKey;
             var state = Get(request.Provider, key);
-            if (state.Reading is { } reading && IsFreshForAdmission(reading.ObservedAt, reading.Error, nowUtc, _ttl)
+            if (state.Reading is { } reading && IsFreshForAdmission(reading.ObservedAt, reading.Error, nowUtc,
+                    AdmissionTtl(reading.Windows.Select(window => window.UsedPct), _ttl))
                 && nowUtc - reading.ObservedAt < _refreshAfter)
                 return new(false, null, reading.ObservedAt + _refreshAfter, "Subscription reading is fresh.", reading, key);
             if (state.FailedHosts.TryGetValue(runnerId, out var failedUntil) && failedUntil > nowUtc)
@@ -87,10 +92,14 @@ public sealed class HostQuotaCoordinator
             if (report.Error is { Length: > 0 })
             {
                 state.FailedHosts[runnerId] = nowUtc + FailedHostCooldown;
-                state.Reading = state.Reading is { } prior
-                    ? prior with { Error = SafeError(report.Provider, report.Error), ProbeFailedAt = report.ObservedAt }
-                    : new(report.Provider, active.CanonicalKey, runnerId, report.ObservedAt,
-                        null, null, [], SafeError(report.Provider, report.Error), report.ObservedAt, report.HostTimeZone);
+                var error = SafeError(report.Provider, report.Error);
+                // A failed try never invalidates a good reading. Without one, the error stays the reading.
+                state.Reading = (state.Reading ?? new(report.Provider, active.CanonicalKey, runnerId,
+                    report.ObservedAt, null, null, [], error, HostTimeZone: report.HostTimeZone)) with
+                {
+                    ProbeFailedAt = report.ObservedAt, ProbeError = error, ProbeFailedHostId = runnerId
+                };
+                if (state.Reading.Error is not null) state.Reading = state.Reading with { Error = error };
             }
             else
             {
@@ -103,7 +112,25 @@ public sealed class HostQuotaCoordinator
     }
 
     /// <summary>
-    /// Admission authority expires at the observation's TTL. A claim, sync or
+    /// How long a reading counts for admission: <see cref="RelaxedTtlSeconds"/> while every window
+    /// reports less than <see cref="RelaxedBelowPercent"/> percent, otherwise <paramref name="ttl"/>
+    /// (<c>Quota:TtlSeconds</c>). An unconfirmed reading never gets the longer time.
+    /// </summary>
+    public static TimeSpan AdmissionTtl(IEnumerable<double?> usedPercents, TimeSpan ttl, bool suspicious = false)
+    {
+        if (suspicious) return ttl;
+        var any = false;
+        foreach (var used in usedPercents)
+        {
+            if (used is not < RelaxedBelowPercent) return ttl;
+            any = true;
+        }
+        var relaxed = TimeSpan.FromSeconds(RelaxedTtlSeconds);
+        return any && relaxed > ttl ? relaxed : ttl;
+    }
+
+    /// <summary>
+    /// Admission authority expires at the reading's <see cref="AdmissionTtl"/>. A claim, sync or
     /// failed retry cannot extend it. Historical readings remain observable.
     /// </summary>
     public static bool IsFreshForAdmission(DateTime observedAt, string? error, DateTime nowUtc, TimeSpan ttl)

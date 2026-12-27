@@ -1,20 +1,27 @@
 <div class="session-manager" [class.session-manager--access]="!!userId()"
-  [class.session-manager--self-access]="!userId() && !watchNotices()">
-  <button type="button" class="session-manager__toggle" data-testid="session-manager-toggle"
-    [attr.aria-expanded]="open()" [attr.aria-label]="recoveryMode() ? 'Register a new authenticator' : null"
-    [disabled]="verifying()" (click)="toggle()">
-    @if (recoveryMode()) {
-      <span class="session-manager__toggle-wide">Register a new authenticator</span>
-      <span class="session-manager__toggle-narrow">Register</span>
-    } @else { Sessions }
-  </button>
+  [class.session-manager--self-access]="!userId() && !watchNotices()"
+  [class.session-manager--menu]="!showToggle()">
+  @if (showToggle()) {
+    <button type="button" class="session-manager__toggle" data-testid="session-manager-toggle"
+      [attr.aria-expanded]="open()" [attr.aria-label]="recoveryMode() ? 'Register a new authenticator' : null"
+      [disabled]="verifying()" (click)="toggle()">
+      @if (recoveryMode()) {
+        <span class="session-manager__toggle-wide">Register a new authenticator</span>
+        <span class="session-manager__toggle-narrow">Register</span>
+      } @else { Sessions }
+    </button>
+  }
   @if (notice()) {
     <span role="status" data-testid="new-session-notice">New session detected</span>
     <button type="button" (click)="dismissNotice()">Dismiss</button>
   }
   @if (open()) {
     <section class="session-manager__panel" aria-label="Active sessions" data-testid="session-manager-panel">
-      <header><h3>Active sessions</h3><button type="button" (click)="load()" [disabled]="busy() || verifying()">Refresh</button></header>
+      <header>
+        <h3>Active sessions</h3>
+        <button type="button" (click)="load()" [disabled]="busy() || verifying()">Refresh</button>
+        @if (!showToggle()) { <button type="button" data-testid="session-manager-close" (click)="open.set(false)">Close</button> }
+      </header>
       @if (error()) { <p role="alert">{{ error() }}</p> }
       <div class="session-manager__rows">
         @for (session of sessions(); track sessionId(session)) {

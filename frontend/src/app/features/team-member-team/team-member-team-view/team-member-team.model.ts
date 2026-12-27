@@ -55,7 +55,9 @@ export interface TeamMemberStatsWindow { window: string; activationRevision: num
   calibration: number | null; misses: number; tooFewDecisions: boolean }
 export interface TeamMemberSheet { experience: number; rank: string; eligibility: string;
   windows: TeamMemberStatsWindow[]; revisions: TeamMemberStatsWindow[]; value: TeamMemberValue | null;
-  nextWake?: TeamMemberWake | null }
+  nextWake?: TeamMemberWake | null; sessions?: TeamMemberSheetSession[] }
+export interface TeamMemberSheetSession { key: string; wakeCause: string | null; state: string; reason: string | null;
+  createdAtUtc: string; lastNoCallAtUtc: string | null; noCalls: { atUtc: string; reason: string }[] }
 export const teamMemberWakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' } as const;
 export interface TeamMemberWake { atUtc: string; cause: keyof typeof teamMemberWakeLabels }
 export type DepartmentStatus = 'good' | 'watch' | 'bad';

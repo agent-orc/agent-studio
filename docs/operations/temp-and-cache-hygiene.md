@@ -346,6 +346,49 @@ AGT-3078 (12.10.2026): before this fix, the delete stopped at the read-only pack
 files, so every dispatch left its full fetched pack behind - 681 folders and
 56.2 GiB on the Stable host, 36 GiB of it from one day.
 
+## 5. Shared project repositories: one pack, no interrupted transfers
+
+Every project has one shared repository per host, `$RUNNER_WORKDIR/<project>/repo`,
+and all task worktrees of the project use its objects. Each fetch can add a
+pack that repeats existing objects, and a killed transfer leaves a `tmp_pack_*`
+file. On 27.12.2026 runner-01 held 4.7 GB for a project whose complete pack
+has 0.35 GB.
+
+`runner/SharedRepositoryMaintenance.cs` (AGT-5445) cleans them. It runs in the
+coding daemon after the salvage and worktree sweep: five minutes after start,
+then every `RUNNER_SALVAGE_SWEEP_HOURS`, and only with
+`RUNNER_SALVAGE_RETENTION=apply`. It does not need the Task Server.
+
+| Step | When | What |
+|---|---|---|
+| Remove interrupted transfers | Every sweep | Deletes `tmp_pack_*`, `tmp_idx_*` and `tmp_rev_*` in `objects/pack` whose last write is older than one hour |
+| `git gc --prune=2.weeks.ago` | At most once in 24 hours, with more than 10 packs or more than 3000 loose objects | Two threads, 256 MB window memory per thread, `nice -n 15` on Linux, stopped after 30 minutes |
+
+Refs, remotes and worktrees stay. `gc.worktreePruneExpire=never` keeps the
+metadata of every worktree, and unreachable objects survive for two weeks. The
+deletion holds the repository gate that preparation and saving use. `git gc`
+holds it only until its process has started, so a card never waits for it.
+
+The start time of the last `git gc` per repository is written to
+`$RUNNER_STATE_DIR/shared-repository-maintenance.json` before the run. A
+restart, a failure or a timeout therefore does not repeat it within 24 hours.
+
+Each action writes one line:
+
+```text
+shared-repository-maintenance project=PROJ-002 action=gc reason=completed packsBefore=17 packsAfter=1 bytesBefore=... bytesAfter=... seconds=...
+```
+
+| `action` | `reason` |
+|---|---|
+| `remove-temp` | `interrupted-transfer`, or `delete-failed` with `error=` |
+| `gc` | `completed`, `timed-out`, or `exit-<code>` with `error=` |
+| `skipped` | `below-threshold`, `ran-recently`, `low-disk-space` (less free space than the packs use), `disk-space-unknown`, `repository-busy` (a card held the gate), `inventory-failed`, `state-write-failed`, `failed` |
+
+```bash
+journalctl -u agent-runner --since '-1 day' | grep shared-repository-maintenance
+```
+
 ## When `/tmp` fills up anyway
 
 1. Measure before deleting, so the next card has a prefix breakdown:

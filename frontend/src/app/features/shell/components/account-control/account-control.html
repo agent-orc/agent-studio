@@ -1,9 +1,26 @@
-@if (auth.networkedAuthenticated()) {
-  @defer (on immediate) { <app-session-manager [watchNotices]="true" [recoveryMode]="auth.status()?.recoveryEnrollmentAllowed === true" /> }
+@if (menu()) {
+  @if (auth.networkedAuthenticated()) {
+    @defer (on immediate) { <app-session-manager #sessions [watchNotices]="true" [recoveryMode]="recovery()" [showToggle]="recovery()" /> }
+  }
+  <button #trigger type="button" class="account-control__trigger account-control__trigger--menu" data-testid="studio-titlebar-account"
+          aria-haspopup="menu" [attr.aria-expanded]="open()" [attr.aria-label]="name() ? null : 'Theme and account'"
+          (click)="open.update(value => !value)">
+    @if (name()) {
+      <span class="account-control__initials" aria-hidden="true">{{ initials() }}</span>
+      <span class="account-control__name">{{ name() }}</span>
+    } @else {
+      <app-studio-icon name="sliders" [size]="15" />
+    }
+  </button>
+  <app-menu [items]="items()" [open]="open()" [anchorEl]="trigger"
+            placement="below" testIdPrefix="studio-account-menu" ariaLabel="Account"
+            [minWidth]="180" (itemClick)="select($event)" (closeRequest)="open.set(false)" />
+} @else if (auth.networkedAuthenticated()) {
+  @defer (on immediate) { <app-session-manager [watchNotices]="true" [recoveryMode]="recovery()" /> }
   <button #trigger type="button" class="account-control__trigger" data-testid="studio-titlebar-account"
           aria-haspopup="menu" [attr.aria-expanded]="open()"
-          (click)="open.update(value => !value)">{{ auth.status()?.user?.displayName || auth.status()?.user?.username || 'Account' }}</button>
-  <app-menu [items]="items" [open]="open()" [anchorEl]="trigger"
+          (click)="open.update(value => !value)">{{ name() || 'Account' }}</button>
+  <app-menu [items]="items()" [open]="open()" [anchorEl]="trigger"
             placement="below" testIdPrefix="studio-account-menu" ariaLabel="Account"
             (itemClick)="select($event)" (closeRequest)="open.set(false)" />
 }

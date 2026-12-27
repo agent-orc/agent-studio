@@ -53,14 +53,6 @@
       [value]="uiPrefs.surfaceDensity()"
       (valueChange)="uiPrefs.setSurfaceDensity($event)" />
   </div>
-  <div class="appearance__row">
-    <span class="appearance__label" id="appearance-tree-metrics-label">Tree view</span>
-    <app-segmented-control
-      ariaLabel="Tree view: active work visualization"
-      [options]="treeMetricViewOptions"
-      [value]="uiPrefs.treeMetricView()"
-      (valueChange)="setTreeMetricView($event)" />
-  </div>
 
   <app-section-header title="Project entry" [divider]="true" />
   <div class="appearance__row" data-testid="settings-project-chat-entry">

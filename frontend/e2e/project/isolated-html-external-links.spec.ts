@@ -2,7 +2,7 @@ import { expect, test } from '../fixtures/dev-backend';
 import type { FrameLocator, Page, TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openDocumentsList } from '../helpers/studio-nav';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -106,27 +106,20 @@ test('Dossier and Wiki frames name the target host before opening an external pa
   const projectName = candidates[0].projectName;
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await openProjectDirectory(page);
-  const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
-  await expect(projectRow).toBeVisible();
-  if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
-  const workbenchesRow = page.getByTestId(`studio-explorer-project-workbenches-${projectName}`);
-  await expect(workbenchesRow).toBeVisible();
-  if (await workbenchesRow.getAttribute('aria-expanded') === 'false') {
-    // The row expands the Dossier list and opens the overview; come back to the directory.
-    await workbenchesRow.click();
-    await openProjectDirectory(page);
-  }
+  // The Documents list names each Dossier by project; a Dossier opens from its card.
+  await openDocumentsList(page);
+  await expect(page.locator(`[data-testid^="workbench-overview-item-${projectName}-"]`).first()).toBeVisible();
   let dossier: DossierCandidate | null = null;
   for (const candidate of candidates.filter(item => item.projectName === projectName)) {
-    const row = page.getByTestId(`studio-explorer-workbench-${projectName}-${candidate.id}`);
-    if (await row.isVisible() && await row.isEnabled()) {
+    const open = page.getByTestId(`workbench-overview-item-${projectName}-${candidate.id}`)
+      .getByRole('button', { name: 'Open full view' });
+    if (await open.isVisible() && await open.isEnabled()) {
       dossier = candidate;
-      await row.click();
+      await open.click();
       break;
     }
   }
-  expect(dossier, 'A Dossier with an external link must be listed in the explorer.').not.toBeNull();
+  expect(dossier, 'A Dossier with an external link must be listed in the project Documents.').not.toBeNull();
   await expect(page.getByTestId('workbench-viewer-frame')).toBeVisible();
   const dossierFrame = page.frameLocator('[data-testid="workbench-viewer-frame"]');
   await confirmExternalLink(page, dossierFrame, evidencePath(testInfo, 'dossier-external-link-dialog.png'));

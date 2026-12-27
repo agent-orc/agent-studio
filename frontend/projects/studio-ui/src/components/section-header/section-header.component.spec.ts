@@ -66,11 +66,11 @@ describe('SectionHeaderComponent', () => {
 
   it('passes the testid through and shows the count pill', async () => {
     const fixture = await mount((f) => {
-      f.componentRef.setInput('testid', 'studio-explorer-workspace-head');
+      f.componentRef.setInput('testid', 'section-header-probe');
       f.componentRef.setInput('count', 7);
     });
     const root: HTMLElement = fixture.nativeElement;
-    expect(root.querySelector('[data-testid="studio-explorer-workspace-head"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="section-header-probe"]')).toBeTruthy();
     expect(root.querySelector('.count-badge')?.textContent?.trim()).toBe('7');
   });
 

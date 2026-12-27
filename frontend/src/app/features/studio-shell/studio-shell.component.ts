@@ -26,7 +26,6 @@ import {
 import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
 import { StudioHeaderCockpit } from './studio-shell.header-cockpit';
 import type { TaskInfo, RegistryWorkspaceListItem, RegistryProjectSummary, WatchPathEntry, RegistryProjectUrl } from '../../models/task.model';
-import type { WorkbenchListItem } from '../../models/project-docs.model';
 import { forkJoin, map } from 'rxjs';
 import { TaskService } from '../../services/task.service';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
@@ -47,8 +46,6 @@ import {
   type ProjectRailItem,
 } from '../project-detail/components/project-shell/project-shell.config';
 import { BoardFiltersService, flattenGrouped } from '../board';
-import { ProjectLifecycleDialogService } from '../../services/project-lifecycle-dialog.service';
-import { NotificationService } from '@studio/ui/services/notification.service';
 import { UiPreferencesService } from '../../core/workspace/ui-preferences.service';
 import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { WorkspaceOverlaysService } from '../../core/workspace/workspace-overlays.service';
@@ -56,12 +53,8 @@ import { ProjectLookupService } from '../../services/project-lookup.service';
 import { WorkspaceScopeService } from '../../services/workspace-scope.service';
 import { sameProjects } from '../../core/workspace/per-project-reads';
 import { ThemeService } from './services/theme.service';
-import { ExplorerWorkspaceTreeComponent } from './components/explorer-workspace-tree/explorer-workspace-tree.component';
-import {
-  deriveProjectAutoPickupByName,
-  projectRunnerMode,
-  type ProjectAutoPickupIndicator, type ProjectPickupMode,
-} from './studio-shell.auto-pickup';
+import type { ThemePreference } from './services/theme-token-sets';
+import { projectRunnerMode, type ProjectPickupMode } from './studio-shell.auto-pickup';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { buildProjectPickerItems, projectPickerLabel } from './studio-shell.menu-builders';
@@ -70,7 +63,6 @@ import { ProjectHubUrlService } from './services/project-hub-url.service';
 import { StudioNavIconComponent } from './components/studio-nav-icon/studio-nav-icon';
 import { OfflineBannerComponent } from '../../components/offline-banner/offline-banner.component';
 import { StudioPanelStateService } from '../../core/navigation/studio-panel-state.service';
-import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
 import type { MagazineTab, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
@@ -96,12 +88,13 @@ import { WorkspaceWikiComponent } from './components/workspace-wiki/workspace-wi
 import { FilterSelectComponent } from '../../components/filter-select/filter-select.component';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
-import { AccountControlComponent, ProjectDragDropService } from '../shell';
+import { AccountControlComponent } from '../shell';
 import { EnvironmentFlowComponent } from './components/environment-flow/environment-flow.component';
 import { WorkspaceDeploymentDashboardComponent } from '../deployments';
 import { TaskDefaultsControlComponent } from './components/task-defaults-control/task-defaults-control';
 import { CapacityLineComponent } from '../board/components/capacity-line/capacity-line.component';
 import { DevelopStateIndicatorComponent } from './components/develop-state-indicator/develop-state-indicator.component';
+import { LiveStateControlComponent } from './components/live-state-control/live-state-control';
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -114,7 +107,7 @@ import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
-import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tree/explorer-workspace-groups';
+import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -128,7 +121,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -170,9 +163,6 @@ export class StudioShellComponent {
   private readonly jobSelection = inject(TaskSelectionService);
   readonly uiPrefs = inject(UiPreferencesService);
   readonly boardFilters = inject(BoardFiltersService);
-  private readonly explorerWorkbenchState = inject(ExplorerWorkbenchStateService);
-  private readonly projectLifecycleDialogs = inject(ProjectLifecycleDialogService);
-  private readonly notifications = inject(NotificationService);
   private readonly workspaceManager = inject(WorkspaceManagerService);
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
@@ -190,7 +180,6 @@ export class StudioShellComponent {
   readonly deployIdentityAvailable = inject(UpdateClientService).enabled;
   openTeam(): void { this.tabState.open({ kind: 'team', teamMemberId: null }); }
   openInstallationMagazine(): void { this.tabState.open({ kind: 'magazine', scope: 'installation', label: 'Installation' }); }
-  openWorkspaceMagazine(id: string, label: string): void { this.tabState.open({ kind: 'magazine', scope: `workspace:${id}`, label }); }
   magazineLabel(tab: MagazineTab): string {
     if (tab.scope === 'installation') return 'Installation';
     if (tab.scope.startsWith('workspace:')) {
@@ -244,55 +233,13 @@ export class StudioShellComponent {
   );
   readonly headerMoreOpen = signal(false);
   /**
-   * Which project-directory rows are expanded (showing Board / Project
-   * Deck / Activity sub-items). Persists across reloads so the user's
-   * preferred tree shape survives an F5.
-   */
-  private readonly _expandedProjects = signal<Set<string>>(
-    new Set(this.readExpandedProjects()),
-  );
-  readonly expandedProjects = this._expandedProjects.asReadonly();
-  readonly collapseAllVersion = signal(0);
-
-  toggleProjectExpanded(name: string, event?: Event): void {
-    event?.stopPropagation();
-    this._expandedProjects.update(set => {
-      const next = new Set(set);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      this.writeExpandedProjects(next);
-      return next;
-    });
-  }
-
-  private readExpandedProjects(): string[] {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage?.getItem('atp.studio.explorer.expanded');
-      if (!raw) return [];
-      const arr = JSON.parse(raw) as unknown;
-      if (Array.isArray(arr)) return arr.filter((s): s is string => typeof s === 'string');
-      return [];
-    } catch {
-      return [];
-    }
-  }
-
-  private writeExpandedProjects(set: Set<string>): void {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage?.setItem('atp.studio.explorer.expanded', JSON.stringify([...set]));
-    } catch {
-      /* storage may be full / blocked */
-    }
-  }
-
-  /**
    * Drives the "moon / sun" icon in the titlebar. Theme is owned by the global
    * {@link ThemeService} (AGT-2035) so this quick-toggle and the Appearance
    * settings row stay in sync; the shell just re-exposes the read signal.
    */
   readonly theme = this.themeService.theme;
+  /** Light, dark or system; the desktop account menu sets it (AGT-5402). */
+  readonly themePreference = this.themeService.preference;
 
   /** Bubbles to app.ts so the parent can flip the orchestrator side
    *  sheet open without the shell needing a reference to it. */
@@ -410,15 +357,6 @@ export class StudioShellComponent {
     return projectRunnerMode(name, this.pickupModes(), this.jobService.runnerStatus().projects);
   }
 
-  readonly projectAutoPickupByName = computed<ReadonlyMap<string, ProjectAutoPickupIndicator>>(() =>
-    deriveProjectAutoPickupByName(
-      this.jobService.runnerStatus().projects,
-      this.jobService.projectPickupGates(),
-      this.projectRows(),
-      this.pickupModes(),
-    ),
-  );
-
   /** Short label for the auto-mode chip ("auto", "single", "paused", "manual"). */
   autoModeLabelFor(name: string): string {
     const mode = this.autoModeFor(name);
@@ -459,16 +397,9 @@ export class StudioShellComponent {
   /** AGT-3668: one sentence instead of an empty tree and picker; a Product session whose registry lists nothing also counts. */
   readonly productWithoutProject = computed(() => this.authSession.withoutProject() || (this.authSession.productSession()
     && this.registryLoaded() && !this.registryWorkspacesLoading() && !this.registryProjects().length && !this.projectRows().length));
-  /** Ids waiting on an Explorer-tree registry mutation (rename / delete), used
-   *  to disable the affected row while the request is in flight. Registry
-   *  *management* moved to the settings view; these stay for the tree's own
-   *  inline rename + delete handlers below. */
-  readonly registryWorkspaceBusyId = signal<string | null>(null);
-  readonly registryProjectBusyId = signal<string | null>(null);
-
   /**
    * Load the registry workspaces on boot (header breadcrumb, quota, scoped
-   * project ids) and re-pull whenever the project directory opens, so a
+   * project ids) and re-pull whenever the Projects page opens, so a
    * mutation from another browser tab is reflected without a full reload.
    * Registry *management* lives in the consolidated settings view (AGT-2035),
    * which loads its own copy.
@@ -518,34 +449,12 @@ export class StudioShellComponent {
     });
   }
 
-  /** Registry-only project patch used by the Explorer tree's inline handlers
-   *  (rename / short-code). Registry *management* lives in the settings view;
-   *  this stays for the tree's own edit affordances. */
-  private runProjectPatch(projId: string, patch: {
-    displayName?: string;
-    shortCode?: string;
-    color?: string | null;
-    clearColor?: boolean;
-    workspaceId?: string;
-    archived?: boolean;
-  }): void {
-    this.registryProjectBusyId.set(projId);
-    this.jobService.updateRegistryProject(projId, patch).subscribe({
-      next: () => { this.registryProjectBusyId.set(null); this.reloadRegistryWorkspaces(); },
-      error: (err: unknown) => {
-        this.registryProjectBusyId.set(null);
-        this.registryWorkspacesError.set(requestErrorMessage(err));
-      },
-    });
-  }
-
-
-  /** All jobs, grouped under their project for the Explorer panel. */
+  /** All jobs, grouped under their project. */
   readonly grouped = this.jobService.grouped;
   readonly globalSearchTasks = computed(() => flattenGrouped(this.grouped()));
 
   /**
-   * Share the Explorer's registry membership and rename-stable row identities.
+   * Group picker rows by registry membership with rename-stable row identities.
    * A project URL takes precedence over a workspace selection. Unscoped pages
    * keep the last selection so the picker can be used from any view.
    */
@@ -590,14 +499,14 @@ export class StudioShellComponent {
     ];
   });
 
-  /** Picker and Explorer rows include known projects with no open tasks,
+  /** Picker and welcome rows include known projects with no open tasks,
    * exclude task archive lane counts, and omit archived registry projects. */
   readonly projectRows = computed<ProjectSidebarRow[]>(() => {
     return visibleProjectRows(this.grouped(), this.knownProjectNames(),
       this.currentProjectName(), this.archivedProjectNames());
   });
 
-  /** Row name → resolved storage path for the tree's rename-stable join. */
+  /** Row name → resolved storage path for the picker's rename-stable join. */
   readonly projectStorageByName = computed<ReadonlyMap<string, string>>(() => {
     const map = new Map<string, string>();
     for (const wp of this.projectWatchPaths()) {
@@ -706,10 +615,6 @@ export class StudioShellComponent {
     this.jobSelection.openDetailAfterPaint(job);
   }
 
-  openProjectSettings(projectName: string): void {
-    this.tabState.open({ kind: 'hub', projectName, section: 'settings' });
-  }
-
   openHub(projectName: string): void {
     // Clicking "Project" is an explicit request for the Overview rail, even
     // when the Deck tab is already open on another section (e.g. Wiki). We
@@ -718,116 +623,8 @@ export class StudioShellComponent {
     this.tabState.open({ kind: 'hub', projectName, section: 'overview' });
   }
 
-  openProjectArea(projectName: string, area: 'deploy' | 'operations'): void {
-    this.tabState.open({ kind: 'hub', projectName, section: area });
-  }
-
-  /** Open or focus a Project URL preview as a shell tab. */
-  openUrlPreview(e: { projectName: string; urlId: string }): void {
-    if (e.urlId === 'repo') {
-      this.tabState.open({ kind: 'hub', projectName: e.projectName, section: 'git' });
-      return;
-    }
-    this.tabState.open({ kind: 'url-preview', projectName: e.projectName, urlId: e.urlId });
-  }
-
-  /**
-   * Explorer "Wiki" link for a single project. Opens (or focuses) the
-   * project's Deck tab deep-linked to its Wiki rail, so the wiki is
-   * reachable as a top-level sidebar item under Deck.
-   */
-  openWiki(projectName: string): void {
-    this.tabState.open({ kind: 'hub', projectName, section: 'wiki' });
-  }
-
-  openWorkbench(event: { projectName: string; workbench: WorkbenchListItem }): void {
-    this.tabState.open({
-      kind: 'workbench',
-      projectName: event.projectName,
-      workbenchId: event.workbench.id,
-      title: event.workbench.title,
-      key: event.workbench.key ?? undefined,
-    });
-  }
-
   openWorkbenches(projectName: string | null): void {
     this.tabState.open({ kind: 'workbenches', projectName });
-  }
-
-  // ---- project drag-and-drop -----------------------------------------
-  // F46: drag a project row onto a (different, real) workspace folder to
-  // reassign the project's registry workspace membership. The drag
-  // lifecycle + drop-validity live in `ProjectDragDropService`; the shell
-  // owns the persistence because it already holds the registry-reload path.
-  // No job folder is moved on disk — the registry is the source of truth
-  // for the tree's grouping, so reloading it re-homes the row (ADR-0048).
-
-  readonly projectDrag = inject(ProjectDragDropService);
-  readonly moveErrorMessage = this.projectDrag.moveErrorMessage;
-
-  onProjectWorkspaceDrop(e: { projectId: string; targetWorkspaceId: string }): void {
-    this.projectDrag.movingProjectId.set(e.projectId);
-    this.projectDrag.moveErrorMessage.set(null);
-    this.jobService.updateRegistryProject(e.projectId, { workspaceId: e.targetWorkspaceId }).subscribe({
-      next: () => {
-        this.projectDrag.movingProjectId.set(null);
-        this.reloadRegistryWorkspaces();
-      },
-      error: (err: unknown) => {
-        this.projectDrag.movingProjectId.set(null);
-        this.projectDrag.moveErrorMessage.set(requestErrorMessage(err));
-      },
-    });
-  }
-
-  /**
-   * F46 — persist a workspace rename committed from the Explorer tree's inline
-   * editor. Registry-only mutation (ADR-0048): no project folder is moved or
-   * renamed on disk. Reload makes the new name visible in the tree header.
-   */
-  onTreeRenameWorkspace(e: { id: string; displayName: string }): void {
-    this.registryWorkspaceBusyId.set(e.id);
-    this.jobService.updateRegistryWorkspace(e.id, { displayName: e.displayName }).subscribe({
-      next: () => { this.registryWorkspaceBusyId.set(null); this.reloadRegistryWorkspaces(); },
-      error: (err: unknown) => {
-        this.registryWorkspaceBusyId.set(null);
-        this.registryWorkspacesError.set(requestErrorMessage(err));
-      },
-    });
-  }
-
-  /** F46 step 7 — registry-only project rename (ADR-0042): PROJ id + on-disk
-   *  storage untouched, so tasks/IDs/keys stay intact; reload shows it at once. */
-  onTreeRenameProject(e: { projectId: string; displayName: string }): void {
-    this.runProjectPatch(e.projectId, { displayName: e.displayName });
-  }
-
-  /**
-   * F46 — destructive project delete from the tree's right-click menu, guarded
-   * by two confirm stages (plain danger, then a type-to-confirm gate). Only
-   * after both pass do we DELETE /api/projects/{projId}; the backend removes
-   * storage folder + WatchPaths entry + registry record atomically (no orphan).
-   */
-  async onTreeDeleteProject(e: { projectId: string; displayName: string; shortCode: string | null }): Promise<void> {
-    const label = e.displayName || e.projectId;
-    if (!await this.projectLifecycleDialogs.confirmDelete(e)) return;
-
-    this.registryProjectBusyId.set(e.projectId);
-    this.jobService.deleteRegistryProject(e.projectId).subscribe({
-      next: (res) => {
-        this.registryProjectBusyId.set(null);
-        this.reloadRegistryWorkspaces();
-        // Host's WatchPaths reload purges stale board/hub tabs for the gone row.
-        this.projectDeleted.emit();
-        this.notifications.success(`Project "${res?.displayName ?? label}" deleted.`);
-      },
-      error: (err: unknown) => {
-        this.registryProjectBusyId.set(null);
-        const msg = requestErrorMessage(err);
-        this.registryWorkspacesError.set(msg);
-        this.notifications.error(`Failed to delete project "${label}": ${msg}`);
-      },
-    });
   }
 
   readonly projectPickerItems = computed<readonly MenuItem[]>(() => {
@@ -884,10 +681,11 @@ export class StudioShellComponent {
   }
 
   protected readonly decisionLaneSum = computed(() => {
-    const { escalatedCount, humanReviewCount } = this.r3.counts();
+    const { escalatedCount, humanReviewCount, pendingReleaseCount } = this.r3.counts();
     return sumSentence([
       { label: laneName(TaskState.Escalated), value: escalatedCount },
       { label: laneName(TaskState.HumanReview), value: humanReviewCount },
+      ...(pendingReleaseCount ? [{ label: 'Pending releases', value: pendingReleaseCount }] : []),
     ]);
   });
   readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
@@ -1092,10 +890,13 @@ export class StudioShellComponent {
     }
   }
 
+  /** AGT-5388: like Taskboard and Wiki, Documents scopes to the open project. */
   private openDocumentBoard(): void {
-    const target = withRouteSegment(window.location.hash, '/workbenches?board=1');
+    const project = this.activeProjectName();
+    const route = project ? `/projects/${studioProjectSlug(project)}/workbenches?board=1` : '/workbenches?board=1';
+    const target = withRouteSegment(window.location.hash, route);
     if (window.location.hash !== target) window.location.hash = target;
-    else this.openWorkbenches(null);
+    else this.openWorkbenches(project);
   }
 
   /** AGT-5022: the Instructions page for the picked project, or for the whole workspace with All projects. */
@@ -1113,30 +914,8 @@ export class StudioShellComponent {
     this.themeService.toggle();
   }
 
-  /**
-   * Hook for the "+ Workspace" titlebar button and the "+" icon next to
-   * the Workspace group head in the Explorer. Opens the in-app
-   * create-workspace dialog (POST /api/workspaces under the hood).
-   */
-  onAddWorkspace(): void {
-    this.workspaceManager.openCreate();
-  }
-
-  onAddProjectToWorkspace(workspaceId: string): void {
-    this.workspaceManager.openProjectOnboard(workspaceId);
-  }
-
-  /** Forces a fresh /api/tasks/grouped pull so the Explorer re-counts. */
-  onRefreshWorkspace(): void {
-    this.jobService.refresh();
-  }
-
-  /** Collapse every workspace, project, Dossier, and Dossier-status branch. */
-  onCollapseAllProjects(): void {
-    this._expandedProjects.set(new Set<string>());
-    this.writeExpandedProjects(new Set<string>());
-    this.explorerWorkbenchState.collapseAll(this.projectRows().map(project => project.name));
-    this.collapseAllVersion.update(version => version + 1);
+  setThemePreference(preference: ThemePreference): void {
+    this.themeService.set(preference);
   }
 
   /** Project's registry shortCode (e.g. "ASS") when known, else the full

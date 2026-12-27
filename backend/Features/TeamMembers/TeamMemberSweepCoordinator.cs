@@ -180,7 +180,9 @@ public sealed class TeamMemberSweepCoordinator
             }, StringComparer.Ordinal);
             result.AddRange(Schedule(workspace.Id, now, activations, projects, triggers, hosts, clients,
                 client => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2),
-                TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id)));
+                TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id),
+                formerLeadSessions: _goals?.FormerLeadSessions(workspace.Id, _scheduling.Receipts(workspace.Id),
+                    id => _activations.FindByRecordKey(workspace.Id, id))));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + (activation.InstanceId ?? activation.TeamMemberId), out _);
         }
@@ -216,7 +218,8 @@ public sealed class TeamMemberSweepCoordinator
         IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> triggers,
         IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, IReadOnlyDictionary<string, ClientIdentity> clients,
         Func<ClientIdentity, bool> slotAvailable, TimeZoneInfo? zone = null,
-        bool retryWaitingOnly = false, bool routedProviderSupported = true, bool cardPlanningSupported = true)
+        bool retryWaitingOnly = false, bool routedProviderSupported = true, bool cardPlanningSupported = true,
+        IReadOnlySet<string>? formerLeadSessions = null)
     {
         var quota = _quotas.Snapshot(workspaceId);
         var status = WorkspaceQuotaPolicy.Status(
@@ -254,7 +257,7 @@ public sealed class TeamMemberSweepCoordinator
                     (!fleet || !_security.OperatorKillRequested) && activation.Hiring is not { Onboarded: false } &&
                         _security.HasLiveTeamMemberGrant(workspaceId, activation.InstanceId ?? activation.TeamMemberId),
                     modelReady, !fleet || now.DayOfWeek == DayOfWeek.Sunday && modelReady);
-            }, zone, retryWaitingOnly);
+            }, zone, retryWaitingOnly, formerLeadSessions);
     }
 
     internal static ModelSelectionDecision SelectOccurrenceRoute(
