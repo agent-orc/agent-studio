@@ -72,6 +72,7 @@ AgentStudio.Cli.StepPromptLog | Singleton | AgentStudio.Cli.StepPromptLog
 AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication | Singleton | factory -> AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication
 AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHostDiskService
 AgentStudio.Clients.ClientIdentityStore | Singleton | AgentStudio.Clients.ClientIdentityStore
+AgentStudio.Clients.HostStartAdmission | Singleton | AgentStudio.Clients.HostStartAdmission
 AgentStudio.Clients.HostTelemetryStore | Singleton | AgentStudio.Clients.HostTelemetryStore
 AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.ConceptDeliveryPostSteps
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService

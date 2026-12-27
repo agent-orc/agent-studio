@@ -241,6 +241,17 @@ test('why names the review host placement of a card in Auto Review', async t => 
   assert.ok(text.stdout.includes('DEMO-6 review-host: review-host-other-hosts-loaded: Every other review host'));
 });
 
+test('why names the start memory of the machine for a waiting review only, once per machine', async t => {
+  const f = await fixture(t);
+  f.state.startMemoryHold = 'kori-docker: 5 runs started in the last 10 minutes reserve 30.0 GiB; next check at 04:13:05Z';
+  const card = { key: 'DEMO-6', state: '4-auto-review', projectName: 'Demo' };
+  f.cards.set('DEMO-6', card);
+  const held = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.equal(held.stdout, `DEMO-6 admission: host-start-memory: ${f.state.startMemoryHold}\n`);
+  card.liveStatus = { queue: { kind: 'review', state: 'reviewing', executorId: 'kori-review', since: new Date().toISOString() } };
+  assert.doesNotMatch((await f.run(['why', 'DEMO-6'], { json: false })).stdout, /host-start-memory/);
+});
+
 test('why names a running review and flags it after 60 minutes', async t => {
   const f = await fixture(t);
   const since = new Date(Date.now() - 61 * 60_000).toISOString();

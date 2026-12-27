@@ -583,6 +583,12 @@ async function whyReview(ctx, key, card) {
     observedAt: item.observedAt, reason: item.placement.detail,
   }));
   reasons.push(...placements);
+  // AGT-5431: a machine that waits for memory refuses every queued review alike.
+  if (card.phase !== 'integrating' && !['reviewing', 'integration'].includes(card.liveStatus?.queue?.state)) {
+    const holds = (queue.lastEmptyReviewClaims ?? []).filter(item => item.reason === 'host-start-memory' && item.detail)
+      .map(item => ({ class: 'admission', code: item.reason, executorId: item.executorId, observedAt: item.observedAt, reason: item.detail }));
+    reasons.push(...holds.filter((hold, index) => holds.findIndex(other => other.reason === hold.reason) === index));
+  }
   if (queue.unclaimableReason && sameKey(queue.oldestPendingTaskKey, keyOf(card)))
     reasons.push({ class: 'unclaimable', code: queue.unclaimableReason, attemptId: queue.oldestPendingAttemptId,
       reason: (queue.unclaimableMissingCapabilities ?? []).join(', ') || queue.unclaimableReason });

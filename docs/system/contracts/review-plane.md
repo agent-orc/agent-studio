@@ -77,6 +77,14 @@ empty answer's `message` repeats `detail`, so the runner's empty-claim log
 names the idle or loaded hosts. The rules are in
 [review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
 
+## Start memory in the claim answer (AGT-5431)
+
+The monolith answers a review claim with status `empty` and reason
+`host-start-memory` while runs that the executor's machine just received
+reserve the memory of the next one. `message` names the figures and the next
+check. The executor keeps polling as for every other empty answer. See
+[pipeline.md](../domains/pipeline.md#host-capacity-memory-for-run-starts-agt-5431).
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject

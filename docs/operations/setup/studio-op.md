@@ -427,6 +427,11 @@ for the named idle host; `different-review-host-required` means the project
 requires host separation. See
 [Review host placement](../../system/domains/review.md#review-host-placement-d19-a-agt-3069).
 
+An `admission` reason with `host-start-memory` means the machine just received
+runs that still need their memory. The line names the figures and the time of
+the next check; no action is needed. See
+[Host capacity](../../system/domains/pipeline.md#host-capacity-memory-for-run-starts-agt-5431).
+
 **2. Create an ordered pair with a dependency.** Save this as `cards.json`:
 
 ```json

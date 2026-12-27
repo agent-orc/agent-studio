@@ -2733,6 +2733,45 @@ deadline plus two minutes, so it never races the worker's own end. If the
 outer limit or SSH still ends the worker after it wrote `response.json`, the
 transport reads that result (`remote_gate_worker_exit_after_result`).
 
+## Host capacity: memory for run starts (AGT-5431)
+
+The server paces run starts on one machine by memory. A run needs its memory
+only minutes after it was handed out, when its first build starts, so the
+measured free memory alone admits too many runs at once. On 27 December 2026
+`kori-docker` received 14 runs in two minutes and had no free memory left ten
+minutes later.
+
+`HostStartMemoryPolicy` decides before a coding claim (`POST /api/runner/claim`)
+and before a review claim (`POST /api/v1/runners/{runnerId}/review-claims`)
+selects work. Every coding run and review the machine received in the last ten
+minutes reserves 6 GiB:
+
+- `remaining = available - reservation * recent starts`
+- The next run is admitted when `remaining - reservation` is at least 15% of
+  the total memory.
+- A machine without an active run is always admitted.
+- Without a memory reading, or with one older than three minutes, the run is
+  admitted with the detail `no fresh memory reading`.
+
+A machine is every runner identity that registered with the same `HostId`.
+Recent starts come from the active leases, counted from lease acquisition, so
+a run that ended reserves nothing and a server restart does not change the
+answer. The last check and the lease acquire run under one lock, so a coding
+claim and a review claim cannot spend the same memory. A repeated claim that
+returns an existing lease is not checked again. Slots, load limits, ramp
+strategies and running work are unchanged. Integration checks, team member
+sessions and project chat are not counted.
+
+A refusal is an empty claim answer whose message names the figures. A coding
+answer carries `admissionReason: host-start-memory`, a review answer
+`reason: host-start-memory`. `studio-op why` shows the same text for a waiting
+card. A host that this rule refuses does not count as an idle alternative in
+[review host placement](review.md#review-host-placement-d19-a-agt-3069).
+
+`HostStarts:ReservedMemoryMiB` (default 6144, `0` switches the rule off) and
+`HostStarts:SettleMinutes` (default 10) set the reservation; see the
+[configuration inventory](../../operations/production-configuration.md).
+
 ## Full gate parallel phases (AGT-5192)
 
 An explicitly declared `parallelGroup` allows adjacent independent commands

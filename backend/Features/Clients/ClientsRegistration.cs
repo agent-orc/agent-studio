@@ -6,6 +6,7 @@ internal static class ClientsRegistration
     {
         registrations.AddSingleton<ClientIdentityStore>();
         registrations.AddSingleton<HostTelemetryStore>();
+        registrations.AddSingleton<HostStartAdmission>();
         registrations.AddSingleton<ApiHostDiskService>();
         registrationOrder.Add(210, () => registrations.AddHostedService(sp => sp.GetRequiredService<ApiHostDiskService>()));
     }
