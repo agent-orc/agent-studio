@@ -86,8 +86,8 @@
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
           [memberCount]="servingCount()" [roleCount]="agentRoles().length" [permissionEndsAt]="permissionEndsAt()"
           [totals]="totals()" [members]="reviewMembers()" [verification]="verification" [busy]="!!busy()"
-          [pending]="managePending()" [verifying]="manageVerifying()" [refresh]="overviewRefresh()"
-          (openView)="openManaged($event)" (run)="manage($event)" (changed)="load()" />
+          [pending]="manage.pending()" [verifying]="manage.verifying()" [renewal]="manage.renewal()" [refresh]="overviewRefresh()"
+          (openView)="openManaged($event)" (run)="manage.run($event)" (changed)="load()" />
       }
     </app-team-overview>
   } @else if (current(); as person) {

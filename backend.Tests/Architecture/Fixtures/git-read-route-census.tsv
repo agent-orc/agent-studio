@@ -192,6 +192,7 @@
 /api/operator/decisions/stream	free	-	-	-
 /api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
+/api/operator/now	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
@@ -687,6 +688,7 @@
 /api/workspaces/{id}/team-members/issues	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}	free	-	-	-
 /api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
+/api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/sheet	free	-	-	-
 /api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/	free	-	-	-

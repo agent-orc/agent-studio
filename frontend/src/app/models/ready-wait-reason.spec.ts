@@ -116,6 +116,14 @@ describe('quota-wait hold (AGT-4692)', () => {
   });
 });
 
+describe('claude-parallel-cap hold (AGT-5225)', () => {
+  it('names a capacity wait instead of a runner refusal', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('claude-parallel-cap') }))
+      .toEqual({ kind: 'hold', code: 'claude-parallel-cap', label: 'claude slots' });
+    expect(holdHeadline('claude-parallel-cap')).toBe('Waiting for a free Claude slot');
+  });
+});
+
 describe('operator-park hold (AGT-4782)', () => {
   it('names the park in the lane split and on the card', () => {
     expect(readyWaitReason({ ...ready('a'), pickupHold: hold('operator-park') }))

@@ -70,6 +70,7 @@ public sealed class TeamStandingPolicyTests
         var team = Evaluate(Member("a", Now.AddDays(-1)), Member("b", Now.AddDays(5)), Member("c", null, needs: false));
         Assert.Equal((TeamStandings.PartlyWorking, Now.AddDays(-1), TeamStopReasons.PermissionEnded, TeamPermissionStates.Ended),
             (team.State, team.SinceUtc, team.Reason, team.Permission));
+        Assert.Equal(Now.AddDays(-1), team.PermissionEndsAtUtc);
         Assert.Equal(2, team.Members.Count(member => member.Works));
     }
 

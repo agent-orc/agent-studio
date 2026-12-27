@@ -34,7 +34,11 @@ for (const phone of PHONES) {
       for (const { id, title } of PAGES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
-        if (id !== 'read') await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : id === 'team' ? 'There is no goal yet. The owner creates goals on the desktop.' : 'This page is being built.')).toBeVisible();
+        if (id === 'team') {
+          await expect(page.getByText('There is no goal yet. The owner creates goals on the desktop.')).toBeVisible();
+        } else if (id === 'decide') {
+          await expect(page.getByText('No question waits for you.')).toBeVisible();
+        }
         await expect(page.getByTestId(`mobile-tab-${id}`)).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('app-shell')).toHaveCount(0);
         await expectNoHorizontalOverflow(page, `#/m/${id}`);

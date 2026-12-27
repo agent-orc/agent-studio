@@ -209,6 +209,10 @@ occurrence. Restart, gate-drop and requeue rules are decided positively from
 frozen facts (busy slots and claimable work, the card state the authority key
 names, the last run's rate limit and the reviewed delivery); an unknown fact
 holds or proposes.
+AGT-5480: `ProviderSignInPolicy` decides when a lost provider sign-in is
+confirmed, which machines share one request, when it closes and what it says.
+The decider submits these requests as `signIn` facts without a stall case; the
+effect checks again at apply time that every named machine is still invalid.
 AGT-3563: every batch phase change is a compare-and-swap of the batch's
 versioned phase and claim record through `BatchPhaseTransitionPolicy`. The
 store collects the current phase, version and coordinator fence, the claimed

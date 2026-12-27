@@ -621,7 +621,9 @@ account role and does not use human sign-in.
   fallback, quota-wait, and routing-pin records. It requires `project.read`,
   filters card and pin records to readable projects, and removes raw CLI
   samples for a caller without installation-wide `workspace.operate`. Such a
-  caller never starts a quota probe.
+  caller never starts a quota probe. `GET /api/operator/now` has the same
+  permission and project filter; it leaves host, server load and subscription
+  facts out for such a caller.
 - Secret routes (AGT-3222) declare `secrets.read` for metadata reads and
   `secrets.write` for put, rotate, revoke, and delete, at the workspace
   (`/api/secrets/workspace`, which needs a workspace binding), project
@@ -1238,12 +1240,24 @@ their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
 `team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
 Owner step-up and renews the live grants of every active team member for seven
-days; an expired grant is replaced. `GET .../team-members/brief` and its details
+days; an expired grant is replaced. The answer has `grants` and `skipped`. A
+member without an enabled access identity does not stop the others: `skipped`
+lists it as `{ instanceId, displayName, roleTitle, reason }` with the reason
+`team-member-principal-not-found`, and the list is empty when every member has
+one. Renewal neither creates nor enables an identity; deactivate and activate
+the member to get one. When no member has an identity, the route answers `404
+team-member-principal-not-found` and the step-up stays unused. An account from
+before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
+team member records; an account that already has an id keeps it.
+
+`GET .../team-members/brief` and its details
 `/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,
 card titles and documents of projects the person may read, no grant ids, and
-whether the person is the Owner who may renew. The SM-2 End all operator access action
-also disables team member principals and revokes their sessions and grants.
+whether the person is the Owner who may renew.
+
+The SM-2 End all operator access action also disables team member principals
+and revokes their sessions and grants.
 
 ### Operator kill switch (security model SM-2)
 

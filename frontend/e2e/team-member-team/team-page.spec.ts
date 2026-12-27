@@ -29,6 +29,8 @@ const settingsHistoryFixture = {
     { version: '1', number: 1, atUtc: '2026-11-20T08:00:00Z', change: null },
   ],
 };
+/** AGT-5408: the longest detail the server sends, without a place to break the line. */
+const longAnswerDetail = `$.${'x'.repeat(283)}: unknown field`;
 /** AGT-4977: the consequences of a model category change, shown before it is saved. */
 const modelChangePreview = {
   id: 'b'.repeat(32), kind: 'team-member', objectId: 'mira', action: 'settings', atUtc: '2026-12-13T10:00:00Z',
@@ -358,6 +360,10 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/decision-lessons')) return route.fulfill({ json: [] });
     if (path.endsWith('/sheet')) return route.fulfill({ json: { experience: 72.4, rank: 'Member',
       sessions: [
+        { key: 's-3', wakeCause: 'base-rhythm', state: 'failed', reason: 'response-schema-invalid', createdAtUtc: '2026-12-27T04:00:00Z',
+          lastNoCallAtUtc: null, noCalls: [], refusedAnswers: [{ id: 'answer-1', atUtc: '2026-12-27T04:01:00Z',
+            detail: '$.figures[0].value: number expected', url: '/api/workspaces/ws-demo/team-members/mira/refused-answers/answer-1' },
+            { id: 'answer-2', atUtc: '2026-12-27T04:02:00Z', detail: longAnswerDetail, url: null }] },
         { key: 's-2', wakeCause: 'base-rhythm', state: 'admitted', reason: null, createdAtUtc: '2026-12-27T03:00:00Z',
           lastNoCallAtUtc: '2026-12-27T03:05:00Z', noCalls: [{ atUtc: '2026-12-27T03:01:00Z', reason: 'member-not-onboarded' }] },
         { key: 's-1', wakeCause: 'base-rhythm', state: 'failed', reason: 'runner-lease-unclaimed', createdAtUtc: '2026-12-27T02:21:58Z',
@@ -921,6 +927,43 @@ test('the budget row equals the visible cards; Stop all paints at once and rolls
   await expect(page.getByTestId('team-node-mira')).toContainText('Active');
 });
 
+test('the team renewal names the member without an access identity and links to its page', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await setup(page, { instanceTeam: true, names: true });
+  const expiresAt = new Date(2027, 0, 3, 10, 40).toISOString();
+  await page.route('**/api/workspaces/ws-demo/team-members/renew-grants', route => route.fulfill({ json: {
+    grants: [{ principalId: 'opa_quinn', expiresAt }],
+    skipped: [{ instanceId: 'prs_proj-003', displayName: 'River', roleTitle: 'Quality lead', reason: 'team-member-principal-not-found' }],
+  } }));
+  await page.route('**/api/workspaces/ws-demo/skills', route => route.fulfill({ json: [] }));
+  await page.route('**/api/versions/history/team/ws-demo', route => route.fulfill({ json: { kind: 'team', id: 'ws-demo', current: null, entries: [] } }));
+  await openManage(page);
+  const permission = page.getByTestId('manage-permission-row');
+  await permission.getByRole('button', { name: 'Renew for 7 days' }).click();
+  const status = permission.getByTestId('team-grant-renewal');
+  await expect(status).toContainText('Renewed for 1 member until 3 January, 10:40.');
+  await expect(status).toContainText('River (Quality lead) has no access identity. Deactivate and activate this member.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      // The page around the row shows the distance to the next one.
+      await permission.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: join(resultDir, `team-grant-renewal-${theme}-${width}.png`) });
+    }
+    expect(await status.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await status.getByRole('link', { name: 'River' }).click();
+  await expect(page).toHaveURL(/#\/workspace\/team\/prs_proj-003/);
+  await expect(page.getByTestId('team-member-page').getByRole('heading', { level: 1 })).toContainText('River');
+  expect(errors).toEqual([]);
+});
+
 test('member sheet shows goal sessions below the weekly allowance only for a goal lead', async ({ page }) => {
   await setup(page);
   const details = page.getByTestId('team-member-details');
@@ -1096,7 +1139,11 @@ test('character sheet shows distinct time-window and revision statistics in both
   await expect(sessions.getByText('No host took this session within 30 minutes.')).toBeVisible();
   await expect(sessions.getByText('The host offers no model that this member may use.')).toBeVisible();
   await expect(sessions.getByText('The hiring of this member is not finished.')).toBeVisible();
-  await expect(sessions.getByTestId('status-indicator').first()).toHaveAttribute('data-tone', 'neutral');
+  await expect(sessions.getByText('The answer had the wrong format: $.figures[0].value: number expected')).toBeVisible();
+  await expect(sessions.getByText(longAnswerDetail)).toBeVisible();
+  await expect(sessions.getByTestId('team-member-refused-answer'))
+    .toHaveAttribute('href', '/api/workspaces/ws-demo/team-members/mira/refused-answers/answer-1');
+  await expect(sessions.getByTestId('status-indicator').nth(1)).toHaveAttribute('data-tone', 'neutral');
   await expect(sessions.getByTestId('status-indicator').last()).toHaveAttribute('data-tone', 'warning');
   for (const [size, width] of [['phone', 390], ['desktop', 1280]] as const) {
     await page.setViewportSize({ width, height: 900 });
@@ -1480,7 +1527,7 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
       if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
       renewals++;
       permissionEndsAtUtc = new Date(2027, 0, 5, 9, 15).toISOString();
-      return route.fulfill({ json: {} });
+      return route.fulfill({ json: { grants: [{ principalId: 'opa_quinn', expiresAt: permissionEndsAtUtc }], skipped: [] } });
     });
     await page.route('**/team-members/stop-all', route => { stops++; return route.fulfill({ json: {} }); });
 

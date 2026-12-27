@@ -54,8 +54,8 @@ internal sealed record TeamMemberStanding(string InstanceId, string? StopReason,
 }
 
 /// <summary>
-/// The team's state. <see cref="PermissionEndsAtUtc"/> is the first end among the working members, or the
-/// last end once no working member needs a permission. <see cref="Permission"/> is absent when no member needs one.
+/// The team's state. <see cref="PermissionEndsAtUtc"/> gives the latest expiry that stopped a member,
+/// or the next expiry among working members when nobody has an expired permission.
 /// </summary>
 internal sealed record TeamStanding(string State, DateTime? SinceUtc, string? Reason, DateTime? PermissionEndsAtUtc,
     string? Permission, IReadOnlyList<TeamMemberStanding> Members);
@@ -81,7 +81,7 @@ internal static class TeamStandingPolicy
         DateTime? End(TeamMemberStanding member) => facts[member.InstanceId] is { NeedsPermission: true, Permission: { } permission }
             ? permission.ExpiresAtUtc : null;
         var ended = stopped.Where(member => member.StopReason == TeamStopReasons.PermissionEnded).ToArray();
-        var endsAt = working.Min(End) ?? ended.Max(End);
+        var endsAt = ended.Max(End) ?? working.Min(End);
         var permission = ended.Length > 0 ? TeamPermissionStates.Ended
             : endsAt is not { } end ? null
             : end <= now + EndingWithin ? TeamPermissionStates.Ending : TeamPermissionStates.Valid;

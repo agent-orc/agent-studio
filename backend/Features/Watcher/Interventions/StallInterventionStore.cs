@@ -17,6 +17,7 @@ public sealed class StallInterventionStore
     private readonly Func<string?> _root;
     private readonly ILogger<StallInterventionStore>? _logger;
     private readonly object _gate = new();
+    private IReadOnlyList<StallInterventionRecord>? _openSignIns;
 
     public StallInterventionStore(IConfiguration configuration, ILogger<StallInterventionStore> logger)
         : this(() => configuration["TaskRepository"], logger) { }
@@ -31,8 +32,27 @@ public sealed class StallInterventionStore
         => "si-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(writeKey)).AsSpan(0, 5));
 
-    public IReadOnlyList<StallInterventionRecord> All()
+    /// <summary>
+    /// The sign-in requests that wait for the Owner. The decision stream asks
+    /// every few seconds, so the answer is kept until this store writes again;
+    /// a read with an unreadable file is not kept.
+    /// </summary>
+    public IReadOnlyList<StallInterventionRecord> OpenSignInRequests()
     {
+        lock (_gate)
+        {
+            if (_openSignIns is { } known) return known;
+            var open = Load(out var complete).Where(item => item.OpenSignInRequest).ToArray();
+            if (complete) _openSignIns = open;
+            return open;
+        }
+    }
+
+    public IReadOnlyList<StallInterventionRecord> All() => Load(out _);
+
+    private IReadOnlyList<StallInterventionRecord> Load(out bool complete)
+    {
+        complete = true;
         var directory = Directory();
         if (directory is null || !System.IO.Directory.Exists(directory)) return [];
         lock (_gate)
@@ -47,6 +67,7 @@ public sealed class StallInterventionStore
                 }
                 catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
                 {
+                    complete = false;
                     _logger?.LogWarning(exception, "stall-intervention-record-unreadable file={File}", file);
                 }
             }
@@ -65,6 +86,7 @@ public sealed class StallInterventionStore
         {
             System.IO.Directory.CreateDirectory(directory);
             var path = Path.Combine(directory, record.Id + ".json");
+            _openSignIns = null;
             WriteDurably(path, JsonSerializer.Serialize(record, Json));
             return record;
         }
@@ -77,7 +99,7 @@ public sealed class StallInterventionStore
         if (directory is null) return 0;
         var removed = 0;
         foreach (var record in All().Where(item => !StallInterventionStatuses.Pending.Contains(item.Status)
-            && !item.AdmissionInForce && !item.RouteMayBeInForce
+            && !item.AdmissionInForce && !item.RouteMayBeInForce && !item.OpenSignInRequest
             && !(item.Action == StallInterventionActions.RestartService && item.EffectObserved != true)
             && nowUtc - (item.ResolvedAtUtc ?? item.DecidedAtUtc) > Retention))
         {

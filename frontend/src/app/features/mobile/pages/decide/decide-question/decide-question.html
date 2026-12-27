@@ -65,7 +65,7 @@
 } @else if (state() === 'ready') {
   <div class="m-actions">
     @if (question()?.kind === 'elsewhere') {
-      <a class="btn btn--primary" href="#/decisions" data-testid="decide-full-studio">Open in the full Studio</a>
+      <a class="btn btn--primary" [href]="question()?.page?.href ?? '#/decisions'" data-testid="decide-full-studio">{{ question()?.page?.name ?? 'Open in the full Studio' }}</a>
     } @else {
       <button type="button" class="btn btn--primary" data-testid="decide-answer" [disabled]="!canAnswer()"
               [appPendingButton]="busy()" pendingLabel="Sending…" (click)="answer()">{{ action() }}</button>

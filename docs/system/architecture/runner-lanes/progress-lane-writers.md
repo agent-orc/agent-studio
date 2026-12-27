@@ -73,7 +73,10 @@ Trade-offs documented:
   during the rewrite; the next reorder corrects it. Holding the mutex
   across the field rewrites would extend the lock far past the
   rename window and defeat the "keep the lock tight" guideline from
-  the F21 task notes.
+  the F21 task notes. The exception is a conditional move inside the lane
+  (a batch item with `expectedRevision` and `targetIndex`): it holds the
+  mutex from the revision check through the rewrite, so a card that changed
+  after the check is not reordered.
 - **Ordinary auto-commit runs outside the mutex.** The auto-commit step in
   `JobTransitionService.MoveAsync` operates on the project's git tree,
   not the lane folder. Holding the lane mutex while the commit runs

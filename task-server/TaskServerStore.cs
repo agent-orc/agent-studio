@@ -6156,9 +6156,12 @@ public sealed partial class TaskServerStore
 
 internal sealed class TaskSummaryValidationException() : ArgumentException(TaskSummaryText.TooLongMessage);
 
-public sealed class TaskServerConflictException(string code, string message) : Exception(message)
+public sealed class TaskServerConflictException(string code, string message, object? detail = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    /// <summary>Optional structured reason, sent as the <c>detail</c> of the error answer.</summary>
+    public object? Detail { get; } = detail;
 }
 
 public sealed class TaskServerProtocolException(int version)

@@ -31,6 +31,8 @@ public sealed class TransitionDecisionBoundaryTests
         "BriefCheckRoutingPolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
+        // AGT-5480: confirmation, grouping and closing of a lost provider sign-in.
+        "ProviderSignInPolicy",
         // AGT-3219: queue overrun, backlog and release rule of the batch gate.
         "GateQueueStallPolicy", "PostMergeSchedulingPolicy", "PostMergeEnvironmentFaultPolicy",
         "LineGuardianPolicy", "RedDevelopRepairPolicy", "RedTestTriagePolicy", "TestQuarantineLifecyclePolicy", "HoldScopePolicy", "BisectVerdictPolicy",

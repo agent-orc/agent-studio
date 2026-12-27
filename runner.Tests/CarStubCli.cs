@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace AgentRunner.Tests;
 
 internal static class CarStubCli
@@ -11,16 +9,12 @@ internal static class CarStubCli
 
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, $"car-stub-{Guid.NewGuid():N}.sh");
-        File.WriteAllText(
+        ExecutableScript.Write(
             path,
             "#!/bin/sh\n"
             + "if [ \"$1\" = \"--version\" ]; then printf 'claude-test 1.0\\n'; exit 0; fi\n"
             + body
-            + "\n",
-            new UTF8Encoding(false));
-        File.SetUnixFileMode(
-            path,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            + "\n");
         return path;
     }
 }

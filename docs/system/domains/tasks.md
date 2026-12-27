@@ -1656,6 +1656,9 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   (`lane-changed`) before changing lane, order, version or run authority.
   Omitting the field keeps the existing move behavior. Decisions uses
   `5e-escalated` when retrying a card by moving it to Ready.
+- The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
+  the zero-based position in the target lane, applied both for a change of lane
+  and inside the lane.
 - AGT-4743: archive is routine for operator principals (API tokens and operator
   sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
   to 500 characters (400 `archive-reason-required`), is recorded on the lane
@@ -3089,7 +3092,10 @@ records the Owner's decisions for PT-14.
   `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
   admission can show a time in the past. `sessions` holds the ten newest
   occurrence receipts of the member with `key`, `wakeCause`, `state`, `reason`,
-  `createdAtUtc`, `lastNoCallAtUtc` and `noCalls` (`atUtc`, `reason`); the
+  `createdAtUtc`, `lastNoCallAtUtc`, `noCalls` (`atUtc`, `reason`) and
+  `refusedAnswers` (`id`, `atUtc`, `detail`, `url`) for
+  [answers with a wrong format](runner.md#second-try-for-an-answer-with-a-wrong-format).
+  `url` opens the stored text and is null when it could not be stored; the
   [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
