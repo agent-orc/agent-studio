@@ -47,6 +47,7 @@ internal static class WatcherRegistration
         registrations.AddSingleton<IProviderRouteControl, ReviewProviderRouteControl>();
         registrations.AddSingleton<IBatchGateControl, BatchGateInterventionControl>();
         registrations.AddSingleton<IContinuationControl, DeliveryContinuationControl>();
+        registrations.AddSingleton<IProviderSignIns, ProviderSignInReader>();
         registrations.AddSingleton<StallInterventionFactsBuilder>();
         registrations.AddSingleton<StallInterventionReceipts>();
         registrations.AddSingleton<StallInterventionEffect>();

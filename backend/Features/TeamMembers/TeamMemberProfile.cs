@@ -7,6 +7,9 @@ internal sealed record TeamMemberProfile(DateTime MemberSinceUtc, int Runs, int 
     ProfileDecisions Decisions, IReadOnlyList<ProfileWeek> Weeks, IReadOnlyList<ProfileModel> Models,
     ProfileContext? LastContext, ProfileCosts Costs, IReadOnlyList<ProfileName> Names)
 {
+    /// <summary>The model a run of a member without a recorded model would use now; null without a route.</summary>
+    public ProfilePlannedModel? PlannedModel { get; init; }
+
     internal static TeamMemberProfile Build(TeamMemberActivationV1 member, IReadOnlyList<TeamMemberLogEntryV1> log,
         IReadOnlyList<TeamMemberNote> notes, IReadOnlyList<TeamMemberDecisionV1> items,
         IReadOnlyList<StudioDecisionRecord> decisions, IReadOnlyList<TeamMemberOccurrenceReceipt> ledger,
@@ -203,6 +206,7 @@ internal sealed record TeamMemberProfile(DateTime MemberSinceUtc, int Runs, int 
 internal sealed record ProfileDecisions(int Count, int Accepted, int Overridden, double? AcceptancePercent);
 internal sealed record ProfileWeek(DateTime StartUtc, int Notes, double? AcceptancePercent, double PricedUsd, int UnknownPriceSessions);
 internal sealed record ProfileModel(string Model, string? ThinkingLevel, DateTime FromUtc, DateTime? ToUtc, int Decisions);
+internal sealed record ProfilePlannedModel(string Model, string? ThinkingLevel);
 internal sealed record ProfileContext(DateTime AtUtc, IReadOnlyList<StudioDecisionSource> Sources, IReadOnlyList<string>? Omitted);
 internal sealed record ProfileCosts(double? LastSessionUsd, double? AverageSessionUsd, double ThisWeekPricedUsd,
     int ThisWeekUnknownPriceSessions, long ThisWeekTokens, long WeeklyBudgetTokens);

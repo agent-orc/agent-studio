@@ -214,10 +214,12 @@
       @if (areaViews().length > 1) {
         <app-pane-tabs class="studio-viewbar__tabs"
                        variant="header"
+                       [class.studio-viewbar__tabs--settings]="settingsTopic()"
+                       [overflow]="settingsTopic() ? 'scroll' : 'menu'"
                        [tabs]="areaViews()"
-                       [activeTabId]="navLocation().view ?? ''"
+                       [activeTabId]="settingsTopic() ?? navLocation().view ?? ''"
                        panelId="studio-main"
-                       [ariaLabel]="activeNavItem().label + ' views'"
+                       [ariaLabel]="settingsTopic() ? 'Project settings topics' : activeNavItem().label + ' views'"
                        (tabChange)="onAreaView($event)" />
       }
       <div class="studio-viewbar__actions" data-testid="studio-tab-actions">
@@ -254,7 +256,7 @@
         }
         @if (tab.kind === 'team') {
           @if (teamComponent(); as component) {
-            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
+            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'people', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
         @if (tab.kind === 'goal') {

@@ -117,6 +117,31 @@ public sealed partial class TaskServerStore
             error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)));
     }
 
+    // Both selection and the fenced update evaluate eligibility at their own timestamp.
+    private const string OneShotRunnerEligible = """
+        EXISTS (
+            SELECT 1 FROM runners r
+            JOIN runner_capabilities c ON c.runner_id = r.id AND c.capability_key = j.capability
+            WHERE r.id = $runner AND r.instance_id = $instance AND r.status = 'active'
+              AND c.advertised_instance_id = r.instance_id
+              AND c.advertised_status = 'ready' AND c.health_state = 'healthy' AND c.fresh_until > $now
+              AND (
+                  NOT EXISTS (
+                      SELECT 1 FROM runner_capabilities a
+                      WHERE a.runner_id = r.id AND a.capability_key GLOB 'provider-auth:*'
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM runner_capabilities a
+                      WHERE a.runner_id = r.id
+                        AND a.capability_key = 'provider-auth:' || json_extract(j.request_json, '$.Cli')
+                        AND a.advertised_instance_id = r.instance_id
+                        AND a.advertised_status = 'ready' AND a.health_state = 'healthy'
+                        AND a.fresh_until > $now
+                  )
+              )
+        )
+        """;
+
     public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct,
         string principal = "local", bool relayUsage = false)
     {
@@ -125,15 +150,11 @@ public sealed partial class TaskServerStore
         OneShotJobWork? result = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
-            await using var command = Command(connection, """
+            await using var command = Command(connection, $"""
                 SELECT j.id, j.capability, j.request_json FROM one_shot_jobs j
-                JOIN runners r ON r.id = $runner AND r.status = 'active'
-                JOIN runner_capabilities c ON c.runner_id = r.id AND c.capability_key = j.capability
                 WHERE j.status IN ('pending', 'claimed') AND j.expires_at > $now
                   AND (j.status = 'pending' OR j.claim_expires_at <= $now)
-                  AND c.advertised_status = 'ready' AND c.health_state = 'healthy'
-                  AND c.fresh_until > $now AND c.advertised_instance_id = r.instance_id
-                  AND r.instance_id = $instance
+                  AND {OneShotRunnerEligible}
                 ORDER BY j.created_at;
                 """, transaction, ("$runner", request.RunnerId), ("$now", Iso(UtcNow)),
                 ("$instance", request.InstanceId));
@@ -153,7 +174,7 @@ public sealed partial class TaskServerStore
             var token = Guid.NewGuid().ToString("N");
             var jobRequest = JsonSerializer.Deserialize<OneShotJobRequest>(payload)!;
             var claimedAt = UtcNow;
-            var claimed = await ExecuteAsync(connection, """
+            var claimed = await ExecuteAsync(connection, $"""
                 UPDATE one_shot_jobs AS j SET status = 'claimed', runner_id = $runner,
                     claim_instance_id = $instance,
                     claim_token = $token, claim_expires_at = $claimExpires, error = NULL,
@@ -161,15 +182,7 @@ public sealed partial class TaskServerStore
                 WHERE j.id = $id AND j.status IN ('pending', 'claimed')
                   AND j.expires_at > $now
                   AND (j.status = 'pending' OR j.claim_expires_at <= $now)
-                  AND EXISTS (
-                      SELECT 1 FROM runners r
-                      JOIN runner_capabilities c ON c.runner_id = r.id
-                       AND c.capability_key = j.capability
-                      WHERE r.id = $runner AND r.instance_id = $instance
-                        AND r.status = 'active' AND c.advertised_instance_id = r.instance_id
-                        AND c.advertised_status = 'ready' AND c.health_state = 'healthy'
-                        AND c.fresh_until > $now
-                  );
+                  AND {OneShotRunnerEligible};
                 """, ct, transaction, ("$runner", request.RunnerId),
                 ("$instance", request.InstanceId), ("$token", token),
                 ("$claimExpires", Iso(claimedAt.AddSeconds(jobRequest.TimeoutSeconds + 20))),

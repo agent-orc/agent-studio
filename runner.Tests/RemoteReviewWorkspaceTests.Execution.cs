@@ -90,14 +90,11 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         if (OperatingSystem.IsWindows()) return;
         var sha = await SeedOriginAsync();
         var fakeCodex = Path.Combine(_root, "fake-codex.sh");
-        await File.WriteAllTextAsync(fakeCodex, """
+        ExecutableScript.Write(fakeCodex, """
             #!/bin/sh
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Looks good.\nREVIEW_FINDING_RECHECK {\"id\":\"test-finding-id\",\"disposition\":\"addressed\",\"evidence\":\"README.md:1\"}\n[[ASPECT_VERDICT: status=pass; summary=Remote aspect inspected the exact subject.]]"}}'
             printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":21,"output_tokens":8,"cached_input_tokens":5}}'
             """.Replace("test-finding-id", "rfi_" + new string('a', 64), StringComparison.Ordinal));
-        File.SetUnixFileMode(
-            fakeCodex,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto(
             "aspect-code-quality",
             "code-quality",
@@ -197,7 +194,7 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var denied = canRead ? "" : "Read denied";
         var finding = status == "block" ? "Implementation cards contradict the brief."
             : "The Dossier specifies no retry when review material is unavailable.";
-        await File.WriteAllTextAsync(fakeCodex, $$$"""
+        ExecutableScript.Write(fakeCodex, $$$"""
             #!/bin/sh
             cat > '{{{capturedPrompt}}}'
             if grep -Eq 'Do not edit files or run tools|name the missing evidence|Judge completeness against that snapshot' '{{{capturedPrompt}}}' ||
@@ -215,8 +212,6 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
               printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=No contradiction found.]]"}}'
             fi
             """);
-        File.SetUnixFileMode(fakeCodex,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto(
             "aspect-concept-fit", "concept-fit", "codex", [],
             TimeoutSeconds: 30,
@@ -268,7 +263,7 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var sha = await SeedOriginAsync();
         var fakeCodex = Path.Combine(_root, "fake-codex-checkout-read.sh");
         const string failure = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
-        await File.WriteAllTextAsync(fakeCodex, $$$"""
+        ExecutableScript.Write(fakeCodex, $$$"""
             #!/bin/sh
             if [ "$3" = sandbox ]; then
                 if [ "$4" = --help ]; then
@@ -287,7 +282,6 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
             printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"cat README.md","exit_code":1,"aggregated_output":"{{{failure}}}"}}'
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed README.md; evidence_checked=README.md; missing=none]]"}}'
             """);
-        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
             ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
             CliType: "codex", Model: "gpt-5.4-mini");
@@ -325,7 +319,7 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var (baseSha, sha) = await SeedSubjectBranchAsync();
         var fakeCodex = Path.Combine(_root, "fake-codex-reviewers.sh");
         var calls = Path.Combine(_root, "reviewer-calls");
-        await File.WriteAllTextAsync(fakeCodex, $$$"""
+        ExecutableScript.Write(fakeCodex, $$$"""
             #!/bin/sh
             prompt=$(cat)
             case "$prompt" in *product.txt*) ;; *) exit 125 ;; esac
@@ -337,7 +331,6 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
             if [ "$verdict" = unavailable ]; then exit 125; fi
             printf '%s\n' "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"[[ASPECT_VERDICT: status=$verdict; classification=review; summary=Reviewed by $model; evidence_checked=product.txt; missing=product.txt contract]]\"}}"
             """);
-        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var primary = new ReviewCommandDto("aspect-requirement-fit", "requirement-fit", "codex", [],
             ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
             CliType: "codex", Model: "gpt-5.4-mini");
@@ -376,14 +369,11 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var sha = await SeedOriginAsync();
         var invocationLog = Path.Combine(_root, "aspect-invocations.log");
         var fakeCodex = Path.Combine(_root, "checkpoint-codex.sh");
-        await File.WriteAllTextAsync(
+        ExecutableScript.Write(
             fakeCodex,
             "#!/bin/sh\n"
             + $"printf 'aspect\\n' >> '{invocationLog}'\n"
             + "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Checkpointed verdict.\\\\n[[ASPECT_VERDICT: status=pass; summary=Checkpointed aspect passed.; evidence_checked=delivery diff; missing=none]]\"}}'\n");
-        File.SetUnixFileMode(
-            fakeCodex,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var commands = Enumerable.Range(1, 4)
             .Select(index => new ReviewCommandDto(
                 $"aspect-{index}",
@@ -458,16 +448,13 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var verdict = blocking
             ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field]]"
             : "[[ASPECT_VERDICT: status=pass; summary=Verified the delivery.]]";
-        await File.WriteAllTextAsync(
+        ExecutableScript.Write(
             fakeCodex,
             $$$"""
             #!/bin/sh
             cat > '{{{promptCapture}}}'
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Checked the documentation diff.\n{{{verdict}}}"}}'
             """);
-        File.SetUnixFileMode(
-            fakeCodex,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto(
             "aspect-documentation-impact",
             "documentation-impact",

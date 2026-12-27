@@ -1,5 +1,6 @@
 @if (markdownEntry()) {
-  <div class="report report--markdown" data-testid="dossier-report-markdown" role="region" tabindex="0"
+  <div #markdownRegion class="report report--markdown" [class.report--reading]="reading() !== null"
+       [style.--reading-text-size]="reading()?.size ?? null" data-testid="dossier-report-markdown" role="region" tabindex="0"
        [attr.aria-label]="title()" (keydown)="containScrollKeys($event)">
     <cac-markdown [attr.data-dossier-reference-scope]="projectName()" [source]="document().html"
       [resolveImageSrc]="assetResolver()" (click)="onMarkdownLink($event)" (auxclick)="onMarkdownLink($event)" />

@@ -9,6 +9,7 @@ Imports via `from './features/quota'`. See [`index.ts`](./index.ts).
 **Components**:
 
 - `QuotaForecastPanelComponent`: CLI Management "Quota forecast" section (AGT-3001): per CLI the 48 h weekly curve, the 3-hour rate, the time of 100 %, the reset, a session gauge, and the armed fallback when 100 % comes first. Data from `/api/cli/quota/history`.
+- `ClaudeParallelLimitComponent` (`app-claude-parallel-limit`): the shared limit of heavy Claude attempts over all hosts, with the live count and the form to change it, below the usage caps (AGT-5482). Data from `/api/cli/quota/claude-parallel-limit`.
 - `QuotaCurveComponent`: the SVG weekly curve used by the forecast panel, with a hover crosshair and a visually hidden table view.
 - `WorkspaceQuotaBannerComponent` (`app-workspace-quota-banner`): acute workspace quota warning (80 %), stop (100 %), or all hosting slots in use below the Studio navigation row; hidden at normal use and under an owner override.
 - `WorkspaceQuotaComponent` (`app-workspace-quota`): workspace or project quota usage, limits, dated daily trend, and the owner editor and override. Not in the barrel: hosts import it by path inside `@defer`, so it stays out of the initial bundle.

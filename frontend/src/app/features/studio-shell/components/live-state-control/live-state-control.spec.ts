@@ -3,6 +3,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { UpdateClientService } from '../../../../services/update.service';
 import { LiveStateControlComponent, type LiveBuild } from './live-state-control';
 
@@ -94,6 +95,61 @@ describe('LiveStateControlComponent', () => {
     await fixture.whenStable();
     host.querySelector<HTMLButtonElement>('[data-testid="studio-live-open-delivery"]')!.click();
     expect(delivery).toHaveBeenCalledTimes(1);
+  });
+
+  const UNVERIFIED = { project: 'demo', developState: 'inconclusive', lineStop: null,
+    lastGreenSha: '8e942d64d731aec8a95568eea5f67f2616426fb4',
+    pendingWindow: { tipSha: 'a441d473b2abab1d759de416146a045b3513441f', openedAtUtc: '2026-12-26T20:23:51+00:00',
+      admissionReason: 'Waiting 00.11:22:08: coding slots 4/5 in use, above the post-merge share of 50%', starved: true } };
+  const text = (host: HTMLElement, id: string) => host.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
+
+  it('says that develop is not verified and why the next full run waits, without alarming the button', async () => {
+    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT }, [UNVERIFIED]);
+    expect(trigger()?.textContent?.trim()).toBe('Live 0.9.5');
+    expect(host.querySelector('[data-testid="studio-live-state"]')?.getAttribute('data-tone')).toBe('success');
+    trigger()!.click();
+    await fixture.whenStable();
+    expect(text(host, 'board-develop-state')).toBe('Develop not verified');
+    expect(text(host, 'studio-live-develop')).toContain('Last green 8e942d64d731');
+    expect(text(host, 'studio-live-develop-waits'))
+      .toBe('Next full run: Waiting 00.11:22:08: coding slots 4/5 in use, above the post-merge share of 50%');
+  });
+
+  it('keeps the live button quiet for a red develop without a line stop', async () => {
+    const { host } = await setup({ version: '0.9.5', commit: COMMIT }, [{ ...UNVERIFIED, developState: 'red', quarantinedCount: 1 }]);
+    expect(host.querySelector('[data-testid="studio-live-state"]')?.getAttribute('data-tone')).toBe('success');
+  });
+
+  it('does not paint the button green when it names the unverified develop itself', async () => {
+    const { host, trigger } = await setup(null, [UNVERIFIED]);
+    expect(trigger()?.textContent?.trim()).toBe('Develop not verified');
+    expect(host.querySelector('[data-testid="studio-live-state"]')?.getAttribute('data-tone')).toBe('neutral');
+  });
+
+  it('shows no waiting line while develop is green', async () => {
+    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT }, [{ ...UNVERIFIED, developState: 'green' }]);
+    trigger()!.click();
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="studio-live-develop-waits"]')).toBeNull();
+  });
+
+  it('closes the panel and releases its Escape entry when a refresh removes the button', async () => {
+    const { fixture, host, trigger } = await setup(null, [UNVERIFIED]);
+    const modalStack = TestBed.inject(ModalStackService);
+    trigger()!.click();
+    await fixture.whenStable();
+    expect(modalStack.topId()).toBe('live-state');
+    // A project change refreshes at once, like the 30 second poll.
+    fixture.componentRef.setInput('project', 'other');
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController).expectOne('/api/develop-states').flush([UNVERIFIED]);
+    await fixture.whenStable();
+    expect(trigger()).toBeNull();
+    expect(modalStack.depth()).toBe(0);
+    fixture.componentRef.setInput('build', { version: '0.9.5', commit: COMMIT });
+    await fixture.whenStable();
+    expect(trigger()?.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('[data-testid="studio-live-panel"]')).toBeNull();
   });
 
   it('renders nothing without a live commit or a develop state', async () => {

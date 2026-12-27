@@ -68,6 +68,7 @@ public sealed class RemoteReviewDaemon
         // Refuse claims before any background work starts if this host cannot
         // provide an absolute, writable source cache directory.
         HostSourceObjectCache.EnsureRoot();
+        await using var sourceMaintenance = HostSourceCacheMaintenance.StopWithDaemon();
         await using var idleWatchdog = new DaemonIdleWatchdog(
             _log,
             TimeSpan.FromMinutes(_options.IdleWatchdogMinutes));

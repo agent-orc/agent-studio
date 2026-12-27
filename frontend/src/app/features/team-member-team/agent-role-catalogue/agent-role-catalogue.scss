@@ -8,7 +8,6 @@
   padding: var(--studio-compat-space-8);
 }
 
-h2 { @include team.section-heading; }
 .team-row { @include team.panel; @include team.row; }
 .team-row small { display: block; color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
 .team-actions { @include team.actions; }

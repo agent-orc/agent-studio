@@ -38,6 +38,17 @@ describe('TeamMemberSessionsComponent', () => {
     ]);
   });
 
+  it('shows each refused answer with a link to its stored text', () => {
+    const { host } = render([{ ...session('a', 'failed', 'response-schema-invalid'), refusedAnswers: [
+      { id: 'one', atUtc: '2026-12-27T03:01:00Z', detail: '$.figures[0].value: number expected', url: '/answers/one' },
+      { id: 'two', atUtc: '2026-12-27T03:02:00Z', detail: '$.items: list expected', url: null },
+    ] }, session('b', 'failed', 'response-schema-invalid')]);
+    const lines = Array.from(host.querySelectorAll('p'), line => line.textContent?.replace(/\s+/g, ' ').trim());
+    expect(lines).toEqual(['03:01 The answer had the wrong format: $.figures[0].value: number expected Open answer',
+      '03:02 The answer had the wrong format: $.items: list expected', 'The answer had the wrong format.']);
+    expect(Array.from(host.querySelectorAll('a'), link => link.getAttribute('href'))).toEqual(['/answers/one']);
+  });
+
   it('keeps a row when a refresh adds a newer session', () => {
     const { fixture, host } = render([session('a', 'admitted')]);
     const row = host.querySelector('li');

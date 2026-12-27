@@ -15,7 +15,8 @@ const PAGES = [
   { name: 'operations', hash: '#/operations', ready: 'run-operations', figure: 'run-tile-escalations-value', lane: null },
   { name: 'decisions', hash: '#/decisions', ready: 'decisions-area', figure: 'decisions-lane-sum', lane: null },
   { name: 'goals', hash: '#/workspace/team/goals', ready: 'workspace-goals', figure: 'workspace-goals-meta', lane: null },
-  { name: 'team', hash: '#/workspace/team', ready: 'team-page', figure: 'team-pool', lane: null },
+  { name: 'team', hash: '#/workspace/team', ready: 'team-page', figure: null, lane: null },
+  { name: 'team-manage', hash: '#/workspace/team?tab=manage', ready: 'team-page', figure: 'team-pool', lane: null },
 ] as const;
 
 const capture = process.env.FIRST_LOAD_CAPTURE;
@@ -83,7 +84,9 @@ async function expectRealNumbers(page: Page, target: typeof PAGES[number], board
   const main = page.getByTestId('studio-main');
   await expect(main.getByTestId('first-load-skeleton')).toHaveCount(0, { timeout: 45_000 });
   await expect(main.getByTestId('first-load-failed')).toHaveCount(0);
-  await expect(page.getByTestId(target.figure).first()).toContainText(/\d/, { timeout: 15_000 });
+  // People lists members and has no figure of its own; the token sums of the Team page are on Manage.
+  if (target.figure) await expect(page.getByTestId(target.figure).first()).toContainText(/\d/, { timeout: 15_000 });
+  else await expect(page.getByTestId('team-chart')).toBeVisible({ timeout: 15_000 });
   if (target.lane) await expect(page.getByTestId(target.figure)).toHaveText(String(board[target.lane].length));
   // The navigation has no retry of its own: the board's next regular read (30 s) brings its counter back.
   await expect(page.getByTestId('studio-nav-count-taskboard')).toHaveText(/\d/, { timeout: 40_000 });

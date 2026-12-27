@@ -391,6 +391,37 @@ uncreatable root stops the daemon with the path and cause. Source materializatio
 failures during an attempt report `ReviewInfra/SourceUnavailable` with the
 repository and cache paths, rather than being mistaken for a lost worker.
 
+### Host source cache maintenance
+
+A warm copy is fast only when the cache entry has a reachability bitmap;
+without one Git enumerates the whole history for every review. After a copy has
+been handed out, the host therefore runs
+`git repack -a -d --write-bitmap-index` on the entry when it has no bitmap (every
+newly created entry) or at least 8 packs. Each later load adds one pack. The
+review that triggers the repack does not wait for it.
+
+- **Leases.** `<entry>.lock` is held shared by copies, so copies of one entry run
+  together. Load, repack and eviction hold it exclusively. A repack waits for
+  running copies, and copies that start during a repack wait for it.
+- **Proof.** A repack changes the object generation. The host rewrites the
+  `source-verified` proofs that were valid before it, so verified commits are not
+  checked again. Commits without a valid proof keep the full object check.
+- **Failure.** A repack ends after 30 minutes, on an error, or when the review or
+  gate daemon stops. The entry stays usable, the next copy asks again, and the
+  next repack first removes the temporary files. An entry whose copy fails and
+  that `git fsck` finds damaged is still discarded and loaded again.
+
+The daemon writes these lines to standard error:
+
+| Line | Fields |
+|---|---|
+| `host_source_cache_ready` | `bytes`, `ready_ms`, `cache_wait_ms`, `validation_ms`, `copy_import_ms` and `checkout_ms`, then `enumerate_ms` (time Git spent on the object enumeration of this copy, `-1` when Git reported none), `packs` and `bitmap` (`true` or `false`), the state of the entry the copy was made from |
+| `host_source_cache_repacked` | `packs_before`, `ms`, then `packs` after the repack and `entry` |
+| `host_source_cache_repack_failed` | `entry` and `reason` |
+
+A repeated `bitmap=false` for the same repository means that the repack does not
+finish; look for `host_source_cache_repack_failed`.
+
 ## Concept brief and Dossier evidence
 
 Concept-fit review records the authored brief version from
@@ -1920,8 +1951,10 @@ green results of identical commands and runs the rest
 Agent aspects always run again. The per-host `.verify-cache` store is gone.
 Workspace retention still removes old directories of it. Dependency
 preparation keeps its separate cache contract, and is skipped only when every
-pending tool step is reused. Reattachment within the same live attempt keeps
-its checkpoint.
+pending tool step is reused. The report then carries no preparation evidence
+and may still end as `Pass`
+([rule](../contracts/review-plane.md#verification-receipts-agt-4753)).
+Reattachment within the same live attempt keeps its checkpoint.
 
 Before that per-card retry runs, the fleet-wide cause breaker
 (`backend/Features/Runner/CauseBreaker/`, AGT-W57) counts the failure by its

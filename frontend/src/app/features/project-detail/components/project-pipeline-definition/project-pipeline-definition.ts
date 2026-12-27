@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
@@ -28,7 +30,7 @@ export function pipelineValidationStatus(valid: boolean, issueCount: number): { 
 @Component({
   selector: 'app-project-pipeline-definition',
   standalone: true,
-  imports: [PendingButtonDirective, ProjectDeployStepsFormComponent, ProjectPipelineDiagramComponent, StatusIndicatorComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, PendingButtonDirective, ProjectDeployStepsFormComponent, ProjectPipelineDiagramComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-pipeline-definition.html',
   styleUrl: './project-pipeline-definition.scss',

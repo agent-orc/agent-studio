@@ -1,5 +1,5 @@
 import { DatePipe, TitleCasePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { teamMemberReasonLabel } from '../team-member-reasons';
 import type { TeamMemberSheetSession } from '../team-member-team-view/team-member-team.model';
@@ -19,5 +19,11 @@ const TONES: Partial<Record<string, StatusTone>> = { claimed: 'running', complet
 export class TeamMemberSessionsComponent {
   readonly sessions = input.required<readonly TeamMemberSheetSession[]>();
   protected readonly reasonLabel = teamMemberReasonLabel;
+  /** The end reason is left out when a refused answer or the last skip reason already says it. */
+  protected readonly rows = computed(() => this.sessions().map(session => ({
+    ...session,
+    endReason: session.reason === session.noCalls.at(-1)?.reason
+      || session.reason === 'response-schema-invalid' && session.refusedAnswers?.length ? null : session.reason,
+  })));
   protected readonly tone = (state: string): StatusTone => TONES[state] ?? 'neutral';
 }

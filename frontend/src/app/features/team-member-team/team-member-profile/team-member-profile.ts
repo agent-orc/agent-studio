@@ -19,6 +19,8 @@ export interface TeamMemberProfile {
   decisions: { count: number; accepted: number; overridden: number; acceptancePercent: number | null };
   weeks: { startUtc: string; notes: number; acceptancePercent: number | null; pricedUsd: number; unknownPriceSessions: number }[];
   models: { model: string; thinkingLevel: string | null; fromUtc: string; toUtc: string | null; decisions: number }[];
+  /** The model of a member that never ran, as its route would choose it now. */
+  plannedModel?: { model: string; thinkingLevel: string | null } | null;
   lastContext: { atUtc: string; sources: ReadSource[]; omitted: string[] | null } | null;
   costs: { lastSessionUsd: number | null; averageSessionUsd: number | null; thisWeekPricedUsd: number;
     thisWeekUnknownPriceSessions: number; thisWeekTokens: number; weeklyBudgetTokens: number };

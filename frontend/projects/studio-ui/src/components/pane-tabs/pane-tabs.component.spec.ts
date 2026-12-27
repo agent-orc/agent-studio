@@ -272,4 +272,25 @@ describe('PaneTabsComponent (smoke)', () => {
     expect(inlineTabs.map(tab => tab.dataset['testid'])).toEqual(['tab-overview']);
     expect(inlineTabs.map(tab => tab.tabIndex)).toEqual([0]);
   });
+
+  it('keeps every tab in a scrolling strip and reveals the active one', async () => {
+    await TestBed.configureTestingModule({
+      imports: [PaneTabsComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(PaneTabsComponent);
+    fixture.componentRef.setInput('tabs', [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }, { id: 'three', label: 'Three' }]);
+    fixture.componentRef.setInput('activeTabId', 'one');
+    fixture.componentRef.setInput('panelId', 'test-panel');
+    fixture.componentInstance.availableWidth.set(100);
+    fixture.componentInstance.measuredTabWidths.set({ one: 80, two: 80, three: 80 });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.overflowTabs()).toHaveLength(2);
+
+    fixture.componentRef.setInput('overflow', 'scroll');
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelectorAll('[role="tablist"] [role="tab"]')).toHaveLength(3);
+    expect(host.querySelector('[data-testid="pane-tabs-overflow"]')).toBeNull();
+  });
 });

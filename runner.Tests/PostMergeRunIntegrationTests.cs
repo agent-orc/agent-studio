@@ -47,11 +47,8 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             capabilities: [git]
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
-        File.WriteAllText(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
+        ExecutableScript.Write(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
             + "touch \"$TMPDIR/prepared\"\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite
-                | UnixFileMode.UserExecute);
         await Git(seed, "add", ".");
         await Git(seed, "commit", "--quiet", "-m", "first");
         await Git(seed, "push", "--quiet", origin, "develop");
@@ -149,9 +146,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             capabilities: [git]
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
-        File.WriteAllText(prepare, "#!/bin/sh\ntrue\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(prepare, "#!/bin/sh\ntrue\n");
         File.WriteAllText(Path.Combine(seed, "suite.sh"), "#!/bin/sh\necho attempt >> attempts\nexit 0\n");
         await Git(seed, "add", ".");
         await Git(seed, "commit", "--quiet", "-m", "base");
@@ -226,9 +221,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             capabilities: [git]
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
-        File.WriteAllText(prepare, "#!/bin/sh\ntrue\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(prepare, "#!/bin/sh\ntrue\n");
         // Exercise real command dispatch while keeping the fixture independent of an SDK invocation.
         File.WriteAllText(Path.Combine(seed, "suite.sh"),
             "#!/bin/sh\ncase \"$*\" in *\"dotnet build\"*) exit 0;; esac\necho attempt >> attempts\n"
@@ -312,9 +305,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             capabilities: [git]
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
-        File.WriteAllText(prepare, "#!/bin/sh\ntrue\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(prepare, "#!/bin/sh\ntrue\n");
         File.WriteAllText(Path.Combine(seed, "suite.sh"), "echo '  Failed Product.Tests.Isolated [1 ms]'\nexit 1\n");
         var definition = ProjectDefinitionReader.ReadWorkspace(seed);
         Assert.True(definition.IsValid, string.Join("; ", definition.Issues.Select(issue => issue.Message)));

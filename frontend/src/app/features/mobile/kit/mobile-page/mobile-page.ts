@@ -3,8 +3,9 @@ import { ChangeDetectionStrategy, Component, inject, input, output } from '@angu
 import { MOBILE_MENU } from '../mobile-menu';
 
 /**
- * Frame of one phone page: title, one line below it, the content slot, an
- * optional back button and a sticky action area (`[mobileActions]`).
+ * Frame of one phone page: title, one line below it (the `lead` text, or the
+ * `[mobileLead]` slot for a line with a status), the content slot, an optional
+ * back button and a sticky action area (`[mobileActions]`).
  */
 @Component({
   selector: 'app-mobile-page',

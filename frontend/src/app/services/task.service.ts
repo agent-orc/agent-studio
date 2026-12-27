@@ -2607,11 +2607,19 @@ export class TaskService {
     );
   }
 
-  /** Read the newest orchestrator events across every watched project. */
-  getGlobalOrchestratorFeed() {
+  /** Read the newest orchestrator events across every watched project. A known `etag` answers 304 when nothing changed. */
+  getGlobalOrchestratorFeed(etag: string | null = null) {
     return this.http.get<import('../features/orchestrator').GlobalOrchestratorFeedResponse>(
       `${this.baseUrl}/runner/orchestrator-feed`,
+      { headers: etag ? new HttpHeaders({ 'If-None-Match': etag }) : undefined, observe: 'response' },
     );
+  }
+
+  /** Read the full text of a feed entry the list marked `truncated`. */
+  getOrchestratorFeedEntry(entry: import('../features/orchestrator').OrchestratorLogEntry) {
+    return this.http.get<{ summary: string; reasoning: string | null }>(`${this.baseUrl}/runner/orchestrator-feed/entry`, {
+      params: { project: entry.project ?? '', ts: entry.ts, topic: entry.topic, textId: entry.textId ?? '' },
+    });
   }
 
   getOperationalStalls() {

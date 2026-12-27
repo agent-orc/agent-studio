@@ -5,7 +5,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { UpdateClientService } from '../../../../services/update.service';
 import { UpdateVersionBadgeComponent } from '../../../update';
-import { developDetail, developLabel, developStateKnown, developTone, readDevelopState } from '../develop-state-indicator/develop-state';
+import { developDetail, developLabel, developStateKnown, developTone, developWaitReason, readDevelopState } from '../develop-state-indicator/develop-state';
 
 /** The fields of `GET /api/system/version` the header reads. */
 export interface LiveBuild {
@@ -49,6 +49,7 @@ export class LiveStateControlComponent {
   readonly developLabel = computed(() => developLabel(this.develop()));
   readonly developTone = computed(() => developTone(this.develop()));
   readonly developDetail = computed(() => developDetail(this.develop()));
+  readonly developWaitReason = computed(() => developWaitReason(this.develop()));
 
   /** A build only counts as live when it reports a commit. */
   readonly live = computed(() => {
@@ -76,9 +77,15 @@ export class LiveStateControlComponent {
     if (base) return alert ? `${base} · ${alert}` : base;
     return alert ?? (this.developKnown() ? this.developLabel() : null);
   });
-  readonly tone = computed<StatusTone>(() => this.develop()?.lineStop ? 'danger'
-    : this.versionDiffers() ? 'warning'
-    : this.developKnown() ? this.developTone() : 'success');
+  /** An unverified develop does not affect the live version, so it leaves the button of a live build alone. */
+  readonly tone = computed<StatusTone>(() => {
+    const develop = this.develop();
+    if (develop?.lineStop) return 'danger';
+    if (this.versionDiffers()) return 'warning';
+    if (!this.developKnown()) return 'success';
+    const unverified = develop?.developState === 'red' || develop?.developState === 'inconclusive';
+    return this.live() && unverified ? 'success' : this.developTone();
+  });
   readonly accessibleName = computed(() => `${this.label()}. ${this.open() ? 'Hide' : 'Show'} live state`);
 
   constructor() {
@@ -90,6 +97,8 @@ export class LiveStateControlComponent {
         this.releaseModal = null;
       }
     });
+    // Without a label the button and its panel are gone; release the Escape entry too.
+    effect(() => { if (!this.label()) untracked(() => this.close(false)); });
     // The Update Center drawer replaces the panel when its badge opens it.
     effect(() => { if (this.update.centerOpen()) untracked(() => this.close(false)); });
     inject(DestroyRef).onDestroy(() => this.releaseModal?.());

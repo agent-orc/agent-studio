@@ -1,6 +1,6 @@
 import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, TemplateRef, viewChild, viewChildren } from '@angular/core';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, TemplateRef, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
@@ -9,13 +9,19 @@ import { holdsRight, TEAM_RELATIONS, TEAM_RIGHTS, type TeamEditorState, type Tea
 import type { TeamMemberProfile } from '../team-member-profile/team-member-profile';
 import { goalBudgetLine, matchesMemberName, shortMemberName, type TeamMemberCard } from '../team-member-team-view/team-member-team.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
-import { MEMBER_STATES, rosterMembers, rosterTiers, type RosterMember } from './team-roster.model';
+import { reportingLines, relationLine, type Box, type TierBox } from './team-roster.lines';
+import { framedTiers, MEMBER_STATES, rosterMembers, rosterTiers, type RosterMember } from './team-roster.model';
 
 interface ChartConnector {
   path: string;
-  relation: TeamRelation;
-  label: string;
+  related: boolean;
 }
+
+/** Card width and gap of the chart in rem and px, as in `.member-node` and `.tier-members`. */
+const CARD_REM = 13;
+const CARD_GAP = 12;
+/** Below this chart width (a phone) the cards take the full width and no lines are drawn. */
+const LINES_FROM_REM = 23;
 
 @Component({
   selector: 'app-team-roster',
@@ -47,7 +53,21 @@ export class TeamRosterComponent {
   protected readonly members = computed(() => rosterMembers(this.cards(), this.team()));
   protected readonly memberNames = computed(() => new Map(this.members().map(member => [member.id, member.name])));
   protected readonly relations = computed(() => this.team()?.definition.relations ?? []);
-  protected readonly tiers = computed(() => rosterTiers(this.members(), this.relations(), this.departmentIds()));
+  protected readonly tiers = computed(() => rosterTiers(
+    this.members().map(member => ({ ...member, name: this.cardName(member) })), this.relations()));
+  /** The number of cards that fit into one line; 0 when the rows stack without lines. */
+  protected readonly cardsPerLine = signal(0);
+  protected readonly stacked = computed(() => this.cardsPerLine() === 0);
+  protected readonly rows = computed(() => {
+    const tiers = this.tiers();
+    const framed = framedTiers(tiers, this.cardsPerLine());
+    return tiers.map((tier, index) => ({ ...tier, framed: !this.stacked() && framed[index],
+      grouped: (this.stacked() || framed[index]) && (tier.detached || tier.groups.length > 1),
+      lanes: framed[index] ? 1 : Math.max(1, new Set(tier.groups.flatMap(group => group.managers)).size) }));
+  });
+  /** Named on the cards only when the members work for different projects. */
+  private readonly severalProjects = computed(() => new Set(this.cards().flatMap(({ entry }) =>
+    entry.activation?.place?.kind === 'project' ? [entry.activation.place.id] : [])).size > 1);
   protected readonly selected = computed<RosterMember | undefined>(() => this.members().find(member => member.id === this.selectedId())
     ?? this.members().find(member => member.card) ?? this.members()[0]);
   protected readonly filtered = computed(() => {
@@ -68,7 +88,6 @@ export class TeamRosterComponent {
   protected readonly rightLabels = TEAM_RIGHTS;
   protected readonly connections = signal<ChartConnector[]>([]);
   private readonly chart = viewChild<ElementRef<HTMLElement>>('chart');
-  private readonly nodes = viewChildren<ElementRef<HTMLElement>>('node');
 
   constructor() {
     effect(onCleanup => {
@@ -91,39 +110,45 @@ export class TeamRosterComponent {
     afterRenderEffect({ read: onCleanup => {
       const chart = this.chart()?.nativeElement;
       if (!chart) return;
-      const nodes = this.nodes().map(node => node.nativeElement);
+      this.rows();
       const relations = this.relations();
-      const names = this.memberNames();
       const selected = this.selected()?.id;
-      const observer = new ResizeObserver(() => this.draw(chart, nodes, relations, names, selected));
+      const observer = new ResizeObserver(() => this.draw(chart, relations, selected));
       observer.observe(chart);
-      for (const node of nodes) observer.observe(node);
+      for (const part of chart.querySelectorAll('h2, [data-member-id]')) observer.observe(part);
       onCleanup(() => observer.disconnect());
     } });
   }
 
-  private draw(chart: HTMLElement, nodes: HTMLElement[], relations: TeamRelation[],
-    names: ReadonlyMap<string, string>, selected: string | undefined): void {
+  private draw(chart: HTMLElement, relations: readonly TeamRelation[], selected: string | undefined): void {
+    const style = getComputedStyle(chart);
+    const width = chart.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    this.cardsPerLine.set(width < LINES_FROM_REM * rem ? 0 : Math.floor((width + CARD_GAP) / (CARD_REM * rem + CARD_GAP)));
+    if (this.stacked()) {
+      this.connections.set([]);
+      return;
+    }
     const origin = chart.getBoundingClientRect();
-    const positions = new Map(nodes.map(node => {
-      const rect = node.getBoundingClientRect();
-      return [node.dataset['memberId'], {
-        x: rect.left + rect.width / 2 - origin.left, top: rect.top - origin.top, bottom: rect.bottom - origin.top,
-      }] as const;
+    const box = (element: Element): Box => {
+      const rect = element.getBoundingClientRect();
+      const [left, top] = [rect.left - origin.left - chart.clientLeft, rect.top - origin.top - chart.clientTop];
+      return { left, top, right: left + rect.width, bottom: top + rect.height };
+    };
+    const rows = this.rows();
+    const tiers = [...chart.querySelectorAll<HTMLElement>('.tier')].map((tier, index): TierBox => ({
+      label: box(tier.querySelector('h2')!),
+      body: box(tier.querySelector('.tier-members')!),
+      cards: new Map([...tier.querySelectorAll<HTMLElement>('[data-member-id]')].map(node => [node.dataset['memberId']!, box(node)])),
+      framed: rows[index]?.framed ?? false,
     }));
-    this.connections.set(relations.flatMap(relation => {
-      const reporting = relation.kind === 'reports-to';
-      if (!reporting && relation.from !== selected && relation.to !== selected) return [];
-      const from = positions.get(relation.from);
-      const to = positions.get(relation.to);
-      if (!from || !to || from === to) return [];
-      const [upper, lower] = from.top <= to.top ? [from, to] : [to, from];
-      const mid = (upper.bottom + lower.top) / 2;
-      const path = from.top === to.top
-        ? `M ${from.x} ${from.bottom} V ${from.bottom + 12} H ${to.x} V ${to.bottom}`
-        : `M ${upper.x} ${upper.bottom} V ${mid} H ${lower.x} V ${lower.top}`;
-      return [{ path, relation, label: `${names.get(relation.from)} · ${TEAM_RELATIONS[relation.kind]} · ${names.get(relation.to)}` }];
-    }));
+    const managers = new Map(rows.flatMap(row => row.groups.flatMap(group =>
+      group.members.map(member => [member.id, row.detached ? [] : group.managers] as const))));
+    const related = relations.filter(relation => relation.kind !== 'reports-to' && (relation.from === selected || relation.to === selected));
+    this.connections.set([
+      ...tiers.slice(1).flatMap((tier, index) => reportingLines(tiers[index], tier, managers)).map(path => ({ path, related: false })),
+      ...related.flatMap(relation => relationLine(tiers, relation.from, relation.to) ?? []).map(path => ({ path, related: true })),
+    ]);
   }
 
   protected select(id: string): void {
@@ -136,15 +161,28 @@ export class TeamRosterComponent {
     return entry?.activation?.name ? shortMemberName(member.name, entry.activation.roleId ?? entry.id, member.role) : member.name;
   }
 
-  protected place(member: RosterMember, inChart = false): string {
+  protected place(member: RosterMember): string {
     const place = member.card?.entry.activation?.place;
     const workspace = this.workspace();
     if (place?.kind === 'project') {
       const project = workspace.projects.find(row => row.id === place.id);
       return project?.shortCode || project?.displayName || place.id;
     }
-    if (place?.kind === 'workspace') return inChart ? '' : workspace.displayName;
+    if (place?.kind === 'workspace') return workspace.displayName;
     return place?.kind === 'installation' || !member.card ? 'Installation' : '';
+  }
+
+  /** The name without the project, which the card shows behind the role or not at all. */
+  private cardName(member: RosterMember): string {
+    const end = ' · ' + this.place(member);
+    return member.card?.entry.activation?.place?.kind === 'project' && member.name.endsWith(end)
+      ? member.name.slice(0, -end.length) : member.name;
+  }
+
+  protected cardRole(member: RosterMember): string {
+    const inProject = member.card?.entry.activation?.place?.kind === 'project';
+    return [member.role, this.departmentIds().has(member.id) ? 'Department' : '',
+      inProject && this.severalProjects() ? this.place(member) : ''].filter(Boolean).join('\u00a0· ');
   }
 
   protected status(member: RosterMember) {
@@ -154,6 +192,13 @@ export class TeamRosterComponent {
 
   protected model(member: RosterMember) {
     return this.profiles().get(member.id)?.models.find(model => model.toUtc === null);
+  }
+
+  /** The last used model, the planned one before the first run, or the category while no profile is known. */
+  protected modelLine(member: RosterMember): string | null {
+    const profile = this.profiles().get(member.id);
+    if (!profile) return this.modelCategory(member) ?? null;
+    return this.model(member)?.model ?? (profile.plannedModel ? profile.plannedModel.model + ' planned' : null);
   }
 
   protected modelCategory(member: RosterMember): string | null | undefined {

@@ -1779,7 +1779,7 @@ public static class TaskServerEndpoints
             statusCode: StatusCodes.Status426UpgradeRequired),
         TaskServerProtocolException protocol => Results.Json(
             new ApiError("protocol-unsupported", protocol.Message), statusCode: StatusCodes.Status426UpgradeRequired),
-        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
+        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message, conflict.Detail)),
         ReviewPackageConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
         KeyNotFoundException => Results.NotFound(new ApiError("not-found", exception.Message)),
         TaskSummaryValidationException => Results.BadRequest(new ApiError(TaskSummaryText.TooLongCode,

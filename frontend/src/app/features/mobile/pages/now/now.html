@@ -1,1 +1,102 @@
-<app-mobile-page title="Now" lead="This page is being built." [back]="subPage()" (backRequest)="up()" data-testid="mobile-page-now" />
+<app-mobile-page title="Now" data-testid="mobile-page-now">
+  @if (response()) {
+    <p mobileLead class="m-lead m-meta" role="status" data-testid="mobile-now-state">
+      @if (failed()) {
+        <app-status-indicator tone="neutral" label="Could not refresh." [compact]="true" />
+        <span>This is from {{ age() }}.</span>
+      } @else {
+        @if (checksMissing()) {
+          <app-status-indicator tone="neutral" label="Some checks do not answer." [compact]="true" />
+        } @else if (problems().length === 0) {
+          <app-status-indicator tone="success" label="Everything runs." [compact]="true" />
+        }
+        <span>Updated {{ age() }}.</span>
+      }
+    </p>
+  }
+  @if (response(); as now) {
+    @for (problem of problems(); track problem.text) {
+      <a class="m-card m-card--warning now-problem" [href]="problem.target" data-testid="mobile-now-problem">
+        <app-status-indicator [tone]="problem.level === 'broken' ? 'danger' : 'warning'" [label]="problem.text" [compact]="true" [wrap]="true" />
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </a>
+    }
+
+    <div class="m-tiles" data-testid="mobile-now-counts">
+      <div class="m-tile"><b>{{ now.counts?.running ?? '–' }}</b>running</div>
+      <div class="m-tile"><b>{{ now.counts?.waiting ?? '–' }}</b>waiting</div>
+      <div class="m-tile"><b>{{ now.counts?.finishedToday ?? '–' }}</b>finished today</div>
+    </div>
+
+    <article class="m-card" data-testid="mobile-now-days">
+      <p class="m-meta" aria-live="polite">{{ shownDay()?.text ?? 'Finished cards, last 7 days' }}</p>
+      @if (now.days) {
+        <div class="m-days" role="group" aria-label="Finished cards, last 7 days">
+          @for (day of days(); track day.date) {
+            <button type="button" class="now-day" [attr.aria-label]="day.text" [attr.aria-pressed]="day === shownDay()"
+                    data-testid="mobile-now-day" (click)="toggleDay(day.date)">
+              <i [class.on]="day.today" [style.height.%]="day.percent"></i>
+            </button>
+          }
+        </div>
+        <div class="m-daynames" aria-hidden="true">
+          @for (day of days(); track day.date) { <span [class.now-dayname--shown]="day === shownDay()">{{ day.short }}</span> }
+        </div>
+      } @else {
+        <p>These numbers are not available right now.</p>
+      }
+    </article>
+
+    <h2 class="m-section">Running</h2>
+    @if (running().length > 0) {
+      <div class="m-list" data-testid="mobile-now-running">
+        @for (row of running(); track row.card.key) {
+          <div class="m-row now-row">
+            <div>
+              <h3><button type="button" class="now-row__open" aria-haspopup="dialog" data-testid="mobile-now-card" (click)="openCard(row.card)">{{ row.card.title }}</button></h3>
+              <div class="m-steps" aria-hidden="true">
+                @for (segment of segments; track segment) { <i [class.done]="segment <= row.done"></i> }
+              </div>
+              <p>{{ row.line }}</p>
+            </div>
+          </div>
+        }
+      </div>
+      @if (moreRunning() > 0) { <p class="m-meta">And {{ moreRunning() }} more.</p> }
+    } @else {
+      <p class="m-card" data-testid="mobile-now-idle">{{ now.running ? 'Nothing runs right now.' : 'Running work is not available right now.' }}</p>
+    }
+
+    <article class="m-card" data-testid="mobile-now-version">
+      <p class="m-meta">Last version</p>
+      @if (version(); as version) {
+        <h2>{{ version.name ?? 'Current version' }}</h2>
+        @if (version.line || version.healthy !== null) {
+          <p class="m-meta">
+            @if (version.healthy !== null) {
+              <app-status-indicator [tone]="version.healthy ? 'success' : 'danger'" [label]="version.healthy ? 'Runs well.' : 'Has a problem.'" [compact]="true" />
+            }
+            @if (version.line) { <span>{{ version.line }}</span> }
+          </p>
+        }
+      } @else {
+        <p>Not available right now.</p>
+      }
+    </article>
+
+    @for (row of subscriptions(); track row.provider) {
+      <article class="m-card" data-testid="mobile-now-subscription">
+        <p class="m-meta">{{ row.name }}, this week</p>
+        <h2>{{ row.usedPercent }} percent used</h2>
+        <div class="m-bar" aria-hidden="true"><i [style.width.%]="row.usedPercent > 100 ? 100 : row.usedPercent"></i></div>
+        @if (row.reset) { <p class="m-meta">{{ row.reset }}</p> }
+      </article>
+    }
+  } @else {
+    <app-mobile-state [kind]="failed() ? 'error' : 'loading'" (retry)="retry()" />
+  }
+</app-mobile-page>
+
+@if (card(); as card) {
+  <app-mobile-now-sheet [(open)]="sheetOpen" [card]="card" [clock]="clock()" [timeZone]="response()?.timeZone ?? 'UTC'" />
+}

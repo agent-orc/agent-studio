@@ -24,3 +24,36 @@
 @media (max-width: 600px) {
   .report--markdown { padding: var(--studio-spacing-3); }
 }
+
+// Reading mode of the phone reader (AGT-5396): the text size of the reader, a 16 px page margin, wide tables scroll in themselves.
+.report--markdown.report--reading {
+  padding: var(--studio-spacing-4);
+  background: transparent;
+
+  ::ng-deep .markdown-body {
+    font-size: var(--reading-text-size);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  ::ng-deep .markdown-body :is(p, li) { font-size: inherit; }
+
+  ::ng-deep .markdown-body :is(h1, h2, h3):not(:first-child) { margin-top: var(--studio-spacing-6); }
+
+  ::ng-deep .markdown-body table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-wrap: normal;
+  }
+
+  ::ng-deep .markdown-body :is(td, th) {
+    min-width: 9em;
+    word-break: normal;
+  }
+
+  ::ng-deep .markdown-body img {
+    max-width: 100%;
+    height: auto;
+  }
+}

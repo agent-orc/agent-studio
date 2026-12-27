@@ -64,6 +64,17 @@
   overflow: hidden;
 }
 
+/* A strip that scrolls inside itself keeps every tab at its own width. */
+.pane-tabs-host--scroll > .pane-tabs--header[role='tablist'] {
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar { display: none; }
+
+  > .pane-tab { flex: 0 0 auto; }
+}
+
 /* Intrinsic-size probe for every tab. It stays outside layout and interaction,
  * but uses the same typography, icons, badges, and padding as the live strip.
  * This lets the controller compare real tab width with the host width left by
