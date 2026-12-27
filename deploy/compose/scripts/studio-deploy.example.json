@@ -8,6 +8,7 @@
     "stack": "/srv/agent-studio/website",
     "engineStack": "/srv/agent-studio/engine",
     "catalogDirectory": "/srv/agent-studio/data/runtime-compatibility",
+    "sourceRepository": "/srv/agent-studio/source",
     "preflight": "/srv/agent-studio/website/preflight-start.sh",
     "buildStatusRoot": "/srv/agent-studio/deploy-build-status",
     "runnerBuildRoot": "/srv/agent-studio/runner-builds",

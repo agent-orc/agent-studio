@@ -167,6 +167,13 @@
                     data-testid="studio-phone-view" (click)="headerMoreOpen.set(false); phoneViewRequested.emit()">
               <span>Phone view</span>
             </button>
+            @for (app of subAppList; track app.id) {
+              <button type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__phone"
+                      [attr.data-testid]="'studio-sub-app-' + app.id" (click)="headerMoreOpen.set(false); subApps.enter(app.id)">
+                <span>{{ app.name }}</span>
+                @if (app.state === 'experiment') { <app-status-indicator tone="info" label="Experiment" [compact]="true" /> }
+              </button>
+            }
             <app-account-control />
           } @else if (headerCockpit.shellAccess.operator()) {
             <!-- AGT-5402: one live state button carries the running build and develop. -->

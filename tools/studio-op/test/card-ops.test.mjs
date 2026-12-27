@@ -248,6 +248,36 @@ test('exclusive on marks a card to run alone with a reason; card shows it; exclu
   assert.equal((await run(['exclusive', 'DEMO-7', 'off'], { json: false })).stdout.trim(), 'DEMO-7 was not marked to run alone.');
 });
 
+test('improvement names the loss and target of a card; --clear removes it', async t => {
+  const { run, studio, writes } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  const set = await run(['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', '20'], { json: false });
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal(set.stdout.trim(), 'DEMO-7 should reduce coding.build to 20 minutes per card; it was 29.4 on 2026-12-27.');
+  const write = studio.requests.find(request => request.path === '/api/tasks/DEMO-7/improvement');
+  assert.equal(write.method, 'PUT');
+  assert.deepEqual(write.body, { lossKey: 'coding.build', targetMinutesPerCard: 20 });
+  assert.match(write.ifMatch, /^"r\d+"$/, 'the field is a fenced card write');
+
+  const cleared = await run(['improvement', 'DEMO-7', '--clear']);
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.equal(cleared.data.improvement, null);
+  assert.deepEqual(writes().map(request => request.method), ['PUT', 'DELETE']);
+
+  const unknown = await run(['improvement', 'DEMO-7', '--loss', 'coding.unknown', '--target', '20'], { json: false });
+  assert.notEqual(unknown.code, 0);
+  assert.match(unknown.stderr, /Known keys: coding\.build/);
+});
+
+test('improvement needs a loss and a target or --clear, before any request', async t => {
+  const { run, studio } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  for (const args of [['improvement', 'DEMO-7'], ['improvement', 'DEMO-7', '--loss', 'coding.build'],
+    ['improvement', 'DEMO-7', '--target', '20'], ['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', 'few'],
+    ['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', '-1'],
+    ['improvement', 'DEMO-7', '--clear', '--target', '20'], ['improvement', '--clear']])
+    assert.equal((await run(args)).code, 2, args.join(' '));
+  assert.equal(studio.requests.length, 0);
+});
+
 test('exclusive needs on with a one-line reason or off, before any request', async t => {
   const { run, studio } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
   for (const args of [['exclusive', 'DEMO-7'], ['exclusive', 'DEMO-7', 'on'], ['exclusive', 'DEMO-7', 'on', '--reason', 'short'],

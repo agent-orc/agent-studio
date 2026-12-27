@@ -25,7 +25,9 @@ public sealed record AttemptLeaseDto(
     string? ClientId = null,
     string? LeaseInstanceId = null,
     string? AdoptedByInstanceId = null,
-    AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease = null);
+    AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease = null,
+    string? SignInPool = null,
+    AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitDto? CapacityWait = null);
 
 public sealed record ReviewSubjectDto(
     string SubjectId,

@@ -147,7 +147,7 @@
         } @else {
           <header class="proj-shell__panel-head">
             <h2 class="proj-shell__panel-title" data-testid="project-shell-panel-title">
-              <span aria-hidden="true">{{ activeItem().icon }}</span>
+              @if (activeItem().icon; as icon) { <span aria-hidden="true">{{ icon }}</span> }
               {{ activeItem().panelTitle }}
             </h2>
             <p class="proj-shell__panel-desc" data-testid="project-shell-panel-desc">

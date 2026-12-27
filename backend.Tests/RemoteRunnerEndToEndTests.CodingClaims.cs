@@ -736,4 +736,32 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(RClaimStatus.Empty, held.Status);
         Assert.Equal(HostAdmissionReasons.CeilingReached, held.AdmissionReason);
     }
+
+    /// <summary>
+    /// AGT-5502: failed calls for short card versions must not take Claude away from coding.
+    /// </summary>
+    [Fact]
+    public async Task Failing_short_versions_do_not_block_a_coding_claim()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Coding continues", "Prompt.");
+        var clock = new PauseClock();
+        var model = new StubSummaryOneShot(false);
+        using var factory = BuildFactory(summaryOneShot: model, shortVersionClock: clock);
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        // Six failures: one more than the provider circuit needs to open.
+        for (var failure = 0; failure < 6; failure++)
+            clock.Advance(await clock.NextPauseAsync());
+        await clock.NextPauseAsync();
+        Assert.Equal(7, model.Calls);
+
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "coding-host", 4242, "claude", IdempotencyKey: "short-version-failures"));
+
+        Assert.True(claimed.Status == RClaimStatus.Claimed, $"{claimed.Status}: {claimed.Message}");
+        Assert.Equal(TaskKey, claimed.JobId);
+    }
 }

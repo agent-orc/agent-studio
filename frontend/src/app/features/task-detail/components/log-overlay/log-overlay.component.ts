@@ -20,6 +20,8 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { HostAliasService } from '../../../../components/identity-chip/host-alias.service';
 import { replaceRunnerIds } from '../../../../components/identity-chip/identity-display';
 import { TaskArtifactLinksDirective } from '../task-artifact-links/task-artifact-links.directive';
+import { copyFeedback, type CopyState } from '../../../../services/copy-feedback.util';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /**
  * Modal overlay that shows the live CLI output and the parsed protocol
  * log side-by-side. Triggered from the protocol pane's "Maximize log"
@@ -31,7 +33,7 @@ import { TaskArtifactLinksDirective } from '../task-artifact-links/task-artifact
   selector: 'app-log-overlay',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ActivityLogViewComponent, TooltipDirective, TaskArtifactLinksDirective],
+  imports: [IconComponent, ActivityLogViewComponent, TooltipDirective, TaskArtifactLinksDirective],
   templateUrl: './log-overlay.component.html'
 })
 export class LogOverlayComponent implements AfterViewInit, OnDestroy {
@@ -60,7 +62,7 @@ export class LogOverlayComponent implements AfterViewInit, OnDestroy {
 
   readonly closeRequest = output<void>();
 
-  readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
+  readonly copyState = signal<CopyState>('idle');
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly dlg = viewChild<ElementRef<HTMLDialogElement>>('dlg');
@@ -103,12 +105,7 @@ export class LogOverlayComponent implements AfterViewInit, OnDestroy {
 
   formatTime(dateStr: string): string { return fmtTime(dateStr); }
 
-  copyLabel(): string {
-    const s = this.copyState();
-    if (s === 'copied') return '✓ Copied';
-    if (s === 'failed') return '⚠ Copy failed';
-    return '📋 Copy';
-  }
+  readonly copyLabel = computed(() => copyFeedback(this.copyState()));
 
   async copyProtocol(): Promise<void> {
     const text = this.log()

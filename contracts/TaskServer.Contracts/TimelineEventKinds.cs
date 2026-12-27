@@ -315,6 +315,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string ExclusiveMarkChanged = "exclusive_mark_changed";
 
+    /// <summary>
+    /// AGT-5422: the loss the card names was measured again after its deploy.
+    /// Written once per card. Details carry <c>lossKey</c>, <c>outcome</c>,
+    /// <c>targetReached</c> and <c>reason</c>.
+    /// </summary>
+    public const string ImprovementMeasured = "improvement_measured";
+
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";
     /// <summary>The task's lane changed (any move).</summary>

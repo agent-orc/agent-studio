@@ -372,6 +372,8 @@ public record CreateTaskRequest
     /// slice; omit it when the whole task body must be delivered together.
     /// </summary>
     public TaskAcceptanceScope? AcceptanceScope { get; init; }
+    /// <summary>AGT-5422: optional loss and target; the server adds the start values.</summary>
+    public SetImprovementRequest? Improvement { get; init; }
     public string? Model { get; init; }
     public string? ThinkingLevel { get; init; }
     /// <summary>

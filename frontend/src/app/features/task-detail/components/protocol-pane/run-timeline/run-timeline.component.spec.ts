@@ -84,7 +84,10 @@ describe('RunTimelineComponent (smoke)', () => {
     expect(text).toContain('Run #2 re-opened into #3 via Restart');
     expect(fixture.componentInstance.triggerLabel(runRecord(4, 'continue', 'completed', 'legacy', 1)))
       .toBe('Not recorded');
-    expect(text).toContain('🌀');
+    const clis = [...fixture.nativeElement.querySelectorAll('.run-card__cli')] as HTMLElement[];
+    const codex = clis.find((cli) => cli.getAttribute('aria-label') === fixture.componentInstance.cliLabel('codex'))!;
+    expect(codex.querySelector('app-icon')?.getAttribute('data-icon')).toBe('code');
+    expect(fixture.componentInstance.cliIcon(null)).toBeNull();
   });
 
   it('links review-trigger provenance to its report', async () => {

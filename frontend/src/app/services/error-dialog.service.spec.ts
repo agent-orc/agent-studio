@@ -31,3 +31,14 @@ describe('ErrorDialogService for an account without a project (AGT-3668)', () =>
     expect(shown(['PROJ-1'], refused)).toBe(true);
   });
 });
+
+describe('ErrorDialogService for a coded refusal (AGT-5439)', () => {
+  it('shows the server sentence instead of the code', () => {
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const dialogs = TestBed.inject(ErrorDialogService);
+    dialogs.show(new HttpErrorResponse({
+      status: 409, error: { error: 'live-run', message: 'AGT-1 has a running agent (run-7).' },
+    }));
+    expect(dialogs.activeError()?.message).toBe('AGT-1 has a running agent (run-7).');
+  });
+});

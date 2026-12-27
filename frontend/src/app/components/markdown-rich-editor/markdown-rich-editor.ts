@@ -5,18 +5,18 @@ import { htmlToMarkdown, markdownToHtml, MarkdownImageOptions } from 'coding-age
 import { shouldEmitEditorSave } from './markdown-rich-editor.guard';
 import { sessionFetch } from '../../services/session-fetch';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
-
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { DEFAULT_EDITOR_LOCK_REASON, editorSaveState, resolveEditorState, type EditorState } from './markdown-rich-editor-status';
+import { IconComponent } from '../icon/icon.component';
 
 const ATTACHMENTS_PREFIX = 'attachments/';
 
 @Component({
   selector: 'app-markdown-rich-editor',
   standalone: true,
-  imports: [FormsModule, TooltipDirective, MenuComponent, StatusIndicatorComponent],
+  imports: [IconComponent, FormsModule, TooltipDirective, MenuComponent, StatusIndicatorComponent],
   templateUrl: './markdown-rich-editor.html',
   styleUrl: './markdown-rich-editor.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
