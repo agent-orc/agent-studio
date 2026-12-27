@@ -1935,7 +1935,7 @@ stream that API tokens may read. SignalR stays closed to tokens.
 ### Push messages to registered phones (AGT-5446)
 
 A person can register a phone for push messages about new questions and stuck
-cards ([routes and rules](../operator-api.md#push-messages-to-a-phone)). No
+cards ([routes and rules](../operator-push-messages.md)). No
 phone is registered at the start, and then the server contacts none of the
 hosts below.
 
@@ -1974,7 +1974,7 @@ screen; mode `number` shows only numbers.
 bindings of the person, by the same code as the attention list. A registration
 belongs to one browser session, and an endpoint has one registration: when
 another account registers the same endpoint, the
-[earlier registration is deleted](../operator-api.md#one-registration-per-endpoint).
+[earlier registration is deleted](../operator-push-messages.md#one-registration-per-endpoint).
 Before each comparison the service deletes the registrations whose session or
 permission ended. `Push:Enabled=false` stops the service and answers the
 routes with 404, and the public demo never has them.
