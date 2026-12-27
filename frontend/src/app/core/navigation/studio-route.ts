@@ -111,9 +111,10 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     const issueId = teamMemberId === 'magazine' && workspaceId ? nonBlank(query.get('issue')) : null;
     const reportId = teamMemberId ? nonBlank(query.get('report')) : null;
     const memberSection = teamMemberId && query.get('section') === 'notes' ? 'notes' as const : null;
+    const tab = !teamMemberId && query.get('tab') === 'manage' ? 'manage' as const : null;
     const goalKey = teamMemberId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
     const skillId = teamMemberId === 'skills' ? nonBlank(query.get('skill')) : null;
-    return { kind: 'team', teamMemberId, ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
+    return { kind: 'team', teamMemberId, ...(tab ? { tab } : {}), ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
   }
   if (segments.length === 3 && segments[0] === 'goals' && segments[1] && segments[2]) {
     return { kind: 'goal', projectName: segments[1], goalKey: segments[2] };
@@ -268,9 +269,10 @@ export function teamHref(tab: TeamTab, currentHash = ''): string {
   return withRouteSegment(currentHash, teamPath(tab));
 }
 
-function teamPath({ teamMemberId, workspaceId, issueId, goalKey, reportId, memberSection, skillId }: TeamTab): string {
+function teamPath({ teamMemberId, tab, workspaceId, issueId, goalKey, reportId, memberSection, skillId }: TeamTab): string {
   const base = teamMemberId ? `/workspace/team/${encodeURIComponent(teamMemberId)}` : '/workspace/team';
   const query = new URLSearchParams();
+  if (!teamMemberId && tab) query.set('tab', tab);
   if (workspaceId) query.set('workspace', workspaceId);
   if (teamMemberId && reportId) query.set('report', reportId);
   if (teamMemberId && memberSection) query.set('section', memberSection);

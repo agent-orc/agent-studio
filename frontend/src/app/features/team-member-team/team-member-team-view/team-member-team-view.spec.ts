@@ -66,4 +66,50 @@ describe('TeamMemberTeamViewComponent', () => {
     expect(view.error()).toContain('Verify again');
     http.verify();
   });
+
+  it('asks for the second factor in the renewal row and renews once it is verified', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/workspaces/team/team-members/renew-grants';
+    view.workspaceId.set('team');
+    const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
+
+    const refused = view.manage('renew');
+    expect([view.managePending(), view.manageVerifying()]).toEqual(['renew', null]);
+    http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await refused;
+    expect([view.managePending(), view.manageVerifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect(load).not.toHaveBeenCalled();
+
+    const renewed = view.manage('renew');
+    http.expectOne(url).flush({});
+    await renewed;
+    expect(view.manageVerifying()).toBeNull();
+    expect(load).toHaveBeenCalledOnce();
+    http.verify();
+  });
+
+  it('keeps the chosen tab in the address and leads back from the role pages to Manage', () => {
+    const tabs = { open: vi.fn() };
+    const fixture = TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: tabs },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] }).createComponent(TeamMemberTeamViewComponent);
+    fixture.componentRef.setInput('workspaces', [{ id: 'ws', displayName: 'Studio', projects: [] }]);
+    fixture.componentRef.setInput('teamMemberId', 'roles');
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.team-link')!.click();
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws' });
+    fixture.componentInstance.showPage('people');
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, workspaceId: 'ws' });
+    fixture.componentRef.setInput('pageTab', 'manage');
+    fixture.componentInstance.changeWorkspace('other');
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'other' });
+  });
 });

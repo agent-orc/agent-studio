@@ -2871,8 +2871,8 @@ records the Owner's decisions for PT-14.
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants. The built-in Deployment and hosting role enters `active`
   on direct activation. Other roles use their existing shadow periods.
-  On Team, verify an authenticator or recovery code, or select Use passkey if
-  the signed-in account has one. Activate submits the current session to the
+  In Team, open Manage and select Roles. Verify an authenticator or recovery
+  code, or select Use passkey if the signed-in account has one. Activate submits the current session to the
   server. A successful activation consumes verification, and another activation
   then needs a fresh code or passkey. An unused verification expires after
   five minutes.
