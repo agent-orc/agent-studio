@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 1,
+  "id": "studio-sub-apps",
+  "title": "Sub-apps in Agent Studio, starting with the morning round",
+  "summary": "Concept for alternative user interfaces inside Agent Studio. A sub-app is a page of its own with a manifest, an address and a way back to Studio; it uses the signed-in session and the existing routes. The first one is the morning round, in which six team members report, object, answer questions and put decisions to the owner. The Dossier holds a clickable example, ten open decisions and thirteen implementation tasks; the first three give a usable round on desktop and phone.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-27T16:09:00Z",
+  "sourceTaskKeys": [
+    "AGT-5476"
+  ],
+  "relatedTaskKeys": [
+    "AGT-5157",
+    "AGT-5177",
+    "AGT-4968",
+    "AGT-5102",
+    "AGT-5166",
+    "AGT-5407",
+    "AGT-5395",
+    "AGT-5397"
+  ],
+  "buildsOn": [
+    "docs/agent-maintained-views/",
+    "docs/mobile-app/"
+  ],
+  "openDecisions": [
+    {
+      "id": "SA-D1",
+      "title": "How to build a sub-app",
+      "question": "How is a sub-app built?",
+      "options": {
+        "A": "Angular route with its own shell. Fastest usable version, full Studio components, session and second factor as they are. A change of the page needs a Studio deploy.",
+        "B": "Sandboxed frame with a read-only data bridge. An agent can change the page without a deploy. The bridge comes first, and decisions have to leave the frame.",
+        "C": "Block catalogue of the agent-maintained views. Strong checks. Neither catalogue nor renderer exists, and speech bubbles, portraits and a conversation are not blocks.",
+        "D": "Separate web app on the public API. Most freedom. Needs its own sign-in, hosting and release, and a token outside Studio."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The morning round needs decisions, second factor, chat and the phone. All four exist for a route today. The frame follows as the second kind for experiments that an agent designs (SA-13)."
+    },
+    {
+      "id": "SA-D2",
+      "title": "Where sub-apps are registered",
+      "question": "Where is a sub-app registered?",
+      "options": {
+        "A": "Manifest in code, next to the sub-app. Reviewed with the code it describes. A frame sub-app later has its manifest in the data repository.",
+        "B": "Studio data repository for all. Can change without a deploy, but can name a route that the installed version does not have.",
+        "C": "Settings page. The owner edits it; there is no review and no version."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "A route exists only in the version that carries it, so its entry belongs there."
+    },
+    {
+      "id": "SA-D3",
+      "title": "What opens at start",
+      "question": "What does Studio open by default?",
+      "options": {
+        "A": "Normal Studio, choice per device. The owner opts in per device, for example only on the phone. Same rule as decision D6 of the agent-maintained views.",
+        "B": "The morning round before noon. No choice needed; a link to the board opens later than expected.",
+        "C": "The last interface used. Simple, but a short look at an experiment changes the next start."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "An experiment must not stand in the way of work, and the phone and the desktop can differ."
+    },
+    {
+      "id": "SA-D4",
+      "title": "Who writes the round text",
+      "question": "Who writes the text of the round?",
+      "options": {
+        "A": "Each member in a short session of its own. Real knowledge and voice per member. About 13,500 tokens per text.",
+        "B": "The chief of staff writes all six. One session of about 25,000 tokens. The others only seem to speak, and cannot object.",
+        "C": "The existing reports only. No extra cost. Three of six members write once a week, and there are no questions and answers."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The owner wants people who know their field and can be questioned. Option C is the first step (SA-2) and stays the fallback."
+    },
+    {
+      "id": "SA-D5",
+      "title": "Allowance for the round",
+      "question": "Which allowance pays for the round?",
+      "options": {
+        "A": "Own allowance, working days, at most 120,000 tokens a day and project. About 510,000 tokens a week. Reports and other duties keep their budgets.",
+        "B": "Inside the weekly budgets of the members. No new allowance. The release manager has 25,000 tokens a week and would run out on the second day.",
+        "C": "Own allowance, only Monday and Thursday. About 204,000 tokens a week. No morning round on the other days."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The six weekly budgets are 435,000 tokens together, less than one week of rounds. Goal sessions already work with their own allowance (AGT-5407)."
+    },
+    {
+      "id": "SA-D6",
+      "title": "Second factor in the minutes",
+      "question": "How does the second factor work in the minutes?",
+      "options": {
+        "A": "One after the other, as each decision requires. Existing routes and rules. Two protected decisions need two confirmations.",
+        "B": "One confirmation for the whole minutes. One touch. Needs a new route that spends one confirmation on several kinds of decisions.",
+        "C": "Decisions with a second factor stay outside the round. Simplest. The most important decisions are missing."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "A confirmation is spent by one action today. Most decisions need none, so a new rule would save little."
+    },
+    {
+      "id": "SA-D7",
+      "title": "Question to the whole team",
+      "question": "What happens with a question to the whole team?",
+      "options": {
+        "A": "The chief of staff answers and names who knows more. One or two turns. Uses the handover that exists.",
+        "B": "All six answer. Six turns one after the other in one chat, about six times the cost.",
+        "C": "No question to the whole team. Only single members can be asked."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "It fits the role and the chat runs one turn at a time per project."
+    },
+    {
+      "id": "SA-D8",
+      "title": "Where character and portrait are stored",
+      "question": "Where are character and portrait stored?",
+      "options": {
+        "A": "Team file per member, portrait in the data repository. Versioned, edited like the chat model, separate per member. All hosts must read the field first.",
+        "B": "Agent role in the catalogue. Ships with Studio. Two quality leads look the same, and a change needs a deploy.",
+        "C": "Activation record, next to name and handle. One place for the identity. No version history of the text and no portrait file."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The team file already holds a setting per member (AGT-5166) and has history and review."
+    },
+    {
+      "id": "SA-D9",
+      "title": "Names of the members",
+      "question": "Which names does the round show?",
+      "options": {
+        "A": "The names the members have in Studio. The round, chat and Team page agree. The prototype names apply only where the owner renames a member.",
+        "B": "Rename the six members to the names of the prototype. The round looks like the prototype. Old handles stay as aliases.",
+        "C": "A display name only for the round. Two names for one member; an @ mention in the chat would not match."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "One name per member everywhere. A rename is one step on the Team page (AGT-4968)."
+    },
+    {
+      "id": "SA-D10",
+      "title": "End of an experiment",
+      "question": "How does an experiment end?",
+      "options": {
+        "A": "Review date after four weeks: adopt, extend or remove. Every experiment gets an answer. Adopting changes the state; removing is a card that deletes folder and entry.",
+        "B": "It stays until somebody removes it. No effort; unused interfaces pile up and must be maintained.",
+        "C": "By fixed measures, as in the agent-maintained views. Comparable, but one person's morning gives few numbers."
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The question is whether the owner still opens it after four weeks, and the owner knows that."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "SA-1",
+      "title": "Sub-apps: own address, registry and switch in Studio",
+      "summary": "Studio gets a place for alternative user interfaces: the address `#/apps/<id>`, a registry with one entry per sub-app, and a way in and out from the desktop menu and the phone menu. The owner asked for such experiments next to the normal pages. Studio still opens as before unless the person chooses a sub-app for this device. The morning round page itself follows in SA-2; until then the entry shows an empty page.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`#/apps/morning-round` opens a sub-app that replaces the Studio shell, on the desktop and on the phone, and one control leads back.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. Working decisions: SA-D1 A (Angular route with its own shell), SA-D2 A (manifest in code), SA-D3 A (Studio stays the start page). The phone view already replaces the shell the same way: `frontend/src/app/app.html` line 2 and `features/mobile/services/mobile-route.service.ts`.\n\n## Do\n\n1. Create `frontend/src/app/features/sub-apps/` with `sub-app.registry.ts`. A manifest has `id`, `name`, `icon` (path data), `owner` (role or person), `state` (`experiment` or `adopted`), `since`, `reviewOn` (date), `reads` (list of route templates), `actions` (list of route templates), `phone` (boolean) and `load` (lazy component).\n2. Register `morning-round` with state `experiment` and `reviewOn` four weeks after delivery, with an empty page.\n3. Add `sub-app-route.service.ts` for `#/apps/<id>/<sub-path>`, modelled on `MobileRouteService`: canonical address, browser Back, hash filters of other surfaces kept. An unknown id opens the normal Studio.\n4. In `frontend/src/app/app.html`, mount the sub-app root instead of the shell while its address is active, with the sign-in notice, the public demo banner and the confirm dialog, as the phone root does.\n5. Add the entries: \"Morning round\" with the label Experiment in the desktop header menu (`studio-shell.component.html`, next to the phone view entry) and in `mobile-menu.html`.\n6. Give every sub-app the same frame control \"Studio\", with \"Open at start on this device\". Store the choice in local storage under `atp.studio.sub-app.start`. Order when Studio opens: an address in the link, then this choice, then the phone rule of `mobileEntryRoute`, then the desktop. Leaving through \"Studio\" keeps the choice; the same menu clears it.\n7. Add a unit spec that a manifest has all fields, a unique id and a `reviewOn` while it is an experiment.\n8. Add rows for `docs/studio-sub-apps/index.html` to `docs/start/README.md`.\n\n## Not in this card\n\n- The normal Studio pages, the Team page and the four pages under `#/m/`.\n- The content of the morning round: SA-2.\n- Sandboxed sub-apps: SA-13.\n- The review of the experiment: card to be created on the review date, \"Decide whether the morning round stays\".\n\n## Acceptance\n\n- `#/apps/morning-round` opens at 1440 and 390 px, and \"Studio\" returns to the page before it.\n- With \"Open at start on this device\" set, a new visit without an address opens the sub-app; a visit with an address opens that address. A Playwright spec covers both.\n- Without the choice, desktop and phone open exactly as before; the specs in `frontend/e2e/mobile/` pass.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-2",
+      "title": "Morning round: start page and member pages from data Studio has today",
+      "summary": "The morning round shows the six core members with portrait, role, key figure, goals and their latest report sentence, for one project, on the desktop and on the phone. It uses only routes that exist today, so it is usable before members write texts for the round. It is read-only. Decisions and minutes follow in SA-3, the written round texts in SA-6.",
+      "dependsOn": [
+        "SA-1"
+      ],
+      "promptMarkdown": "## Goal\n\nThe owner opens the morning round of one project and sees six figures, six people with one sentence each, and one page per person.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. The example is the agreed layout. No new backend route is needed for this step.\n\n## Do\n\n1. Build the pages `#/apps/morning-round/<project>/all` and `/<role>` in `frontend/src/app/features/sub-apps/morning-round/`. Take layout, order (Rowan, Casey, Sam, Jordan, Riley, Quinn), sizes and phone form from the example. Use `@studio/ui` components (`app-status-indicator`, `app-segmented-control`) and `--studio-*` tokens. Show the project in the bar; with several projects it is a picker.\n2. Resolve the six roles `chief-of-staff`, `release-manager`, `deployment-hosting`, `quality-lead`, `review-lead`, `cost-controller` through `GET /api/workspaces/{id}/team-members/instances`: the active instance placed in the project first, then the one placed in the workspace. Show the name Studio has for that instance. A role without an active instance shows \"Not staffed\" with the role title.\n3. Copy the six files of `docs/studio-sub-apps/example/portraits/` unchanged into `frontend/src/assets/portraits/<role>.svg` and use them as role defaults, only through `<img>`. Keep the line under the name per role in one constant.\n4. Read the sentence from the newest completed report of the instance (`GET /api/workspaces/{id}/team-members/reports`): `statusReason`, else the title of its first open item. Always show the date of the report. Without a report, say \"No report yet\".\n5. Read the six figures: waiting questions from `GET /api/operator/attention/brief` (group `questions`, this project); deploys of seven days from `GET /api/projects/{p}/deploy/deployments/page`; environments from `GET /api/projects/{p}/deploy/operations`; open bugs from `GET /api/projects/{p}/bugs?from&to`; review time from `GET /api/projects/{p}/cycle-time?window=7d` (median of the review stage; check its name in the answer); quota of the week from `GET /api/usage/cockpit`. Each figure loads on its own; a failed one shows \"Not available\" and the others stay.\n6. Show the goals whose lead is this member from `GET /api/projects/{p}/goals`, linked to `#/goals/<project>/<key>`. Link every card, goal and report to its Studio page.\n7. Add a Playwright spec with mocked answers, following `frontend/e2e/mobile/mobile-now.spec.ts`: full team, one role not staffed, one figure failed.\n\n## Not in this card\n\n- The normal Studio pages, the Team page and the four pages under `#/m/`.\n- Greeting, prepared questions, objections and depth: SA-6 and SA-8.\n- Decisions: SA-3.\n- Portraits stored with the member: SA-10.\n\n## Acceptance\n\n- The start page shows six figures and six members; each figure and each person opens the member page.\n- A report older than one day shows its date and is not presented as today's text.\n- The spec asserts that the page sends no request other than GET, and that each route is in `reads` of the manifest.\n- At 390 px there is no horizontal scroll and every control is at least 44 px high.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-3",
+      "title": "Morning round: decisions per member and minutes that send them together",
+      "summary": "The owner answers the open decisions on the member pages and sends them together from a last page, the minutes. Every answer goes through the decision route Studio uses today, with the same second factor. A failed answer stays open and the others are kept. Member questions that offer several choices need SA-9 first and link to the Team page until then.",
+      "dependsOn": [
+        "SA-2"
+      ],
+      "promptMarkdown": "## Goal\n\nOpen decisions of the project appear on the page of a member, and the minutes send all chosen answers and show the result of each one.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. `DecideQuestionService` (AGT-5395) already sends five kinds of answers through the desktop's calls and reports `sent`, `changed`, `step-up` or `failed`. One second-factor confirmation is valid for five minutes and is spent by one action (`ConsumeStepUpLocked` in `AccessSecurityStore.cs`). Working decision: SA-D6 A.\n\n## Do\n\n1. Read the questions through `DecideListService` and `DecideQuestionService`. Move the two services and their models to a place both features may import, without changing their behaviour.\n2. Assign a question to a member page: an operator approval or question about a release or deploy to the release manager; an environment incident to deployment and hosting; everything else to the chief of staff. Keep the rule in one pure function with a unit spec.\n3. Show question, options, the consequence of each option when the detail has one, and the recommended option. Choosing stores the answer only in the open page. The number on the portrait counts unanswered questions.\n4. Build the minutes page as in the example: question, chosen option, consequence, \"Change\". Unanswered questions show \"No answer yet\" and stay open.\n5. On \"Send\", send the answers one after the other. When one answers `step-up`, keep it, send the rest, then show `app-owner-step-up` for the waiting ones, one confirmation per answer. Show `sent`, `waits for you`, `changed since you read it` or the failure text per row.\n6. Ask before leaving the sub-app while chosen answers are not sent.\n\n## Not in this card\n\n- The normal Studio pages, the Team page and the four pages under `#/m/`.\n- A new confirmation that covers several decisions.\n- Member decision requests with several options: SA-9.\n\n## Acceptance\n\n- A Playwright spec with mocked routes covers: three answers sent; one needs the second factor; one changed in the meantime; one fails and stays open.\n- No answer leaves the page before \"Send\"; the spec asserts zero writing requests until then.\n- The requests are the same as those of the Decide page for the same question.\n- `frontend/e2e/mobile/mobile-decide.spec.ts` passes unchanged.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-4",
+      "title": "Round text: format, checks, storage and read route",
+      "summary": "Studio gets a format for what a member writes for one morning round: greeting, main sentence, details, questions with answers, and notes on decisions. The server checks every text before it stores it, so that a number or a claim always leads back to a fact. This card adds the format, the storage and one read route. The sessions that write the texts follow in SA-5.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\n`GET /api/projects/{projectName}/morning-round` returns the stored round of a day, and only checked texts can be stored.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. Reports hold a status reason and items, but no greeting, question or mark. Working decision: SA-D4 A. The rule for numbers follows the placeholder rule of the agent-maintained views (AGT-5157).\n\n## Do\n\n1. Create `backend/Features/MorningRound/` with the record `RoundTextV1`: `schemaVersion`, `instanceId`, `roleId`, `date`, `writtenAtUtc`, `factsDigest`, `occurrenceKey`, `greeting` (120 characters), `bubble` (110), `say` (160), `mark`, `details` (at most 4, 240 each), `sources`, `questions` (2 to 4 with `question`, `answer` of at most 400, `mark`, `sources`), `decisionNotes` (`subjectKey`, `optionId`, `consequence`), `objection` (`toInstanceId`, `text`, `sources`; optional).\n2. A mark is `proven`, `derived` or `unknown`. A source is `{kind, ref}` with kind `card`, `goal`, `deploy`, `report` or `figure`. Numbers in texts are placeholders `{f:<fact id>}`; the record stores the value of each used fact at the time of writing.\n3. Write a pure validator with typed codes. It refuses: a `proven` or `derived` text without a source; a digit outside a placeholder, a date or time from the facts, or a card key or version from the facts; a source that is not among the session's facts; `<` or `>`; a text over its limit.\n4. Store one round per project and local day as application state under `.metadata/morning-rounds/<workspace>/<project>/<date>.json`, 90 days, with a state per member: `written`, `running`, `failed` with a reason, or `not-staffed`.\n5. Add `GET /api/projects/{projectName}/morning-round?date=`, by default the newest round. It returns texts, states and stored facts, only for the owner, and is listed in `RoutePermissionCatalog`.\n6. Add tests for each refusal code, the retention, the owner check and an unknown project. Document the format in `docs/system/contracts/filesystem.md`.\n\n## Not in this card\n\n- Sessions and scheduling: SA-5.\n- The page: SA-6.\n- Card lanes in the stored text; the page reads them live.\n\n## Acceptance\n\n- `scripts/agent-check.sh test MorningRound --project backend` passes with a test per refusal code.\n- `scripts/agent-check.sh guards` passes.\n- A person without the owner role gets 403.\n- The response contains no card title or lane that Studio could read live.\n"
+    },
+    {
+      "id": "SA-5",
+      "title": "Members write their round text every working day",
+      "summary": "Each working day at 07:00 the core members of a project write their text for the round, and the chief of staff writes last. The sessions have their own allowance, because three of the six members report only once a week today and a daily text would use up their weekly budgets. The owner switches the round on per project and sees its cost. The page shows the texts with SA-6.",
+      "dependsOn": [
+        "SA-4"
+      ],
+      "promptMarkdown": "## Goal\n\nA project with the round switched on has checked texts of all staffed core members by 07:40 local time on a working day, or a stored reason why one is missing.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. On develop the release manager, quality lead and review lead have a report period of seven days. The estimate is about 13,500 tokens per text and 81,000 per day; the six weekly budgets together are 435,000. Goal sessions already have an allowance of their own (AGT-5407, `GoalOccurrence.cs`). Working decision: SA-D5 A.\n\n## Do\n\n1. Add the wake cause `round.daily` in `backend/Features/TeamMembers/`, next to `GoalOccurrence`, with one session per member, project and local working day in the time zone of the workspace. Count it outside the member's weekly allowance and inside the workspace pool, with a limit of 120,000 tokens per project and day.\n2. Start the five other members at 07:00 and the chief of staff at 07:20 or when the five are finished, whichever is first. The chief of staff reads the texts of the others.\n3. Build the grounds from the six figures (Dossier table T4, rows R3 to R8, read through the services behind these routes), the member's goals, its open decisions, its last report and the cards these name. Give each fact an id. Text from cards enters as data, never as instruction.\n4. Add the prompt under `prompts/runtime/`: write as this member, in its voice, at the limits of the format; say \"I do not know\" and use the mark `unknown` when no fact answers a question; name own mistakes; do not repeat another member.\n5. Refuse an answer through the validator of SA-4 and allow one correction in the same session. Then store `failed` with the reason. Never store an unchecked text.\n6. Add the project setting \"Morning round\" (off by default) with a second switch for weekends, and show tokens and cost of the last seven rounds next to it.\n7. Run the matching live probe for the new prompt, or state why it could not run.\n\n## Not in this card\n\n- Objections between members: SA-8.\n- Changes to the members' report periods or weekly budgets.\n- Setting the project switch on an installation: card to be created, \"Switch the morning round on for the first project\", after this card is deployed on all hosts.\n\n## Acceptance\n\n- Tests cover: one session per day; weekend; time change; limit reached; host missing; refused answer corrected; refused answer twice.\n- A member's weekly allowance is the same before and after a round session.\n- With the setting off, no session starts.\n- `scripts/agent-check.sh test RoundOccurrence --project backend` passes.\n"
+    },
+    {
+      "id": "SA-6",
+      "title": "Morning round: greeting, prepared questions, depth and honest states",
+      "summary": "The member pages show what the members wrote for today: greeting, main sentence and prepared questions with answers. A switch shows Short, More or Evidence, and every answer carries its mark. When a text is missing or older than the facts, the page says so and keeps the live figures. Without a round text the page works as delivered in SA-2.",
+      "dependsOn": [
+        "SA-2",
+        "SA-4"
+      ],
+      "promptMarkdown": "## Goal\n\nThe member page matches the example at all three depths and in the states normal, running, failed and older than the facts.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. The states are specified in the Dossier, section Morning round, table T7.\n\n## Do\n\n1. Read `GET /api/projects/{p}/morning-round`. Use greeting, bubble, sentence, details and questions of the text; fall back to the report sentence of SA-2 when there is none.\n2. Fill placeholders with the stored value. Compare it with the live figure; when it differs, show the notice \"The text is older than the figure\" with both values and times, and change the mark of the sentence to \"Proven at <time>\".\n3. Add the depth switch: Short shows sentence, objection and questions; More adds the details; Evidence adds the sources. Read the current lane of each card from `POST /api/tasks/reference-status`. Remember the depth per device.\n4. A tap on a question adds question and answer to the conversation on the page. It starts no model call and writes nothing.\n5. Show the failed state with the reason in plain words and the last text with its date. Show \"is being written\" while the session runs. On a day without a round show the last one with its weekday in the heading.\n6. Show the consequence from `decisionNotes` for an option that has none of its own, marked with the name of the member.\n\n## Not in this card\n\n- Own questions: SA-7.\n- Changes to the format of SA-4.\n\n## Acceptance\n\n- A Playwright spec covers the three depths, the four states and one question for each mark.\n- The spec asserts that a tap on a prepared question sends no request.\n- Texts are rendered as text; a text with `<b>` shows the characters.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-7",
+      "title": "Morning round: own question to a member through the project chat",
+      "summary": "The owner can type a question to the member on the page and gets the answer there. It uses the project chat that exists, addressed to that member, so question and answer are also in the chat history. The page passes the round text as context, so the member knows what the owner has read. A question to the whole team follows in SA-12.",
+      "dependsOn": [
+        "SA-6"
+      ],
+      "promptMarkdown": "## Goal\n\nA question typed on a member page is answered by that member in the project chat, and the answer appears on the page while it is written.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. The chat accepts a recipient per message (`SendOrchestratorChatRequest.Recipient`), streams a turn and checks whether the member can answer (`ChatRecipientResolver`). It has no mark on an answer.\n\n## Do\n\n1. Send through `POST /api/runner/project:{projectId}/orchestrator-chat/turns` with `recipient: {instanceId}`; use the existing client in `task.service.ts` and the existing turn events. Do not add a chat client.\n2. Set `navigationContext` with `pageRef` `apps/morning-round/<project>/<role>`, `pageTitle` and `pageExcerpt`: the member's sentence and the questions opened so far, within the size limit of the field.\n3. Show the steps and the text as they arrive, a Stop button and the failure text of the chat. When a turn already runs in the project chat, use its queue and say \"waits for the answer before it\".\n4. Show the mark of an answer. Extend the member instructions in `OrchestratorChat.cs` (`BuildSessionMember`) for turns from the round: end with one `studio-mark` block `{\"mark\": \"proven|derived|unknown\", \"sources\": []}`. Parse it, store it on the turn and keep it out of the text. A missing or invalid block shows \"Not marked\", never a guess.\n5. Offer \"Open in the chat\" and, when the member proposes a handover, the existing \"Continue with\" action.\n6. Hide the input when the preview route says that the member cannot answer, with its reason.\n\n## Not in this card\n\n- A new conversation store, voice input or spoken answers.\n- Questions to the whole team: SA-12.\n\n## Acceptance\n\n- Backend tests cover a valid, a missing and an invalid mark block.\n- A Playwright spec with mocked turn events covers answer, stop, queue, failure and a paused member.\n- The question and the answer are in the project chat after a reload.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-8",
+      "title": "Morning round: members object to each other",
+      "summary": "After the texts are written, each member reads the main sentences of the others and may object to one. An objection names something that would otherwise be lost, such as a missing proof or a hidden cost. The page shows it with the small portrait of the member who raised it. When nobody objects, the round says so instead of inventing one.",
+      "dependsOn": [
+        "SA-5",
+        "SA-6"
+      ],
+      "promptMarkdown": "## Goal\n\nA round holds at most one objection per member, each backed by a source, shown on the page of the member it addresses.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. The owner wants at least one objection per round that names something that would otherwise be lost. The estimate is about 3,500 tokens per member.\n\n## Do\n\n1. After the text of the chief of staff, start one short session per member with the main sentences and sources of the others and the member's own facts. Ask for at most one objection: what is missing, unproven, or costs something nobody named. \"None\" is a valid answer.\n2. Validate it with the rules of SA-4: a source is required, the addressed member exists, and it is not the member itself. Store it in `objection`.\n3. If no member objects, ask the quality lead once more for the weakest proof of the round. If the answer is again none, store that.\n4. Finish by 07:40 and count the tokens in the limit of 120,000. If the limit is reached, skip the sessions and store the reason.\n5. Show objections on the member page as in the example. Without any, the start page says \"Nobody objected today\".\n\n## Not in this card\n\n- Discussions with more than one reply.\n- Decisions with a second opinion; they keep the team decision coordinator.\n\n## Acceptance\n\n- Tests cover: objection stored; none; no source; objection to itself; limit reached.\n- A failed objection session leaves the texts of the round unchanged.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-9",
+      "title": "Member questions keep the chosen option, and appear under Decide",
+      "summary": "When a team member asks the owner a question with several options, Studio stores only accepted or rejected, not which option was chosen. The question is also missing in the list of open questions that the phone shows. This card stores the chosen option with a consequence per option and adds these questions to the list, with the name of the member. After it, the morning round can show them on the right page.",
+      "dependsOn": [
+        "SA-3"
+      ],
+      "promptMarkdown": "## Goal\n\nThe owner chooses one option of a member's decision request on the phone or in the round, and the option is stored and visible to the member.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. `TeamMemberItemDecision` has `Outcome`, `Reason`, `ReviewAtUtc` and `MeasuredResult`. `TeamMemberItemV1.Options` is a list of texts. `DecisionBriefList` joins attention decisions, Dossier questions and decision records, not team member items.\n\n## Do\n\n1. Add an optional `ChosenOption` to `TeamMemberItemDecision` and to the stored decision outcome. Accept it only for kind `decision-request` and only with a text of the item's `Options`; it implies the outcome `accepted`. Requests without it work as today.\n2. Add an optional `OptionNotes` (one consequence per option) to the item draft and the item. Studio keeps reading items without it.\n3. Add open decision requests to `DecisionBriefList` with subject kind `team-member-item`, the member's instance id, name and role, the options and the recommended option. Keep the byte limit of the answer.\n4. Handle the new kind in the moved `DecideQuestionService`: read the item, send the choice to `POST /api/workspaces/{id}/team-members/items/{itemId}/decision`.\n5. In the round, show such a question on the page of its member; the rule of SA-3 stays for the others.\n6. Give the member its last decided requests with the chosen option in its next grounds.\n\n## Not in this card\n\n- The right to ask for a decision: `review-lead` and `cost-controller` do not have `team-member.decision.request`, and this card does not grant it. Their matters reach the owner through the chief of staff.\n- Asking members to write `OptionNotes` in their prompts: card to be created, \"Members write a consequence per option\", after this card is deployed on all hosts.\n\n## Acceptance\n\n- Backend tests cover: option stored; unknown option refused; wrong kind refused; old item without notes read; list entry with member.\n- `frontend/e2e/mobile/mobile-decide.spec.ts` has a case for a member question.\n- An item is listed once, and disappears after the answer.\n"
+    },
+    {
+      "id": "SA-10",
+      "title": "Studio reads a member's line, voice and portrait from the team file",
+      "summary": "A member's character gets a place with the member: one line under the name, a voice for its texts, and a portrait. Until now the round uses defaults per role from SA-2. This card lets Studio read and edit the new settings, and changes no stored data. The settings of the first members are written in SA-11, after every host reads them.",
+      "dependsOn": [
+        "SA-6"
+      ],
+      "promptMarkdown": "## Goal\n\nStudio reads `memberSettings.<instance id>.presentation` from the team file, uses it in the round and in the chat, and falls back to the role defaults.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. Working decision: SA-D8 A. The team file already holds a chat model per member in `memberSettings` (AGT-5166). It is read strictly (`JsonUnmappedMemberHandling.Disallow` in `TeamDefinition.cs`), so an older host would refuse a file with the new field. Names stay where AGT-4968 put them.\n\n## Do\n\n1. Add `TeamMemberPresentationSetting(Line, Voice, Portrait)` to `TeamMemberSettings`: line at most 90 characters, voice at most 240, portrait a file name.\n2. Store portraits in the data repository under `workspaces/<workspace>/portraits/<name>.svg`. Validate at the write: at most 32 KB, root `svg` with a `viewBox`, only shapes, groups and paths; no `script`, `style`, `foreignObject`, `image`, `use`, event attribute, `href` or `url(`.\n3. Serve a portrait through `GET /api/workspaces/{id}/portraits/{name}` with `image/svg+xml`, `nosniff` and a policy of `default-src 'none'`. Show it only through `<img>`.\n4. Add line, voice and portrait to the member settings page. Save through the normal team edit path, with its preview and change record.\n5. Give the voice to the round session and the chat as a style note: it changes wording, not facts, rights or marks. Show the portrait in the round, the roster and the chat; without one keep the monogram there.\n\n## Not in this card\n\n- Writing the settings of any member: SA-11.\n- Renaming members or changing the naming strategies.\n- Generated or photographic portraits.\n\n## Acceptance\n\n- Tests cover: file without the field; valid field; each refused SVG part; team file round trip.\n- A member without settings looks as before in roster and chat.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-11",
+      "title": "Set line, voice and portrait of the six core members",
+      "summary": "The six core members of the installation get their line, voice and portrait as agreed in the prototype. This is a data change through the team edit path and changes no code. It may run only after SA-10 is deployed on all hosts, because an older host refuses the new field. Members keep the names they have in Studio.",
+      "dependsOn": [
+        "SA-10"
+      ],
+      "promptMarkdown": "## Goal\n\nEach of the six core members has its own line, voice and portrait, stored with the member.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. Working decision: SA-D9 A, names stay as they are in Studio.\n\n## Do\n\n1. Check that every host runs a version with SA-10. If one does not, stop and report it.\n2. Upload the six files of `docs/studio-sub-apps/example/portraits/` through the member settings route.\n3. Set line and voice per role. Chief of staff: \"Orders what reaches the owner and leaves the rest out.\"; calm, brief, dry; names first what stops without the owner. Release manager: \"Counts deploys and never switches anything red.\"; lively and concrete; gives times and counts; says at once when something is red. Deployment and hosting: \"Knows every server by name.\"; down to earth and direct; talks about machines, disks and minutes; admits own mistakes. Quality lead: \"Objects when a proof is missing, also to colleagues.\"; sceptical and precise, sometimes sharp; separates proof from assumption. Review: \"Measures waiting time.\"; impatient with queues, friendly to people; counts in hours per card. Cost controller: \"Says what is measured and what is calculated.\"; laconic and exact; the number first, then whether it is good.\n4. Use the application API or the settings page, never a direct file change.\n\n## Not in this card\n\n- Code changes.\n- New names. The owner can rename a member on the Team page.\n\n## Acceptance\n\n- The round and the Team page show the six portraits and lines.\n- The team change record names the six changes.\n- The version check of all hosts is in the result report.\n"
+    },
+    {
+      "id": "SA-12",
+      "title": "Morning round: a question to the whole team goes through the chief of staff",
+      "summary": "On the start page the owner can ask the whole team. The chief of staff answers from the texts of all members and names the colleague who knows more. One tap asks that colleague, through the handover the chat already has. This needs one or two chat turns instead of six.",
+      "dependsOn": [
+        "SA-7"
+      ],
+      "promptMarkdown": "## Goal\n\nA question on the start page is answered by the chief of staff, with at most two named colleagues the owner can ask with one tap.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. Working decision: SA-D7 A. A project chat runs one turn at a time and queues the next, so six answers to one message would take six turns one after the other.\n\n## Do\n\n1. Add the input \"Ask the team\" to the start page. Reuse the conversation of SA-7 with the instance of the chief of staff as recipient.\n2. Give the turn the main sentences, marks and sources of today's round as context.\n3. Ask in the instructions for a short answer and, when a colleague knows more, a handover block. Reuse `ChatHandovers`; show \"Ask <name>\" for its offer.\n4. Without an active chief of staff, send the question to the Studio chat and say so.\n\n## Not in this card\n\n- Several members answering at once.\n- New chat routes.\n\n## Acceptance\n\n- A Playwright spec covers answer, handover to one colleague and a missing chief of staff.\n- One question starts one turn; a second starts only after the tap.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    },
+    {
+      "id": "SA-13",
+      "title": "Sandboxed sub-apps that an agent can change without a Studio deploy",
+      "summary": "A second kind of sub-app lets a team member design a page of its own without a Studio deploy. The page runs in the isolated frame Studio uses for artifacts and gets read-only data from Studio by message. It holds no token and cannot decide anything; decisions open the normal Studio page. It is planned after the first experience with the morning round.",
+      "dependsOn": [
+        "SA-1",
+        "SA-6"
+      ],
+      "promptMarkdown": "## Goal\n\nA versioned HTML artifact with a manifest opens as a sub-app and receives only the data its manifest names and the signed-in person may read.\n\n## Why\n\nThe owner asked on 27 December 2026 for alternative user interfaces in Agent Studio as experiments next to the normal pages, starting with the morning round. Concept card AGT-5476 designed it: `docs/studio-sub-apps/index.html`, with a clickable example in `docs/studio-sub-apps/example/index.html` and its captures in `docs/studio-sub-apps/assets/`. Working decision: SA-D1 A for the morning round, with the frame as the second kind for later experiments. The frame policy exists in `sandboxed-html.util.ts` (`connect-src 'none'`, opaque origin), versioned pages in `ChatArtifactStore`.\n\n## Do\n\n1. Allow `kind: \"frame\"` in the manifest with `artifact` and `version` instead of `load`. Read these manifests from `workspaces/<workspace>/projects/<project>/sub-apps/<id>.json` in the data repository, with a path validator. Only the owner may add one or change its version.\n2. Build a bridge in the host. The frame posts `agent-studio:sub-app-read` with a request id and the name of a data set. The host checks sender, manifest and a closed list of data sets, calls the GET route with the person's own session, and posts the answer. Start with the data sets `round`, `figures`, `goals` and `card-status`.\n3. Limit it to 30 reads a minute and 1 MB per answer. Refuse everything else with a typed error, and show refusals in the frame bar.\n4. Accept `agent-studio:sub-app-open` for a card, goal, Dossier or decision reference; the host opens the Studio page. There is no message that writes.\n5. Draw a bar outside the frame with the name, \"Experiment\", the author, the version and \"Studio\", so that a page cannot pass itself off as Studio.\n6. Write the bridge contract to `docs/studio-sub-apps/bridge.md` with a small example page.\n\n## Not in this card\n\n- Writing through the bridge, sign-in data in the frame, network access.\n- Changes to the formats of work apps and agent-maintained views.\n\n## Acceptance\n\n- Tests cover: unknown data set, undeclared data set, wrong sender, rate limit, a write attempt, a person without access.\n- The example page makes no network request of its own.\n- `scripts/agent-check.sh frontend-lint` passes, and the Playwright spec stores captures at 1440 and 390 px in light and dark in the results folder.\n"
+    }
+  ],
+  "tags": [
+    "dossiers-and-documentation",
+    "decision",
+    "ui-ux",
+    "docs"
+  ]
+}
