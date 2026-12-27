@@ -1586,6 +1586,8 @@ public static partial class TaskCrudEndpoints
             return success ? Results.Ok(new { tags = validation.TagIds }) : Results.NotFound();
         });
 
+        AgentStudio.Improvements.ImprovementCardEndpoints.MapCardImprovement(group);
+
         // F34 / AGT-2029: replace-all write of the structured cross-reference
         // object. Validated against the whole workspace (archive-inclusive so an
         // already-completed/archived waits-on target still resolves): a task may
@@ -1827,7 +1829,7 @@ public static partial class TaskCrudEndpoints
         };
     }
 
-    private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
+    internal static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
     {
         TaskJsonWriteStatus.Missing => Results.NotFound(),
         TaskJsonWriteStatus.Failed => Results.Json(new
@@ -2122,6 +2124,15 @@ public static partial class TaskCrudEndpoints
             req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
         }
 
+        TaskImprovement? improvement = null;
+        if (destination is not null && req.Improvement is { } requestedImprovement)
+        {
+            var decision = ctx.RequestServices.GetRequiredService<AgentStudio.Improvements.ImprovementEffectService>()
+                .Decide(projects.FindByStorageLocation(destination.Path)?.Id, requestedImprovement);
+            if (decision.Refusal is { } refusal) return Results.BadRequest(refusal);
+            improvement = decision.Improvement;
+        }
+
         var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
         var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
         var requestedCli = mutations.ResolveCreationCli(req);
@@ -2213,7 +2224,7 @@ public static partial class TaskCrudEndpoints
                 ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
             };
         }
-        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
+        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination, improvement);
         if (jobId is not null) autoTag.Wake();
         // `taskKey` is the stable card key clients address the card by; `id` stays the folder id.
         return jobId is null

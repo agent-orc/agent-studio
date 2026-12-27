@@ -1119,6 +1119,7 @@ public partial class TaskScannerService : ITaskScanner
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
                 OperatorPark = ReadOperatorPark(raw),
                 Exclusive = ReadExclusiveMark(raw),
+                Improvement = ReadImprovement(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1434,6 +1435,21 @@ public partial class TaskScannerService : ITaskScanner
         catch (JsonException)
         {
             return new ExclusiveMark { Reason = "The exclusive mark is unreadable; allow parallel runs to clear it." };
+        }
+    }
+
+    internal static TaskImprovement? ReadImprovement(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(TaskImprovement.FieldName, out var value) || value.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            return value.Deserialize<TaskImprovement>(TaskJsonFile.ReadOpts);
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed improvement; the card counts as having none");
+            return null;
         }
     }
 

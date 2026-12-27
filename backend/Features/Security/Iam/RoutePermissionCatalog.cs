@@ -566,7 +566,9 @@ public static class RoutePermissionCatalog
             // AGT-4782: an operator park holds a card in its lane, like a move to Backlog did.
             "park", "unpark",
             // AGT-5029: the operator mark "run alone in this project".
-            "exclusive");
+            "exclusive",
+            // AGT-5422: the loss a card should reduce and its target.
+            "improvement");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");
