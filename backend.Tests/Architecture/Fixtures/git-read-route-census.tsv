@@ -181,6 +181,7 @@
 /api/operator/access	free	-	-	-
 /api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
+/api/operator/attention/brief	reachable	measured-zero	-	-
 /api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-

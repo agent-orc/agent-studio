@@ -1,0 +1,104 @@
+using System.Text.RegularExpressions;
+using AgentStudio.Shared;
+
+namespace AgentStudio.Operator;
+
+/// <summary>
+/// AGT-5395: the plain text a person reads on the phone before a decision. It
+/// has no Markdown, commit hash, run id or lane code and at most
+/// <see cref="Limit"/> characters.
+/// </summary>
+internal static partial class DecisionShortText
+{
+    internal const int Limit = 280;
+
+    /// <summary>
+    /// The card's summary, or its title. A card field written for readers
+    /// (<c>shortVersion</c>, AGT-5386) belongs in front of the summary here.
+    /// </summary>
+    internal static string Of(TaskInfo card) => Of(card.Summary, card.Title);
+
+    /// <summary>The first two sentences of the text, or the fallback when no text remains.</summary>
+    internal static string Of(string? text, string? fallback)
+    {
+        // A section heading such as "Result" is not a sentence; a text that has only headings keeps them.
+        var body = Plain(text is null ? null : HeadingLine().Replace(text, ""));
+        return Cut(Sentences(body.Length > 0 ? body : Plain(text), 2), Limit) is { Length: > 0 } sentences
+            ? sentences : Cut(Plain(fallback), Limit);
+    }
+
+    /// <summary>The text on one line, without markup and machine identifiers.</summary>
+    internal static string Plain(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var plain = Fence().Replace(text, " ");
+        plain = Heading().Replace(plain, "");
+        plain = ListMarker().Replace(plain, "");
+        plain = Link().Replace(plain, "$1");
+        plain = Tag().Replace(plain, " ");
+        plain = Emphasis().Replace(plain, "$2");
+        plain = plain.Replace("`", "").Replace("|", " ");
+        foreach (var lane in TaskStates.All)
+            plain = plain.Replace(lane, lane[(lane.IndexOf('-') + 1)..].Replace('-', ' '), StringComparison.OrdinalIgnoreCase);
+        plain = BracketedId().Replace(plain, "");
+        plain = MachineId().Replace(plain, match => match.Value.StartsWith("run", StringComparison.OrdinalIgnoreCase)
+            ? "the run" : "the commit");
+        plain = Space().Replace(plain, " ");
+        return SpaceBeforeMark().Replace(plain, "$1").Trim();
+    }
+
+    internal static string Cut(string text, int limit)
+    {
+        if (text.Length <= limit) return text;
+        var end = text.LastIndexOf(' ', limit - 1);
+        // One long word has no earlier space; do not split a surrogate pair either.
+        if (end < limit / 2) end = char.IsHighSurrogate(text[limit - 2]) ? limit - 2 : limit - 1;
+        return text[..end].TrimEnd(' ', ',', ';', ':', '.') + "…";
+    }
+
+    private static string Sentences(string text, int count)
+    {
+        var ends = SentenceEnd().Matches(text);
+        return ends.Count < count ? text : text[..ends[count - 1].Index].TrimEnd();
+    }
+
+    [GeneratedRegex(@"```.*?(?:```|\z)", RegexOptions.Singleline)]
+    private static partial Regex Fence();
+
+    [GeneratedRegex(@"(?m)^[ \t]{0,3}#{1,6}[ \t]+.*$")]
+    private static partial Regex HeadingLine();
+
+    [GeneratedRegex(@"(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)+")]
+    private static partial Regex Heading();
+
+    [GeneratedRegex(@"(?m)^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")]
+    private static partial Regex ListMarker();
+
+    [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]*\)")]
+    private static partial Regex Link();
+
+    [GeneratedRegex(@"</?[a-zA-Z][^>]*>")]
+    private static partial Regex Tag();
+
+    [GeneratedRegex(@"(?<!\w)(\*\*\*|\*\*|\*|___|__|_|~~)(?=\S)(.+?)(?<=\S)\1(?!\w)")]
+    private static partial Regex Emphasis();
+
+    private const string Id =
+        @"(?:(?:run\s+)?\brun_[0-9a-z]{8,}\b|(?:\b(?:run|commit|sha|revision)\s+)?\b(?:(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9a-f]{40}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b)";
+
+    [GeneratedRegex(@"\s*[(\[]\s*" + Id + @"\s*[)\]]", RegexOptions.IgnoreCase)]
+    private static partial Regex BracketedId();
+
+    [GeneratedRegex(@"(?:\bthe\s+)?" + Id, RegexOptions.IgnoreCase)]
+    private static partial Regex MachineId();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Space();
+
+    [GeneratedRegex(@" ([.,;:!?])(?=\s|$)")]
+    private static partial Regex SpaceBeforeMark();
+
+    // An abbreviation such as "e.g. the" or "v2. next" does not end a sentence.
+    [GeneratedRegex(@"(?<=[\p{L}\p{N})][.!?])\s+(?=[\p{Lu}\p{N}""“(])|(?<=[。！？])")]
+    private static partial Regex SentenceEnd();
+}

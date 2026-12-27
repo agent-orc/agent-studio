@@ -37,7 +37,8 @@ export class ConnectionStatusService {
 
   constructor() {
     effect(() => {
-      const up = this.hub.connected();
+      // A socket that was not started is no outage: the phone view reads and writes without one (AGT-5395).
+      const up = this.hub.connected() || !this.hub.started();
       untracked(() => {
         if (up) {
           // Reconnected (or never lost): clear any pending grace timer and the
@@ -55,7 +56,7 @@ export class ConnectionStatusService {
             this.graceHandle = null;
             // AGT-3668: an account without a project has nothing to stream;
             // its refused socket is not a backend outage.
-            if (!this.hub.connected() && !this.auth.withoutProject()) this.offline.set(true);
+            if (this.hub.started() && !this.hub.connected() && !this.auth.withoutProject()) this.offline.set(true);
           }, ConnectionStatusService.GRACE_MS);
         }
       });

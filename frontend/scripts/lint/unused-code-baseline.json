@@ -233,7 +233,6 @@
     "src/app/features/github-app/github-app.service.ts#GitHubAppInstallation",
     "src/app/features/github-app/github-app.service.ts#GitHubAppRegistrationForm",
     "src/app/features/github-app/github-app.service.ts#GitHubAppRepositoryCoverage",
-    "src/app/features/operator-attention/decision-desk/decision-action.service.ts#decisionErrorCode",
     "src/app/features/operator-attention/decision-desk/decision-batch/decision-batch.model.ts#DecisionBatchAuthority",
     "src/app/features/operator-attention/decision-desk/decision-batch/decision-batch.model.ts#DecisionBatchJobResult",
     "src/app/features/operator-attention/decision-desk/decision-detail.ts#DecisionBrief",

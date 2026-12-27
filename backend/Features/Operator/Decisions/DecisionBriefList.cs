@@ -1,0 +1,184 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Registry;
+using AgentStudio.Security;
+using AgentStudio.Shared;
+using AgentStudio.Tasks;
+
+namespace AgentStudio.Operator;
+
+internal static class DecisionBriefGroups
+{
+    internal const string Questions = "questions";
+    internal const string Accept = "accept";
+    internal const string Stuck = "stuck";
+}
+
+/// <summary>
+/// One waiting item. <see cref="SubjectKind"/>, <see cref="SubjectKey"/>, <see cref="Project"/> and
+/// <see cref="DecisionId"/> select its detail; kind <c>record</c> names a decision record instead.
+/// The occurrence ID starts with the occurrence type of the attention list.
+/// </summary>
+internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind, string SubjectKey, string Group,
+    string Title, string ShortText, DateTime WaitingSince)
+{
+    public string? Project { get; init; }
+    public string? ProjectName { get; init; }
+    public string? CardKey { get; init; }
+    public string? DecisionId { get; init; }
+    /// <summary>Other cards that wait for this answer.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int HeldCards { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Choices { get; init; }
+    /// <summary>Label of the recommended choice.</summary>
+    public string? Recommended { get; init; }
+}
+
+internal sealed record DecisionBriefCounts(int Questions, int Accept, int Stuck);
+
+/// <summary><see cref="Unread"/> counts the project document catalogues and Dossiers that could not be read.</summary>
+internal sealed record DecisionBriefAnswer(DecisionBriefCounts Counts, IReadOnlyList<DecisionBriefItem> Items, int Unread);
+
+/// <summary>
+/// AGT-5395: <c>GET /api/operator/attention/brief</c>, everything that waits for this person in plain
+/// text, longest wait first. It joins the decisions of the attention list, the open Dossier questions
+/// and the team decisions; notices are not part of it.
+/// </summary>
+internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, DecisionDeskReadModel desk,
+    StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
+    DecisionDeskPersonSteps personSteps)
+{
+    /// <summary>The answer shortens its titles and texts together until it fits; the detail has the full text.</summary>
+    internal const int MaxBytes = 58_000;
+    private const int TitleLimit = 120;
+    private static readonly (int Text, int Title)[] Limits =
+        [(DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
+    // The body is JSON for a script, never markup, so quotes and accents stay one character.
+    private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    internal async Task<byte[]> Read(HttpContext context, CancellationToken ct)
+    {
+        var items = (await attention.Read(context, ct)).Items.Where(item => item.IsDecision)
+            .Select(Item).ToList();
+        var unread = 0;
+        if (!personSteps.UsesStandalone)
+        {
+            foreach (var project in projects.List().Where(project => !project.Archived && desk.CanRead(context, project)))
+            {
+                var missing = new List<string>();
+                var questions = desk.OpenDossierQuestions(context, project, missing, ct, published: true);
+                unread += questions is null ? 1 : missing.Count;
+                items.AddRange((questions ?? []).Select(question => Dossier(project, question.Workbench, question.Detail)));
+            }
+            var owner = StudioDecisionContext.Owner(context, security) is not null;
+            items.AddRange(StudioDecisionEndpoints.TeamEntries(context, records, projects, owner)
+                .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
+                .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()
+                .Where(record => record.Status == StudioDecisionStatuses.Open).Select(Record));
+        }
+        return Write(items.OrderBy(item => item.WaitingSince).ThenBy(item => item.OccurrenceId, StringComparer.Ordinal).ToArray(), unread);
+    }
+
+    internal static byte[] Write(IReadOnlyList<DecisionBriefItem> items, int unread = 0)
+    {
+        int Count(string group) => items.Count(item => item.Group == group);
+        var counts = new DecisionBriefCounts(Count(DecisionBriefGroups.Questions), Count(DecisionBriefGroups.Accept),
+            Count(DecisionBriefGroups.Stuck));
+        byte[] answer = [];
+        foreach (var (text, title) in Limits)
+        {
+            answer = JsonSerializer.SerializeToUtf8Bytes(new DecisionBriefAnswer(counts,
+                items.Select(item => item with
+                {
+                    Title = DecisionShortText.Cut(item.Title, title),
+                    ShortText = DecisionShortText.Cut(item.ShortText, text),
+                    Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
+                    WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
+                }).ToArray(), unread), Wire);
+            if (answer.Length <= MaxBytes) break;
+        }
+        return answer;
+    }
+
+    private DecisionBriefItem Item(OperatorAttentionItem item)
+    {
+        var project = item.Project is null ? null
+            : projects.FindByIdOrDisplayName(item.Project) ?? projects.FindByShortCode(item.Project);
+        var group = item.Type switch
+        {
+            OperatorDecisionTypes.HumanReviewReady => DecisionBriefGroups.Accept,
+            OperatorDecisionTypes.EscalationOpened => DecisionBriefGroups.Stuck,
+            _ => DecisionBriefGroups.Questions,
+        };
+        var card = project is not null && item.CardKey is not null && DecisionDeskReadModel.IsCardDecision(item.Type)
+            ? scanner.FindJob(item.CardKey, project.StorageLocation) : null;
+        var native = item.Type == OperatorDecisionTypes.DecisionCardOpened ? card?.Decision : null;
+        var parked = group == DecisionBriefGroups.Stuck ? card?.ParkedBlocker?.Decision : null;
+        var advised = item.OwnerOptions?.FirstOrDefault(option => option.Recommended)?.Label
+            ?? native?.Options.FirstOrDefault(option => string.Equals(option.Id, native.RecommendedOptionId,
+                StringComparison.OrdinalIgnoreCase))?.Label
+            ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
+        return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
+            Title(FirstText(native?.Question, parked?.Question, ApprovalTitle(item), card?.Title, item.Title, item.Reason)),
+            card is null ? DecisionShortText.Of(item.Reason, item.Title) : DecisionShortText.Of(card), item.ObservedAt)
+        {
+            Project = project?.Id ?? item.Project,
+            ProjectName = project?.DisplayName ?? item.Project,
+            CardKey = item.CardKey,
+            HeldCards = card is null ? 0 : (native is null ? item.Cards : (native.Dependants ?? []).Concat(native.AppliesTo ?? []))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count(key => !string.Equals(key, item.CardKey, StringComparison.OrdinalIgnoreCase)),
+            Choices = item.OwnerOptions?.Count ?? native?.Options.Count ?? parked?.Options.Count
+                ?? (group == DecisionBriefGroups.Accept || item.RequiresPersonalApproval ? 2 : 0),
+            Recommended = Label(advised),
+        };
+    }
+
+    private static DecisionBriefItem Dossier(ProjectRecord project, WorkbenchListItem workbench, DecisionDeskDetail detail)
+        => new(detail.OccurrenceId, detail.SubjectKind, detail.SubjectKey, DecisionBriefGroups.Questions,
+            Title(FirstText(detail.Question, detail.Title)), DecisionShortText.Of(workbench.Summary, workbench.Title), workbench.UpdatedAtUtc)
+        {
+            Project = project.Id,
+            ProjectName = project.DisplayName,
+            CardKey = workbench.Key,
+            DecisionId = detail.DecisionId,
+            HeldCards = detail.WhatWaits.Value?.Count ?? 0,
+            Choices = detail.Options.Count,
+            Recommended = Label(detail.Options.FirstOrDefault(option => option.Id == detail.Recommendation.Value?.OptionId)?.Label),
+        };
+
+    private DecisionBriefItem Record(StudioDecisionRecord record)
+    {
+        var first = record.Timeline[0];
+        var project = record.Project is null ? null : projects.FindById(record.Project);
+        return new("record|" + record.Id, "record", record.Id, DecisionBriefGroups.Questions,
+            Title(record.Question), DecisionShortText.Of(first.Reasons, record.Question), first.AtUtc)
+        {
+            Project = project?.Id,
+            ProjectName = project?.DisplayName,
+            Choices = record.Options.Count,
+        };
+    }
+
+    private string? ApprovalTitle(OperatorAttentionItem item)
+    {
+        if (item.Type != OperatorDecisionTypes.OperatorApprovalPending) return null;
+        var operation = security.ListOperatorApprovals().FirstOrDefault(approval =>
+            item.Id == $"{OperatorDecisionTypes.OperatorApprovalPending}|{approval.Id}")?.OperationId;
+        return OperatorOperationCatalog.Find(operation)?.Title is { } title ? $"Allow this: {title}?" : null;
+    }
+
+    private static string Title(string? text) => DecisionShortText.Cut(DecisionShortText.Plain(text), TitleLimit);
+
+    private static string? Label(string? text)
+        => DecisionShortText.Cut(DecisionShortText.Plain(text), TitleLimit) is { Length: > 0 } label ? label : null;
+
+    private static string? FirstText(params string?[] values) => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+}
