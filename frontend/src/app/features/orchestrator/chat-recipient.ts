@@ -28,7 +28,7 @@ export function draftMentions(text: string): string[] {
  * `@`, with a monogram from the name and one of the eight categorical
  * colours from a stable hash of the instance id (decision TM-D9 option A).
  */
-function memberParticipant(member: ChatRecipientMember): ChatParticipant {
+export function memberParticipant(member: ChatRecipientMember): ChatParticipant {
   const name = member.name || member.handle;
   return {
     id: member.instanceId,

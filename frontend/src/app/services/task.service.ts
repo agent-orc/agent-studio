@@ -3422,6 +3422,8 @@ export class TaskService {
       answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
       /** AGT-5099: the recipient chosen in the composer; a null `instanceId` is the Studio chat. */
       recipient?: { instanceId: string | null };
+      /** AGT-5102: confirms the handover offer of this reply turn; the offered member answers. */
+      handover?: { turnId: string };
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(
