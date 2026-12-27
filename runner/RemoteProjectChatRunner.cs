@@ -500,7 +500,13 @@ public sealed class RemoteProjectChatRunner
     internal static int NextHighCpuSamples(int previous, double? cpuPercent)
         => cpuPercent >= 30 ? Math.Min(2, previous + 1) : 0;
 
-    internal static RemoteProjectChatResult ParseCodex(ProcessResult process, string model, bool requireMeter = false)
+    /// <summary>
+    /// The project chat shows every message of the turn. A job that expects one
+    /// answer sets <paramref name="lastMessageOnly"/>, because Codex can write a
+    /// sentence before the message that holds the answer.
+    /// </summary>
+    internal static RemoteProjectChatResult ParseCodex(ProcessResult process, string model, bool requireMeter = false,
+        bool lastMessageOnly = false)
     {
         var replies = new List<string>();
         string? turnError = null;
@@ -569,7 +575,7 @@ public sealed class RemoteProjectChatRunner
                 : process.StdErr.Trim());
         return new RemoteProjectChatResult(
             success,
-            string.Join("\n", replies),
+            lastMessageOnly ? replies.LastOrDefault() ?? string.Empty : string.Join("\n", replies),
             errorMessage,
             usage,
             providerThreadId);

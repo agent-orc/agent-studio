@@ -22,6 +22,7 @@ const HOLD_LABELS: Record<string, string> = {
   'claim-load-gate': 'Host load',
   'host-capability-missing': 'Host capability',
   'quota-wait': 'Quota wait',
+  'claude-parallel-cap': 'Claude slots',
   'brief-check': 'Brief check',
   'operator-park': 'Parked',
   'goal-paused': 'Goal paused',
@@ -117,6 +118,9 @@ export function quotaWaitHeadline(reason: string | null | undefined): string {
   const subject = /^(Waiting for [^:]+ quota(?: \([^)]*\))?)/.exec((reason ?? '').trim())?.[1];
   return subject ?? 'Waiting for provider quota';
 }
+
+/** AGT-5225: six heavy Claude attempts already run on this sign-in across all hosts. */
+export const CLAUDE_CAP_HEADLINE = 'Waiting for a free Claude slot';
 
 const KIND_ORDER: Record<ReadyWaitKind, number> = { hold: 0, runner: 1, queued: 2 };
 

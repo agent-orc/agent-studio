@@ -547,7 +547,8 @@ public sealed partial class AttemptAuthorityService
         string? clientId = null,
         string? leaseInstanceId = null,
         string? briefVersion = null,
-        RunnerProcessInventory? inventory = null)
+        RunnerProcessInventory? inventory = null,
+        ProviderLeaseUse? providerUse = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
@@ -577,6 +578,9 @@ public sealed partial class AttemptAuthorityService
                         : $"Task '{Normalize(taskKey)}' is leased by '{current.Lease!.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
                     RunAttempt: ToDto(current));
             }
+            if (providerUse is not null && !HasClaudeRoomLocked(providerUse, now))
+                return new AttemptWriteResult(
+                    AttemptWriteStatus.ClaudeParallelCap, string.Empty, ClaudeParallelCap.Reason);
 
             if (current is not null && !Terminal(current.State))
             {
@@ -601,7 +605,8 @@ public sealed partial class AttemptAuthorityService
                 BriefVersion = NormalizeNull(briefVersion),
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
-                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory),
+                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory,
+                    providerUse),
                 IdempotencyKeys = [deliveryKey],
             };
             _state.RunAttempts.Add(attempt);
@@ -1373,7 +1378,8 @@ public sealed partial class AttemptAuthorityService
                 fence,
                 requestedTtlSeconds,
                 now,
-                clientId: NormalizeNull(instanceId));
+                clientId: NormalizeNull(instanceId),
+                providerUse: previous.ProviderUse);
             review.ResourceNamespace = isolation.ResourceNamespace;
             review.PortBase = isolation.PortBase;
             review.CurrentClaimDeliveryKey = deliveryKey;
@@ -3427,7 +3433,8 @@ public sealed partial class AttemptAuthorityService
         int processId = 0,
         string? clientId = null,
         string? leaseInstanceId = null,
-        RunnerProcessInventory? inventory = null) => new()
+        RunnerProcessInventory? inventory = null,
+        ProviderLeaseUse? providerUse = null) => new()
     {
         LeaseId = Guid.NewGuid().ToString("N"),
         Fence = fence,
@@ -3443,6 +3450,7 @@ public sealed partial class AttemptAuthorityService
         ProcessId = processId,
         ClientId = NormalizeNull(clientId),
         LeaseInstanceId = NormalizeNull(leaseInstanceId),
+        ProviderUse = providerUse,
     };
 
     private long NextFenceLocked(string taskKey)
@@ -5111,6 +5119,13 @@ public sealed partial class AttemptAuthorityService
         public int ProcessId { get; set; }
         public string? ClientId { get; set; }
         public string? LeaseInstanceId { get; set; }
+
+        /// <summary>
+        /// AGT-5225: the CLI and sign-in this lease runs on. Null on a review
+        /// without a Claude step and on leases taken before the field existed.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ProviderLeaseUse? ProviderUse { get; set; }
 
         /// <summary>
         /// AGT-4805: the daemon instance that adopted this lease at registration

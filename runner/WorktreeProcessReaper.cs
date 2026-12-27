@@ -50,6 +50,48 @@ public static class WorktreeProcessReaper
         return victims.Count;
     }
 
+    /// <summary>
+    /// Kills every <c>git worktree add</c> that still creates this folder and waits
+    /// until it is gone. Git runs in its own session, so it can outlive the runner
+    /// that started it, and its cwd is the shared repository, not the worktree.
+    /// The caller bounds the wait through <paramref name="ct"/>.
+    /// </summary>
+    internal static async Task StopCreationAsync(string worktreePath, Action<string> log, CancellationToken ct)
+    {
+        for (var first = true; FindCreators(worktreePath) is { Count: > 0 } creators; first = false)
+        {
+            if (first)
+                log($"worktree-create-process-stop path={worktreePath} processes={string.Join(',', creators.Select(v => v.Pid))}");
+            Signal(creators, SigKill);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+        }
+    }
+
+    private static List<WorktreeProcess> FindCreators(string worktreePath)
+    {
+        var result = new List<WorktreeProcess>();
+        if (!OperatingSystem.IsLinux()) return result;
+        foreach (var procDir in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(procDir), out var pid)) continue;
+            try
+            {
+                if (File.ReadAllText(Path.Combine(procDir, "comm")).Trim() != "git") continue;
+                var args = File.ReadAllText(Path.Combine(procDir, "cmdline")).Split('\0');
+                // The child "git reset --hard" names the folder only in its environment.
+                if ((args.Contains("worktree") && args.Contains("add") && args.Contains(worktreePath))
+                    || File.ReadAllText(Path.Combine(procDir, "environ")).Split('\0')
+                        .Contains("GIT_WORK_TREE=" + worktreePath))
+                    result.Add(new WorktreeProcess(pid, getpgid(pid), string.Empty));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The process exited during the enumeration or belongs to another user.
+            }
+        }
+        return result;
+    }
+
     internal static IReadOnlyList<WorktreeProcess> FindByCwd(string worktreePath)
     {
         if (!OperatingSystem.IsLinux() || !Directory.Exists("/proc"))

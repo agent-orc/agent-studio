@@ -56,7 +56,7 @@ public sealed partial class GitWorkspace
     };
     /// <summary>The bounded wait between transient remote push failures.</summary>
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
-    internal RunnerGitDeadlines GitDeadlines { get; init; } = RunnerGitDeadlines.FromEnvironment();
+    internal RunnerGitDeadlines GitDeadlines { get; set; } = RunnerGitDeadlines.FromEnvironment();
     internal Action<string>? PushRefusalRecorded { get; set; }
     internal Func<ResultPushReceipt, Task>? ResultPushRecorded { get; set; }
     internal bool HasUnretainedResultPushReceipt { get; private set; }
@@ -398,7 +398,7 @@ public sealed partial class GitWorkspace
     internal Task<string> ReplaceRetainedAfterPreparationFailureAsync(CancellationToken ct)
         => PrepareAsync(ct, replaceRetained: true);
 
-    private async Task<string> PrepareAsync(CancellationToken ct, bool replaceRetained)
+    private async Task<string> PrepareWorktreeAsync(CancellationToken ct, bool replaceRetained)
     {
         if (string.IsNullOrWhiteSpace(_gitRemote))
             throw MissingRepositoryUrl();
@@ -504,7 +504,7 @@ public sealed partial class GitWorkspace
             await UpdateStableCheckoutAsync(requestedBase, ct);
             _log($"worktree-authoritative-base branch=refs/heads/{branch} sha={authoritativeBase} path={RepoPath}");
             _log($"git worktree add {RepoPath} on {_workBranch} from refs/heads/{branch} at {ShortSha(authoritativeBase)}");
-            await Git(["worktree", "add", "-B", _workBranch, RepoPath, authoritativeBase], SharedRepoPath, ct);
+            await CreateWorktreeAsync(authoritativeBase, ct);
 
             if (continuation is not null)
             {
@@ -1107,6 +1107,14 @@ public sealed partial class GitWorkspace
             return deferred.RunAttemptId == _sourceRunAttemptId && deferred.Teardown is { } recorded
                 ? recorded
                 : WorktreeTeardownResult.NoResult;
+        }
+
+        // A partial checkout of an unfinished creation has no work to save, and
+        // securing it would publish its missing files as deletions.
+        if (IncompleteCreation() is not null)
+        {
+            _log($"worktree-create-incomplete-not-salvaged task={_safeTaskKey} path={RepoPath}");
+            return WorktreeTeardownResult.NoResult;
         }
 
         WorktreeTeardownResult result;
@@ -2267,14 +2275,6 @@ public sealed partial class GitWorkspace
             repository: SharedRepoPath);
     }
 
-    internal async Task<IReadOnlyList<string>> ReadSkillDeliveryPathsAsync(string baseSha, CancellationToken ct)
-    {
-        var changed = await Git(["diff", "--name-only", "--no-renames", "-z", baseSha, "--"], RepoPath, ct);
-        var untracked = await Git(["ls-files", "--others", "--exclude-standard", "-z"], RepoPath, ct);
-        return changed.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .Concat(untracked.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)).ToArray();
-    }
-
     private async Task<ProcessResult> Git(IReadOnlyList<string> args, string workingDirectory, CancellationToken ct)
     {
         if (args.Count > 0 && args[0] == "fetch")
@@ -2396,7 +2396,7 @@ public sealed partial class GitWorkspace
         return ResolveDirectory(new DirectoryInfo(git));
     }
 
-    private static string ResolveDirectory(DirectoryInfo directory)
+    internal static string ResolveDirectory(DirectoryInfo directory)
     {
         if (directory.Parent is not { } parent) return directory.FullName;
         var candidate = new DirectoryInfo(Path.Combine(ResolveDirectory(parent), directory.Name));
@@ -2429,7 +2429,7 @@ public sealed class RunnerGitTimeoutException(
 
 internal sealed record RunnerGitDeadlines(TimeSpan Network, TimeSpan Local, TimeSpan Cleanup, TimeSpan Termination)
 {
-    /// <summary>Budget to delete the folder of a result that is already verified on the remote.</summary>
+    /// <summary>Budget to delete a folder without unsaved work: a secured result or an unfinished creation.</summary>
     internal TimeSpan Removal { get; init; } = TimeSpan.FromMinutes(5);
 
     // Leave part of the total cleanup budget for killing and draining the last command.

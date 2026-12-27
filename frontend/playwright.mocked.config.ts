@@ -65,6 +65,7 @@ export default defineConfig({
       '**/perf/board-window-benchmark.spec.ts',
       '**/batch-gate/batch-flight-queue.spec.ts',
       '**/mobile/mobile-shell.spec.ts',
+      '**/mobile/mobile-now.spec.ts',
       '**/mobile/mobile-decide.spec.ts',
       '**/mobile/mobile-read.spec.ts',
     ],

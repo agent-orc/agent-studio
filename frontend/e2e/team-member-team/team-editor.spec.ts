@@ -11,6 +11,13 @@ import type { TeamDefinition, TeamEditorState, TeamPublication } from '../../src
 interface CreatedMember { instanceId: string; handle: string }
 interface Workspace { id: string; displayName: string; projects: { id: string; displayName: string }[] }
 
+/** Opens a page from the Manage tab of the Team page; a project row needs its project first. */
+async function openManaged(page: Page, button: string, project?: string): Promise<void> {
+  await page.getByRole('group', { name: 'Team page' }).getByRole('button', { name: 'Manage', exact: true }).click();
+  if (project) await page.getByTestId('manage-project').selectOption({ label: project });
+  await page.getByRole('button', { name: button, exact: true }).click();
+}
+
 const screenshots = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'team-editor');
 
 async function json<T>(response: APIResponse): Promise<T> {
@@ -80,6 +87,22 @@ async function capturePanel(page: Page, panel: Locator, name: string) {
     await page.mouse.move(0, 0);
     await panel.screenshot({ path: join(screenshots, `${name}-${theme}.png`), animations: 'disabled' });
   }
+  await setTheme(page, 'light');
+}
+
+async function captureAcceptance(page: Page, editor: Locator, target: Locator, name: string) {
+  mkdirSync(screenshots, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.mouse.move(0, 0);
+      await target.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      expect(await editor.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: join(screenshots, `${name}-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
   await setTheme(page, 'light');
 }
 
@@ -223,9 +246,11 @@ test('the owner checks and publishes a project team and sees both members of a h
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`/#/workspace/team?workspace=${encodeURIComponent(workspace.id)}`);
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   const surface = page.getByTestId('team-editor');
-  const unprovisionedProjectReads = new Set<string>();
+  // The demo workspace is seeded with a Quality lead that has no profile yet; the Team page asks for it.
+  const unprovisionedProjectReads = new Set<string>([new URL(
+    `/api/workspaces/${workspace.id}/team-members/instances/quality-lead-demo-app/profile`, page.url()).href]);
   page.on('console', message => {
     // The first attempt of a protected change is refused, and the dialog then names that change.
     const expectedStepUp = /\/(team-templates\/place|hiring\/hire|publish)$/.test(message.location().url)
@@ -289,7 +314,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   expect((await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }))).version).toBe(version);
 
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit workspace team' }).click();
+  await openManaged(page, 'Edit the team of the workspace');
   await expect(currentVersion).toHaveAttribute('title', workspaceVersion.version);
   await surface.getByRole('button', { name: 'Add team member' }).click();
   await surface.getByRole('button', { name: 'Add an existing member' }).click();
@@ -342,7 +367,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   }));
   // Remove the demonstration-only workspace role from the project draft before placing it elsewhere.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   await surface.getByTestId(`team-node-${lead.instanceId}`).click();
   await surface.getByRole('button', { name: 'Remove team member' }).click();
   await saveTemplate(surface, 3);
@@ -350,7 +375,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   const destination = workspace.projects.find(item => item.displayName === 'Demo Platform')!;
   const destinationRoute = `/api/projects/${destination.id}/team`;
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo Platform team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo Platform', 'Demo Platform');
   await surface.getByRole('button', { name: 'Load from catalog', exact: true }).click();
   await surface.getByRole('combobox', { name: 'Template version', exact: true }).selectOption({ label: 'Delivery team · v3' });
   await surface.getByRole('button', { name: 'Load draft' }).click();
@@ -361,7 +386,7 @@ test('the owner checks and publishes a project team and sees both members of a h
     .filter(member => member.place?.id === destination.id)).toHaveLength(0);
 
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Team catalog', exact: true }).click();
+  await openManaged(page, 'Templates');
   const catalog = page.getByTestId('team-template-catalog');
   await expect(catalog.getByRole('heading', { name: 'Delivery team · v3' })).toBeVisible();
   for (const team of ['Software product team', 'Website team', 'Operations and hosting team', 'Research and concept team']) {
@@ -406,7 +431,7 @@ test('the owner checks and publishes a project team and sees both members of a h
 
   // AGT-4985: the project team picks V3; only members added afterwards get an alliterating name.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   const naming = surface.getByTestId('team-naming-strategy');
   await expect(naming).toHaveValue('default');
   await expect(naming.locator('option[value="default"]')).toHaveText('Installation default (V2 · Neutral first names)');
@@ -427,35 +452,37 @@ test('the owner checks and publishes a project team and sees both members of a h
   await expect(surface.getByText('Version published')).toBeVisible();
   const named = await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }));
   expect(named.definition.namingStrategy).toBe('V3');
-  const added = await activate('quality-lead', undefined, 6, place);
+  const added = await activate('developer', undefined, 6, place);
   const addedName = (await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers })))
     .members.find(row => row.id === added.instanceId)!.name;
-  // V3: a neutral given name with the initial of the Agent role (Quality lead).
-  expect(addedName).toMatch(/^Q/);
+  // V3: a neutral given name with the initial of the Agent role (Developer).
+  expect(addedName).toMatch(/^D/);
   const kept = (await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers })))
     .members.find(row => row.id === cost.instanceId)!;
   expect(kept.name).toBe('Avery Chen');
 
+  // The demo workspace is seeded with one Quality lead in Demo App, the most this role allows per place.
+  const quality = named.members.find(row => row.id === 'quality-lead-demo-app')!;
   const design = await activate('design-lead', 'Sasha Reed', 8, place);
   const withDesign = await json<TeamPublication>(await page.request.post(projectRoute + '/publish', { headers, data: {
     baseVersion: named.version,
     definition: {
       ...named.definition,
-      members: [...named.definition.members, design.instanceId, added.instanceId],
+      members: [...named.definition.members, design.instanceId, quality.id],
       relations: [
         ...named.definition.relations,
         { kind: 'reports-to', from: design.instanceId, to: lead.instanceId },
-        { kind: 'reports-to', from: added.instanceId, to: lead.instanceId },
+        { kind: 'reports-to', from: quality.id, to: lead.instanceId },
       ],
     },
   } }));
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   await expect(currentVersion).toHaveAttribute('title', withDesign.version);
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   const draftCheck = surface.getByRole('region', { name: 'Draft check' });
   const addDesignRights = draftCheck.getByTestId('add-design-rights');
-  await expect(draftCheck).toContainText('Add design decision rights for Sasha Reed.');
+  await expect(draftCheck).toContainText('Sasha Reed (design lead) has no rights for design decisions yet.');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
     expect(await draftCheck.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
@@ -483,7 +510,40 @@ test('the owner checks and publishes a project team and sees both members of a h
     expect(designTeam.definition.rights).toContainEqual({ decisionKind, right: 'alone', holder: design.handle, team: scope });
   }
   expect(designTeam.definition.relations).toContainEqual(expect.objectContaining({
-    kind: 'second-opinion-for', from: added.instanceId, to: design.instanceId,
+    kind: 'second-opinion-for', from: quality.id, to: design.instanceId,
+  }));
+
+  // AGT-5472: the Owner lets two members accept held cards, keeps research cards and sees the new authority first.
+  await surface.getByTestId(`team-node-${lead.instanceId}`).click();
+  await inspector.getByLabel('Decision kind').selectOption('card.acceptance');
+  await inspector.getByRole('combobox', { name: 'Decision right', exact: true }).selectOption('with-second-opinion');
+  const acceptance = inspector.getByTestId('team-acceptance');
+  await expect(acceptance.getByRole('radio', { name: 'Advise only' })).toBeChecked();
+  const missingOpinion = acceptance.getByTestId('team-acceptance-missing');
+  await expect(missingOpinion).toContainText('No one gives a second opinion for Rowan Bell');
+  await captureAcceptance(page, surface, acceptance, 'acceptance-missing-opinion');
+  await missingOpinion.getByLabel('Second opinion from').selectOption(design.instanceId);
+  await missingOpinion.getByRole('button', { name: 'Add second opinion' }).click();
+  await acceptance.getByRole('radio', { name: 'Accept or send back when both agree' }).check();
+  await acceptance.getByRole('checkbox', { name: 'Research', exact: true }).check();
+  await expect(acceptance.getByTestId('team-acceptance-effect')).toHaveText(
+    'Rowan Bell decides, Sasha Reed gives an independent second opinion. If they disagree, the card stays with you.');
+  await captureAcceptance(page, surface, acceptance, 'acceptance-act');
+  await surface.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(draftCheck).toContainText('No errors or warnings');
+  await surface.getByRole('button', { name: 'Publish', exact: true }).click();
+  const authority = surface.getByTestId('team-authority-change');
+  await expect(authority).toContainText('Change of authority');
+  await expect(authority).toContainText('Rowan Bell and Sasha Reed can accept held cards or send them back when both agree');
+  await expect(surface.getByTestId('change-preview-confirm')).toBeEnabled();
+  await captureAcceptance(page, surface, authority, 'acceptance-publish');
+  await surface.getByTestId('change-preview-confirm').click();
+  await expect(surface.getByText('Version published')).toBeVisible();
+  const accepting = await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }));
+  expect(accepting.definition.rights).toContainEqual({ decisionKind: 'card.acceptance', right: 'with-second-opinion',
+    holder: lead.handle, team: scope, mode: 'act', ownerKeptCardKinds: ['research'] });
+  expect(accepting.definition.relations).toContainEqual(expect.objectContaining({
+    kind: 'second-opinion-for', from: design.instanceId, to: lead.instanceId,
   }));
   expect(errors).toEqual([]);
 

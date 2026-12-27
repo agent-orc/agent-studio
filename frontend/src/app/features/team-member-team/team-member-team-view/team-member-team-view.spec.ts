@@ -63,14 +63,65 @@ describe('TeamMemberTeamViewComponent', () => {
     });
     expect(view.error()).toContain('Verify again');
 
-    const renewal = view.renewGrants();
-    expect(view.verification()).toBeNull();
-    http.expectOne('/api/workspaces/team/team-members/renew-grants')
-      .flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
-    await renewal;
-    expect(view.verification()).toMatchObject({ action: 'team-grants.renew', sentence: 'You confirm: renew the team grants of this workspace.' });
     view.verificationCompleted();
     expect(view.verification()).toBeNull();
     http.verify();
+  });
+
+  it('asks for the second factor in the renewal row and renews once it is verified', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/workspaces/team/team-members/renew-grants';
+    view.workspaceId.set('team');
+    const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
+
+    const refused = view.manage.run('renew');
+    expect([view.manage.pending(), view.manage.verifying()]).toEqual(['renew', null]);
+    http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await refused;
+    expect([view.manage.pending(), view.verification(), view.error()]).toEqual([null, null, '']);
+    expect(view.manage.verifying()).toEqual({ row: 'renew', target: {
+      action: 'team-grants.renew', method: 'POST', url, body: {}, sentence: 'You confirm: renew the team permission of this workspace.',
+    } });
+    expect(view.manage.renewal()).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+
+    const renewed = view.manage.run('renew');
+    const answer = { grants: [{ principalId: 'a', expiresAt: '2027-01-03T10:40:00Z' }], skipped: [] };
+    http.expectOne(url).flush(answer);
+    await renewed;
+    expect(view.manage.renewal()).toEqual({ ...answer, workspaceId: 'team' });
+    expect(view.manage.verifying()).toBeNull();
+    expect(load).toHaveBeenCalledOnce();
+
+    const stopped = view.manage.run('stop');
+    expect(view.manage.renewal()).toBeNull();
+    http.expectOne('/api/workspaces/team/team-members/stop-all').flush({});
+    await stopped;
+    http.verify();
+  });
+
+  it('keeps the chosen tab in the address and leads back from the role pages to Manage', () => {
+    const tabs = { open: vi.fn() };
+    const fixture = TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: tabs },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] }).createComponent(TeamMemberTeamViewComponent);
+    fixture.componentRef.setInput('workspaces', [{ id: 'ws', displayName: 'Studio', projects: [] }]);
+    fixture.componentRef.setInput('teamMemberId', 'roles');
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.team-link')!.click();
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws' });
+    fixture.componentInstance.showPage('people');
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, workspaceId: 'ws' });
+    fixture.componentRef.setInput('pageTab', 'manage');
+    fixture.componentInstance.changeWorkspace('other');
+    expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'other' });
   });
 });

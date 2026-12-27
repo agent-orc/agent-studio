@@ -664,7 +664,7 @@ public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEnd
         var renewal = security.Login("first.owner", Password, "team-renewal", CurrentCode(), requireSecondFactor: true);
         var renewalOwner = security.AuthenticateSession(renewal.SessionToken)!;
         renewalOwner = security.ConfirmStepUp(renewalOwner, StepUpActions.TeamGrantsRenew, CurrentCode());
-        var grant = Assert.Single(security.RenewTeamMemberTeamGrants(InstallationModelWatch.ScopeId, ["quality-lead"], renewalOwner));
+        var grant = Assert.Single(security.RenewTeamMemberTeamGrants(InstallationModelWatch.ScopeId, ["quality-lead"], renewalOwner).Renewed);
         _clock.Advance(activation.ShadowUntil - _clock.GetUtcNow().UtcDateTime + TimeSpan.FromMinutes(1));
         using var later = await OwnerClientAsync(factory);
         await ReadOk(later.PostAsJsonAsync(quality + "/resume", new { }));

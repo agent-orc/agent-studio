@@ -356,6 +356,14 @@ lives in `features/mobile/`:
   `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
   The menu sets the theme through the `MOBILE_THEME` token the app root provides,
   which keeps the desktop shell's modules out of the phone chunk.
+  `app-mobile-page` takes its lead line as the `lead` input, or as projected
+  `[mobileLead]` content when the line carries a status indicator.
+- The Now page (`pages/now/`, AGT-5398) reads
+  [`GET /api/operator/now`](../../operations/operator-api.md#now) and no other
+  route. `MobileNowService` reads it every 20 seconds while the page is open and
+  visible, and at once on return. A failed read keeps the last answer and its
+  age on screen. The server writes the problem sentences; `now-text.ts` holds
+  the other wording of the page.
 - The Decide page (AGT-5395) lives in `pages/decide/`. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
   the tab count (questions and stuck cards) and holds the walk; the address of
@@ -2120,9 +2128,27 @@ Needs you renders policy-provided `ownerOptions` with the recommendation marked;
 the existing repair-card action owns the next step. No client triage rules or
 new owner mutation routes are introduced.
 
+## Team page (AGT-5417)
+
+The Team page (`#/workspace/team`) has two tabs. **People** is the start: the
+chart, the member list, the departments, the team changes and the hiring flow.
+**Manage** (`?tab=manage`, `app-team-manage`) lists the settings in four groups:
+permission, members and roles, regular reviews, and budget. A row names the
+setting, says in one sentence what it does, and opens a page or runs an action.
+The rows for the installation team, assignments and monthly reviews and the
+Edit and Evaluate buttons are for the Owner. The pages for Agent roles,
+templates and skills lead back to Manage, all others to People. When the
+server asks for a second factor on Renew or Stop, the code field opens in that
+row and the action runs after the verification.
+
+A member is overdue when its latest report is older than its report period;
+before the first report the period starts with `activatedAt`. Paused, inactive
+and retired members are never overdue. A member that never ran shows
+`plannedModel` from its profile with the word "planned".
+
 ## Line guardian weekly review (RT-9)
 
-Team opens the project-scoped Line guardian team member section. It shows the six
+**Limits** in the Manage tab opens the project-scoped Line guardian team member section. It shows the six
 Dossier criteria in table order, applied and guardian values, normalized scores,
 editable Owner weights, targets, half-open UTC windows and provenance. The
 latest completed UTC week is the default; a Monday date selects another week.

@@ -483,6 +483,16 @@ describe('PickupHoldComponent', () => {
     expect(root.querySelector('[data-testid="pickup-hold-reason"]')).toBeNull();
   });
 
+  it('shows the Claude slot wait as a wait and leaves its sentence to the card record (AGT-5225)', () => {
+    const root = render({
+      ...REFUSED_DISPATCH, mechanism: 'claude-parallel-cap',
+      reason: 'Waiting for a free Claude slot: this card keeps its queue position.',
+    });
+    expect(root.querySelector('[data-testid="pickup-hold-headline"]')?.textContent).toContain('Waiting for a free Claude slot');
+    expect(root.querySelector('[data-testid="pickup-hold-mechanism"]')?.textContent).toContain('Claude slots');
+    expect(root.querySelector('[data-testid="pickup-hold-reason"]')).toBeNull();
+  });
+
   it('states the refusal reason on the detail variant, which has no other copy of it', async () => {
     const root = await renderDetail(REFUSED_DISPATCH);
     const reason = root.querySelector('[data-testid="pickup-hold-reason"]')?.textContent ?? '';

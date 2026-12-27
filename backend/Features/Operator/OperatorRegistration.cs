@@ -110,9 +110,11 @@ internal static class OperatorRegistration
         });
         registrationOrder.Add(1330, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>());
         registrationOrder.Add(1340, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>());
+        registrationOrder.Add(1345, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorProviderSignInFactSource>());
         registrationOrder.Add(1350, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>());
         registrationOrder.Add(1355, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorServerCheckoutFactSource>());
         registrations.AddSingleton<OperatorPressureReader>();
+        registrations.AddSingleton<OperatorNowReader>();
         // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
         registrationOrder.Add(1370, () =>
         {

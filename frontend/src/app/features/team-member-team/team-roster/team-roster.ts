@@ -156,6 +156,13 @@ export class TeamRosterComponent {
     return this.profiles().get(member.id)?.models.find(model => model.toUtc === null);
   }
 
+  /** The last used model, the planned one before the first run, or the category while no profile is known. */
+  protected modelLine(member: RosterMember): string | null {
+    const profile = this.profiles().get(member.id);
+    if (!profile) return this.modelCategory(member) ?? null;
+    return this.model(member)?.model ?? (profile.plannedModel ? profile.plannedModel.model + ' planned' : null);
+  }
+
   protected modelCategory(member: RosterMember): string | null | undefined {
     const entry = member.card?.entry;
     return entry?.activation?.settings?.attributes?.modelCategory ?? entry?.descriptor.model?.capabilityClass;

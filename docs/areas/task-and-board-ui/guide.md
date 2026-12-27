@@ -74,6 +74,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Read, questions | Choose an option and tap "Send 1 answer"; the answer is recorded in the document like on the desktop. A recommendation is only sent when you choose it. A question without options is answered in the full Studio |
 | Read, memory | Place, text size and read marks stay on this device per document; signing out deletes them. An answer that is not sent yet stays on the device too |
 | Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
+| Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
 ## How it fits together

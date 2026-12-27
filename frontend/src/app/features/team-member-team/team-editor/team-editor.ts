@@ -16,6 +16,7 @@ import { TeamEditorNamingComponent } from '../team-editor-naming/team-editor-nam
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
+import { acceptanceAuthorityChanges, CARD_ACCEPTANCE, withAcceptance, type AcceptanceChange } from '../team-acceptance.model';
 import { editorMemberMessage, editorPath, holdsRight, withNamingStrategy, type NamingStrategyValue, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
   type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope,
   type TemplatePreview } from '../team-editor.model';
@@ -251,6 +252,14 @@ export class TeamEditorComponent {
     this.edit({ ...definition, rights });
   }
 
+  /** Edits the right in place, so its holder handle and other fields stay as published. */
+  protected changeAcceptance(member: TeamEditorMember, change: AcceptanceChange): void {
+    const definition = this.definition();
+    if (!definition) return;
+    this.edit({ ...definition, rights: definition.rights.map(right =>
+      right.decisionKind === CARD_ACCEPTANCE && holdsRight(member, right) ? withAcceptance(right, change) : right) });
+  }
+
   protected canAddDesignRights(issue: TeamIssue): boolean {
     const member = this.members().get(issue.memberIds[0]);
     return !!member?.handle && DESIGN_RIGHTS.every(kind => member.grantable.includes(kind));
@@ -342,6 +351,10 @@ export class TeamEditorComponent {
   /** AGT-4985: the publish preview notes that a new strategy only names members added later. */
   protected readonly namingChanged = computed(() =>
     JSON.stringify(this.definition()?.namingStrategy ?? null) !== JSON.stringify(this.loaded()?.definition.namingStrategy ?? null));
+
+  /** AGT-5472: members the draft newly allows to accept or send back cards. */
+  protected readonly authorityChanges = computed(() =>
+    acceptanceAuthorityChanges(this.loaded()?.definition, this.definition(), this.members()));
 
   /** Publishing first shows who the draft affects and the team's weekly cost before and after. */
   protected reviewPublish(): void {

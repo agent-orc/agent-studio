@@ -44,8 +44,8 @@ test('the Skill library lists the installed skills and opens one with its usage'
   expect(workspace).toBeDefined();
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/#/workspace/team?workspace=${encodeURIComponent(workspace.id)}`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Skill library', exact: true }).click();
+  await page.goto(`/#/workspace/team?tab=manage&workspace=${encodeURIComponent(workspace.id)}`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Skills', exact: true }).click();
   await expect(page).toHaveURL(/#\/workspace\/team\/skills/);
 
   const library = page.getByTestId('skill-library');
@@ -177,8 +177,8 @@ test('Skill library findings preview a revision card and create it through the t
   } satisfies SkillRevisionProposal }));
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/#/workspace/team?workspace=${encodeURIComponent(workspace.id)}`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Skill library', exact: true }).click();
+  await page.goto(`/#/workspace/team?tab=manage&workspace=${encodeURIComponent(workspace.id)}`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Skills', exact: true }).click();
   const library = page.getByTestId('skill-library');
   await library.getByTestId('skill-row-studio/dotnet').getByRole('button').click();
   const detail = library.getByTestId('skill-detail');

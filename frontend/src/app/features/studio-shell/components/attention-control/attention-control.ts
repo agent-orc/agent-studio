@@ -227,8 +227,9 @@ export class AttentionControlComponent {
         return;
       case 'hosts':
         this.openSettings('remote-hosts');
-        if (item.type === 'review-host.drift') {
-          const href = item.evidence?.find(link => link.label === 'Review host')?.href;
+        if (item.type === 'review-host.drift' || item.type === 'provider.sign-in-required') {
+          const href = item.type === 'review-host.drift'
+            ? item.evidence?.find(link => link.label === 'Review host')?.href : item.evidence?.[0]?.href;
           if (href?.startsWith('/workspace/settings/environment?host=')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;

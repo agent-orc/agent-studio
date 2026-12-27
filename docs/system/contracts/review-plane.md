@@ -459,6 +459,24 @@ Before the report, the daemon publishes every executed candidate tool result
 with an exit code below 124 and no signal. Lookup and publish failures cost
 only reuse.
 
+**Skipped preparation.** A `Pass` report normally carries candidate evidence
+for every preparation step of the plan. That evidence may be missing only when
+the report has no preparation evidence at all, every required tool step has
+candidate verification evidence, and every reported tool step names the attempt
+it was reused from (`VerifyReusedFromAttemptId`). Agent aspects do not count as
+tool steps and still need their own evidence. One executed tool step, or
+evidence for only some of the preparation steps, makes the report invalid
+(`ReviewLibraryStepPolicy.MissingPreparationStep`). The executor does not treat
+a dependency directory that the skipped preparation would have created as lost.
+A directory that was there when the preparation was skipped and is missing
+when an aspect fails still ends as `ReviewInfra/DependencyDirectoryMissing`.
+
+**Refusal.** Evidence that does not match the leased plan is refused with
+`409 review-step-digest-mismatch`. `detail` names the first step that failed:
+`{ "stepId", "field" }` when its evidence differs (for example
+`libraryStep.digest`), or `{ "stepId", "phase" }` when the evidence is missing
+(`verification` or `preparation`). It repeats no other content of the report.
+
 **Report.** `ReviewReportRequest.VerifyReuse` (stored with the settlement)
 lists each reused command with its source and original duration
 (`Reused`), the total `SavedSeconds`, and `Conflicts`: red runs in this review

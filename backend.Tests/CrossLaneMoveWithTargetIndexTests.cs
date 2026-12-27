@@ -1,4 +1,8 @@
+using System.Text.Json;
+using AgentStudio.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
@@ -178,6 +182,154 @@ public class CrossLaneMoveWithTargetIndexTests : IDisposable
         var orders = ReadOrders(TaskStates.Ready);
         Assert.Equal(1, orders["delta"]);
         Assert.True(orders["delta"] < orders["alpha"]);
+    }
+
+    [Theory]
+    [InlineData("C", 0, "C,A,B")]
+    [InlineData("C", 99, "A,B,C")]
+    [InlineData("A", 1, "B,A,C")]
+    [InlineData("B", null, "A,B,C")]
+    public async Task MoveAsync_InsideTheLane_AppliesTheTargetIndex(string card, int? targetIndex, string expected)
+    {
+        WriteJob(TaskStates.Ready, "A", order: 1);
+        WriteJob(TaskStates.Ready, "B", order: 2);
+        WriteJob(TaskStates.Ready, "C", order: 3);
+
+        var outcome = await BuildTransitionService().MoveAsync(
+            card, TaskStates.Ready, _watchPath, CancellationToken.None, targetIndex: targetIndex);
+
+        Assert.Equal(MoveJobStatus.Success, outcome.Status);
+        Assert.Equal(expected, string.Join(",",
+            ReadOrders(TaskStates.Ready).OrderBy(entry => entry.Value).Select(entry => entry.Key)));
+    }
+
+    [Fact]
+    public async Task MoveAsync_InsideTheLane_NamesTheCardWhenThePositionCannotBeSaved()
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1, key: "XL-1");
+        WriteJob(TaskStates.Ready, "delta", order: 2, key: "XL-4");
+
+        // The card disappears after the lane check and before the slot write.
+        var outcome = await BuildTransitionService().MoveAsync(
+            "XL-4", TaskStates.Ready, _watchPath, CancellationToken.None, targetIndex: 0,
+            acquireMoveGuard: card =>
+            {
+                Directory.Delete(card.FolderPath, recursive: true);
+                return new MemoryStream();
+            });
+
+        Assert.Equal(MoveJobStatus.Failure, outcome.Status);
+        Assert.Contains("XL-4", outcome.Message);
+    }
+
+    [Fact]
+    public async Task MoveAsync_InsideTheLane_FailsWhenTheCardLeftTheLaneBeforeThePositionWrite()
+    {
+        WriteJob(TaskStates.Progress, "running", order: 1);
+        WriteJob(TaskStates.Ready, "alpha", order: 1);
+        WriteJob(TaskStates.Ready, "delta", order: 2, key: "XL-4");
+
+        // A runner claims the card after the lane check and before the slot write.
+        var outcome = await BuildTransitionService().MoveAsync(
+            "XL-4", TaskStates.Ready, _watchPath, CancellationToken.None, targetIndex: 0,
+            acquireMoveGuard: card =>
+            {
+                Directory.Delete(card.FolderPath, recursive: true);
+                WriteJob(TaskStates.Progress, "delta", order: 2, key: "XL-4");
+                return new MemoryStream();
+            });
+
+        Assert.Equal(MoveJobStatus.Failure, outcome.Status);
+        Assert.Contains("XL-4", outcome.Message);
+        Assert.Equal(1, ReadOrders(TaskStates.Progress)["running"]);
+        Assert.Equal(2, ReadOrders(TaskStates.Progress)["delta"]);
+    }
+
+    [Theory]
+    [InlineData(TaskStates.Ready, MoveJobStatus.Failure)]
+    [InlineData(TaskStates.Preparation, MoveJobStatus.Success)]
+    public async Task MoveAsync_WhenAnOrderCannotBeSaved_FailsOnlyInsideTheLane(string source, MoveJobStatus expected)
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1, key: "XL-1");
+        WriteJob(source, "delta", order: 2, key: "XL-4");
+        var blocked = Path.Combine(_watchPath, TaskStates.Ready, "alpha", "task.json");
+
+        MoveJobOutcome outcome;
+        using (AtomicFilePublication.OverrideMoveForTests((from, to, overwrite) =>
+            {
+                if (to == blocked) throw new IOException("injected");
+                File.Move(from, to, overwrite);
+            }, TimeSpan.Zero))
+            outcome = await BuildTransitionService().MoveAsync(
+                "delta", TaskStates.Ready, _watchPath, CancellationToken.None, targetIndex: 0);
+
+        Assert.Equal(expected, outcome.Status);
+        if (expected == MoveJobStatus.Success) return;
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+        await TaskEndpointHelpers.MoveResult(outcome).ExecuteAsync(context);
+        Assert.Equal(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Contains("XL-4", body.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void SetOrderInLane_IgnoresASiblingThatLeftTheLaneDuringTheRewrite()
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1);
+        WriteJob(TaskStates.Ready, "delta", order: 2);
+        var sibling = Path.Combine(_watchPath, TaskStates.Ready, "alpha");
+
+        using var departure = AtomicFilePublication.OverrideMoveForTests((from, to, overwrite) =>
+        {
+            File.Move(from, to, overwrite);
+            if (Directory.Exists(sibling)) Directory.Delete(sibling, recursive: true);
+        });
+
+        Assert.True(BuildMachine().SetOrderInLane("delta", _watchPath, targetIndex: 0));
+        Assert.Equal(1, ReadOrders(TaskStates.Ready)["delta"]);
+    }
+
+    [Theory]
+    [InlineData(true, "moved", 1)]
+    [InlineData(false, BatchMoveItemStatuses.Skipped, 2)]
+    public async Task BatchMove_InsideTheLane_AppliesOnlyToThePreviewedRevision(
+        bool current, string status, int order)
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1);
+        WriteJob(TaskStates.Ready, "delta", order: 2);
+        // A preview reads the card through a scan, which first completes legacy metadata.
+        ReadOrders(TaskStates.Ready);
+        var revision = AgentStudio.Operator.OperatorCoordinationStore.Revision(
+            Path.Combine(_watchPath, TaskStates.Ready, "delta"));
+
+        var result = Assert.Single(await BuildTransitionService().BatchMoveAsync(
+        [
+            new BatchMoveItem
+            {
+                JobId = "delta", WatchPath = _watchPath, TargetState = TaskStates.Ready, TargetIndex = 0,
+                ExpectedRevision = current ? revision : "stale",
+            },
+        ], CancellationToken.None));
+
+        Assert.Equal(status, result.Status);
+        Assert.Equal(order, ReadOrders(TaskStates.Ready)["delta"]);
+    }
+
+    [Fact]
+    public async Task MoveAsync_InsideTheLane_KeepsTheOrderWhenTheGuardRefuses()
+    {
+        WriteJob(TaskStates.Ready, "alpha", order: 1);
+        WriteJob(TaskStates.Ready, "delta", order: 2);
+
+        var outcome = await BuildTransitionService().MoveAsync(
+            "delta", TaskStates.Ready, _watchPath, CancellationToken.None, targetIndex: 0,
+            acquireMoveGuard: _ => null);
+
+        Assert.Equal(MoveJobStatus.SourceStateMismatch, outcome.Status);
+        Assert.Equal(2, ReadOrders(TaskStates.Ready)["delta"]);
     }
 
     [Fact]

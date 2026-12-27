@@ -161,7 +161,9 @@ public sealed record StallServiceFacts(
 /// <summary>
 /// A provider failure on one host and the hosts that can take its attempts.
 /// Only a review host's attempts are routed by provider; a coding host's login
-/// is a person's renewal.
+/// is a person's renewal. <see cref="SharedRequest"/> says that the machines'
+/// sign-in reports decide when the Owner is asked (<see cref="ProviderSignInPolicy"/>),
+/// so this single host proposes nothing itself.
 /// </summary>
 public sealed record StallProviderFacts(
     string Host,
@@ -170,7 +172,8 @@ public sealed record StallProviderFacts(
     IReadOnlyList<string> HealthyHosts,
     int AffectedAttempts,
     bool AlreadyRerouted,
-    bool ReviewHost = false);
+    bool ReviewHost = false,
+    bool SharedRequest = false);
 
 /// <summary>
 /// One pending batch gate member, frozen with its review attempt and the
@@ -292,7 +295,8 @@ public sealed record StallInterventionFacts(
     StallDeployFacts? Deploy = null,
     string? ClaimReason = null,
     StallFollowUpFacts? FollowUp = null,
-    string? CaseId = null);
+    string? CaseId = null,
+    StallSignInFacts? SignIn = null);
 
 /// <summary>
 /// The plain-language receipt parts and the bounded parameters of one
@@ -319,7 +323,8 @@ public sealed record StallInterventionPlan(
     string? BatchId = null,
     string? Proposal = null,
     string? HostId = null,
-    IReadOnlyList<string>? AttemptIds = null)
+    IReadOnlyList<string>? AttemptIds = null,
+    IReadOnlyList<StallSignInHost>? SignInHosts = null)
 {
     /// <summary>One readable paragraph for feeds, timelines and the host view.</summary>
     public string Receipt => string.Join(" ", new[] { Observed, Done, Why, Change, Undo }
@@ -355,6 +360,7 @@ public static class StallInterventionPolicy
     public const string FactsUnavailable = "facts-unavailable";
     public const string RestoreOverdue = "restore-overdue";
     public const string NothingToRestore = "nothing-to-restore";
+    public const string SharedSignInRequest = "shared-sign-in-request";
 
     public static StallInterventionPlan Decide(StallInterventionFacts facts)
     {
@@ -438,6 +444,7 @@ public static class StallInterventionPolicy
     {
         StallKinds.HostOverload or StallKinds.MemoryPressure when facts.Host is { } host => Overload(facts, host),
         StallKinds.HostOffline or StallKinds.IdleCapacity when facts.Service is { } service => Service(facts, service),
+        StallKinds.ProviderAuthInvalid when facts.SignIn is { Hosts.Count: > 0 } signIn => ProviderSignInPolicy.Plan(signIn),
         StallKinds.ProviderAuthInvalid when facts.Provider is { } provider => ProviderAuth(facts, provider),
         StallKinds.ProviderRateLimited => RateLimited(facts, facts.Requeue ?? []),
         StallKinds.ClaimRefusal => ClaimRefusal(facts),
@@ -550,6 +557,10 @@ public static class StallInterventionPolicy
     {
         var observed = $"{provider.Provider} login is invalid on {provider.Host}; {provider.AffectedAttempts} attempts are affected.";
         var renew = $"Renew the {provider.Provider} login on {provider.Host} (see the CLI relogin runbook).";
+        if (provider.SharedRequest
+            && (!provider.ReviewHost || provider.AlreadyRerouted || provider.HealthyHosts.Count == 0))
+            return Hold(facts, provider.Host, SharedSignInRequest,
+                $"{observed} The machines' sign-in reports decide when the Owner is asked, with one request for all of them.");
         if (!provider.ReviewHost)
             return Propose(facts, provider.Host, StallInterventionActions.ProposeProviderLogin, "coding-host-login", observed,
                 $"{provider.Host} is not a review host, so its attempts are not routed by provider. {renew}")

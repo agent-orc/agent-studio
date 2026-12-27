@@ -35,6 +35,10 @@
       <p class="editor-preview-note" role="note" data-testid="team-naming-preview">
         Naming strategy: applies to members added from now on, existing names stay.</p>
     }
+    @for (change of authorityChanges(); track change) {
+      <p class="editor-preview-note authority-change" role="note" data-testid="team-authority-change">
+        <app-status-indicator tone="warning" label="Change of authority" /> {{ change }}</p>
+    }
     <app-change-preview class="editor-preview" [request]="request" confirmLabel="Publish version"
       [busy]="busy() === 'publish'" (confirmed)="publish($event)" (cancelled)="publishPreview.set(null)" />
   }
@@ -146,7 +150,8 @@
                 [members]="members()" [relations]="draft.relations" [rights]="draft.rights" [operations]="state.operations"
                 [issues]="selectedIssues()" [connection]="connection()" [disabled]="!!busy()"
                 (connectionChange)="connection.set($event)" (relationSave)="saveRelation($event)" (relationRemove)="removeRelation($event)"
-                (changeRight)="changeRight(member, $event.kind, $event.right)" (removeMember)="remove(member)" />
+                (changeRight)="changeRight(member, $event.kind, $event.right)"
+                (changeAcceptance)="changeAcceptance(member, $event)" (removeMember)="remove(member)" />
             }
         </div>
       </div>
