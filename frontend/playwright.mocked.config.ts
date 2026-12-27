@@ -43,6 +43,7 @@ export default defineConfig({
       '**/project/project-cycle-time-panel.spec.ts',
       '**/project/operations-security.spec.ts',
       '**/project/testing-strategy.spec.ts',
+      '**/project/workspace-move-refusal.spec.ts',
       '**/settings/elevated-sessions.spec.ts',
       '**/orchestrator/chat-structured-question.spec.ts',
       '**/orchestrator/chat-attachments.spec.ts',
