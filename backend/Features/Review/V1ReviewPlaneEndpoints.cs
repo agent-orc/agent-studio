@@ -1660,7 +1660,8 @@ public static class V1ReviewPlaneEndpoints
             var executionLedger = context.RequestServices.GetRequiredService<IModelSelectionService>();
             foreach (var command in request.Commands)
                 if (command.ModelSelection?.LedgerId is { } selectionId) executionLedger.RecordExecution(
-                    selectionId, command.CliType ?? command.ModelSelection.Route.CliType, command.ExitCode is not null and not 0);
+                    selectionId, command.CliType ?? command.ModelSelection.Route.CliType,
+                    Contract.ProviderOutagePolicy.ForReview(command));
 
 
             // The authority verdict is durable here. Closing the exact probe

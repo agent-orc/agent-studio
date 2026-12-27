@@ -114,7 +114,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         if (rule == SelectionRules.Capacity && acceptance == "ready")
         {
             var health = factory.Services.GetRequiredService<ProviderRoutingHealth>();
-            for (var failure = 0; failure < 5; failure++) health.Observe("codex", providerFailure: true);
+            for (var failure = 0; failure < 5; failure++) health.Observe("codex", ProviderCallCauses.ProviderUnavailable);
         }
         if (rule == SelectionRules.OperatorSwitch)
             factory.Services.GetRequiredService<CliFallbackPreferenceService>().Set("codex", true, At.AddDays(1));
@@ -144,6 +144,41 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.False(receipt.Call.AlternateUsed);
         Assert.Equal(expected, new(receipt.Call.Provider!, receipt.Call.Model, receipt.Call.ThinkingLevel));
         Assert.Equal(input.Grounds.ModelRoute, receipt.Grounds.ModelRoute);
+    }
+
+    [Theory]
+    [InlineData(ProviderCallCauses.InvalidAnswer, null, true, ProviderCallCauses.InvalidAnswer, false)]
+    [InlineData(ProviderCallCauses.OutputLimitReached, "One-shot output reached the token limit.", true, ProviderCallCauses.OutputLimitReached, false)]
+    [InlineData(ProviderCallCauses.TimedOut, "decision call exceeded 540 s", false, ProviderCallCauses.TimedOut, true)]
+    [InlineData(null, "connection reset", true, ProviderCallCauses.NoConnection, true)]
+    [InlineData(null, "transport failed", true, ProviderCallCauses.Unknown, false)]
+    public async Task Decision_completion_records_the_cause_and_reports_only_an_outage(
+        string? reported, string? error, bool transportFailure, string recorded, bool outage)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock);
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        store.FreezeInputs(Shadow("orch_cause"));
+        store.CreateJob(Request("orch_cause", 1, "gpt-6-sol"));
+        ReportDecisionQuota(factory.Services, "codex", At, 25);
+        AdvertiseDecisionModels(factory.Services, At, runner, "instance-a", ("codex", "gpt-6-sol", "ready"));
+        var work = Assert.IsType<OrchestratorDecisionJobWork>((await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"))).Work);
+        // Four earlier outages: one more opens the circuit.
+        var health = factory.Services.GetRequiredService<ProviderRoutingHealth>();
+        for (var call = 0; call < 4; call++) health.Observe("codex", ProviderCallCauses.ProviderUnavailable);
+
+        using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
+            new OrchestratorDecisionJobCompletion(work.JobId, work.ClaimToken, runner, false, null, null,
+                [], At, At.AddSeconds(1), error, transportFailure, reported), DecisionGroundsPolicy.Json);
+        response.EnsureSuccessStatusCode();
+
+        var executed = Assert.Single(factory.Services.GetRequiredService<ModelSelectionLedger>().Query().Events,
+            entry => entry.Kind == "executed");
+        Assert.Equal((outage, recorded), (executed.ProviderFailure, executed.Cause));
+        Assert.Equal(outage, health.UnavailableReason("codex") is not null);
     }
 
     [Fact]

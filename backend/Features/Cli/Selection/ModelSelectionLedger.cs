@@ -5,7 +5,7 @@ namespace AgentStudio.Cli;
 public interface IModelSelectionLedger
 {
     void Record(SelectionLedgerEntry entry);
-    bool RecordExecution(string id, bool providerFailure = false) => false;
+    bool RecordExecution(string id, string cause) => false;
     void RecordCodingStart(string id, DateTime startedAt) { }
     SelectionLedgerEntry? GetActive(SelectionRequest request) => null;
     IReadOnlyList<SelectionLedgerEntry> Active() => [];
@@ -34,7 +34,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             && entry.From is not null && entry.To is not null)
         .Select(FromEvent).ToArray();
 
-    public bool RecordExecution(string id, bool providerFailure = false) => _ledger.RecordExecution(id, providerFailure);
+    public bool RecordExecution(string id, string cause) => _ledger.RecordExecution(id, cause);
 
     public void RecordCodingStart(string id, DateTime startedAt) => _ledger.RecordCodingStart(id, startedAt);
 

@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using AgentStudio.Cli;
 using AgentStudio.Review;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -104,7 +105,7 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
     {
         CreateCards();
         var health = host.Services.GetRequiredService<ProviderRoutingHealth>();
-        for (var failure = 0; failure < 5; failure++) health.Observe("claude", true);
+        for (var failure = 0; failure < 5; failure++) health.Observe("claude", ProviderCallCauses.SignInRejected);
         try
         {
             await using var run = await Run.StartAsync(host, (_, _) => ScriptedOneShot.Answer(true, Text),
@@ -114,7 +115,7 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
         }
         finally
         {
-            health.Observe("claude", false);
+            health.Observe("claude", ProviderCallCauses.Completed);
         }
     }
 
@@ -182,12 +183,12 @@ internal sealed class ScriptedOneShot(Func<CliOneShotRequest, CliOneShotResult> 
         return Task.FromResult(answer(request));
     }
 
-    public static CliOneShotResult Answer(bool ok, string text = "ok")
+    public static CliOneShotResult Answer(bool ok, string text = "ok", string error = "Injected failure.")
     {
         var at = DateTime.UnixEpoch;
-        return CliOneShotResult.SpawnFailure("Injected failure.", at, at) with
+        return CliOneShotResult.SpawnFailure(error, at, at) with
         {
-            Ok = ok, ExitCode = ok ? 0 : 1, ParsedText = ok ? text : "", Error = ok ? null : "Injected failure.",
+            Ok = ok, ExitCode = ok ? 0 : 1, ParsedText = ok ? text : "", Error = ok ? null : error,
         };
     }
 }
