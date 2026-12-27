@@ -81,6 +81,9 @@ public sealed class GitHubAppBroker
     /// <summary>Raised after the connection or its installations changed, so a host-side store can refresh at once.</summary>
     public event Action? ConnectionChanged;
 
+    /// <summary>Raised after a project registered another repository, so a host-side store need not wait for its interval.</summary>
+    public event Action? RepositoriesChanged;
+
     /// <summary>How long one host's request may wait for GitHub before it takes what is ready.</summary>
     internal TimeSpan IssueBudget { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -481,6 +484,50 @@ public sealed class GitHubAppBroker
             Permissions(level), ct);
     }
 
+    /// <summary>Best effort: a token of <see cref="IssueDedicatedAsync"/> that did its job should not live out its hour.</summary>
+    public async Task RevokeDedicatedAsync(GitHubInstallationToken token)
+    {
+        using var budget = new CancellationTokenSource(RevokeBudget);
+        try { await _github.RevokeInstallationTokenAsync(token.Value, budget.Token); }
+        catch (HttpRequestException) { }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>
+    /// A project registered this repository or replaced its URL. What GitHub said
+    /// about it before may predate a changed installation, so it is asked again.
+    /// </summary>
+    public void NotifyRepositoriesChanged(string? repositoryUrl)
+    {
+        lock (_cache)
+        {
+            if (GitHubRepositoryName.TryParse(repositoryUrl) is { } repository) _coverage.Remove(repository.Canonical);
+            _visibilityCheckedAtUtc = DateTime.MinValue;
+        }
+        RepositoriesChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Why this host has no token for a repository, for the person who has to fix it.
+    /// GitHub answers the same for a missing repository and one the App may not see;
+    /// only an installation that covers the whole account tells them apart.
+    /// </summary>
+    public async Task<GitHubAppRepositoryReach> DescribeReachAsync(GitHubRepositoryName repository, CancellationToken ct)
+    {
+        if (await _vault.LoadConnectionAsync(ct) is not { } connection) return new(false, false, null);
+        var installation = connection.Installations.FirstOrDefault(item =>
+            string.Equals(item.Account, repository.Owner, StringComparison.OrdinalIgnoreCase));
+        if (installation is null) return new(true, false, InstallUrl(connection, null));
+        var secrets = await ReadSecretsAsync(ct)
+            ?? throw new GitHubAppException("app-key-missing", "The App's private key is missing from the secret store.", 503);
+        var missing = await InstallationAsync(connection, secrets, repository, ct) is null
+            && await _github.InstallationCoversAccountAsync(connection.AppId, secrets.PrivateKeyPem, installation.Id, ct);
+        var settings = string.Equals(installation.AccountType, "Organization", StringComparison.OrdinalIgnoreCase)
+            ? $"https://github.com/organizations/{Uri.EscapeDataString(installation.Account)}/settings/installations/"
+            : "https://github.com/settings/installations/";
+        return new(true, missing, settings + installation.Id.ToString(CultureInfo.InvariantCulture));
+    }
+
     private async Task<GitHubAppFlowStep> FinishRegistrationAsync(Flow flow, string? code, string actor, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(code))
@@ -856,6 +903,10 @@ public sealed class GitHubAppBroker
 
     private sealed record Flow(FlowKind Kind, string Origin, long? InstallationId, string? CodeVerifier, DateTime ExpiresAtUtc);
 }
+
+/// <param name="RepositoryMissing">True only when GitHub's answers prove it; false when it may also be missing access.</param>
+/// <param name="InstallationSettingsUrl">Where a person adds the repository to the App's installation.</param>
+public sealed record GitHubAppRepositoryReach(bool Connected, bool RepositoryMissing, string? InstallationSettingsUrl);
 
 /// <summary>One issuing round: the credentials, and the repositories GitHub left without one.</summary>
 public sealed record GitHubAppIssueRound(

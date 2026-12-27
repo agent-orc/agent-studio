@@ -505,6 +505,7 @@ public class UpdateServiceIntegrationTests
     }
 
     [SkippableFact]
+    [Trait("Measurement", "true")]
     public async Task DoneLinger_LastRunFinishedAtSurvivesPastLingerWindow()
     {
         Skip.If(!OperatingSystem.IsWindows(),

@@ -3785,7 +3785,16 @@ admission records the Runner identity, a stable reason code, readable detail,
 and timestamp in `task.json.remoteDispatchRejection`. Task reads expose the
 current Ready-lane value as `executionLocation.lastRejection`; the card and
 detail header render it inline. Successful dispatch clears it, and a later lane
-generation cannot inherit it. Missing repository registration is also projected
+generation cannot inherit it. A route change of a Ready card also clears it when
+the refusal names a model or provider that the new route no longer uses
+(`DispatchRejectionRoutePolicy`, AGT-5515): a model or provider sign-in
+or CLI capability, a Claude limit wait, a Codex sign-in wait, or an unsupported
+model. A quota wait of the previous provider is cleared by any change of provider
+or model, because a refused hard pin is stored as such a wait. Routing writes
+drop it in the same `task.json` write; applying or ending a quota distribution
+card move clears it before the move receipt is confirmed.
+Disk pressure, a pending completion, project gates, and a change of only the
+thinking level keep the refusal. Missing repository registration is also projected
 as a failed project preflight in Execution Hosts before a Runner polls.
 
 Model-pin admission runs before both local spawn and remote lease acquisition.

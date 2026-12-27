@@ -725,7 +725,9 @@ public sealed class AccessSecurityMiddleware
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
                 or IamPermissions.ProjectCardsReview)
             && !(required.Permission == IamPermissions.MagazineRead
-                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null)
+            // AGT-5446: a viewer registers the own phone; the route changes nothing else.
+            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null)
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -1366,7 +1368,7 @@ public sealed class AccessSecurityMiddleware
         return new ParameterDigest("sha256:" + Convert.ToHexStringLower(hash.GetHashAndReset()), complete);
     }
 
-    private static StudioUser ProjectedUser(
+    internal static StudioUser ProjectedUser(
         StudioUser user, ProjectedAccess projected, IamSubject subject, IReadOnlyList<RoleBinding> bindings)
         => user with
         {

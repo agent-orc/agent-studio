@@ -1000,6 +1000,12 @@ public static class V1ReviewPlaneEndpoints
                         "idempotency-conflict", "The review report key is bound to a different payload."));
                 request = priorReport.Report;
             }
+            // The journal of an accepted report already holds the checked verdicts.
+            else if (reviewTask is not null)
+            {
+                request = ReviewContentClaimCheck.Apply(request, reviewTask, currentReview.Subject.ExpectedResultSha,
+                    currentReview.Subject.ResultRef, context.RequestServices.GetRequiredService<GitService>(), logger, ct);
+            }
             if (reviewTask is not null && !acceptedReplay)
             {
                 if (TaskModes.IsConcept(reviewTask.Mode) && request.Outcome != Contract.ReviewOutcomeKinds.DeliveryMergeConflict)
@@ -1048,14 +1054,10 @@ public static class V1ReviewPlaneEndpoints
 
                 var git = context.RequestServices.GetRequiredService<GitService>();
                 var repository = git.ResolveRepoRoot(reviewTask);
-                if (repository is not null && currentReview.Subject.ResultRef is { } resultRef
+                if (repository is not null
                     && request.Workspace.ReviewedPaths?.Any(DesignReviewDecisions.IsRulePath) == true
-                    && !git.HasCommitObject(repository, sha))
-                {
-                    var branch = resultRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? resultRef[11..] : resultRef;
-                    if (git.FetchFencedDeliveryForInspection(repository, branch, sha, ct) is { } fetchError)
-                        logger.LogWarning("Design decision could not read delivery {ResultSha}: {Error}", sha, fetchError);
-                }
+                    && ReviewContentClaimCheck.EnsureDelivery(git, repository, currentReview.Subject.ResultRef, sha, ct) is { } fetchError)
+                    logger.LogWarning("Design decision could not read delivery {ResultSha}: {Error}", sha, fetchError);
                 var ruleChange = await aspects.DecideRuleChangesAsync(reviewTask, sha, repository,
                     authority.GetRun(currentReview.SourceRunAttemptId)?.ResultEnvelope?.BaseSha ?? request.Workspace.MergeBaseSha,
                     request.Workspace.ReviewedPaths, git, CurrentRevision, ct);
@@ -2785,6 +2787,8 @@ public static class V1ReviewPlaneEndpoints
                     ? Contract.ReviewLibraryStepPolicy.RequiredCapabilities(plan)
                     : [],
                 TestLevel = review.Subject.Plan?.TestLevel,
+                DeferredBuildCommands = review.Subject.Plan?.SuiteSelection?.OmittedBuilds?
+                    .Where(build => build.RunsAtIntegration).Select(build => build.Command).ToArray() ?? [],
                 BuildTestGate = buildTestGate switch
                 {
                     RemoteBuildTestGateClass.Passed => ReviewBuildTestGateClasses.Passed,
@@ -3393,7 +3397,9 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string>? changedFiles = null,
         VerifyPlan? verifyOverride = null,
         IReadOnlyList<string>? dotNetReviewReasons = null,
-        VerifyPlan? declaredOverride = null)
+        VerifyPlan? declaredOverride = null,
+        BuildCommandScope? buildScope = null,
+        bool integrationRunsReleaseCheck = false)
     {
         var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
@@ -3418,6 +3424,14 @@ public static class V1ReviewPlaneEndpoints
                 Commands = verify.Commands.Take(firstTest).Concat(guards)
                     .Concat(verify.Commands.Skip(firstTest)).ToArray(),
             };
+        }
+        // Last, because the guards above can add a test that reads the solution build.
+        IReadOnlyList<Contract.ReviewOmittedBuildDto> omittedBuilds = [];
+        if (buildScope is not null)
+        {
+            var (kept, omitted) = buildScope.ForReview(declared, verify.Commands, integrationRunsReleaseCheck);
+            verify = verify with { Commands = kept };
+            omittedBuilds = omitted;
         }
         var preparationPlan = GatePreparationPlanner.PlanWithSkips(
                 repositoryPath ?? string.Empty,
@@ -3536,9 +3550,13 @@ public static class V1ReviewPlaneEndpoints
             BuildProfileFingerprint: BuildProfileValidationFingerprint.Create(profile),
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
-            SuiteSelection = suiteAudit is null ? null : new Contract.ReviewSuiteSelectionDto(
+            SuiteSelection = suiteAudit is null
+                ? omittedBuilds.Count == 0 ? null
+                    : new Contract.ReviewSuiteSelectionDto([], [], []) { OmittedBuilds = omittedBuilds }
+                : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
                 {
+                    OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
                     SuiteCommands = suiteAudit.SuiteCommands,
                     SuiteSteps = suiteAudit.SuiteCommands.Where(suite => commands.Any(command =>
                         command.Arguments.Contains(suite.Value)))
@@ -3989,7 +4007,8 @@ public static class V1ReviewPlaneEndpoints
             task.CreationSource == "review-budget-follow-up"
             && string.Equals(task.Title, title, StringComparison.Ordinal));
         var findings = string.Join("\n", originalVerdicts
-            .Where(verdict => !string.Equals(verdict.Status, "pass", StringComparison.OrdinalIgnoreCase))
+            .Where(verdict => !string.Equals(verdict.Status, "pass", StringComparison.OrdinalIgnoreCase)
+                && !Contract.ReviewContentClaimPolicy.IsRefuted(verdict.Classification))
             .Select(verdict =>
                 $"- **{verdict.Aspect}**: {verdict.Summary}"
                 + (string.IsNullOrWhiteSpace(verdict.Missing) ? "" : $" Missing: {verdict.Missing}")

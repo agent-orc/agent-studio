@@ -41,6 +41,9 @@ public sealed partial class RemoteReviewWorkspace
     private string? _integrationHeadSha;
     private string? _reviewedIntegrationTipSha;
     private readonly HashSet<string> _measuredBaselineCachePaths = new(StringComparer.Ordinal);
+    /// <summary>AGT-5512: the own project preparation cache root of each isolated checkout, by checkout path.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _isolatedPreparationCaches =
+        new(StringComparer.Ordinal);
     private bool _baselineCachePruned;
     private bool _dirtyBefore;
     private string _visualScreenshotEvidence = VisualReviewScreenshotBundle.NoScreenshots;
@@ -1067,6 +1070,41 @@ public sealed partial class RemoteReviewWorkspace
                 }
             }
 
+            ReviewVerdictDto? contentClaim = null;
+            if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                && execution.Process.Success
+                && ParseVerdict(command, execution.Process) is var claim
+                && ReviewContentClaimPolicy.NeedsItems(claim))
+            {
+                _log($"review aspect '{command.StepId}' claims missing content without the text and file; repeating that aspect once");
+                var repetition = await _agentCommands.RunAsync(
+                    command with { Prompt = command.Prompt + ReviewContentClaimPolicy.RepetitionRequest(claim) },
+                    ReviewAspectLaunch.Plain with { TechnicalRetry = true }, ct);
+                retryPerformed = true;
+                if (repetition.Process.Success && repetition.Signal is null && repetition.CheckoutReadFailure is null)
+                {
+                    // The command evidence holds the reply that decides; keep the first one readable too.
+                    artifacts.Add(await WriteArtifactAsync(
+                        $"review-first-reply-{SafeSegment(command.StepId)}.txt", execution.Process.StdOut, includeContent: true, ct));
+                    contentClaim = claim;
+                    execution = repetition with
+                    {
+                        StartedAt = execution.StartedAt,
+                        AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, repetition.AgentUsage),
+                    };
+                }
+                else
+                {
+                    // A reviewer that could not run named nothing and withdrew nothing.
+                    _log($"review aspect '{command.StepId}' could not be repeated: exit={repetition.Process.ExitCode} " +
+                         $"signal={repetition.Signal ?? "none"}; its first verdict stands");
+                    execution = execution with
+                    {
+                        AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, repetition.AgentUsage),
+                    };
+                }
+            }
+
             string? setupChangeReason = null;
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Signal is null
@@ -1564,6 +1602,13 @@ public sealed partial class RemoteReviewWorkspace
                     ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
                         $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
                     : ParseVerdict(command, execution.Process);
+            if (contentClaim is not null)
+                verdict = ReviewContentClaimPolicy.SettleRepetition(contentClaim,
+                    verdict.Classification == ReviewCommandVerdictPolicy.UnparseableClassification ? null : verdict);
+            if (ReviewContentClaimPolicy.FileToCheck(verdict) is { } expectedIn
+                && await DeliveredFileAsync(expectedIn, ct) is { } deliveredFile)
+                artifacts.Add(await WriteArtifactAsync(
+                    ReviewContentClaimPolicy.FileArtifactName(command.Aspect), deliveredFile, includeContent: true, ct));
             if (ConceptRemoteReviewPolicy.IsMaterialUnavailable(verdict))
                 throw await InfrastructureFailureAsync(
                     ConceptRemoteReviewPolicy.MaterialUnavailable, ConceptRemoteReviewPolicy.MaterialFailureSummary(verdict),
@@ -2423,8 +2468,10 @@ public sealed partial class RemoteReviewWorkspace
         var head = await GitValueAtAsync(workspacePath, ["rev-parse", "HEAD"], environment, ct);
         var name = $"{workspaceRole}-project-prepare-{Guid.NewGuid():N}.json";
         var manifestPath = Path.Combine(ArtifactPath, name);
-        var preparationCache = Path.Combine(CachePath, "project-preparation",
-            restoreCache ? "shared" : name);
+        var preparationCache = Path.Combine(ProjectPreparationCacheRoot,
+            restoreCache ? SharedPreparationCacheName : name);
+        // Recorded before the first write, so a failed or cancelled preparation is removed too.
+        if (!restoreCache) _isolatedPreparationCaches[workspacePath] = preparationCache;
         var result = await ProjectPreparationExecutor.RunCodingCheckoutAsync(
             workspacePath, preparationCache, manifestPath, head, _log, ct,
             environmentOverrides: environment);
@@ -2816,6 +2863,18 @@ public sealed partial class RemoteReviewWorkspace
             TestRun = process.ReviewTestRun,
             VerifyReceipt = verifyReceipt ?? ExecutedVerifyReceipt(phase, workspaceRole, plannedCommand, process),
         };
+    }
+
+    /// <summary>
+    /// The file at the reviewed commit that a content claim names. Report admission
+    /// searches it on a server that has no repository. Null leaves the claim unchecked there.
+    /// </summary>
+    private async Task<string?> DeliveredFileAsync(string path, CancellationToken ct)
+    {
+        var file = await ProcessRunner.RunAsync("git", ["cat-file", "blob", $"{_subject.ExpectedResultSha}:{path}"],
+            RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+        return file.Success && Encoding.UTF8.GetByteCount(file.StdOut) <= ReviewContentClaimPolicy.MaximumFileBytes
+            ? file.StdOut : null;
     }
 
     private async Task<ReviewArtifactEvidenceDto> WriteArtifactAsync(
@@ -4210,23 +4269,32 @@ public sealed partial class RemoteReviewWorkspace
 
     private const string BaselineRuntimePrefix = "baseline-runtime-";
 
+    private const string SharedPreparationCacheName = "shared";
+
+    private string ProjectPreparationCacheRoot => Path.Combine(CachePath, "project-preparation");
+
     /// <summary>
     /// AGT-5326: removes a checkout that runs on a baseline runtime (the merge
     /// base, a clean repeat, a target merge) with its runtime and temp folders
-    /// once its last command has ended and its evidence is in the artifacts.
+    /// and its own project preparation cache (AGT-5512), which no later step
+    /// can read, once its last command has ended and its evidence is in the artifacts.
     /// A review measures its baselines one at a time while the step holds the
     /// turn, so the attempt holds at most one baseline checkout. A failed
     /// removal is logged and never changes the verdict; the attempt cleanup
     /// removes the rest.
     /// </summary>
     private Task RemoveIsolatedCheckoutAsync(string checkout, string runtimeKey, bool worktree, string stepId)
-        => RemoveIsolatedFoldersAsync(
-            [checkout, BaselineRuntimeRoot(runtimeKey), BaselineTempPath(runtimeKey)],
-            worktree, $"step={stepId} checkout={Path.GetFileName(checkout)}");
+    {
+        var folders = new List<string> { checkout, BaselineRuntimeRoot(runtimeKey), BaselineTempPath(runtimeKey) };
+        if (_isolatedPreparationCaches.TryRemove(checkout, out var preparationCache)) folders.Add(preparationCache);
+        return RemoveIsolatedFoldersAsync(
+            folders, worktree, $"step={stepId} checkout={Path.GetFileName(checkout)}");
+    }
 
     /// <summary>
     /// AGT-5326: a worker that died during a baseline, clean repeat or target
-    /// merge left that checkout and its runtime folders behind. The daemon
+    /// merge left that checkout, its runtime folders and its own project
+    /// preparation cache behind. The daemon
     /// reaped the worker's processes before the relaunch, so nothing still
     /// runs in them.
     /// </summary>
@@ -4242,6 +4310,9 @@ public sealed partial class RemoteReviewWorkspace
                 && name.Length >= BaselineRuntimePrefix.Length + 12)
                 folders.Add(BaselineTempPath(name[BaselineRuntimePrefix.Length..]));
         }
+        if (Directory.Exists(ProjectPreparationCacheRoot))
+            folders.AddRange(Directory.GetDirectories(ProjectPreparationCacheRoot)
+                .Where(path => Path.GetFileName(path) != SharedPreparationCacheName));
         if (folders.Count > 0) await RemoveIsolatedFoldersAsync(folders, worktree: true, "restart");
     }
 
@@ -5568,6 +5639,22 @@ internal sealed record RemoteAgentUsage(
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }
     public IReadOnlyList<ReviewModelUsageDto>? ModelUsage { get; init; }
+
+    /// <summary>The usage of two calls that produced one command result.</summary>
+    public static RemoteAgentUsage? Sum(RemoteAgentUsage? first, RemoteAgentUsage? second)
+        => first is null || second is null ? first ?? second : second with
+        {
+            Model = first.Model == second.Model ? second.Model : null,
+            InputTokens = first.InputTokens + second.InputTokens,
+            OutputTokens = first.OutputTokens + second.OutputTokens,
+            CacheReadTokens = first.CacheReadTokens + second.CacheReadTokens,
+            CacheCreationTokens = first.CacheCreationTokens + second.CacheCreationTokens,
+            InputIncludesCached = first.InputIncludesCached == second.InputIncludesCached ? second.InputIncludesCached : null,
+            ModelMismatch = first.ModelMismatch || second.ModelMismatch,
+            ModelSource = first.ModelSource == second.ModelSource ? second.ModelSource : "per-model",
+            ModelUsage = first.ModelUsage is null && second.ModelUsage is null ? null
+                : [.. first.ModelUsage ?? [], .. second.ModelUsage ?? []],
+        };
 }
 
 internal sealed record BaselineComparison(

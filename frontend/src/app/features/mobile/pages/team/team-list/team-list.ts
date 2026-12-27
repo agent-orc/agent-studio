@@ -8,7 +8,7 @@ import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
-  goalProgress, goalSince, goalState, initial, lastRunText, limitText, memberState, memberTitle, stepBar, teamLead, teamNotice,
+  goalProgress, goalSince, goalState, initial, lastRunText, limitText, memberState, memberTitle, renewalTexts, stepBar, teamLead, teamNotice,
   type TeamResult,
 } from '../../../models/team-brief';
 import { OFFLINE_REASON } from '../../../models/state-line';
@@ -58,6 +58,7 @@ export class TeamListComponent {
     const brief = this.team.brief();
     return brief ? teamNotice(this.readOnly() ? { ...brief.team, canRenew: false } : brief.team, new Date()) : null;
   });
+  protected readonly renewal = computed(() => renewalTexts(this.team.brief()?.team.permissionDuration));
   protected readonly goals = computed(() => {
     const brief = this.team.brief();
     return (brief?.goals ?? []).filter(goal => goal.kind === 'goal').map(goal => ({

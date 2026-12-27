@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  budgetPercent, goalProgress, goalSince, goalState, lastRunText, limitText, memberTitle, momentText, nextRunText, readTeamBrief, stepBar,
-  stepDate, targetPath, teamLead, teamNotice, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember,
+  budgetPercent, goalProgress, goalSince, goalState, lastRunText, limitText, memberState, memberTitle, momentText, nextRunText, readTeamBrief,
+  renewalTexts, stepBar, stepDate, targetPath, teamLead, teamNotice, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember,
 } from './team-brief';
 
 const now = new Date(2026, 11, 27, 10, 0);
@@ -33,7 +33,7 @@ describe('team brief texts', () => {
     expect(teamNotice(facts({ permission: 'valid' }), now)).toBeNull();
     const ended = facts({ state: 'standing-still', reason: 'permission-ended', permission: 'ended', since: at(-96) });
     expect(teamNotice(ended, now)).toEqual({ title: 'The team stands still since 23 December', renew: true,
-      text: 'The permission of the members ended after seven days. They start again after you renew it.' });
+      text: 'The permission of the members ended. They start again after you renew it.' });
     expect(teamNotice({ ...ended, canRenew: false }, now)).toMatchObject({ renew: false, text: expect.stringContaining('the owner renews it') });
     expect(teamNotice(facts({ permission: 'ending', permissionEndsAt: at(8) }), now)).toMatchObject({ title: 'The permission ends today 18:00', renew: true });
     expect(teamNotice(facts({ state: 'partly-working', permission: 'ended', since: at(-24) }), now))
@@ -42,6 +42,28 @@ describe('team brief texts', () => {
       expect(teamNotice(facts({ state: 'standing-still', reason }), now)?.renew).toBe(false);
     expect(teamNotice(facts({ state: 'standing-still', reason: 'no-members' }), now)).toBeNull();
     expect(teamNotice(facts({ state: 'partly-working', reason: 'paused', permission: 'valid' }), now)).toBeNull();
+  });
+
+  it.each([
+    ['7-days', 'Renew for 7 days', 'The permission is renewed for 7 days.', 'The members get their permission for 7 more days. This needs your second factor.'],
+    ['30-days', 'Renew for 30 days', 'The permission is renewed for 30 days.', 'The members get their permission for 30 more days. This needs your second factor.'],
+    ['90-days', 'Renew for 90 days', 'The permission is renewed for 90 days.', 'The members get their permission for 90 more days. This needs your second factor.'],
+    ['until-ended', 'Continue the team', 'The team works until you end it.', 'The members may work until you end it. This needs your second factor.'],
+    [undefined, 'Renew the permission', 'The permission is renewed.', 'The members get their permission again. This needs your second factor.'],
+  ] as const)('names the duration %s in the renewal', (duration, button, renewed, sheet) => {
+    expect(renewalTexts(duration)).toEqual({ button, renewed, sheet });
+  });
+
+  it('says that members paused because they did nothing, and who continues them', () => {
+    const idle = 'The members completed no run for 30 days, so they paused. They start again after ';
+    const whole = facts({ state: 'standing-still', reason: 'permission-paused', permissionDuration: 'until-ended', since: at(-96) });
+    const some = facts({ ...whole, state: 'partly-working', permission: 'valid', workingMembers: 6 });
+    expect(teamNotice(whole, now)).toEqual({ title: 'The team stands still since 23 December', text: `${idle}you continue them.`, renew: true });
+    expect(teamNotice(some, now)).toEqual({ title: 'Some members paused', text: `${idle}you continue them.`, renew: true });
+    expect(teamNotice({ ...whole, canRenew: false }, now)).toMatchObject({ text: `${idle}the owner continues them.`, renew: false });
+    expect(teamNotice({ ...some, canRenew: false }, now))
+      .toEqual({ title: 'Some members paused', text: `${idle}the owner continues them.`, renew: false });
+    expect(memberState(member({ state: 'permission-paused' }))).toEqual({ tone: 'warning', label: 'Paused' });
   });
 
   it('describes goals, limits and steps', () => {

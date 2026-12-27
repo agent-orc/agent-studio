@@ -1,0 +1,149 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SubAppRootComponent } from '../components/sub-app-root/sub-app-root';
+import { SubAppRouteService } from '../services/sub-app-route.service';
+import { ROUND_PROJECT_KEY } from './morning-round';
+
+const project = (id: string, displayName: string) => ({ id, displayName, shortCode: id, archived: false });
+const WORKSPACES = [{ id: 'ws', displayName: 'W', isDefault: true, projects: [project('P-1', 'First'), project('P-2', 'Second')] }];
+
+function setHash(hash: string): void {
+  window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
+}
+
+/** The page inside its frame, with answers from a test backend. */
+describe('MorningRoundComponent', () => {
+  const originalHash = window.location.hash;
+  let stored: string | null;
+  let http: HttpTestingController;
+  let fixture: ComponentFixture<SubAppRootComponent>;
+  const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+  async function open(hash: string, workspaces: object = WORKSPACES): Promise<void> {
+    setHash(hash);
+    fixture = TestBed.createComponent(SubAppRootComponent);
+    await vi.waitFor(async () => {
+      fixture.detectChanges();
+      await Promise.resolve();
+      http.expectOne(request => request.url === '/api/v1/workspaces').flush(workspaces);
+    }, { timeout: 10_000 });
+    await settle();
+  }
+  async function settle(): Promise<void> {
+    for (let turn = 0; turn < 5; turn++) {
+      await new Promise(resolve => setTimeout(resolve));
+      fixture.detectChanges();
+    }
+  }
+  const pending = () => http.match(() => true);
+  /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
+  function answer(failing = 'none'): number {
+    const answers: readonly [string, object][] = [
+      ['/instances', []], ['/reports', []], ['/goals', { items: [] }], ['/brief', { items: [], unread: 0 }],
+      ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
+      ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
+      ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
+      ['/cockpit', { clis: [{ cliId: 'claude', windows: [{ label: 'Week', usedPct: 10 }] }] }],
+    ];
+    const reads = pending();
+    for (const read of reads) {
+      if (read.request.url.endsWith(failing)) read.flush('', { status: 500, statusText: 'Error' });
+      else read.flush(answers.find(([end]) => read.request.url.endsWith(end))![1]);
+    }
+    return reads.length;
+  }
+
+  beforeEach(() => {
+    stored = localStorage.getItem(ROUND_PROJECT_KEY);
+    localStorage.removeItem(ROUND_PROJECT_KEY);
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+    if (stored === null) localStorage.removeItem(ROUND_PROJECT_KEY);
+    else localStorage.setItem(ROUND_PROJECT_KEY, stored);
+    setHash(originalHash);
+  });
+
+  it('completes the address without a new history entry and remembers the project', async () => {
+    const entries = window.history.length;
+    await open('#/apps/morning-round');
+    expect(window.location.hash).toBe('#/apps/morning-round/first/all');
+    expect(window.history.length).toBe(entries);
+    expect(localStorage.getItem(ROUND_PROJECT_KEY)).toBe('P-1');
+    expect(find('morning-round-rail')).not.toBeNull();
+
+    const picker = find('morning-round-project') as HTMLSelectElement;
+    picker.value = 'second';
+    picker.dispatchEvent(new Event('change'));
+    await settle();
+    expect(window.location.hash).toBe('#/apps/morning-round/second/all');
+    expect(localStorage.getItem(ROUND_PROJECT_KEY)).toBe('P-2');
+  });
+
+  it('puts project and navigation into the bar, and opens a followed page at the top with the keyboard on it', async () => {
+    await open('#/apps/morning-round/first');
+    const bar = document.querySelector('.sub-app__bar')!;
+    expect(bar.contains(find('morning-round-project'))).toBe(true);
+    expect(bar.contains(find('morning-round-rail'))).toBe(true);
+    const page = find('sub-app-page')!;
+    expect(document.activeElement).not.toBe(page);
+    page.scrollTop = 40;
+    TestBed.inject(SubAppRouteService).open(['first', 'review-lead']);
+    await settle();
+    expect(find('morning-round-member-review-lead')).not.toBeNull();
+    expect(find('morning-round-nav-review-lead')?.getAttribute('aria-current')).toBe('page');
+    expect(document.activeElement).toBe(page);
+    expect(page.scrollTop).toBe(0);
+  });
+
+  it('opens an unknown page of a project at its start, and names an unknown project', async () => {
+    await open('#/apps/morning-round/second/nobody');
+    expect(window.location.hash).toBe('#/apps/morning-round/second/all');
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+    await open('#/apps/morning-round/nope/all');
+    expect(find('morning-round-unknown')?.textContent).toContain('nope');
+    expect(pending()).toEqual([]);
+  });
+
+  it('says when there is no project', async () => {
+    await open('#/apps/morning-round', []);
+    expect(find('morning-round-empty')).not.toBeNull();
+    expect(find('morning-round-rail')).toBeNull();
+  });
+
+  it('repeats only the reads that failed', async () => {
+    await open('#/apps/morning-round/first/all');
+    expect(answer('/bugs')).toBe(10);
+    await settle();
+    expect(find('morning-round-figure-bugs')?.textContent).toContain('Not available');
+    expect(find('morning-round-figure-deploys')?.textContent).toContain('no deploy finished');
+    expect(find('morning-round-person-quality-lead')?.textContent).toContain('Not staffed');
+    find('morning-round-retry')!.click();
+    await settle();
+    expect(pending().map(read => read.request.url)).toEqual(['/api/projects/First/bugs']);
+  });
+
+  it('reads again when the person returns after a while', async () => {
+    await open('#/apps/morning-round/first/all');
+    expect(answer()).toBe(10);
+    await settle();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(pending()).toEqual([]);
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(pending().length).toBe(10);
+  });
+});

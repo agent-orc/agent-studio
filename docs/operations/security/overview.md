@@ -200,6 +200,16 @@ that is already allowed to edit that project's checkout.
   Disabling a person asks for confirmation and revokes open sessions immediately.
   A correct-password sign-in to a disabled account explains its state. A signed-in
   person with no project access sees a single instruction to ask the owner.
+- The project setting **Release finished cards after a green deploy**
+  (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
+  person's release decision, so only an active Owner's Studio session changes
+  it, and every change in either direction consumes one fresh step-up. A
+  project maintainer, an operator agent and every API token are refused with
+  403 `owner-required` or a permission error; an Owner without a step-up gets
+  403 `step-up-required`. The IAM audit records each change as
+  `project.green-deploy-release.set`. The
+  [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
+  describes what the setting releases.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered
@@ -1967,6 +1977,53 @@ stream that API tokens may read. SignalR stays closed to tokens.
   (`decision-events.jsonl`, `decision-facts.json`, `watcher-lease.json`) and
   hold no secret. Event reasons repeat the reason text of the underlying
   record.
+
+### Push messages to registered phones (AGT-5446)
+
+A person can register a phone for push messages about new questions and stuck
+cards ([routes and rules](../operator-push-messages.md)). No
+phone is registered at the start, and then the server contacts none of the
+hosts below.
+
+**What is stored.**
+
+- `<TaskRepository>/.security/push-devices.json` has one entry per phone: the
+  person and session, the endpoint, the two keys of the push subscription
+  (`p256dh`, `auth`), name, mode, quiet time, time zone, the ids of the items
+  that need no message, and the last success and error. Endpoint and keys allow
+  a message to this phone. No route returns them and no log line has them; the
+  log names the phone by its id and the status code.
+- The private signing key (VAPID, ECDSA P-256) is the secret
+  `AGENT_STUDIO_PUSH_SIGNING_KEY` in the workspace scope of the secret store.
+  Only the platform can read it. After it is deleted or replaced, every phone
+  has to register again.
+- The file and the sealed key are part of the workspace backup.
+
+**Which hosts the server contacts.** A registration comes from a browser, so
+the server accepts only HTTPS endpoints on port 443 of these hosts and follows
+no redirect:
+
+| Host | Push service |
+| --- | --- |
+| `fcm.googleapis.com` | Google |
+| `updates.push.services.mozilla.com` | Mozilla |
+| `web.push.apple.com` and subdomains of `push.apple.com` | Apple |
+| subdomains of `notify.windows.com` | Microsoft |
+
+**What the push service learns.** The text is encrypted for the phone
+(RFC 8291). The push service sees the server's address, the time and size of a
+message, the public signing key and the product's repository URL as contact.
+On the phone, mode `question` can show the title of one item on the lock
+screen; mode `number` shows only numbers.
+
+**Who gets a message.** The service builds each list with the current role
+bindings of the person, by the same code as the attention list. A registration
+belongs to one browser session, and an endpoint has one registration: when
+another account registers the same endpoint, the
+[earlier registration is deleted](../operator-push-messages.md#one-registration-per-endpoint).
+Before each comparison the service deletes the registrations whose session or
+permission ended. `Push:Enabled=false` stops the service and answers the
+routes with 404, and the public demo never has them.
 
 ### Operator CLI studio-op (operator agent level OP-8)
 

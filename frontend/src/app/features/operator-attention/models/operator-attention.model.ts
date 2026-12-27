@@ -40,6 +40,8 @@ export interface PendingRelease {
   freedCount: number;
   readyCount: number;
   canRelease: boolean;
+  /** AGT-5469: why the green deploy policy holds the release; absent while the project setting is off. */
+  policyHold?: string | null;
 }
 
 export interface OperatorAttentionResponse {

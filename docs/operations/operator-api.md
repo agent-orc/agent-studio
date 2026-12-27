@@ -576,6 +576,12 @@ for the Owner, the open team decisions. Notices are not part of it.
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
 
+### Push messages to a phone
+
+`/api/operator/push` registers the phones of a signed-in person, which then get
+a message for every new question and stuck card of this list. Routes, fields,
+refusals and sending rules: [Push messages to a phone](operator-push-messages.md).
+
 ### Read how the team works
 
 `GET /api/workspaces/{id}/team-members/brief` answers whether the team works,
@@ -587,7 +593,8 @@ lists only goals of projects the person can read. It starts no Git process.
 {
   "team": { "state": "standing-still", "since": "2026-12-23T08:00:00Z",
     "reason": "permission-ended", "permissionEndsAt": "2026-12-23T08:00:00Z",
-    "permission": "ended", "canRenew": true, "members": 4, "workingMembers": 0 },
+    "permission": "ended", "permissionDuration": "7-days",
+    "canRenew": true, "members": 4, "workingMembers": 0 },
   "goals": [
     { "project": "PROJ-1", "projectName": "Agent Studio", "key": "ALPHA-G1",
       "title": "A new version every day", "kind": "goal", "state": "running",
@@ -611,9 +618,10 @@ lists only goals of projects the person can read. It starts no Git process.
 | Field | Meaning |
 | --- | --- |
 | `team.state` | `working`, `partly-working` or `standing-still`. A member that is still being hired does not count. |
-| `team.reason` | Absent while the whole team works. Else `permission-ended`, `permission-missing`, `paused`, `not-onboarded`, `operator-stop` or `no-members`; the ended permission and the operator stop come first when members stopped for several reasons. |
-| `team.since` | Start of the state: the moment the last member stopped when the team stands still. Absent when it is not recorded. |
-| `team.permission`, `team.permissionEndsAt` | `valid`, `ending` (within 24 hours) or `ended`. The time is the first end among the working members, or the last end when none works. Absent when no member needs a permission. |
+| `team.reason` | Absent while the whole team works. Else `permission-ended`, `permission-paused`, `permission-missing`, `paused`, `not-onboarded`, `operator-stop` or `no-members`; when members stopped for several reasons, the ended permission comes first, then the paused one, then the operator stop. `permission-paused` means that a permission without an end date paused because the member completed no run for 30 days; a renewal continues the member. |
+| `team.since` | Start of the state: the moment the last member stopped when the team stands still, or the first one when a part works. For `permission-paused` it is the time of the pause. Absent when it is not recorded. |
+| `team.permission`, `team.permissionEndsAt` | `ended` when the permission of a member ended; the time is then the latest end that stopped a member, also while others work. Else `ending` (within 24 hours) or `valid` for the working members, and the time is the first end among them. A permission without an end date gives no time and is never `ending` or `ended`: the time is absent when no other permission counts. Both are absent when no working member needs a permission and none ended, for example when the whole team paused. |
+| `team.permissionDuration` | The duration the Owner chose, which a renewal uses: `7-days` (the default), `30-days`, `90-days` or `until-ended`. Always present, with the same values as in `GET /api/workspaces/{id}/team-members`. |
 | `team.canRenew` | The person is the Owner. The renewal itself is `POST .../team-members/renew-grants` with a second factor. |
 | `goals[].kind` | `goal` has `steps`, `stepsDone`, `next` and `waitsFor` (the open question or the card in review). `limit` has `check`, `threshold` and `trend`. Drafts and finished goals are not listed. |
 | `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |

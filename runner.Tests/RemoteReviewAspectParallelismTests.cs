@@ -264,6 +264,69 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
         Assert.Equal(["block", "pass", "pass", "pass"], evidence.Verdicts.Select(item => item.Status));
     }
 
+    /// <summary>AGT-5491: only the aspect that named no text runs again, and only once.</summary>
+    [Theory]
+    [InlineData("items", "block", "missing-content", "ProductFailure")]
+    [InlineData("none", "concerns", ReviewVerdictCitationPolicy.BlockWithoutCitation, "Pass")]
+    [InlineData("unparseable", "concerns", ReviewVerdictCitationPolicy.BlockWithoutCitation, "Pass")]
+    [InlineData("withdrawn", "pass", "RemoteAspectVerdict", "Pass")]
+    [InlineData("failed", "block", "RemoteAspectVerdict", "ProductFailure")]
+    public async Task Content_block_without_items_repeats_only_its_aspect_once(
+        string second, string status, string classification, string outcome)
+    {
+        const string first = "[[ASPECT_VERDICT: status=block; summary=The document does not list the key.; "
+            + "evidence_checked=feature.txt:1; missing=the key]]";
+        var runner = new FakeAspectRunner(_time) { Usage = _ => new RemoteAgentUsage("gpt-5.4-mini", 10, 2, 0, 0, false) };
+        var calls = 0;
+        runner.Reply = command => command.Aspect != "documentation-impact" ? null
+            : Interlocked.Increment(ref calls) == 1 ? new ProcessResult(0, first, "") : second switch
+            {
+                "items" => new ProcessResult(0, """
+                    [[ASPECT_VERDICT: status=block; summary=The key is absent.; evidence_checked=feature.txt:1; missing=the key; classification=missing-content; expected=["usage.key"]; expected_in=feature.txt]]
+                    """, ""),
+                "none" => new ProcessResult(0, first, ""),
+                "unparseable" => new ProcessResult(0, "No verdict.", ""),
+                "failed" => new ProcessResult(1, "", "CLI unavailable"),
+                _ => null,
+            };
+        var workspace = await PreparedAsync("attempt-content-" + second,
+            [Aspect(1), Aspect(2) with { StepId = "aspect-documentation-impact", Aspect = "documentation-impact" }], runner);
+
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+
+        Assert.Equal(["aspect-1", "aspect-documentation-impact", "aspect-documentation-impact"], runner.Started.Order());
+        Assert.Single(runner.Prompts, prompt => prompt.Contains("Repeat this aspect: name the missing text", StringComparison.Ordinal));
+        Assert.Equal(outcome, evidence.Outcome);
+        var verdict = evidence.Verdicts.Single(item => item.Aspect == "documentation-impact");
+        Assert.Equal(status, verdict.Status);
+        Assert.Equal(classification, verdict.Classification);
+        Assert.Equal(second == "items" ? "delivered feature" : null,
+            Text(ReviewContentClaimPolicy.FileArtifactName("documentation-impact"))?.TrimEnd());
+        Assert.Equal(second == "failed" ? null : first, Text("review-first-reply-aspect-documentation-impact.txt"));
+        Assert.Equal(20, evidence.Commands.Single(item => item.Aspect == "documentation-impact").InputTokens);
+
+        string? Text(string name) => evidence.Artifacts.SingleOrDefault(item => item.Name == name) is { } artifact
+            ? System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(artifact.ContentBase64!)) : null;
+    }
+
+    [Fact]
+    public async Task Block_for_wrong_behavior_is_not_repeated()
+    {
+        var runner = new FakeAspectRunner(_time)
+        {
+            Reply = _ => new ProcessResult(0, "[[ASPECT_VERDICT: status=block; summary=The missing guard loses the last row.; "
+                + "evidence_checked=feature.txt:1; missing=a guard; classification=wrong-behavior]]", ""),
+        };
+        var workspace = await PreparedAsync("attempt-wrong-behavior",
+            [Aspect(1) with { StepId = "aspect-requirement-fit", Aspect = "requirement-fit" }], runner);
+
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+
+        Assert.Single(runner.Started);
+        Assert.Equal("ProductFailure", evidence.Outcome);
+        Assert.Equal("block", Assert.Single(evidence.Verdicts).Status);
+    }
+
     [Theory]
     [InlineData("confirmed", "ProductFailure", "block")]
     [InlineData("unconfirmed", "Pass", "concern")]

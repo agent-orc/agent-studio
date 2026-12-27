@@ -1,15 +1,19 @@
 @if (app(); as app) {
-  <div class="sub-app" data-testid="sub-app-root" [attr.data-sub-app]="app.id">
+  <div class="sub-app" data-testid="sub-app-root" [attr.data-sub-app]="app.id" [class.sub-app--subject]="bar.subject()">
     <header class="sub-app__bar">
       <svg class="sub-app__icon" viewBox="0 0 24 24" aria-hidden="true">
         @for (d of app.icon; track $index) { <path [attr.d]="d" /> }
       </svg>
       <div class="sub-app__title">
-        <h1 class="sub-app__name" data-testid="sub-app-name">{{ app.name }}</h1>
+        <div class="sub-app__heading">
+          <h1 class="sub-app__name" data-testid="sub-app-name">{{ app.name }}</h1>
+          <ng-container [ngTemplateOutlet]="bar.subject()" />
+        </div>
         @if (trial(); as detail) {
           <app-status-indicator tone="info" label="Experiment" testId="sub-app-state" [detail]="detail" [compact]="true" />
         }
       </div>
+      <ng-container [ngTemplateOutlet]="bar.navigation()" />
       <div #control class="sub-app__studio" role="group" aria-label="Back to Studio">
         <button type="button" class="btn sub-app__back" data-testid="sub-app-studio" (click)="leave()">Studio</button>
         <button type="button" class="btn sub-app__options" data-testid="sub-app-studio-options"
@@ -22,7 +26,7 @@
                   (itemClick)="toggleOpenAtStart()" (closeRequest)="menuOpen.set(false)" />
       </div>
     </header>
-    <main class="sub-app__page" data-testid="sub-app-page">
+    <main #page class="sub-app__page" data-testid="sub-app-page" tabindex="-1">
       @if (component(); as page) {
         <ng-container *ngComponentOutlet="page" />
       } @else if (loadFailed()) {

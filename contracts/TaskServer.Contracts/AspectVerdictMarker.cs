@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.TaskServer.Contracts;
@@ -19,6 +21,10 @@ public sealed record AspectVerdictMarker(
     public bool IsMalformed => Malformed.Count > 0;
     public string? PreviousEvidenceChecked { get; init; }
     public string? PreviousRecheck { get; init; }
+
+    /// <summary>Exact texts of the brief that the reviewer did not find in <see cref="ExpectedIn"/>.</summary>
+    public IReadOnlyList<string>? Expected { get; init; }
+    public string? ExpectedIn { get; init; }
 }
 
 /// <summary>
@@ -37,12 +43,19 @@ public static class AspectVerdictMarkerParser
 
     private static readonly HashSet<string> KnownFields = new(
         ["status", "summary", "evidence_checked", "missing", "classification",
-            "previous_evidence_checked", "previous_recheck"],
+            "previous_evidence_checked", "previous_recheck", "expected", "expected_in"],
         StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> CommaFields = new(
-        ["summary", "evidence_checked", "missing", "classification"],
+        ["summary", "evidence_checked", "missing", "classification", "expected", "expected_in"],
         StringComparer.OrdinalIgnoreCase);
+
+    // The items are exact text and can contain the marker's own separators, so
+    // the JSON array is read as one value before the marker is split.
+    private static readonly Regex ExpectedArray = new(
+        @"(?<=[;,]\s*expected\s*=\s*)\[",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private const char ItemToken = '\u0001';
 
     private static readonly Regex CommaFieldSeparator = new(
         @",\s*(?=[a-zA-Z_][a-zA-Z0-9_]*\s*=)",
@@ -78,13 +91,12 @@ public static class AspectVerdictMarkerParser
     public static AspectVerdictMarker? ParseLast(string? output)
     {
         if (string.IsNullOrWhiteSpace(output)) return null;
-        var matches = Marker.Matches(StripCodeFences(output));
+        var arrays = new List<IReadOnlyList<string>>();
+        var matches = Marker.Matches(TakeExpectedArrays(
+            Regex.Replace(StripCodeFences(output), @"(?m)^\s*>\s?", string.Empty), arrays));
         if (matches.Count == 0) return null;
 
-        var body = Regex.Replace(
-            matches[^1].Groups["body"].Value,
-            @"(?m)^\s*>\s?",
-            string.Empty);
+        var body = matches[^1].Groups["body"].Value;
         var detail = new List<string>();
         var malformed = new HashSet<string>(StringComparer.Ordinal);
         var fields = ReadFields(body.Split(';'), KnownFields);
@@ -108,7 +120,18 @@ public static class AspectVerdictMarkerParser
         {
             PreviousEvidenceChecked = NullIfBlank(fields.GetValueOrDefault("previous_evidence_checked")),
             PreviousRecheck = NullIfBlank(fields.GetValueOrDefault("previous_recheck")),
+            Expected = ExpectedItems(fields.GetValueOrDefault("expected")),
+            ExpectedIn = NullIfNone(fields.GetValueOrDefault("expected_in")),
         };
+
+        IReadOnlyList<string>? ExpectedItems(string? value)
+        {
+            var items = value is { Length: > 1 } && value[0] == ItemToken
+                ? arrays[int.Parse(string.Concat(value.Skip(1).TakeWhile(char.IsAsciiDigit)),
+                    System.Globalization.CultureInfo.InvariantCulture)]
+                : NullIfNone(value) is { } single ? [single] : [];
+            return items.Count == 0 ? null : items;
+        }
 
         Dictionary<string, string> ReadFields(IEnumerable<string> parts, HashSet<string> allowedKeys)
         {
@@ -123,7 +146,8 @@ public static class AspectVerdictMarkerParser
                 if (!parsed.TryAdd(key, value))
                 {
                     malformed.Add(DuplicateKey);
-                    detail.Add($"{key}={value}");
+                    detail.Add($"{key}={(key.Equals("expected", StringComparison.OrdinalIgnoreCase)
+                        ? string.Join(", ", ExpectedItems(value) ?? []) : value)}");
                 }
             }
 
@@ -141,11 +165,46 @@ public static class AspectVerdictMarkerParser
             : $"{classification}; malformed: {string.Join(",", marker.Malformed)}";
     }
 
+    /// <summary>Replaces each JSON string array after <c>expected=</c> with a token that holds no separator.</summary>
+    private static string TakeExpectedArrays(string text, List<IReadOnlyList<string>> arrays)
+    {
+        var remaining = new StringBuilder();
+        var position = 0;
+        foreach (Match match in ExpectedArray.Matches(text))
+        {
+            if (match.Index < position) continue;
+            // A reply can wrap inside an item. A raw line break is not valid in a
+            // JSON string, and white space does not take part in the comparison.
+            var bytes = Encoding.UTF8.GetBytes(text[match.Index..]
+                .Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' '));
+            var reader = new Utf8JsonReader(bytes);
+            string[] items;
+            try
+            {
+                using var document = JsonDocument.ParseValue(ref reader);
+                items = document.RootElement.EnumerateArray()
+                    .Select(item => (item.ValueKind == JsonValueKind.String ? item.GetString()! : item.GetRawText()).Trim())
+                    .Where(item => item.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+            remaining.Append(text, position, match.Index - position).Append(ItemToken).Append(arrays.Count);
+            arrays.Add(items);
+            position = match.Index + Encoding.UTF8.GetCharCount(bytes, 0, (int)reader.BytesConsumed);
+        }
+        return remaining.Append(text, position, text.Length - position).ToString();
+    }
+
     private static string StripCodeFences(string raw)
     {
         var value = Regex.Replace(raw, "```[a-zA-Z0-9_-]*\\r?\\n?", string.Empty);
         return Regex.Replace(value, "```", string.Empty);
     }
+
+    private static string? NullIfNone(string? value)
+        => ReviewVerdictCitationPolicy.Meaningful(value) ? value!.Trim() : null;
 
     private static string? NullIfBlank(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
