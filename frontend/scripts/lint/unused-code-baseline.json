@@ -1182,7 +1182,6 @@
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#CLAUDE_SUSPICIOUS",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#CODEX_NO_SESSION",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#CODEX_STALE",
-    "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_PARTIAL",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_STALE",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_UNKNOWN",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_ZERO",

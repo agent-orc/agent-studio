@@ -91,15 +91,20 @@ The connection warning sits in flow immediately below the top bar in the
 main column, followed by the workspace quota banner when the cap has an
 actionable finding (`a98537a193`).
 
-Usage totals belong in the footer (AGT-3356). On desktop each provider link
-shows its weekly usage and keeps detailed window readings in its tooltip
-and accessible name. Below 768 px, a single line
-shows pending recoveries, review state and the lowest remaining quota and
-opens the full status details. At every width the footer gives a stale
-subscription count when a reading is older than seven days and all known
-reset times for that subscription have passed. A subscription needs at
-least one known reset time to qualify. The details retain each stale
-subscription's identity, readings, and probe state.
+Usage totals belong in the footer (AGT-3356, AGT-5404). On desktop each
+provider link shows only the provider name and its weekly percentage
+("Claude 9%"). Two current accounts of one provider are numbered ("Claude 1",
+"Claude 2") by account identity, so a refresh keeps the numbers. The account
+code, plan and reset times are in the usage panel; the link's tooltip names
+the account behind the number. Today's cost shows the amount alone. When costs
+are incomplete or old, or an account only has an old reading, one warning icon
+follows it. Its tooltip is one sentence and its click opens the details.
+Below 768 px, a single line shows pending recoveries, review state, the lowest
+remaining quota and the number of stale accounts, and opens the full status
+details. An account is stale when its reading is older than seven days and all
+its known reset times have passed; it needs at least one known reset time to
+qualify. The details retain each stale account's identity, readings and probe
+state.
 
 The document viewer header owns the separate Open and Assumed decision
 counts. The Decisions view switch sits below the header so the counts keep

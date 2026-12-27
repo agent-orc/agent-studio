@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 const routes = [
   { path: 'overview', title: 'Overview' },
   { path: 'board', title: 'Board' },
-  { path: 'decision-desk', title: 'Decision desk' },
+  { path: 'decision-desk', title: 'Decisions' },
 ] as const;
 const results = resolve(process.env['JOB_RESULTS_DIR'] ?? 'test-results', 'responsive-shell');
 const controls = [
@@ -141,8 +141,10 @@ for (const theme of ['light', 'dark']) {
       }
 
       const status = page.getByTestId(width === 390 ? 'status-bar-summary' : 'status-bar-stale');
-      await expect(status).toContainText('2 stale');
-      if (width === 390) {
+      if (width === 1440) {
+        await expect(status).toHaveAccessibleName('Two accounts have only old quota readings.');
+      } else {
+        await expect(status).toContainText('2 stale');
         await expect(status).toContainText('2 recoveries');
         await expect(status).toContainText('Review idle');
         await expect(status).toContainText('40% left');
