@@ -101,6 +101,20 @@ afterEach(() => {
 });
 
 describe('TaskHeaderComponent - identity', () => {
+  it('shows the action and provenance in human review while planning text stays hidden', async () => {
+    const fixture = await build({ info: info({ shortVersion: 'Receipts are ready. Please check the latest one.',
+      summary: 'Full planning text.', shortVersionGenerated: true }) });
+    const text = query(fixture, 'detail-short-version')?.textContent;
+    expect(text).toContain('Please check the latest one.');
+    expect(text).toContain('Generated');
+    expect(text).not.toContain('Full planning text.');
+  });
+
+  it('shows just the first sentence when the reader service is unavailable', async () => {
+    const fixture = await build({ info: info({ summary: 'People can see each receipt. The schedule follows.' }) });
+    expect(query(fixture, 'detail-short-version')?.textContent).toBe('People can see each receipt.');
+  });
+
   it('names the task by key and title as the view title, with its project', async () => {
     const fixture = await build();
     expect(query(fixture, 'studio-view-title')?.textContent).toContain('AGT-1');

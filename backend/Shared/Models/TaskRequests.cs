@@ -358,6 +358,7 @@ public record CreateTaskRequest
     /// </summary>
     public string WatchPath { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
     public string? PromptMarkdown { get; init; }
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableRequest? MagazineDeliverable { get; init; }
     /// <summary>
@@ -849,6 +850,7 @@ public record SetJobRouteRequest
 /// <summary>Body for <c>POST /api/tasks/{id}/prompt/append</c> (AGT-4746): one Markdown section.</summary>
 public sealed record AppendPromptSectionRequest(string? Section);
 
+public sealed record SetShortVersionRequest([property: System.Text.Json.Serialization.JsonRequired] string? ShortVersion);
 public sealed record SetJobSummaryRequest(string? Summary);
 /// <summary>
 /// Body for <c>PUT /api/tasks/{id}/exclusive</c> (AGT-5029): <c>true</c> with a

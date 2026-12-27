@@ -1178,6 +1178,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.Rem
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Review.ReviewPackageFormationHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.IntakeHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BriefCheckService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.CardShortVersionWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Integration.RuntimeCompatibilityStartupCheck
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Git.GitInventoryRefreshHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.ServerCheckoutFollower
