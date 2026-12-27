@@ -81,6 +81,20 @@ describe('MobileRouteService', () => {
     expect(window.location.hash).toBe('#/m/read');
   });
 
+  it('returns from a document straight to the list', () => {
+    setHash('#/m/read');
+    const route = create();
+    route.open('read', ['project', 'doc-1']);
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    route.up([]);
+    expect(back).toHaveBeenCalledOnce();
+
+    setHash('#/m/read/project/doc-1');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    route.up([]);
+    expect(window.location.hash).toBe('#/m/read');
+  });
+
   it('goes back in history when the parent is the entry it came from', () => {
     setHash('#/m/read');
     const route = create();
@@ -101,6 +115,19 @@ describe('MobileRouteService', () => {
     route.enter();
     expect(route.page()).toBe('decide');
     expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
+  });
+
+  it('replaces a sub-path without a new entry, so the in-app back still returns to the list', () => {
+    setHash('#/m/decide');
+    const route = create();
+    route.open('decide', ['one']);
+    const entries = window.history.length;
+    route.replace('decide', ['card|two']);
+    expect(route.subPath()).toEqual(['card|two']);
+    expect(window.history.length).toBe(entries);
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    route.up();
+    expect(back).toHaveBeenCalledOnce();
   });
 
   describe('entry rule', () => {

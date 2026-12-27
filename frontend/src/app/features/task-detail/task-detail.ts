@@ -64,6 +64,7 @@ import { TaskHeaderComponent, type TaskRunControl } from './components/task-head
 import { TaskSummaryTilesComponent } from './components/task-summary-tiles/task-summary-tiles.component';
 import { RelationsPaneComponent } from './components/relations-pane/relations-pane.component';
 import { SkillReceiptsPanelComponent } from './components/skill-receipts-panel/skill-receipts-panel.component';
+import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import type { MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { isTaskDetailPane, subTabsOfPane, type TaskDetailPane } from '../../core/navigation/task-detail-pane';
@@ -94,7 +95,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
 @Component({
   selector: 'app-task-detail, app-job-detail',
   standalone: true,
-  imports: [RelatedLayoutComponent, NgTemplateOutlet,
+  imports: [RelatedLayoutComponent, NgTemplateOutlet, DisclosureMarkerComponent,
     FormsModule,
     GitPaneComponent,
     CommandDeckComponent,
@@ -229,11 +230,15 @@ export class TaskDetailComponent implements OnDestroy {
     computation: () => untracked(this.routePane),
   });
   readonly availablePanes = computed(() => availableTaskPanes(this.detail().info));
-  /** Without a chosen pane the lane decides: Concept, Runs, Result or Brief. */
+  /** Without a chosen pane the lane decides: Concept, Runs, Review or Brief. */
   readonly activePane = computed(() => resolveTaskPane(this.chosenPane(), this.detail()));
   readonly paneTabs = computed(() =>
     buildTaskPaneTabs(this.availablePanes(), { running: this.effectiveRunActive(), commits: this.gitCommitCount() }));
-  readonly briefTabs: readonly PromptPaneTabId[] = ['description', 'overview', 'prompt'];
+  readonly resultExpanded = linkedSignal({
+    source: this.paneSource,
+    computation: () => untracked(this.routePane) === 'result',
+  });
+  readonly briefTabs = subTabsOfPane('brief');
   readonly reviewTabs = subTabsOfPane('review');
   readonly runTabs = subTabsOfPane('runs');
   readonly conceptTabs = subTabsOfPane('concept');
@@ -269,6 +274,7 @@ export class TaskDetailComponent implements OnDestroy {
   selectPane(pane: TaskDetailPane, section: TaskDetailPane | 'pipeline' = pane): void {
     if (!this.availablePanes().includes(pane)) return;
     this.chosenPane.set(pane);
+    if (pane === 'result') this.resultExpanded.set(true);
     if (this.phone()) this.paneChange.emit(pane);
     else this.focusSection(section);
   }

@@ -444,6 +444,8 @@ public static class ReviewClaimEmptyReasons
     public const string CodingPrincipalExcluded = "coding-principal-excluded";
     /// <summary>AGT-3647: the executor is drained for a deploy and admits no new review.</summary>
     public const string ExecutorDraining = "executor-draining";
+    /// <summary>AGT-5431: runs the machine just received reserve the memory the next review needs.</summary>
+    public const string HostStartMemory = "host-start-memory";
 }
 
 public enum ReviewHostPlacementDecision

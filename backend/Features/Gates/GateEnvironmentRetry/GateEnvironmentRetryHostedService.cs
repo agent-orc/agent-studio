@@ -31,11 +31,10 @@ public sealed class GateEnvironmentRetryHostedService : BackgroundService
         await Task.Yield();
         await _scanner.WaitForFirstPublicationAsync(stoppingToken).ConfigureAwait(false);
         var options = _retries.Options;
+        // Disabled retries keep the sweep: it ends the waits for the gate host
+        // whose replay is now refused (AGT-5438) and replays nothing.
         if (!options.Enabled)
-        {
-            _logger.LogInformation("gate-environment-retry is disabled by configuration");
-            return;
-        }
+            _logger.LogInformation("gate-environment-retry is disabled by configuration; only gate host waits are settled");
 
         // An outage ending wakes the same serialized sweep immediately. The
         // periodic fallback also covers waits persisted during a restart.

@@ -9,7 +9,7 @@
               (dragover)="onDragOver($event)"
               (dragleave)="onDragLeave($event)"
               (drop)="onDrop($event)">
-          <span class="column-rail__icon" aria-hidden="true">{{ icon() }}</span>
+          <span class="column-rail__icon" [attr.data-lane-tone]="laneTone()"><app-icon [name]="icon()" /></span>
           <span class="column-rail__count" data-testid="lane-rail-count">{{ headerCount() }}</span>
           <span class="column-rail__title">{{ title() }}</span>
           <span class="column-rail__indicators" aria-hidden="true">
@@ -31,7 +31,7 @@
             @if (indicators().activeCli; as cli) {
               <span class="column-rail__cli"
                     [attr.data-testid]="'lane-rail-cli-' + state()"
-                    [attr.data-cli]="cli">{{ cliIconFor(cli) }}</span>
+                    [attr.data-cli]="cli"><app-icon name="bot" /></span>
             }
           </span>
           <span class="column-rail__expand" aria-hidden="true">›</span>
@@ -48,7 +48,7 @@
          (drop)="onDrop($event)">
       <div class="column__header" [attr.data-lane-tone]="laneTone()">
         <span class="column__icon" [attr.data-testid]="'lane-header-avatar-' + state()"
-              aria-hidden="true">{{ icon() }}</span>
+              aria-hidden="true"><app-icon [name]="icon()" /></span>
         <h2 class="column__title" [attr.data-testid]="'lane-title-' + state()"
             [cacTooltip]="title()">{{ title() }}</h2>
         <span class="column__count" [attr.data-testid]="'lane-count-' + state()">
@@ -128,7 +128,7 @@
               <span class="column__archive-all__spinner" aria-hidden="true"></span>
               <span>Archiving…</span>
             } @else {
-              ⬇ Archive all
+              <app-icon name="archive" /> Archive all
             }
           </button>
         }

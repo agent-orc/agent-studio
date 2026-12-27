@@ -1,0 +1,41 @@
+<app-mobile-page title="Decide" [lead]="lead()" data-testid="mobile-page-decide">
+  @switch (list.state()) {
+    @case ('ready') {
+      <div class="m-segments">
+        <app-segmented-control ariaLabel="What waits" [options]="segments()" [value]="list.group()" (valueChange)="list.group.set($event)" />
+      </div>
+      @for (failure of list.failures(); track failure.item.occurrenceId) {
+        <article class="m-card m-card--warning decide-item" role="alert" data-testid="decide-failure">
+          <p class="m-meta">Your answer was not sent</p>
+          <h2><a [href]="href(failure.item)" (click)="open($event, failure.item)">{{ failure.item.title }}</a></h2>
+          <p>{{ failure.message }}</p>
+        </article>
+      }
+      @if (items().length > 0) {
+        <article class="m-card m-card--accent">
+          <h2>Go through them one by one</h2>
+          <p class="m-meta" data-testid="decide-effort">{{ effort() }}</p>
+          <button type="button" class="btn btn--primary" data-testid="decide-start" (click)="start()">Start</button>
+        </article>
+      }
+      @for (item of items(); track item.occurrenceId) {
+        <article class="m-card decide-item" data-testid="decide-item">
+          <p class="m-meta">{{ meta(item) }}</p>
+          <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
+          @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
+          @if (item.recommended; as recommended) {
+            <p class="m-hint">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Recommended: {{ recommended }}
+            </p>
+          }
+        </article>
+      } @empty {
+        <app-mobile-state kind="empty" [message]="labels().empty" />
+      }
+      @if (list.unread() > 0) {
+        <p class="m-meta" data-testid="decide-unread">Some documents could not be read yet, so questions may be missing here.</p>
+      }
+    }
+    @default { <app-mobile-state [kind]="$any(list.state())" (retry)="list.load()" /> }
+  }
+</app-mobile-page>

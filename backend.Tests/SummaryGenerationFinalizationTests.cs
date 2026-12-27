@@ -215,11 +215,47 @@ public sealed class SummaryGenerationFinalizationTests
         }
     }
 
+    [Fact]
+    public async Task Short_version_uses_one_low_summary_request_with_bound_evidence()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "card-reader-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["PromptTemplates:RuntimePath"] = Path.Combine(Directory.GetCurrentDirectory(), "prompts", "runtime"),
+            }).Build();
+            var model = new SuccessfulSummaryOneShot();
+            var service = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance,
+                config, new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance),
+                oneShotRegistry: new CliOneShotRegistry([model]));
+            var card = new TaskInfo { Id = "reader", TaskKey = "demo::reader", Title = "Reader card",
+                FolderPath = root, ProjectName = "demo", State = TaskStates.HumanReview };
+            await File.WriteAllTextAsync(Path.Combine(root, "status.md"), "Build receipts are visible.");
+            var text = await service.GenerateShortVersionAsync(card,
+                AgentStudio.Tasks.CardShortVersion.Input(card, "Italian"), CancellationToken.None);
+            Assert.Equal(1, model.Calls);
+            Assert.Equal("low", model.Request!.ThinkingLevel);
+            Assert.Equal(RuntimePromptService.CardShortVersion, model.Request.TemplateRef);
+            Assert.Contains("Italian", model.Request.Prompt);
+            Assert.Contains("Build receipts are visible.", model.Request.Prompt);
+            Assert.Contains("Review the result", model.Request.Prompt);
+            Assert.Contains(TaskStates.HumanReview, model.Request.Prompt);
+            Assert.Equal("Controlla la ricevuta.", text);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     private sealed class SuccessfulSummaryOneShot : ICliOneShot
     {
         public string CliType => CliTypes.Claude;
 
         public int Calls { get; private set; }
+        public CliOneShotRequest? Request { get; private set; }
 
         public Task<CliOneShotResult> RunAsync(
             CliOneShotRequest request,
@@ -227,7 +263,8 @@ public sealed class SummaryGenerationFinalizationTests
         {
             ct.ThrowIfCancellationRequested();
             Calls++;
-            const string markdown = """
+            Request = request;
+            var markdown = request.TemplateRef == RuntimePromptService.CardShortVersion ? "Controlla la ricevuta." : """
                 # Status
 
                 - Result: Success

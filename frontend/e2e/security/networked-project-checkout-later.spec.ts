@@ -33,7 +33,7 @@ test('a later repository URL offers checkout progress, failure, retry and succes
   });
   expect(created.ok(), await created.text()).toBe(true);
   const later = await created.json() as { id: string };
-  await page.goto('/#/projects/later-checkout-proof/settings');
+  await page.goto('/#/projects/later-checkout-proof/settings/repository');
   await page.reload();
   const consoleErrors: { message: string; url: string }[] = [];
   const pageErrors: string[] = [];

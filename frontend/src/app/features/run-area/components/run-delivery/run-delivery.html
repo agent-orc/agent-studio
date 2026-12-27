@@ -78,7 +78,7 @@
                         @if (row.version && row.commit) { <span class="run-dim">{{ sha(row.commit) }}</span> }
                       </td>
                       <td class="run-dim run-nowrap">{{ utc(row.at) || 'Unknown' }}</td>
-                      <td><app-status-indicator [tone]="row.tone" [label]="row.state" [wrap]="true" /></td>
+                      <td><app-status-indicator [tone]="row.tone" [label]="row.state" /></td>
                     </tr>
                   }
                 </tbody>

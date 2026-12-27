@@ -41,7 +41,6 @@
   font-size: var(--studio-compat-type-18);
   font-weight: 700;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .pbc__title {
@@ -107,6 +106,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--studio-spacing-3);
 }
 
@@ -156,4 +156,13 @@
 .pbc__save:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.pbc__actions--dirty {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--studio-bg-surface);
+  border-top: 1px solid var(--studio-border);
+  padding: var(--studio-spacing-2);
 }

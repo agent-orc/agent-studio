@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import type { LaneCardGroup } from '../review-grouping.util';
 import { BulkLaneActionsComponent } from '../bulk-lane-actions/bulk-lane-actions.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Heading of one in-column lane subsection. A review split shows its label
@@ -10,7 +11,7 @@ import { BulkLaneActionsComponent } from '../bulk-lane-actions/bulk-lane-actions
 @Component({
   selector: 'app-lane-group-head',
   standalone: true,
-  imports: [BulkLaneActionsComponent],
+  imports: [IconComponent, BulkLaneActionsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lane-group-head.component.html',
   styleUrl: './lane-group-head.component.scss',

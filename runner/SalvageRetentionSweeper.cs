@@ -39,6 +39,7 @@ internal sealed class SalvageRetentionSweeper
     private readonly Func<DateTime> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<CancellationToken, Task>? _worktreeSweep;
+    private readonly Func<CancellationToken, Task>? _repositoryMaintenance;
     private SalvageSweepDto? _lastSweep;
     private SalvageStoreDto? _current;
 
@@ -51,7 +52,8 @@ internal sealed class SalvageRetentionSweeper
         Func<DateTime>? utcNow = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         SemaphoreSlim? runAdmissionGate = null,
-        Func<CancellationToken, Task>? worktreeSweep = null)
+        Func<CancellationToken, Task>? worktreeSweep = null,
+        Func<CancellationToken, Task>? repositoryMaintenance = null)
     {
         _salvageDir = Path.GetFullPath(options.SalvageDir);
         _mode = options.SalvageRetentionMode;
@@ -68,6 +70,7 @@ internal sealed class SalvageRetentionSweeper
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _delay = delay ?? Task.Delay;
         _worktreeSweep = worktreeSweep;
+        _repositoryMaintenance = repositoryMaintenance;
         _lastSweep = LoadLastSweep();
     }
 
@@ -110,6 +113,23 @@ internal sealed class SalvageRetentionSweeper
                         RecordSweep(new SalvageSweepDto(
                             now, now, _mode, "failed", 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, OneLine(exception.Message)));
                         _log($"salvage-retention sweep failed; retrying next interval: {exception.Message}");
+                    }
+                }
+                // Separate from the sweep above: it needs no Task Server, so an
+                // unreachable server must not keep a full disk from being cleaned.
+                if (_mode == ModeApply && _repositoryMaintenance is not null)
+                {
+                    try
+                    {
+                        await _repositoryMaintenance(shutdown);
+                    }
+                    catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception exception)
+                    {
+                        _log($"shared-repository-maintenance failed; retrying next interval: {OneLine(exception.Message)}");
                     }
                 }
                 nextSweep = _utcNow() + _sweepInterval;

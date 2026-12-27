@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, model } from '@angular/core';
 import type { TaskMode } from '../../../../models/task.model';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface ModeOption {
   readonly value: TaskMode;
@@ -26,7 +27,7 @@ interface ModeOption {
   selector: 'app-create-mode-picker',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, TooltipDirective, RovingFocusDirective],
+  imports: [IconComponent, SegmentedControlComponent, TooltipDirective, RovingFocusDirective],
   templateUrl: './create-mode-picker.component.html',
   styleUrl: './create-mode-picker.component.scss',
 })

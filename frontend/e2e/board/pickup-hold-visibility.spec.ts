@@ -444,9 +444,14 @@ test.describe('pickup holds are visible where the card claims to be queued', () 
     await expect(hold.getByTestId('pickup-hold-mechanism')).toContainText('Claude slots');
     await expect(hold.getByRole('button', { name: 'Re-offer the card' })).toBeVisible();
     await expect(page.getByText('the runner refused it')).toHaveCount(0);
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await hold.screenshot({ path: join(RESULTS, `pickup-hold-claude-cap-detail--${theme}--mocked.png`) });
+    for (const width of [1600, 390]) {
+      await page.setViewportSize({ width, height: 960 });
+      await expect(hold).toBeVisible();
+      expect(await hold.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await hold.screenshot({ path: join(RESULTS, `pickup-hold-claude-cap-detail--${width}--${theme}--mocked.png`) });
+      }
     }
   });
 

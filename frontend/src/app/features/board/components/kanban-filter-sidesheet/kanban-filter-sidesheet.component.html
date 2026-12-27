@@ -33,7 +33,7 @@
 <ng-template #body>
   <section class="sheet__section">
     <div class="sheet__search-row">
-      <span class="sheet__search-icon" aria-hidden="true">🔍</span>
+      <app-icon class="sheet__search-icon" name="search" />
       <input #searchInput
              type="search"
              class="sheet__search-input"
@@ -66,7 +66,7 @@
                   [attr.data-testid]="'kanban-filter-type-' + opt.value"
                   [attr.aria-pressed]="activeType() === opt.value"
                   (click)="onPickType(opt.value)">
-            <span class="sheet__chip-icon" aria-hidden="true">{{ opt.icon }}</span>
+            <app-icon class="sheet__chip-icon" [name]="opt.icon" />
             <span>{{ opt.label }}</span>
           </button>
         }

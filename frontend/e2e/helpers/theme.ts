@@ -102,14 +102,22 @@ export async function sampleColours(
   });
 }
 
-/** Switch the real shell theme through the header, opening More on phones. */
+/**
+ * Switch the real shell theme through the header: the account menu on the
+ * desktop header (AGT-5402), the theme button of More on phones.
+ */
 export async function setThemeThroughControl(page: Page, theme: Theme): Promise<void> {
   if (await page.locator('html').getAttribute('data-studio-theme') !== theme) {
     const more = page.getByTestId('studio-topbar-more');
-    const openedMore = await more.isVisible() && await more.getAttribute('aria-expanded') === 'false';
-    if (openedMore) await more.click();
-    await page.getByTestId('studio-titlebar-theme').click();
-    if (openedMore) await more.click();
+    if (await more.isVisible()) {
+      const openedMore = await more.getAttribute('aria-expanded') === 'false';
+      if (openedMore) await more.click();
+      await page.getByTestId('studio-titlebar-theme').click();
+      if (openedMore) await more.click();
+    } else {
+      await page.getByTestId('studio-titlebar-account').click();
+      await page.getByTestId(`studio-account-menu-item-theme-${theme}`).click();
+    }
   }
   await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
 }

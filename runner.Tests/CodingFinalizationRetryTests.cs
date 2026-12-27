@@ -425,7 +425,36 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         Assert.Contains("runner/", refs.StdOut);
     }
 
-    private RunnerOptions Options(string origin, bool includeOversizedTrace = false) => new()
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Failed_worktree_removal_after_the_delivery_completes_the_run_as_done()
+    {
+        PlatformGate.LinuxOnly("the detached worker and Git delivery use Linux process boundaries");
+        var origin = Path.Combine(_root, "origin-removal.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed-removal"));
+        // Git refuses to remove a locked worktree, after the result is published.
+        var options = Options(origin, workerSetup: "git worktree lock . || exit 1; ");
+        var lease = Lease(options);
+        var server = new RestartingTaskServer(lease, refuseCompletions: 0);
+        using var client = Client(server, options);
+        var logs = new ConcurrentQueue<string>();
+
+        Assert.Equal(0, await new RemoteTaskRunner(options, client, logs.Enqueue)
+            .RunClaimedAsync(lease.TaskKey, lease, CancellationToken.None));
+
+        Assert.Contains(logs, line => line.StartsWith("worktree-removal-deferred ", StringComparison.Ordinal));
+        Assert.Equal("Done", Assert.Single(server.CompletedOutcomes));
+        var completion = Assert.Single(server.CompletionBodies);
+        Assert.DoesNotContain("worktree-blocked", completion);
+        var envelope = JsonNode.Parse(completion)!;
+        Assert.NotNull(envelope["resultSha"]);
+        Assert.NotNull(envelope["immutableResultRef"]);
+        Assert.NotNull(envelope["artifactManifestDigest"]);
+        Assert.DoesNotContain(logs, line => line.Contains("worktree-salvage-escalated", StringComparison.Ordinal));
+        Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
+    }
+
+    private RunnerOptions Options(string origin, bool includeOversizedTrace = false, string workerSetup = "") => new()
     {
         ServerUrl = "http://task-server",
         RunnerId = "finalization-retry-runner",
@@ -439,7 +468,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         BaseBranch = "main",
         ClaudeCliBin = CarStubCli.Write(
             Path.Combine(_root, "stubs"),
-            "printf 'delivered\\n' > delivered.txt; "
+            workerSetup + "printf 'delivered\\n' > delivered.txt; "
             + "printf 'delivered\\n' > $JOB_RESULTS_DIR/deliverables.md; "
             + "printf 'evidence\\n' > $JOB_RESULTS_DIR/evidence.txt; "
             + (includeOversizedTrace
@@ -578,6 +607,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         public List<string> StoredArtifactIdempotencyKeys { get; } = [];
         public List<string> ResultShas { get; } = [];
         public List<string> CompletedOutcomes { get; } = [];
+        public List<string> CompletionBodies { get; } = [];
         public ConcurrentQueue<string> RequestOrder { get; } = new();
         public int CompletionCount { get; private set; }
         public int PartialArtifactReports { get; private set; }
@@ -737,6 +767,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
             var root = document.RootElement;
             lock (_gate)
             {
+                CompletionBodies.Add(body);
                 CompletionIdempotencyKeys.Add(Text(root, "idempotencyKey"));
                 ArtifactManifestDigests.Add(Text(root, "artifactManifestDigest"));
                 ResultShas.Add(Text(root, "resultSha"));

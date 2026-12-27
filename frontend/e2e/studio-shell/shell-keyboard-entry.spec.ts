@@ -106,7 +106,7 @@ test.describe('Studio shell keyboard entry', () => {
     // First use: nothing has opened search with the mouse yet.
     await expect(page.getByTestId('global-search-input')).toHaveCount(0);
     await expectShortcutRoundTrip(page, page.getByTestId('studio-attention-trigger'), 'Control+k');
-    await expectShortcutRoundTrip(page, page.getByTestId('studio-titlebar-theme'), 'Meta+k');
+    await expectShortcutRoundTrip(page, page.getByTestId('studio-titlebar-account'), 'Meta+k');
 
     // A text field keeps the shortcut too.
     const boardSearch = page.locator('input:visible').first();
@@ -115,7 +115,7 @@ test.describe('Studio shell keyboard entry', () => {
 
   test('Cmd+K opens search on first use from a fresh page', async ({ page }) => {
     await gotoStudio(page);
-    await expectShortcutRoundTrip(page, page.getByTestId('studio-titlebar-theme'), 'Meta+k');
+    await expectShortcutRoundTrip(page, page.getByTestId('studio-titlebar-account'), 'Meta+k');
   });
 
   test('skip links are the first Tab stops and reach the main content and Needs you', async ({ page }) => {
