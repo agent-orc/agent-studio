@@ -251,7 +251,17 @@ public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuite
     public IReadOnlyDictionary<string, string> SuiteCommands { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<string> AttemptedSuites { get; init; } = [];
     public IReadOnlyDictionary<string, string> SuiteSteps { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Declared build commands this review leaves out. Null when it keeps them all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewOmittedBuildDto>? OmittedBuilds { get; init; }
 }
+
+/// <summary>
+/// A build command left out of a review plan. <paramref name="RunsAtIntegration"/>
+/// marks a check the delivery still owes: the integration step has to run it.
+/// </summary>
+public sealed record ReviewOmittedBuildDto(string Command, string Reason, bool RunsAtIntegration = false);
 
 /// <summary>Frozen engine decision visible with the review subject before any review command runs.</summary>
 public sealed record DeepReviewDecisionDto(string ReceiptId, string Mode, bool Selected,

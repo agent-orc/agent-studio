@@ -26,6 +26,24 @@ public sealed class IntegrationGateReusePolicyTests
         Assert.False(IntegrationGateReusePolicy.Decide(input with { MergeResultTreeSha = MovedBase }).Reused);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_build_left_to_integration_blocks_reuse_of_the_identical_tree(bool compileOnly)
+    {
+        var input = Input() with { CompileOnlyRequired = compileOnly };
+        Assert.True(IntegrationGateReusePolicy.Decide(input).Reused);
+
+        var decision = IntegrationGateReusePolicy.Decide(input with
+        {
+            Review = Review() with { DeferredBuildCommands = ["bash scripts/check-release-build.sh"] },
+        });
+
+        Assert.False(decision.Reused);
+        Assert.Equal("rev_1", decision.ReviewAttemptId);
+        Assert.Contains("left bash scripts/check-release-build.sh to the integration step", decision.Reason);
+    }
+
     [Fact]
     public void Unchanged_tip_reuses_the_review_verdict_and_names_the_attempt()
     {

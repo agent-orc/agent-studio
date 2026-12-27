@@ -753,7 +753,12 @@ the one tested.
 The monolith persists these fields in `logs/review-verification.json` before
 integration, mapping `TreeHash` to `TestedTreeSha`. Reuse requires the current
 pre-merge integration tip to equal `IntegrationTipSha` and the merged tree to
-equal `TestedTreeSha`. A moved tip, changed tree, missing proof, replay, or
+equal `TestedTreeSha`. `deferredBuildCommands` lists the commands from the
+plan's `suiteSelection.omittedBuilds` rows (`command`, `reason`,
+`runsAtIntegration`) whose `runsAtIntegration` is true. A non-empty list never
+permits reuse, because the review did not run those builds. Both fields are
+optional: a plan without `omittedBuilds` ran every selected build, and an older
+record without `deferredBuildCommands` keeps the rules above. A moved tip, changed tree, missing proof, replay, or
 conflict resolution keeps the full local gate. Merge-base equality alone never
 permits reuse. See
 [task integration and the worktree/merge workflow](../../concepts/task-integration-and-merge-workflow.md#integration-gate-reuse-of-the-remote-review-verdict-agt-2839).
