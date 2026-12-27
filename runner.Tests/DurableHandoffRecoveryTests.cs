@@ -599,8 +599,60 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Null(completed.PendingArtifactReport);
         Assert.Equal(2, handler.PartialReportCalls);
         Assert.Equal(1, handler.CompletionCalls);
-        Assert.Equal(2, handler.ArtifactCalls);
+        Assert.Equal(1, handler.ArtifactCalls); // the acknowledged file is not sent again
         Assert.Equal(1, handler.StoredArtifactCount);
+    }
+
+    [Fact]
+    public async Task Restart_after_half_of_the_files_sends_only_the_rest_as_packages()
+    {
+        var authority = new RunOutboxAuthority(
+            "run-half-sent", "TASK-16", "runner-a", "old-host:48", "lease-h", 16);
+        var evidence = RemoteTaskRunner.AttemptEvidenceDir(_root, authority.TaskKey, authority.RunId);
+        Directory.CreateDirectory(evidence);
+        var files = new List<ArtifactTransferCandidate>();
+        for (var index = 0; index < 120; index++)
+        {
+            var bytes = Encoding.UTF8.GetBytes($"evidence {index}");
+            var path = Path.Combine(evidence, $"{index:D3}.txt");
+            await File.WriteAllBytesAsync(path, bytes);
+            files.Add(new ArtifactTransferCandidate(path, $"results/{index:D3}.txt", bytes.LongLength,
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()));
+        }
+        var manifest = RemoteTaskRunner.BuildArtifactManifest(
+            files.Select(file => new ArtifactManifestEntry(file.RelativePath, file.Sha256!, file.SizeBytes)).ToList());
+        var resultSha = new string('8', 40);
+        var outbox = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
+        outbox.Enqueue("run-context", JsonSerializer.Serialize(
+            new DurableRunContextPayload("repo-16", null, "main", new string('5', 40)), WebJson));
+        outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload("Done", null), WebJson));
+        outbox.Enqueue("artifact-manifest", manifest.Json);
+        outbox.Enqueue("final-result", JsonSerializer.Serialize(
+            new ImmutableResultEnvelope(
+                "repo-16", authority.RunId, new string('5', 40), resultSha,
+                FencedGitRefs.ImmutableResult(authority.RunId, authority.Fence, resultSha),
+                null, manifest.Digest), WebJson));
+        // The first process recorded the acknowledgement of half of the files and died.
+        ArtifactAcknowledgementJournal.Open(_root, authority.TaskKey, authority.RunId).Record(files.Take(60));
+        var handler = new RecordingHandler(filesPerRequest: ArtifactPackageProtocol.MaxFiles);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, "runner-a", usesDurableTaskServer: true);
+
+        await new DurableHandoffRecovery(Options(), client, _ => { }).RecoverAllAsync(_deadline.Token);
+
+        Assert.Equal([50, 10], handler.Packages.Select(package => package.Files.Count));
+        Assert.Equal(0, handler.ArtifactCalls);
+        Assert.Equal(files.Skip(60).Select(file => file.RelativePath),
+            handler.Packages.SelectMany(package => package.Files).Select(file => file.Name));
+        Assert.All(handler.Packages, package =>
+        {
+            Assert.Equal(authority.Fence, package.Fence);
+            Assert.Equal(authority.InstanceId, package.InstanceId);
+            Assert.Equal(authority.LeaseId, package.LeaseId);
+        });
+        Assert.Equal(1, handler.CompletionCalls);
+        Assert.Equal("completed",
+            DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority).Snapshot.FinalHandoffState);
     }
 
     [Fact]
@@ -946,7 +998,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         bool loseFirstArtifactAcknowledgement = false,
         bool failFirstPartialReport = false,
         bool completedOnServer = false,
-        bool loseFirstCompletionAcknowledgement = false) : HttpMessageHandler
+        bool loseFirstCompletionAcknowledgement = false,
+        int? filesPerRequest = null) : HttpMessageHandler
     {
         private readonly HashSet<string> _storedArtifactKeys = new(StringComparer.Ordinal);
         public void SeedStoredArtifact(string idempotencyKey) => _storedArtifactKeys.Add(idempotencyKey);
@@ -957,6 +1010,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public int CompletedRuns { get; private set; }
         public CompleteRunRequest? LastCompletion { get; private set; }
         public int ArtifactCalls { get; private set; }
+        public List<ArtifactPackageRequest> Packages { get; } = [];
         public int ArtifactCallsAfterCompletion { get; private set; }
         public int StoredArtifactCount => _storedArtifactKeys.Count;
         public int PartialReportCalls { get; private set; }
@@ -1075,7 +1129,16 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 return Json(HttpStatusCode.OK, new ArtifactTransferLimitsResponse(
                     25L * 1024 * 1024,
                     18L * 1024 * 1024,
-                    100L * 1024 * 1024));
+                    100L * 1024 * 1024,
+                    MaxFilesPerRequest: filesPerRequest));
+            }
+            if (path.EndsWith("/artifacts/package", StringComparison.Ordinal))
+            {
+                var package = JsonSerializer.Deserialize<ArtifactPackageRequest>(
+                    await request.Content!.ReadAsStringAsync(cancellationToken), WebJson)!;
+                Packages.Add(package);
+                return Json(HttpStatusCode.OK,
+                    new ArtifactPackageResponse(package.Files.Select(file => file.Name).ToList(), []));
             }
             if (path.EndsWith("/artifacts", StringComparison.Ordinal))
             {

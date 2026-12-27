@@ -1427,6 +1427,7 @@
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
       }
 
       .task-card__meta { margin-bottom: var(--studio-spacing-0); }

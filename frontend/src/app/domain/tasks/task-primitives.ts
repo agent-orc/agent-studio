@@ -54,6 +54,8 @@ export interface TaskExecutionLocation {
   lastRejection?: RemoteDispatchRejection | null;
   /** Last runner event the server can name, shown for a disconnected or stale remote run. */
   lastRunnerEvent?: string | null;
+  /** Result files a live remote run has sent so far; absent while it sends none. */
+  resultUpload?: { sent: number; total: number } | null;
 }
 
 export interface ContextUsageMetric {
