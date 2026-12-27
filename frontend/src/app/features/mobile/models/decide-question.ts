@@ -1,6 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { instructionSourceLabel, isUntrustedSource, type OperatorApproval } from '../../access';
-import { evidenceValue, type DecisionDelivery, type DecisionDetail } from '../../operator-attention';
+import { evidenceHref, evidenceValue, type DecisionDelivery, type DecisionDetail } from '../../operator-attention';
 import { countText, type DecideItem } from './decide-item';
 
 /** How an answer is sent. `elsewhere` cannot be answered on the phone. */
@@ -31,9 +31,17 @@ export interface DecideQuestion {
   /** One sentence why the main answer, or every answer, is not possible here. */
   readonly blocked?: string;
   readonly changeable?: boolean;
+  /** The page that settles a question the phone cannot answer; without it the full Studio opens. */
+  readonly page?: DecideFile;
   readonly facts: readonly DecideFact[];
   /** The exact request an approval allows. */
   readonly request?: string;
+  /** Whether the step of an approval can be undone, as a complete text. */
+  readonly undo?: string;
+  /** The reason of the agent, shown apart as its own words. */
+  readonly agentWords?: { readonly agent: string; readonly reason: string; readonly warning: string | null };
+  /** What the person cannot see of the request; shown at the answer button. */
+  readonly notice?: string;
   readonly checks: readonly DecideCheck[];
   readonly pictures: readonly DecideFile[];
   readonly files: readonly DecideFile[];
@@ -153,24 +161,33 @@ export function detailQuestion(item: DecideItem, detail: DecisionDetail & { shor
   if (actions.has('decide') && detail.cardRevision) return { ...base, kind: 'card', changeable: true };
   if (actions.has('decide-in-dossier') && detail.decisionId && detail.decisionKind)
     return { ...base, kind: 'dossier', changeable: true, multiple: detail.decisionKind === 'multi' };
+  if (item.occurrenceId.startsWith('provider.sign-in-required|')) {
+    const [host] = detail.evidence;
+    const href = host && evidenceHref(host);
+    return { ...base, blocked: 'Sign in on the machine itself. This entry closes when the sign-in works again.',
+      page: href ? { name: host.label, href } : undefined };
+  }
   const answerable = detail.requiredDecider || detail.decisionId;
   return { ...base, blocked: answerable ? NOT_ALLOWED : 'This question needs the full Studio.' };
 }
 
-/** An operator asks for one exact request; the person sees all of it before the answer. */
+/** An operator asks for one exact request; the plain texts come first and the person can open all of the request. */
 export function approvalQuestion(question: DecideQuestion, approval: OperatorApproval | null): DecideQuestion {
+  if (!approval) return { ...question, kind: 'elsewhere', blocked: NOT_ALLOWED, options: [] };
+  const { sentence, effect, undo, contentNotice } = approval.explanation;
+  const agent = approval.principalName ?? 'An agent';
   return {
-    ...question, kind: approval ? 'approval' : 'elsewhere',
-    text: approval ? `${approval.principalName ?? 'An agent'} asks for this step.` + (approval.reason ? ` Reason: ${approval.reason}` : '') : question.text,
-    blocked: approval ? undefined : NOT_ALLOWED,
-    options: approval ? [
+    ...question, kind: 'approval', blocked: undefined, title: sentence, text: effect, undo, notice: contentNotice ?? undefined,
+    agentWords: { agent, reason: approval.reason ?? 'Not stated',
+      warning: isUntrustedSource(approval.instructionSource)
+        ? `Instruction source: ${instructionSourceLabel(approval.instructionSource)}. The agent read this somewhere, so check it with care.` : null },
+    options: [
       { id: 'approve', label: 'Approve', text: 'The step runs once.' },
       { id: 'reject', label: 'Reject', text: 'The step does not run.' },
-    ] : [],
-    facts: approval ? facts(['Step', approval.operationTitle], ['Asked by', approval.principalName], ['Applies to', approval.target ?? 'The whole workspace'],
-      ['Where the idea came from', instructionSourceLabel(approval.instructionSource)
-        + (isUntrustedSource(approval.instructionSource) ? '. An agent read this somewhere, so check it with care.' : '')]) : question.facts,
-    request: approval ? `${approval.method} ${approval.path}${approval.query}` + (approval.parameters ? `\n\n${approval.parameters}` : '') : undefined,
+    ],
+    facts: facts(['Step', approval.operationTitle], ['Asked by', agent], ['Applies to', approval.target ?? 'The whole workspace'],
+      ['Instruction source', instructionSourceLabel(approval.instructionSource)]),
+    request: `${approval.method} ${approval.path}${approval.query}` + (approval.parameters ? `\n\n${approval.parameters}` : ''),
   };
 }
 

@@ -3,7 +3,7 @@ import { HostAliasService } from '../identity-chip/host-alias.service';
 import type { TaskInfo } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 import { NowTickService } from '../../services/now-tick.service';
-import { deriveActiveTaskRun, isTaskRunActive, resolveRunActivityKind } from '../../services/run-activity.util';
+import { deriveActiveTaskRun, isTaskRunActive, resolveRunActivityKind, resultUploadHeadline } from '../../services/run-activity.util';
 import { PickupHoldComponent } from '../pickup-hold/pickup-hold.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { runnerWaitCode, runnerWaitHeadline } from '../../models/ready-wait-reason';
@@ -146,8 +146,10 @@ export class TaskLiveStatusComponent {
 
     const batchWorkflow = batchAction(this.batchMember());
     const next = nextForTask(task, status, causeHeld, batchWorkflow);
+    // The agent has ended; the run still holds its slot until its files are sent.
+    const upload = resultUploadHeadline(task);
     const active = status.activeStep;
-    if (active) {
+    if (active && !upload) {
       const startedAt = timestamp(active.startedAt);
       const duration = startedAt === null ? null : elapsed(this.now() - startedAt);
       const startClock = startedAt === null
@@ -177,8 +179,9 @@ export class TaskLiveStatusComponent {
       const host = taskLiveStatusHost(task, this.aliases);
       return {
         tone: 'active',
-        headline: `Running remote on ${host}`,
-        detail: duration ? `Active for ${duration}` : null,
+        headline: upload ?? `Running remote on ${host}`,
+        detail: [upload && host ? `on ${host}` : null, duration ? `Active for ${duration}` : null]
+          .filter(part => part).join(' · ') || null,
         next,
         attempt: status.attempt,
       };

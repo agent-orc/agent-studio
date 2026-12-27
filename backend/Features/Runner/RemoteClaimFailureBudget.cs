@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using System.Text;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Runner;
@@ -33,9 +34,9 @@ public sealed class RemoteClaimFailureBudget
     {
         var previous = Read(task.FolderPath);
         var normalized = NormalizeReason(reason);
-        var fingerprint = Fingerprint(cause ?? "environment-preparation", normalized);
-        var attempts = string.Equals(previous?.Fingerprint, fingerprint, StringComparison.Ordinal)
-            ? Math.Max(0, previous!.Attempts) + 1
+        var fingerprint = Fingerprint(cause ?? "environment-preparation", reason);
+        var attempts = previous is not null && IsSameCause(previous, fingerprint)
+            ? Math.Max(0, previous.Attempts) + 1
             : 1;
         var exhausted = attempts >= MaximumAttempts;
         var state = new RemoteClaimFailureState(
@@ -72,17 +73,54 @@ public sealed class RemoteClaimFailureBudget
         Reset(task);
     }
 
+    /// <summary>
+    /// True when the card spent this budget and would still have attempts left
+    /// without the failures a paused host caused.
+    /// </summary>
+    internal bool EscalatedOnlyBecauseOf(TaskInfo task, string fingerprint, int causedByHost)
+        => Read(task.FolderPath) is { BudgetExhausted: true } state && IsSameCause(state, fingerprint)
+            && MonolithTransitionAdapter.AttemptsWithoutHostPause(state.Attempts, causedByHost) < MaximumAttempts;
+
+    /// <summary>
+    /// Takes back the attempts that a paused host caused. A chain with nothing
+    /// left ends; otherwise the attempts of other causes and hosts stay counted.
+    /// </summary>
+    internal void Refund(TaskInfo task, string fingerprint, int causedByHost)
+    {
+        if (Read(task.FolderPath) is not { } state || !IsSameCause(state, fingerprint)) return;
+        var remaining = MonolithTransitionAdapter.AttemptsWithoutHostPause(state.Attempts, causedByHost);
+        if (remaining == 0)
+            Reset(task);
+        else
+            TaskJsonFile.UpdateFieldOrThrow(task.FolderPath, FieldName, state with
+            {
+                Attempts = remaining,
+                BudgetExhausted = remaining >= MaximumAttempts,
+            });
+    }
+
     public void Reset(TaskInfo task)
         => TaskJsonFile.RemoveField(task.FolderPath, FieldName, _logger);
 
     public RemoteClaimFailureState? GetState(TaskInfo task)
         => Read(task.FolderPath);
 
-    public static string Fingerprint(string cause, string reason)
+    /// <summary>The identity of a cause, equal on every card, run and checkout path.</summary>
+    public static string Fingerprint(string cause, string? reason)
     {
-        var value = $"{cause.Trim().ToLowerInvariant()}:{NormalizeReason(reason).ToLowerInvariant()}";
+        var text = PreparationFailureText.Normalize(string.IsNullOrWhiteSpace(reason) ? NormalizeReason(reason) : reason);
+        var value = $"{cause.Trim().ToLowerInvariant()}:{(text.Length <= 1000 ? text : text[..1000])}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16].ToLowerInvariant();
     }
+
+    /// <summary>
+    /// Records written before the text was normalised carry a fingerprint of the
+    /// raw reason; their stored reason gives the current one.
+    /// </summary>
+    private static bool IsSameCause(RemoteClaimFailureState state, string fingerprint)
+        => string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal)
+            || string.Equals(Fingerprint(state.Cause ?? "environment-preparation", state.Reason),
+                fingerprint, StringComparison.Ordinal);
 
     internal static RemoteClaimFailureState? Read(string folderPath)
     {

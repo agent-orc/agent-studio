@@ -7,26 +7,34 @@ namespace AgentRunner;
 /// <summary>Stateful, dependency-free host sampler. Linux reads /proc; Windows uses kernel counters.</summary>
 public sealed class HostTelemetrySampler
 {
+    private static readonly TimeSpan OwnedFolderInterval = TimeSpan.FromMinutes(30);
     private readonly RunnerOptions? _options;
     private readonly IHostFilesystemProbe _probe;
     private readonly string _proc;
     private readonly Func<long?>? _preparationCopyBytes;
     private readonly Func<CleanContextUsage?>? _cleanContextUsage;
+    private readonly Action<string>? _log;
 
     public HostTelemetrySampler(RunnerOptions? options = null, IHostFilesystemProbe? probe = null,
         Func<long?>? preparationCopyBytes = null, string proc = "/proc",
-        Func<CleanContextUsage?>? cleanContextUsage = null)
+        Func<CleanContextUsage?>? cleanContextUsage = null, Action<string>? log = null)
     {
         _options = options;
         _proc = proc;
         _preparationCopyBytes = preparationCopyBytes;
         _cleanContextUsage = cleanContextUsage;
+        _log = log;
         _probe = probe ?? HostFilesystemProbes.Default;
     }
     private CpuCounters? _previousCpu;
     private (long InPages, long OutPages, DateTime At)? _previousSwap;
     private (HostNetworkCounters Counters, DateTime At)? _previousNetwork;
     private DateTime _nextAt = DateTime.MinValue;
+    private DateTime? _ownedFoldersStartedAt;
+    private volatile IReadOnlyList<HostFilesystemUsageDto> _ownedFolders = [];
+
+    /// <summary>The latest background folder measurement; it never faults.</summary>
+    internal Task OwnedFolderMeasurement { get; private set; } = Task.CompletedTask;
 
     public HostTelemetrySample? SampleIfDue(
         int activeSlots,
@@ -44,7 +52,7 @@ public sealed class HostTelemetrySampler
         TaskServerConnectivitySnapshot? connectivity = null)
         => SampleNow(activeSlots, connectivity, DateTime.UtcNow);
 
-    private HostTelemetrySample SampleNow(
+    internal HostTelemetrySample SampleNow(
         int activeSlots,
         TaskServerConnectivitySnapshot? connectivity,
         DateTime now)
@@ -67,10 +75,8 @@ public sealed class HostTelemetrySampler
         if (context is { Count: > 0 }) paths.Add(("clean-context", context.Path));
         var filesystems = _probe.Measure(paths);
         if (HostDiskPressurePolicy.Decide(filesystems, new HostDiskPressureThresholds()).Level != HostDiskPressureLevel.Healthy)
-            filesystems = _probe.Measure(paths,
-                [("runner worktrees", _options?.WorkDir ?? Environment.CurrentDirectory),
-                 ("logs", _options?.StateDir ?? Environment.CurrentDirectory),
-                 ("result archives", _options?.SalvageDir ?? Environment.CurrentDirectory)]);
+            StartOwnedFolderMeasurementIfDue(paths, now);
+        filesystems = WithOwnedFolders(filesystems);
         if (_preparationCopyBytes?.Invoke() is { } bytes)
             filesystems = filesystems.Select(disk => disk.Purpose == "runner work"
                 ? disk with { OwnedBytes = new Dictionary<string, long>(disk.OwnedBytes ?? new Dictionary<string, long>())
@@ -102,6 +108,40 @@ public sealed class HostTelemetrySampler
             NetworkReceiveBytesPerSecond = network?.Receive,
             NetworkTransmitBytesPerSecond = network?.Transmit,
         }, connectivity);
+    }
+
+    /// <summary>
+    /// Counts the owned folders beside the sample, because walking them can take
+    /// many seconds. The interval runs from start to start, also after a failure.
+    /// </summary>
+    private void StartOwnedFolderMeasurementIfDue(IReadOnlyList<(string Purpose, string Path)> paths, DateTime now)
+    {
+        if (!OwnedFolderMeasurement.IsCompleted || now - _ownedFoldersStartedAt < OwnedFolderInterval) return;
+        _ownedFoldersStartedAt = now;
+        OwnedFolderMeasurement = Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                _ownedFolders = _probe.Measure(paths,
+                    [("runner worktrees", _options?.WorkDir ?? Environment.CurrentDirectory),
+                     ("logs", _options?.StateDir ?? Environment.CurrentDirectory),
+                     ("result archives", _options?.SalvageDir ?? Environment.CurrentDirectory)]);
+            }
+            catch (Exception exception)
+            {
+                _log?.Invoke($"host-owned-folder-measurement-failed error={exception.GetType().Name} message={exception.Message}");
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>Adds the last finished folder sizes to the fresh free-space values of the same file system.</summary>
+    private IReadOnlyList<HostFilesystemUsageDto> WithOwnedFolders(IReadOnlyList<HostFilesystemUsageDto> filesystems)
+    {
+        var measured = _ownedFolders;
+        return measured.Count == 0 ? filesystems : filesystems.Select(disk =>
+            measured.FirstOrDefault(item => item.Path == disk.Path)?.OwnedBytes is { } owned
+                ? disk with { OwnedBytes = owned }
+                : disk).ToArray();
     }
 
     /// <summary>Bytes per second over every interface except loopback since the previous sample.</summary>

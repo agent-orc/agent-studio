@@ -1188,11 +1188,12 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException(separation.Code!, separation.Message!);
             await EnsureReviewSubjectCurrentAsync(connection, transaction, subject, ct);
             if (subject.Plan.Commands.Any(command => command.LibraryStep is not null)
-                && !ReviewLibraryStepPolicy.ValidReport(
-                    subject.Plan, request.Commands, request.Outcome))
+                && ReviewLibraryStepPolicy.FirstMismatch(
+                    subject.Plan, request.Commands, request.Outcome) is { } mismatch)
                 throw new TaskServerConflictException(
                     "review-step-digest-mismatch",
-                    "Review command evidence does not match the leased library step digest.");
+                    "Review command evidence does not match the leased library step digest.",
+                    mismatch);
             var classified = ClassifyReviewReport(subject, request, attempt, missingRange);
             var settledReport = request;
             if (ConceptRemoteReviewPolicy.AppliesTo(subject.Plan))
@@ -1682,11 +1683,7 @@ public sealed partial class TaskServerStore
         if (subject.Plan.Commands.Any(command => command.Required && !candidateSteps.Contains(command.StepId)
                 && !((missingRange || stoppedForMaterial) && ReviewCommandKinds.IsAgent(command.ExecutionKind))))
             return ("ReviewInfra", "IncompleteCommandEvidence");
-        var candidatePreparation = request.Commands
-            .Where(command => command.Phase == "preparation" && command.WorkspaceRole == "candidate")
-            .Select(command => command.StepId)
-            .ToHashSet(StringComparer.Ordinal);
-        if ((subject.Plan.Preparation ?? []).Any(command => !candidatePreparation.Contains(command.StepId)))
+        if (ReviewLibraryStepPolicy.MissingPreparationStep(subject.Plan, request.Commands) is not null)
             return ("ReviewInfra", "IncompletePreparationEvidence");
         foreach (var command in request.Commands)
         {

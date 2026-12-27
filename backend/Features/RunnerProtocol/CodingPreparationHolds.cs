@@ -71,6 +71,13 @@ internal sealed class CodingPreparationHolds(TimelineLog timeline, TimeProvider 
             throw new IOException("The coding preparation hold timeline entry could not be saved.");
     }
 
+    /// <summary>Drops the hold of one host: its failures belonged to the host, not to the card.</summary>
+    internal void Forgive(TaskInfo task, string host)
+    {
+        if (Read(task.FolderPath) is { } state && state.Hosts.Remove(HostKey(host)))
+            TaskJsonFile.UpdateFieldOrThrow(task.FolderPath, Field, state);
+    }
+
     private Generation CurrentGeneration(string folder, PendingIntent? intent)
     {
         var readyAt = timeline.ReadAll(folder).LastOrDefault(evt =>

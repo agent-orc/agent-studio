@@ -8,6 +8,7 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { parseStudioRoute } from '../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
@@ -200,6 +201,11 @@ export class AttentionControlComponent {
           if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;
+      case 'team': {
+        const route = parseStudioRoute('#' + (item.evidence?.[0]?.href ?? ''));
+        this.tabs.open(route?.kind === 'team' ? route : { kind: 'team', teamMemberId: null, tab: 'manage' });
+        return;
+      }
       case 'release':
         this.releases.open(item.cardKey!);
         return;
@@ -227,8 +233,9 @@ export class AttentionControlComponent {
         return;
       case 'hosts':
         this.openSettings('remote-hosts');
-        if (item.type === 'review-host.drift') {
-          const href = item.evidence?.find(link => link.label === 'Review host')?.href;
+        if (item.type === 'review-host.drift' || item.type === 'provider.sign-in-required') {
+          const href = item.type === 'review-host.drift'
+            ? item.evidence?.find(link => link.label === 'Review host')?.href : item.evidence?.[0]?.href;
           if (href?.startsWith('/workspace/settings/environment?host=')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;

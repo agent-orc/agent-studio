@@ -224,6 +224,33 @@ continuation base when the claim supplies one. A resumed checkout whose
 repository preparation fails is also moved aside. The runner logs
 `worktree-retained-preparation-retry` and runs preparation once on its replacement.
 
+The runner writes a creation marker before `git worktree add` and deletes it
+when the command has succeeded. The marker is
+`<project-cache>/worktrees/.leases/<task-key>.json.creating.json`, next to the
+lease, with `taskKey`, `projectId`, `runAttemptId`, `worktreePath` and
+`startedAtUtc`. The lease is written after the marker is gone, and an agent
+starts only after that. A marker without a lease therefore names a partial
+checkout that holds no work:
+
+- When `git worktree add` fails or its deadline stops it, the runner waits until
+  its processes have ended. It then deletes the folder, the registration under
+  `.git/worktrees/` with its `index.lock`, and the marker, and logs
+  `worktree-create-incomplete-removed task=... reason=...`.
+- When a preparation finds the marker of an earlier run or runner start, it does
+  the same before it creates the folder. A Git process that still creates the
+  folder is stopped first (`worktree-create-process-stop`).
+- The removal has its own budget of 5 minutes and does not hold the repository
+  gate. If it fails after a failed creation, the runner logs
+  `worktree-create-incomplete-removal-failed`, keeps the marker for the next
+  preparation, and still reports the error of the creation.
+- A teardown leaves a marked folder alone (`worktree-create-incomplete-not-salvaged`),
+  because securing it would publish its missing files as deletions.
+- A folder without a marker, or with both a marker and a lease, keeps the normal
+  salvage and quarantine.
+
+After three failed attempts, the failure text names the first error, such as
+`runner-git-timeout`, and the last error if it differs.
+
 When a coding continuation merge leaves an active conflict, the runner logs
 `worktree-continuation-preparation outcome=Conflicted` with the delivery and
 integration SHAs and unresolved paths. Every coding claim with this checkout
@@ -245,6 +272,9 @@ Other eligible hosts can claim the card throughout. An operator lane move, a
 new continuation round or a changed continuation base clears the hold for
 the next pickup. The server keeps this state across restarts. Existing cards
 without a record start with the full budget.
+On the Studio API, failures of several different cards pause the host itself
+and leave no hold on the cards; see
+[Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 Standalone host reports omit held work permits for that host. Attempting to
 accept an earlier permit during the hold returns HTTP 409 with code
@@ -605,6 +635,38 @@ as evidence in the next model turn. It supports two reads before the final
 report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
+
+#### Second try for an answer with a wrong format
+
+Completion reads the answer of a member session as `TeamMemberOccurrenceResponseV1`
+and the answer of a goal session as `GoalOccurrenceResponse`. Invalid JSON, an
+unknown field, a missing field or a value of another type is a wrong format.
+For the first one in a session the server keeps the run `claimed` and answers
+HTTP 422 with `{ "accepted": false, "error": "response-schema-invalid",
+"retry": true, "detail": "$.figures[0].value: number expected" }`. `detail`
+names the path of the field and the expected type in at most 300 characters.
+
+The runner then runs one more turn with the same checkout and time limit. Its
+prompt is the prompt of the refused turn, the previous answer, the `detail` and
+"Return only the corrected JSON object." It passes the same size check as the
+first turn. The runner completes the run again with the token sum of all turns.
+If the prompt is too large, the runner makes no call and completes with
+`response-schema-invalid`. If the second call fails, the run ends with the error
+of that call. A second wrong format ends the run with `response-schema-invalid`
+and HTTP 422 without `retry`. A runner that ignores `retry` leaves the run
+claimed until its time limit ends it with `team-member-lease-expired`; the
+receipt keeps the tokens of the first turn. A fleet diagnosis gets no second try
+when twice its metered input exceeds its input limit. Errors in the content of
+an answer, such as the number of items, still end the run at once.
+
+The server stores each refused answer with its `detail` and time in
+`.metadata/team-member-grounds/<claim-token>.refused-answer-<id>.json`. It cuts
+the text at 16 KB. The receipt lists the refused answers, also when the second
+try succeeds, and the member sheet shows them. Readers of the member's reports
+open the text with
+`GET /api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}`
+(`workspace.read`, `text/plain`). If the text cannot be stored, the session
+continues and the sheet shows the `detail` without a link.
 
 Codex can write several messages in one turn. For team member sessions,
 decision jobs and one-shot jobs the runner takes the last non-empty message as
@@ -1750,8 +1812,9 @@ unreported claim expires with its lease and is queued again.
   exact runner, instance, lease id, and fence. A completed lease needs no later
   release request.
   The runner selects bounded files, excludes Playwright traces, videos,
-  dependency trees, and build output, then uploads one manifest-bound file per
-  request. The attempt-scoped host evidence copy survives a later task results
+  dependency trees, and build output, then uploads the manifest-bound files in
+  packages (see [Result file packages](#result-file-packages)). The
+  attempt-scoped host evidence copy survives a later task results
   reset. Deterministic skips are
   written to `results/deliverables.md` before the manifest is created. A legacy
   repository-root `status.md` edited by a coding run is copied to the card's
@@ -1790,6 +1853,46 @@ unreported claim expires with its lease and is queued again.
   deploy helper's post-restart completion check fails with
   `reason=artifacts-rejected` when the first accepted task's uploads were
   refused with 409 ([runbook](../../operations/setup/linux-runner-host.md)).
+<a id="result-file-packages"></a>
+
+- **Result file packages** (AGT-5484): `runner/ArtifactPackagePlanner.cs`,
+  `runner/ResultFileTransfer.cs`, `runner/ArtifactAcknowledgementJournal.cs`,
+  `backend/Features/RunnerProtocol/ArtifactPackage.cs`, and
+  `task-server/TaskServerArtifactPackages.cs`. The live run and the recovery in
+  `runner/DurableHandoffRecovery.cs` use the same transfer.
+  - **Size.** One request carries up to 50 files or 6 MiB of file content,
+    whichever comes first (`ArtifactPackageProtocol`). A small request budget
+    lowers the content limit to half of `maxRequestBodyBytes`, because base64
+    expands the content. A larger file travels alone; on the v1 plane that
+    starts at 4 MiB, where the file goes in chunks.
+  - **Which server.** The limits response states `maxFilesPerRequest`. A server
+    that omits it gets one file per request. A server that states it still
+    accepts requests with one file from an older runner.
+  - **Route.** The legacy plane takes a package on `POST /api/runner/artifacts`
+    (more than one entry in `artifacts`). The v1 plane takes it on
+    `POST /api/v1/runs/{runId}/artifacts/package`.
+  - **Digest and refusal.** Each file carries its own SHA-256, and the server
+    checks it. The answer names the stored files and, in `refused`, each refused
+    file with the status code and reason it gets when it is sent alone. The other
+    files count. A lost lease or fence refuses the whole package.
+  - **Repetition.** The legacy idempotency key of a package covers every path
+    and digest in it. On the v1 plane every file keeps the key it has when it is
+    sent alone. A repeated package therefore stores no file twice. After three
+    failed deliveries of a package the runner sends its files one by one.
+  - **Restart.** The runner appends each acknowledged path and digest to
+    `acknowledged.jsonl` beside the evidence copy of the attempt. A restarted
+    runner sends only the files that are missing there.
+  - **Once per package.** The server resolves the card, checks the lease, and
+    makes one workspace commit (legacy) or one store transaction (v1) for each
+    request. The `runner-artifact-ingest` log line states `resolveMs`,
+    `storeMs`, `documentMs`, and `gitMs`. `gitMs` includes the wait for the
+    repository lock that all workspace commits share.
+  - **Progress.** On the legacy plane each request states how many files the
+    server already has and how many the run sends. The board returns them as
+    `executionLocation.resultUpload` while the run is live, and the card shows
+    "Sending results: 120 of 397 files". The value is kept in memory; after a
+    server restart the next package states it again. The v1 board has no run
+    facts, so it shows no count.
 - [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
@@ -3878,6 +3981,14 @@ remain on the remote work branch, and the immutable delivery ref and commit
 become the queued follow-up's continuation base unless a newer base was already
 selected. The next claim consumes the prompt and starts from that delivery.
 
+A Ready card routed to Claude is skipped with `claude-parallel-cap` while as many
+heavy Claude attempts as the shared limit allows (six by default, AGT-5482) hold
+a lease for the same sign-in on any host (AGT-5225).
+The refusal is recorded as a `quota_admission_decision` with
+`reasonCode: claude-parallel-cap`; its source names the claim path. The card
+shows the pickup hold `claude-parallel-cap`, "Waiting for a free Claude slot".
+Counting rules: [Subscription process admission](../cli/supported-clis.md#subscription-process-admission).
+
 A Ready card whose current attempt still owns a pending completion (AGT-4774)
 is skipped the same way. The attempt authority refuses a new lease until the
 server acknowledges that completion, so the claim scan records
@@ -4143,8 +4254,8 @@ Proposals and escalations are recorded in every mode except `off`.
 | `host-offline`, `idle-capacity` of a review daemon or pull gate worker | Restart the allowlisted service through the Operations Server (`service.restart`) only while the host is drained and waiting work is claimable. Review needs fresh zero-slot telemetry and no host-owned review lease; a pull gate worker needs zero claimed jobs and a queued pull gate job. When SSH fallback uses the same host, its remote slot sample must also be fresh and empty. Pending batch members do not count | A1 | The Operations Server attempt reports `restarted` |
 | The same with running or unknown work, or nothing claimable (pending batch gate members wait for the batch plan, not for the gate worker) | Proposal to restart once the work finished or to check the worker | A2 | None |
 | Gate host reports every slot busy while this Studio holds none and runs no batch or per-task gate (orphaned gate workers after a Studio restart) | Proposal to stop the orphaned workers (`propose-release-gate-slots`; the automatic release is AGT-3237) | A2 | None |
-| `provider-auth-invalid` on a review host with healthy hosts | Route the provider away from the host until its login works again, and propose the renewal | A1 + A2 | The review registry no longer admits `provider-auth:<provider>` on the host |
-| `provider-auth-invalid` on a coding host | Proposal to renew the login | A2 | None |
+| `provider-auth-invalid` on a review host with healthy hosts | Route the provider away from the host until its login works again. The Owner also gets the shared sign-in request below | A1 + A2 | The review registry no longer admits `provider-auth:<provider>` on the host |
+| `provider-auth-invalid` on a coding host, or on a review host without a healthy one | One sign-in request to the Owner for all machines that lost the provider together | A2 | Every named machine reports a valid sign-in |
 | `provider-rate-limited` | For each affected card in Ready whose last run ended on a rate limit and whose next run would start without a base or from an empty salvage: pin the last completed, reviewed delivery (immutable result ref and SHA) as `continuation-base.json` | A1 | The pin reads back, or the card already started from it |
 | `batch-gate-stuck` | Drop the frozen review attempts whose card (found by its authority key) is completed or positively left review; close the forming batch when its oldest Auto Review member waits past `GateMemberDeadlineHours` (6). A member with no readable card holds; Human Review and Escalated members stay with the pilot | A1 | No dropped attempt is still pending |
 | `deploy-drift` with a start error and no known missing variable | Start the service again through the Operations Server, which validates the compose configuration first | A1 | The attempt reports `restarted` |
@@ -4174,6 +4285,41 @@ case is resolved and the host reported after the proposal was decided
 (`ProposalRecoveryPolicy`); the receipt keeps its text, gains the outcome "The
 host reported after this proposal was decided." and no longer reads as a
 current proposal.
+
+**Sign-in requests (AGT-5480).** Only the Owner can renew a provider sign-in,
+so the request does not wait for a failed card. The registry remembers, for
+each runner role and provider, since when the `provider-auth:<provider>`
+reports say the same (`ProviderSignInTracker`), and `ProviderSignInPolicy`
+reads coding and review roles by the same rules:
+
+- A sign-in is confirmed invalid after 3 minutes and at least two fresh
+  reports in a row. A single failed check, a rate limit, a network failure, an
+  unverified probe, a stale report and a missing capability confirm nothing.
+  The roles of one host are joined, so a host that codes and reviews gives one
+  `auth-invalid` fact. While a host's reports tell its state, a card's
+  `CredentialInvalid` claim failure adds cards to the fact but never makes one.
+- Each pass (`IntervalSeconds`, 60) reads the reports directly and not the
+  Watcher case, so the request appears within 5 minutes of the first invalid
+  report. Machines that lost the same provider within 15 minutes of the first
+  one share a request, also when they follow later. A machine that an open
+  request names is never asked for twice.
+- The request lists the machines by display name with the time since when, and
+  the number of waiting cards that need the provider: cards in Ready with that
+  CLI, and pending reviews whose plan runs a step with it. The number is kept
+  current and can be 0. The text comes from these values only. It never
+  contains a report's detail, a token or the path of a token file.
+- It is an intervention record with the action `propose-provider-login` and the
+  machines in `signInHosts`. The decision stream publishes it as
+  `provider.sign-in-required`, so it is in Needs you and on the phone page
+  Decide, with a link to the page of the first machine. The Watcher drafts no
+  card for the same finding.
+- It closes as `superseded` with the outcome "sign-in works again" when every
+  named machine reports a valid sign-in twice in a row. A machine that is still
+  invalid or silent keeps it open. A later failure opens a new request.
+- The report history is in memory. After a restart of the Studio backend the 3
+  minutes start again, while open requests stay on disk. With
+  `StallIntervention:Mode` `off` no request opens, but open ones still close.
+
 An admission reduction also checks fresh overload or memory pressure immediately
 before the side effect. Both lowering and restoring admission use an atomic
 compare-and-set against the planned before-value, so a capacity edit made by a

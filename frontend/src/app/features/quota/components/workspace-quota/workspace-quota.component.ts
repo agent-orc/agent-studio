@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { AuthSessionState } from '../../../../services/auth.service';
 import type { WorkspaceQuotaStatus } from '../../state/workspace-quota-board-state.service';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -44,7 +46,7 @@ export function workspaceQuotaState(
 @Component({
   selector: 'app-workspace-quota',
   standalone: true,
-  imports: [CommonModule, FormsModule, StatusIndicatorComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, CommonModule, FormsModule, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-quota.component.html',
   styleUrl: './workspace-quota.component.scss',

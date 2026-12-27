@@ -7,7 +7,7 @@
 
 export type OperatorTier = 'T0' | 'T1' | 'T2';
 export type GrantScopeKind = 'workspace' | 'project' | 'environment' | 'host';
-export type StandingGrantState = 'active' | 'expired' | 'revoked';
+export type StandingGrantState = 'active' | 'expired' | 'paused' | 'revoked';
 
 export interface OperatorOperation {
   id: string;
@@ -49,6 +49,8 @@ export interface StandingGrant {
   issuedBy: string;
   issuedAt: string;
   expiresAt: string;
+  /** A team grant without an end date; `expiresAt` is then the day it pauses without a completed run. */
+  untilEnded?: boolean;
   renewedAt: string | null;
   renewedBy: string | null;
   revokedAt: string | null;
@@ -87,7 +89,7 @@ export function tierLabel(tier: OperatorTier): string {
 }
 
 export function grantStateLabel(state: StandingGrantState): string {
-  return state === 'active' ? 'Active' : state === 'expired' ? 'Expired' : 'Revoked';
+  return { active: 'Active', expired: 'Expired', paused: 'Paused', revoked: 'Revoked' }[state];
 }
 
 export function scopeLabel(scope: StandingGrantScope): string {

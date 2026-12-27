@@ -148,7 +148,8 @@ public static class TaskServerEndpoints
                 maxTotalBytes,
                 requestBytes >= ArtifactChunkProtocol.MaxChunkBytes * 2L
                     ? configuredFileBytes
-                    : null));
+                    : null,
+                ArtifactPackageProtocol.MaxFiles));
         });
 
         api.MapGet("/runner/tasks/{taskKey}/attachments/{fileName}", async (
@@ -818,20 +819,18 @@ public static class TaskServerEndpoints
             HttpContext context, string runId, ArtifactIngestRequest request, TaskServerStore store,
             IOptions<TaskServerOptions> configured, CancellationToken ct) =>
         {
-            var options = configured.Value;
-            var limit = Math.Min(
-                Math.Min(Math.Max(1, options.ResultArtifactMaxFileBytes),
-                    RequestSafeArtifactBytes(options.MaxRequestBodyBytes)),
-                Math.Max(1, options.ResultArtifactMaxTotalBytes));
-            var encoded = request.ContentBase64 ?? string.Empty;
-            var padding = encoded.EndsWith("==", StringComparison.Ordinal) ? 2
-                : encoded.EndsWith('=') ? 1 : 0;
-            var received = Math.Max(0, encoded.Length / 4L * 3 - padding);
+            var limit = RequestArtifactFileLimit(configured.Value);
+            var received = DecodedArtifactBytes(request.ContentBase64);
             if (received > limit)
                 return ArtifactRequestLimitMiddleware.Problem(limit, received);
             return await InvokeAsync(() => store.IngestArtifactAsync(runId, request, Actor(context), ct),
                 StatusCodes.Status201Created);
         });
+        runs.MapPost("/{runId}/artifacts/package", async (
+            HttpContext context, string runId, ArtifactPackageRequest request, TaskServerStore store,
+            IOptions<TaskServerOptions> configured, CancellationToken ct)
+            => await InvokeAsync(() => store.IngestArtifactPackageAsync(
+                runId, request, RequestArtifactFileLimit(configured.Value), Actor(context), ct)));
         runs.MapGet("/{runId}/artifact-chunks/{sha256}", (
             string runId, string sha256, int count, long sizeBytes, ArtifactChunkStore chunks) =>
         {
@@ -1674,6 +1673,19 @@ public static class TaskServerEndpoints
            ?? context.Request.Headers["X-Client-Id"].FirstOrDefault()
            ?? "local-compatibility";
 
+    private static long RequestArtifactFileLimit(TaskServerOptions options)
+        => Math.Min(
+            Math.Min(Math.Max(1, options.ResultArtifactMaxFileBytes),
+                RequestSafeArtifactBytes(options.MaxRequestBodyBytes)),
+            Math.Max(1, options.ResultArtifactMaxTotalBytes));
+
+    internal static long DecodedArtifactBytes(string? contentBase64)
+    {
+        var encoded = contentBase64 ?? string.Empty;
+        var padding = encoded.EndsWith("==", StringComparison.Ordinal) ? 2 : encoded.EndsWith('=') ? 1 : 0;
+        return Math.Max(0, encoded.Length / 4L * 3 - padding);
+    }
+
     internal static long RequestSafeArtifactBytes(long requestBytes)
     {
         var budget = Math.Max(1, requestBytes);
@@ -1779,7 +1791,7 @@ public static class TaskServerEndpoints
             statusCode: StatusCodes.Status426UpgradeRequired),
         TaskServerProtocolException protocol => Results.Json(
             new ApiError("protocol-unsupported", protocol.Message), statusCode: StatusCodes.Status426UpgradeRequired),
-        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
+        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message, conflict.Detail)),
         ReviewPackageConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
         KeyNotFoundException => Results.NotFound(new ApiError("not-found", exception.Message)),
         TaskSummaryValidationException => Results.BadRequest(new ApiError(TaskSummaryText.TooLongCode,

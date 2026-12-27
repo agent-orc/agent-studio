@@ -1,3 +1,8 @@
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
+import { PROJECT_SETTINGS_TOPICS, projectSettingTopic, type ProjectSettingKey, type ProjectSettingsTopic } from '../../../../models/project-settings-topic.model';
+import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import {
@@ -24,7 +29,7 @@ import { QuotaApiService, type ProjectCliQuotaWaitPolicy } from '../../../../fea
 import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { CLI_TYPES, type CliType } from '../../../../models/task.model';
-import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
+import { cliTypeLabel } from '../../../../services/format.util';
 import {
   WorkspaceOrchestratorSettingsService,
   type WorkspaceOrchestratorSettings,
@@ -54,7 +59,6 @@ const STORAGE_DEFAULT_THINKING_PREFIX = 'defaultThinkingLevel:';
 interface CapSummaryRow {
   cliType: CliType;
   label: string;
-  icon: string;
   windows: { windowLabel: string; capPct: number }[];
 }
 interface ProjectSummaryLite {
@@ -76,6 +80,9 @@ interface WorkspaceListItemLite {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    SettingGroupComponent,
+    SettingRowComponent,
+    StudioIconComponent,
     StatusIndicatorComponent,
     DeployClassSettingsComponent,
     AcceptanceRailSettingsComponent,
@@ -115,31 +122,42 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
   readonly executionLocation = signal('');
   readonly localCodingAdmitted = signal<boolean | null>(null);
   readonly testingStrategy = signal('');
-  readonly topics = computed(() => [
-    { key: 'settings', label: 'Overview', summary: '' },
-    { key: 'settings/general', label: 'General', summary: this.workspaceName() || 'Identity, workspace, retention and Wiki' },
-    { key: 'settings/repository', label: 'Repository', summary: this.repositoryUrl() ? (this.integrationBranch() || 'origin/HEAD') + ' · ' + (this.repositoryPath() || 'Checkout required') : 'Repository URL missing' },
-    { key: 'settings/agents', label: 'Agents and models', summary: [this.defaultCli(), this.defaultModel()].filter(Boolean).join(' · ') || 'Agent defaults, orchestrator and CLI permissions' },
-    { key: 'settings/execution', label: 'Execution and quota', summary: [this.executionLocation(), this.pickupMode(), this.defaultCapPct() + '% default cap'].filter(Boolean).join(' · ') },
-    { key: 'settings/review', label: 'Review and integration', summary: this.testingStrategy() || 'Acceptance, testing, batch and Git automation' },
-    { key: 'settings/deploy', label: 'Deploy and notifications', summary: 'Approval, notifications, trust and previews' },
-  ]);
-  readonly topicTitle = computed(() => this.topics().find(topic => topic.key === this.section())?.label ?? 'Settings');
+  readonly deployClass = signal('');
+  readonly topicOptions = PROJECT_SETTINGS_TOPICS;
+  /** The most important current value of each topic on the overview. */
+  readonly topicValues = computed<Record<Exclude<ProjectSettingsTopic, 'settings'>, string>>(() => ({
+    'settings/general': this.workspaceName() ? 'Workspace: ' + this.workspaceName() : 'No workspace',
+    'settings/repository': this.repositoryUrl() ? (this.integrationBranch() || 'origin/HEAD') + ' · ' + this.repositoryUrl() : 'No repository URL',
+    'settings/agents': [this.defaultCli(), this.defaultModel()].filter(Boolean).join(' · ') || 'No default agent',
+    'settings/execution': 'Host: ' + (this.executionLocation() || 'local') + (this.pickupMode() ? ' · Pickup: ' + this.pickupMode() : ''),
+    'settings/review': 'Testing strategy: ' + (this.testingStrategy() || 'fast'),
+    'settings/deploy': this.deployClass() ? 'Deploy class ' + this.deployClass() : 'Deploy class not available',
+  }));
+  readonly overviewTopics = computed(() => PROJECT_SETTINGS_TOPICS.flatMap(topic =>
+    topic.key === 'settings' ? [] : [{ ...topic, value: this.topicValues()[topic.key] }]));
+  readonly topicTitle = computed(() => PROJECT_SETTINGS_TOPICS.find(topic => topic.key === this.section())?.label ?? 'Overview');
   readonly repositoryUrl = signal<string | null>(null);
   readonly repositoryPath = signal<string | null>(null);
   readonly setupItems = computed(() => {
     if (!this.projectId()) return [];
-    const items: { key: string; topic: string; label: string }[] = [];
-    if (!this.repositoryUrl()) items.push({ key: 'repository-url', topic: 'settings/repository', label: 'Repository URL' });
+    const items: { key: ProjectSettingKey; label: string }[] = [];
+    if (!this.repositoryUrl()) items.push({ key: 'repository-url', label: 'Repository URL' });
     if (this.buildProfileGate()?.verifyDefinition?.state === 'checkout-missing')
-      items.push({ key: this.repositoryUrl() ? 'server-checkout' : 'repository-path', topic: 'settings/repository', label: 'Repository checkout' });
+      items.push({ key: this.repositoryUrl() ? 'server-checkout' : 'repository-path', label: 'Repository checkout' });
     if (this.localCodingAdmitted() === false && (!this.executionLocation() || this.executionLocation() === 'local'))
-      items.push({ key: 'execution-runner', topic: 'settings/execution', label: 'Coding execution host' });
+      items.push({ key: 'execution-runner', label: 'Coding execution host' });
     if (this.buildProfileGate()?.verifyDefinition?.state === 'missing')
-      items.push({ key: 'verify-definition', topic: 'settings/execution', label: 'Verify commands' });
+      items.push({ key: 'verify-definition', label: 'Verify commands' });
     return items;
   });
-  openTopic(section: string, settingKey?: string): void {
+  readonly settingTopic = projectSettingTopic;
+  topicHref(section: string, settingKey?: string): string {
+    return `#/projects/${studioProjectSlug(this.projectName())}/${section}${settingKey ? '?field=' + settingKey : ''}`;
+  }
+  openTopic(section: string, settingKey?: string, event?: MouseEvent): void {
+    // A modified click keeps the browser's own link behavior.
+    if (event && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+    event?.preventDefault();
     this.tabs.open({ kind: 'hub', projectName: this.projectName(), section, ...(settingKey ? { settingKey } : {}) });
   }
   openWorkspaceDefaults(): void {
@@ -207,7 +225,6 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
       out.push({
         cliType: cli,
         label: cliTypeLabel(cli),
-        icon: cliTypeIcon(cli),
         windows,
       });
     }
@@ -264,6 +281,8 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
         },
         error: () => void 0,
       });
+    if (this.section() === 'settings') this.http.get<{ deployClass?: string }>(`/api/projects/${encodeURIComponent(this.projectName())}/deploy/settings`)
+      .subscribe({ next: settings => this.deployClass.set(settings?.deployClass ?? ''), error: () => void 0 });
     this.http.get<BuildProfileGateSummary>(
       `/api/projects/${encodeURIComponent(this.projectName())}/build-profile`,
     ).subscribe({
@@ -271,7 +290,6 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
       error: () => { /* Do not infer an empty gate when project discovery failed. */ },
     });
   }
-
 
   private loadWorkspaceOrchestratorSettings(): void {
     this.http

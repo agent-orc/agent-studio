@@ -418,7 +418,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
             "/api/operator/watcher/lease",
-            "/api/operator/capacity", "/api/operator/backups");
+            "/api/operator/capacity", "/api/operator/now", "/api/operator/backups");
         AddProjectChecked("W", IamPermissions.ProjectRunsOperate,
             "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
@@ -458,7 +458,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/quota-distribution");
         Add("W", IamPermissions.WorkspaceOperate, "/api/model-selection/policy/provider-preference");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo",
-            "/api/quota-distribution/rounds/{}/undo");
+            "/api/quota-distribution/step-moves/{}/undo", "/api/quota-distribution/rounds/{}/undo");
         Add("R", IamPermissions.WorkspaceOperate, "/api/quota-distribution/active",
             "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds",
             "/api/quota-distribution/fit-outcomes");
@@ -469,7 +469,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
             "/api/workspaces/**", "/api/watch-paths/**", "/api/tags/**", "/api/admin/**",
-            "/api/cli/quota/caps", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
+            "/api/cli/quota/caps", "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
             "/api/cli/quota/wait-policy", "/api/cli/maintenance-model", "/api/cli/model-routing/**",
             "/api/model-selection/policy/consumers/{}",
             "/api/model-selection/policy/reserve", "/api/model-selection/policy/pace/{}/{}",
@@ -497,7 +497,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/{}/models", "/api/cli/maintenance-model", "/api/cli/{}/effective-mode",
             "/api/cli/quota", "/api/cli/quota/outlook", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
-            "/api/cli/quota/model-routes");
+            "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/model-routes");
         Add("R", IamPermissions.WorkspaceOperate, "/api/cli/**");
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.
@@ -521,7 +521,7 @@ public static class RoutePermissionCatalog
             "/api/token-pricing/**", "/api/admin/**", "/api/agent-rules", "/api/adhoc-usage/**", "/api/diagnostics/**",
             "/api/devtools/**", "/api/orchestration/rollout/**", "/api/cause-breakers/**",
             "/api/gate-economics", "/api/gate-economics/lane-hours", "/api/develop-states", "/api/watcher/**", "/api/crash-recovery/**", "/api/git/branch-sweep/**",
-            "/api/git/cleanup/**", "/api/auto-review/**", "/api/runner/status", "/api/runner/orchestrator-feed",
+            "/api/git/cleanup/**", "/api/auto-review/**", "/api/runner/status", "/api/runner/orchestrator-feed", "/api/runner/orchestrator-feed/entry",
             "/api/runner/orchestrator-chat/model-allow-list",
             "/api/runner/token-summary-aggregate/**", "/api/runner/queue-starvation", "/api/runner/auto-review-queue",
             "/api/runner/auto-review-parallelism-recommendation", "/api/runner/coding-yield-recommendation",

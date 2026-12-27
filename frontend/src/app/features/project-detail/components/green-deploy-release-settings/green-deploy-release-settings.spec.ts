@@ -31,7 +31,9 @@ describe('GreenDeployReleaseSettingsComponent', () => {
   it('is off by default and saves only a changed switch', () => {
     const { find, toggle, host } = setup();
     expect(find<HTMLInputElement>('green-deploy-release-toggle')!.checked).toBe(false);
-    expect(host.textContent).toContain('Release finished cards after a green deploy');
+    // The shared settings row names the switch.
+    expect(find<HTMLInputElement>('green-deploy-release-toggle')!.labels![0].textContent).toBe('Release finished cards after a green deploy');
+    expect(host.querySelectorAll('sui-setting-group > section sui-setting-row')).toHaveLength(2);
     expect(find<HTMLButtonElement>('green-deploy-release-save')!.disabled).toBe(true);
     toggle(true);
     expect(find<HTMLButtonElement>('green-deploy-release-save')!.disabled).toBe(false);

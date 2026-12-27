@@ -661,6 +661,11 @@ export class RemoteHostsService {
     this.postAction(id, 'drain', `/api/clients/${encodeURIComponent(this.clientId(id))}/drain`);
   }
 
+  /** End a drain or a pause after failed preparations: the host takes new work again. */
+  resume(id: string): void {
+    this.postAction(id, 'resume', `/api/clients/${encodeURIComponent(this.clientId(id))}/resume`);
+  }
+
   updateClis(id: string): void {
     const host = this.hosts().find(item => item.id === id);
     const hostId = host?.capacityHostId;
@@ -932,6 +937,7 @@ function projectClient(host: RemoteHost, client: ClientSummary, status: RemoteHo
     daemonState: status === 'offline' || status === 'retired' ? 'stopped' : client.runnerDaemonState ?? 'running',
     lastClaimAt: client.runnerLastClaimAt ?? null, activeTaskCount: client.runnerActiveSlots ?? 0,
     availableSlots: client.runnerAvailableSlots ?? 0, retireRequestedAt: client.retireRequestedAt ?? null,
+    codingPause: status === 'retired' ? null : client.codingPause ?? null,
     ...clientCapacity(host, client),
   };
 }

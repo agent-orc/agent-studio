@@ -23,6 +23,24 @@ public sealed class RunLeaseService
     internal SemaphoreSlim LocalStopGate(string taskKey)
         => _localStopGates.GetOrAdd(taskKey, static _ => new SemaphoreSlim(1, 1));
 
+    // The result upload each lease is in, for the card. A restart forgets it
+    // and the next package states it again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskResultUpload> _resultUploads =
+        new(StringComparer.Ordinal);
+
+    internal void RecordResultUpload(string? leaseId, int sent, int total)
+    {
+        if (Blank(leaseId) || total <= 0) return;
+        _resultUploads[leaseId!] = new TaskResultUpload(Math.Clamp(sent, 0, total), total);
+    }
+
+    internal void EndResultUpload(string? leaseId)
+    {
+        if (!Blank(leaseId)) _resultUploads.TryRemove(leaseId!, out _);
+    }
+
+    internal TaskResultUpload? ResultUpload(string leaseId) => _resultUploads.GetValueOrDefault(leaseId);
+
     private readonly AttemptAuthorityService _authority;
     private readonly Func<DateTime> _utcNow;
     private readonly IntegrationConflictOwnership? _conflicts;
@@ -69,7 +87,12 @@ public sealed class RunLeaseService
     public RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request)
         => TryAcquire(request, null);
 
-    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory)
+    /// <param name="providerUse">
+    /// The CLI and sign-in the run uses, counted against <see cref="ClaudeParallelCap"/>.
+    /// Null for a run that does not use a host sign-in.
+    /// </param>
+    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory,
+        ProviderLeaseUse? providerUse = null)
     {
         if (Blank(request.TaskKey) || Blank(request.RunnerId))
             return new RunLeaseResponse("Invalid", false, null, "TaskKey and RunnerId are required.");
@@ -88,7 +111,8 @@ public sealed class RunLeaseService
             request.ClientId,
             request.LeaseInstanceId,
             request.BriefVersion,
-            inventory);
+            inventory,
+            providerUse);
 
         return result.Status switch
         {
@@ -97,9 +121,20 @@ public sealed class RunLeaseService
                 => new RunLeaseResponse("AlreadyOwn", true, ToLease(result.RunAttempt)),
             AttemptWriteStatus.InvalidState => new RunLeaseResponse("Held", false, ToLease(result.RunAttempt), result.Message),
             AttemptWriteStatus.Invalid => new RunLeaseResponse("Invalid", false, null, result.Message),
+            AttemptWriteStatus.ClaudeParallelCap
+                => new RunLeaseResponse(ClaudeParallelCap.Code, false, null, result.Message),
             _ => new RunLeaseResponse(result.Status.ToString(), false, ToLease(result.RunAttempt), result.Message),
         };
     }
+
+    /// <summary>
+    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?)"/>
+    /// repeats the check in the same step that takes the lease.
+    /// </summary>
+    internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
+
+    /// <summary>The waiting reason behind <see cref="HasClaudeRoom"/>, or null when there is room.</summary>
+    internal string? ClaudeRefusal(ProviderLeaseUse use) => _authority.ClaudeRefusal(use);
 
     /// <summary>
     /// Replays a daemon acquire delivery before the server selects a Ready
@@ -173,6 +208,7 @@ public sealed class RunLeaseService
         var result = _authority.ReleaseRun(reference, request.RunnerId, request.LeaseId,
             expectedTaskKey: request.TaskKey, beforeActiveRelease: beforeActiveRelease);
         var mapped = MapMutation(result, "Released");
+        if (result.Accepted) EndResultUpload(request.LeaseId);
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
 

@@ -12,6 +12,7 @@
     <div>
       <h1 class="m-title" data-testid="mobile-page-title">{{ title() }}</h1>
       @if (lead(); as lead) { <p class="m-lead">{{ lead }}</p> }
+      <ng-content select="[mobileLead]" />
     </div>
     @if (!back()) { <ng-container *ngTemplateOutlet="more" /> }
   </header>

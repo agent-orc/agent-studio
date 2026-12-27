@@ -33,6 +33,14 @@ const none = { label: 'Source', href: '/api/operator/attention' };
 const project = { project: 'PROJ-1', projectName: 'Agent Studio' };
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 
+/** AGT-5480: one request for all machines that lost the same sign-in. */
+const SIGN_IN: Item = {
+  occurrenceId: 'provider.sign-in-required|si-1', subjectKind: 'attention', subjectKey: 'provider.sign-in-required|si-1', group: 'questions',
+  title: 'Sign in to Claude again on 2 machines', waitingSince: ago(0.1),
+  shortText: 'The Owner has to sign in to Claude again on agent-runner-01 (since 2026-12-27 08:50 UTC) and kori-1 (since 2026-12-27 08:52 UTC). '
+    + '12 waiting cards need Claude.',
+};
+
 function fixtures(): Item[] {
   return [
     { ...project, occurrenceId: 'decision-card.opened|PROJ-1|ALPHA-1', subjectKind: 'card', subjectKey: 'ALPHA-1', cardKey: 'ALPHA-1', group: 'questions',
@@ -42,7 +50,7 @@ function fixtures(): Item[] {
       title: 'Which restore path should we use?', shortText: 'The nightly copy can come back in two ways.', waitingSince: ago(5.5), choices: 2,
       recommended: 'Cold copy' },
     { occurrenceId: 'operator-approval.pending|ap-1', subjectKind: 'attention', subjectKey: 'operator-approval.pending|ap-1', group: 'questions',
-      title: 'Allow this: Promote Stable?', shortText: 'An operator asks for your approval.', waitingSince: ago(0.2), choices: 2 },
+      title: 'Put version v2.4 of project PROJ-1 into production', shortText: 'The people who use this project get the new version.', waitingSince: ago(0.2), choices: 2 },
     { ...project, occurrenceId: 'human-review.ready|PROJ-1|ALPHA-7', subjectKind: 'card', subjectKey: 'ALPHA-7', cardKey: 'ALPHA-7', group: 'accept',
       title: 'Restore a server in one hour', shortText: 'A lost server comes back from the nightly copy. The test took 48 minutes.', waitingSince: ago(30.5), choices: 2 },
     { ...project, occurrenceId: 'human-review.ready|PROJ-1|ALPHA-8', subjectKind: 'card', subjectKey: 'ALPHA-8', cardKey: 'ALPHA-8', group: 'accept',
@@ -70,6 +78,9 @@ function detailOf(item: Item, revision: string): Record<string, unknown> {
   if (item.subjectKind === 'dossier') return { ...base, decisionKind: 'single', dossierRevision: null, dossierFingerprint: 'print-1', dossierResponses: [],
     options: [{ id: 'cold', label: 'Cold copy', consequences: 'Slow, but it needs no second server.' }, { id: 'warm', label: 'Warm copy', consequences: 'Fast, but it costs more.' }],
     recommendation: known({ optionId: 'cold', reason: known('One hour is fast enough.'), provenance: none }), permittedActions: actions('decide-in-dossier') };
+  if (item.occurrenceId === SIGN_IN.occurrenceId) return { ...base, question: null, whyNow: item.shortText, evidence: [
+    { label: 'Open agent-runner-01', href: '/workspace/settings/environment?host=agent-runner-01' },
+    { label: 'Open kori-1', href: '/workspace/settings/environment?host=kori-1' }] };
   if (item.subjectKind === 'attention') return { ...base, question: null, personStep: { kind: 'approval', canAct: true, evidence: [] } };
   const ready = item.subjectKey === 'ALPHA-7';
   const files = ready ? ['restore-report.html', 'restore-page.svg', 'restore-steps.svg'] : ['hosts-page.svg'];
@@ -146,6 +157,8 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
   await page.route('**/api/auth/iam/operator-approvals', route => json(route, [{
     id: 'ap-1', principalId: 'agent', principalName: 'Release agent', operationTitle: 'Promote Stable', method: 'POST', path: '/api/deployments/promote',
     query: '', parameters: '{ "target": "stable" }', target: 'Agent Studio', instructionSource: 'owner-chat', reason: 'The release checks passed.', state: 'pending',
+    explanation: { sentence: 'Put version v2.4 of project PROJ-1 into production', effect: 'The people who use this project get the new version.',
+      undo: 'Can be undone: yes, by deploying the earlier version again.', contentNotice: 'This request is cut because it is too long to show.' },
   }]));
   await page.route('**/api/auth/iam/operator-approvals/ap-1/*', route => {
     if (backend.verified) return take(route, 'operator-approval.pending|ap-1', { id: 'ap-1', state: 'approved' });
@@ -247,9 +260,13 @@ test('walks through three kinds of questions with one undo and one second factor
   await answer(page).tap();
   await passUndo(page);
 
-  await expect(title(page)).toHaveText('Allow this: Promote Stable?');
+  await expect(title(page)).toHaveText('Put version v2.4 of project PROJ-1 into production');
   expect(backend.sent[1].body).toMatchObject({ confirmed: true, expectedFingerprint: 'print-2',
     responses: [{ decisionId: 'restore', selectedOptionIds: ['cold'] }] });
+  await expect(page.getByTestId('decide-can-undo')).toHaveText('Can be undone: yes, by deploying the earlier version again.');
+  await expect(page.getByTestId('decide-agent-words')).toContainText('Reason in the words of Release agent, not checked by Studio');
+  await expect(page.locator('.m-actions').getByTestId('decide-unseen')).toContainText('too long to show');
+  await expect(page.getByTestId('decide-details')).toHaveText('Show the request');
   await expect(answer(page), 'nothing is preselected without a recommendation').toBeDisabled();
   await page.getByTestId('decide-option-approve').tap();
   await answer(page).tap();
@@ -404,6 +421,26 @@ test('shows an empty list and a server error', async ({ page }) => {
 });
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`a lost sign-in names its machines and opens the first one in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, [SIGN_IN]);
+    await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+    mkdirSync(RESULTS_DIR, { recursive: true });
+    await open(page);
+    await expect(page.getByTestId('decide-item')).toHaveCount(1);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `sign-in-list--${theme}.png`) });
+    await page.getByTestId('decide-item').tap();
+    await expect(title(page)).toHaveText(SIGN_IN.title);
+    await expect(page.getByText('kori-1 (since 2026-12-27 08:52 UTC)')).toBeVisible();
+    await expectFits(page);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `sign-in-question--${theme}.png`) });
+    const link = page.getByTestId('decide-full-studio');
+    await expect(link).toHaveText('Open agent-runner-01');
+    await link.tap();
+    await expect(page).toHaveURL(/#\/workspace\/settings\/environment\?host=agent-runner-01/);
+    await expect(page.getByTestId('mobile-root')).toHaveCount(0);
+    expect(backend.sent).toEqual([]);
+  });
+
   test(`screenshots in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page);
     await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
@@ -439,7 +476,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('decide-notice')).toHaveText(CHANGED, { timeout: 10_000 });
     await shoot('07-question-changed');
     await question('operator-approval.pending|ap-1');
-    await expect(title(page)).toHaveText('Allow this: Promote Stable?');
+    await expect(title(page)).toHaveText('Put version v2.4 of project PROJ-1 into production');
     await page.getByTestId('decide-option-approve').tap();
     await shoot('08-approval');
     await answer(page).tap();

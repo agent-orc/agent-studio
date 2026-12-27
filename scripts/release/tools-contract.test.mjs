@@ -35,6 +35,8 @@ test('tools receipts require all declared files and the current identity', { ski
   write('frontend/package.json', '{}\n');
   write('frontend/package-lock.json', '{}\n');
   write('contracts/TaskServer.Contracts/TaskStates.cs', 'fixture\n');
+  write('deploy/identities/studio-op/agt-dev.studio-op.json', '{}\n');
+  write('deploy/identities/studio-op/agt-prod.studio-op.json', '{}\n');
   git('init', '-q');
   git('add', '.');
   commit();

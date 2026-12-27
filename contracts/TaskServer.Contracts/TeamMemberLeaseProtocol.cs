@@ -22,6 +22,12 @@ public static class TeamMemberLeaseProtocol
         => provider == LegacyProvider || providerAware && provider == "codex";
 }
 
+/// <summary>
+/// The answer to a refused completion. With <see cref="Retry"/> the run stays claimed and the runner may
+/// correct the answer once; <see cref="Detail"/> names the wrong field and the expected type (AGT-5408).
+/// </summary>
+public sealed record TeamMemberLeaseRefusal(bool Accepted, string? Error, bool Retry = false, string? Detail = null);
+
 public sealed record TeamMemberHistoryQuery(string? Figure = null, string? Source = null, DateTimeOffset? From = null,
     DateTimeOffset? To = null, string? Granularity = null);
 

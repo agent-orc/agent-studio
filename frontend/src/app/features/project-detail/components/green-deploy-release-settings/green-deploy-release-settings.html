@@ -1,25 +1,28 @@
 @if (setting(); as current) {
-  <section aria-labelledby="green-deploy-release-heading" data-testid="green-deploy-release-settings">
-    <h3 id="green-deploy-release-heading">Automatic release</h3>
-    <label class="toggle">
-      <input #enabled type="checkbox" role="switch" data-testid="green-deploy-release-toggle" [checked]="draft()"
-        [disabled]="saving() || !current.canEdit" (change)="change(enabled.checked)" />
-      Release finished cards after a green deploy
-    </label>
-    <p>Releases a finished card that other cards wait for once production runs its current delivery and the full check of that commit is green.</p>
-    @if (!current.canEdit) {
-      <p data-testid="green-deploy-release-refusal">Only the Owner can change this setting, with a verified second factor.</p>
-    } @else if (verification()) {
-      <p>Verify a second factor to save this change.</p>
-      <app-owner-step-up codeLabel="Verify and save" inputTestId="green-deploy-release-code"
-        acceptedText="" [disabled]="saving()" (verified)="save()" />
-    } @else {
-      <button type="button" class="btn btn--primary" data-testid="green-deploy-release-save" [disabled]="draft() === current.enabled"
-        [appPendingButton]="saving()" pendingLabel="Saving release setting…" (click)="save()">Save release setting</button>
-    }
-    @if (message()) { <p role="status">{{ message() }}</p> }
-    @if (error()) { <p role="alert">{{ error() }}</p> }
-  </section>
+  <sui-setting-group heading="Automatic release" data-testid="green-deploy-release-settings">
+    <sui-setting-row label="Release finished cards after a green deploy" controlId="green-deploy-release-enabled"
+                     hint="Releases a finished card that other cards wait for once production runs its current delivery and the full check of that commit is green.">
+      <input #enabled id="green-deploy-release-enabled" type="checkbox" role="switch" data-testid="green-deploy-release-toggle" [checked]="draft()"
+             [disabled]="saving() || !current.canEdit" (change)="change(enabled.checked)" />
+    </sui-setting-row>
+    <sui-setting-row>
+      @if (!current.canEdit) {
+        <p settingHint data-testid="green-deploy-release-refusal">Only the Owner can change this setting, with a verified second factor.</p>
+      }
+      @if (verification()) { <p settingHint>Verify a second factor to save this change.</p> }
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (verification()) {
+        <app-owner-step-up codeLabel="Verify and save" inputTestId="green-deploy-release-code"
+                           acceptedText="" [disabled]="saving()" (verified)="save()" />
+      } @else if (current.canEdit) {
+        <button type="button" class="btn btn--primary" data-testid="green-deploy-release-save" [disabled]="draft() === current.enabled"
+                [appPendingButton]="saving()" pendingLabel="Saving release setting…" (click)="save()">Save release setting</button>
+      }
+    </sui-setting-row>
+  </sui-setting-group>
 } @else if (error()) {
-  <p role="alert">{{ error() }}</p>
+  <sui-setting-group heading="Automatic release">
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  </sui-setting-group>
 }

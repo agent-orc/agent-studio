@@ -430,10 +430,11 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
 
         public Host() : this(null) { }
 
-        internal Host(Action<IServiceCollection>? configureServices)
+        internal Host(Action<IServiceCollection>? configureServices, Action<string>? seedWorkspace = null)
         {
             Directory.CreateDirectory(Workspace);
-            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            seedWorkspace?.Invoke(Workspace);
+            _factory = new TestHostFactory().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -504,7 +505,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
         }
 
         public async Task<Reply> Send(string method, string path, object? body, Session? session = null, string? bearer = null,
-            string? ifMatch = null)
+            string? ifMatch = null, string? ifNoneMatch = null)
         {
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             if (body is not null) request.Content = JsonContent.Create(body);
@@ -516,6 +517,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             }
             if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             if (ifMatch is not null) request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            if (ifNoneMatch is not null) request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
             using var response = await _client.SendAsync(request);
             return new Reply(response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers.ETag?.Tag)
             {

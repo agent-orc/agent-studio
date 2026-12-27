@@ -18,7 +18,7 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | App 1 | Menu | Opens the sidebar drawer | Below 820 px | Icon button; the sidebar is the navigation (AGT-5019). |
 | App 2 | Workspace and project pickers | Project picker scope, active project, auto mode, open task count | Workspace list available on desktop; project access available | Two shared menus separated by a slash. The place takes at most a third of the row; neither name wraps. A long workspace name ellipsizes first, the project label keeps a nine-character stem, and each trigger's tooltip carries the full name (AGT-5402). |
 | App 3 | Search | Global search action | Studio shell open | Bordered search field; from 1280 px it keeps its label and takes the free space up to 420 px, from 1440 px it adds the Ctrl K hint; `5962926653`, AGT-5019, AGT-5402. |
-| App 4 | Live state (`app-live-state-control`) | Running Studio version and commit, time of the last switch, develop usability with its reason and the active quarantine count | Operator session; the running build has a commit or develop has a known state | One frameless button with the shared status indicator, for example "Live 0.9.5". It adds "Develop stopped" for a line stop or "Version differs" when the running version is not the Update Center's stable version (else the release tag). Its panel lists version, commit, last switch and develop, opens Delivery, and holds the Update Center badge when configured. Test, kind and end time belong in the Develop tooltip (RT-7). AGT-5402. |
+| App 4 | Live state (`app-live-state-control`) | Running Studio version and commit, time of the last switch, develop usability with its reason and the active quarantine count | Operator session; the running build has a commit or develop has a known state | One frameless button with the shared status indicator, for example "Live 0.9.5". It adds "Develop stopped" for a line stop or "Version differs" when the running version is not the Update Center's stable version (else the release tag). Its panel lists version, commit, last switch and develop with the reason the next full run waits, opens Delivery, and holds the Update Center badge when configured. Test, kind and end time belong in the Develop tooltip (RT-7). AGT-5402, AGT-5450. |
 | App 5 | Needs you | The scoped Escalated plus Human review count | Operator; its count takes the warning tint only when nonzero | The button shows only Needs you and its count. Other decisions, notices, the review host drift and the incomplete-data note live in its Attention shortcuts panel. Incomplete data adds a warning icon whose tooltip names the missing source. AGT-3576, AGT-5402. |
 | App 6 | Task defaults | New-task CLI and model defaults | Operator | Header shortcut to the default coding agent in Workspace settings. |
 | App 7 | Account | Theme (light, dark, system), Sessions and sign-out | Always on desktop; Sessions and sign-out for a networked account | Text-only account menu. The trigger shows the initials and, from 1440 px, the name; without an account it is an icon button that keeps the theme. Theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-5402 moved theme and Sessions into the menu. |
@@ -71,7 +71,17 @@ buttons. On the phone More panel theme is an icon button.
 The live state reads the running build's version, commit, tag and
 `deployedAt` from `GET /api/system/version`, as defined by the
 [Stable release contract](../../../operations/stable-release-contract.md#release-identity),
-and develop from `GET /api/develop-states`.
+and develop from `GET /api/develop-states`. A line stop reads "Develop stopped"
+with its reason (danger) and a running check reads "Develop running" (running).
+Only `green` reads "Develop green" (success, warning with quarantined tests).
+Without a line stop, `inconclusive` (neutral) and `red` (warning) read "Develop
+not verified". The green and not verified labels add the quarantined count.
+While develop is not green, the panel shows "Next full run:" with
+`pendingWindow.admissionReason` below the last green commit. "Develop not
+verified" leaves the button of a live build unchanged with the success tone.
+Without a live commit the button names develop in the develop tone. Without a
+selected project the most acute row counts: line stop, running, not verified,
+then green (AGT-5450).
 Needs you (`app-attention-control`) counts open decisions, including Dossier
 gates. A quiet Notices count includes operational signals, backup warnings and
 credential warnings. Both counts equal the rows in their respective sections
@@ -96,7 +106,8 @@ provider link shows only the provider name and its weekly percentage
 ("Claude 9%"). Two current accounts of one provider are numbered ("Claude 1",
 "Claude 2") by account identity, so a refresh keeps the numbers. The account
 code, plan and reset times are in the usage panel; the link's tooltip names
-the account behind the number. Today's cost shows the amount alone. When costs
+the account behind the number. When a host loses its provider sign-in, a
+message after the link names that host. Today's cost shows the amount alone. When costs
 are incomplete or old, or an account only has an old reading, one warning icon
 follows it. Its tooltip is one sentence and its click opens the details.
 Below 768 px, a single line shows pending recoveries, review state, the lowest
@@ -221,3 +232,14 @@ profile figures and session details next, and name history immediately below
 them. The section switcher comes after the header. The profile uses one flat
 Deck-Panel surface with tabular figures and wraps its sections as the header
 narrows. Workspace and installation views share `app-team-member-profile`.
+
+## Team page
+
+The header of the team page (`app-team-overview`) holds the title, one quiet
+line on the team rights beside it, and the page switcher with the workspace
+picker. The line says until when the rights last, that they last until the Owner
+ends them, or which members paused. Only the paused line carries a button,
+**Continue**, and only for the Owner on People; on Manage the permission row
+owns that action. The line is absent while the team loads
+and after dated rights ended; Manage names that state. The line wraps below the
+title on a narrow screen.

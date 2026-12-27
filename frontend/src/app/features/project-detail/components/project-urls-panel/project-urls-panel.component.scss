@@ -311,3 +311,43 @@
 
   &:hover { background: none; color: var(--studio-fg-strong); }
 }
+
+/* In a row of the project settings the group is already the card (AGT-5459). */
+.project-urls--row {
+  max-width: none;
+  padding: 0;
+
+  .project-urls__empty,
+  .project-urls__strip,
+  .project-urls__add,
+  .project-urls__test-result {
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    text-align: start;
+  }
+
+  .project-urls__row {
+    padding-inline: 0;
+    border: 0;
+    background: none;
+  }
+
+  .project-urls__form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+    align-items: center;
+    gap: var(--studio-spacing-2) var(--studio-spacing-5);
+
+    > label { margin: 0; }
+    > :not(label, input) { grid-column: 1 / -1; }
+
+    @media (width < 768px) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--studio-spacing-1);
+    }
+  }
+
+  .project-urls__row + .project-urls__row { border-top: 1px solid var(--studio-border); border-radius: 0; }
+}

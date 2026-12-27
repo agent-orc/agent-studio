@@ -46,6 +46,14 @@ public sealed record StallInterventionRecord
     public string? Service { get; init; }
     public string? Provider { get; init; }
     public string? BatchId { get; init; }
+
+    /// <summary>AGT-5480: the machines a shared sign-in request names; empty for every other intervention.</summary>
+    public List<StallSignInHost> SignInHosts { get; init; } = [];
+    public int WaitingCards { get; init; }
+
+    /// <summary>A sign-in request that still waits for the Owner; it closes once every named machine is signed in.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool OpenSignInRequest => SignInHosts.Count > 0 && Status == StallInterventionStatuses.Proposed;
     public int? TargetAdmission { get; init; }
     public int? PreviousAdmission { get; init; }
 

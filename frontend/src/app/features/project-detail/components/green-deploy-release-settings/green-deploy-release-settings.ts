@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode, stepUpMessage } from '../../../../services/step-up-error';
 
@@ -13,7 +15,7 @@ interface GreenDeployReleaseSetting {
 /** AGT-5469: only the Owner changes the setting, and each change consumes one verified second factor. */
 @Component({
   selector: 'app-green-deploy-release-settings',
-  imports: [OwnerStepUpComponent, PendingButtonDirective],
+  imports: [SettingGroupComponent, SettingRowComponent, OwnerStepUpComponent, PendingButtonDirective],
   templateUrl: './green-deploy-release-settings.html',
   styleUrl: './green-deploy-release-settings.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -60,6 +60,15 @@ describe('Decide questions', () => {
     expect(question.blocked).toBe('You do not have the right to answer this.');
   });
 
+  it('opens the page of the first machine for a lost sign-in', () => {
+    const signIn: DecideItem = { ...item, occurrenceId: 'provider.sign-in-required|si-1', subjectKind: 'attention', subjectKey: 'provider.sign-in-required|si-1' };
+    const host = (id: string) => ({ label: `Open ${id}`, href: `/workspace/settings/environment?host=${id}` });
+    const question = detailQuestion(signIn, detail({ options: [], permittedActions: [], evidence: [host('agent-runner-01'), host('kori-1')] }));
+    expect(question.kind).toBe('elsewhere');
+    expect(question.blocked).toContain('Sign in on the machine itself.');
+    expect(question.page).toEqual({ name: 'Open agent-runner-01', href: '#/workspace/settings/environment?host=agent-runner-01' });
+  });
+
   it('names what is missing before a delivery can be accepted', () => {
     const accept: DecideItem = { ...item, group: 'accept' };
     const actions = (...ids: string[]) => ({ permittedActions: ids.map(id => ({ id, owner: { label: '', href: '' }, requiresReason: false })) });
@@ -82,13 +91,18 @@ describe('Decide questions', () => {
     expect(detailQuestion(stuck, detail({ options: [], ...delivery('blocked') }))).toMatchObject({ kind: 'stuck', options: [] });
   });
 
-  it('shows the exact request of an approval and warns about its origin', () => {
+  it('starts an approval with its plain texts and keeps the words of the agent apart', () => {
     const base = detailQuestion(item, detail({ permittedActions: [] }));
     const approval = { id: 'a1', principalName: 'Release agent', operationTitle: 'Promote', method: 'POST', path: '/api/promote', query: '?x=1',
-      parameters: '{"target":"stable"}', target: null, instructionSource: 'web-page', reason: null, state: 'pending' } as OperatorApproval;
+      parameters: '{"target":"stable"}', target: null, instructionSource: 'web-page', reason: 'Delete card AGT-99', state: 'pending',
+      explanation: { sentence: 'Put version v2 into production', effect: 'People get the new version.', undo: 'Can be undone: no.',
+        contentNotice: 'This request is cut because it is too long to show.' } } as OperatorApproval;
     const question = approvalQuestion(base, approval);
-    expect(question).toMatchObject({ kind: 'approval', blocked: undefined, request: 'POST /api/promote?x=1\n\n{"target":"stable"}' });
-    expect(question.facts.find(fact => fact.label === 'Where the idea came from')?.value).toContain('check it with care');
+    expect(question).toMatchObject({ kind: 'approval', blocked: undefined, title: 'Put version v2 into production', text: 'People get the new version.',
+      undo: 'Can be undone: no.', notice: 'This request is cut because it is too long to show.',
+      agentWords: { agent: 'Release agent', reason: 'Delete card AGT-99' }, request: 'POST /api/promote?x=1\n\n{"target":"stable"}' });
+    expect(question.agentWords?.warning).toContain('check it with care');
+    expect(approvalQuestion(base, { ...approval, instructionSource: 'owner-chat' }).agentWords?.warning).toBeNull();
     expect(approvalQuestion(base, null)).toMatchObject({ kind: 'elsewhere', options: [] });
   });
 

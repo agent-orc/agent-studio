@@ -162,6 +162,36 @@ public sealed record ArtifactIngestRequest(
     string? LeaseId = null,
     long? Sequence = null);
 
+/// <summary>
+/// Several result files of one run in one request (AGT-5484). Every file keeps
+/// its own digest and idempotency key; the fenced identity is stated once.
+/// </summary>
+public sealed record ArtifactPackageRequest(
+    IReadOnlyList<ArtifactPackageFile> Files,
+    long Fence,
+    string? RunnerId = null,
+    string? InstanceId = null,
+    string? LeaseId = null);
+
+public sealed record ArtifactPackageFile(
+    string ArtifactId,
+    string Name,
+    string MediaType,
+    string ContentBase64,
+    string Sha256,
+    string IdempotencyKey);
+
+/// <summary>The stored names, and the refused files with the answer each gets when it is sent alone.</summary>
+public sealed record ArtifactPackageResponse(
+    IReadOnlyList<string> Stored,
+    IReadOnlyList<RunnerWire.ArtifactRefusal> Refused);
+
+public static class ArtifactPackageProtocol
+{
+    public const int MaxFiles = 50;
+    public const long MaxContentBytes = 6L * 1024 * 1024;
+}
+
 public sealed record ArtifactChunkRequest(
     string Name,
     string MediaType,
@@ -210,7 +240,8 @@ public sealed record ArtifactTransferLimitsResponse(
     long MaxRequestBodyBytes,
     long MaxFileBytes,
     long MaxTotalBytes,
-    long? MaxChunkedFileBytes = null)
+    long? MaxChunkedFileBytes = null,
+    int? MaxFilesPerRequest = null)
 {
     [JsonIgnore]
     public long TransferFileLimitBytes => MaxChunkedFileBytes is > 0

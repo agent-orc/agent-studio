@@ -29,6 +29,8 @@ const settingsHistoryFixture = {
     { version: '1', number: 1, atUtc: '2026-11-20T08:00:00Z', change: null },
   ],
 };
+/** AGT-5408: the longest detail the server sends, without a place to break the line. */
+const longAnswerDetail = `$.${'x'.repeat(283)}: unknown field`;
 /** AGT-4977: the consequences of a model category change, shown before it is saved. */
 const modelChangePreview = {
   id: 'b'.repeat(32), kind: 'team-member', objectId: 'mira', action: 'settings', atUtc: '2026-12-13T10:00:00Z',
@@ -358,6 +360,10 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/decision-lessons')) return route.fulfill({ json: [] });
     if (path.endsWith('/sheet')) return route.fulfill({ json: { experience: 72.4, rank: 'Member',
       sessions: [
+        { key: 's-3', wakeCause: 'base-rhythm', state: 'failed', reason: 'response-schema-invalid', createdAtUtc: '2026-12-27T04:00:00Z',
+          lastNoCallAtUtc: null, noCalls: [], refusedAnswers: [{ id: 'answer-1', atUtc: '2026-12-27T04:01:00Z',
+            detail: '$.figures[0].value: number expected', url: '/api/workspaces/ws-demo/team-members/mira/refused-answers/answer-1' },
+            { id: 'answer-2', atUtc: '2026-12-27T04:02:00Z', detail: longAnswerDetail, url: null }] },
         { key: 's-2', wakeCause: 'base-rhythm', state: 'admitted', reason: null, createdAtUtc: '2026-12-27T03:00:00Z',
           lastNoCallAtUtc: '2026-12-27T03:05:00Z', noCalls: [{ atUtc: '2026-12-27T03:01:00Z', reason: 'member-not-onboarded' }] },
         { key: 's-1', wakeCause: 'base-rhythm', state: 'failed', reason: 'runner-lease-unclaimed', createdAtUtc: '2026-12-27T02:21:58Z',
@@ -921,6 +927,43 @@ test('the budget row equals the visible cards; Stop all paints at once and rolls
   await expect(page.getByTestId('team-node-mira')).toContainText('Active');
 });
 
+test('the team renewal names the member without an access identity and links to its page', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await setup(page, { instanceTeam: true, names: true });
+  const expiresAt = new Date(2027, 0, 3, 10, 40).toISOString();
+  await page.route('**/api/workspaces/ws-demo/team-members/renew-grants', route => route.fulfill({ json: {
+    grants: [{ principalId: 'opa_quinn', expiresAt }],
+    skipped: [{ instanceId: 'prs_proj-003', displayName: 'River', roleTitle: 'Quality lead', reason: 'team-member-principal-not-found' }],
+  } }));
+  await page.route('**/api/workspaces/ws-demo/skills', route => route.fulfill({ json: [] }));
+  await page.route('**/api/versions/history/team/ws-demo', route => route.fulfill({ json: { kind: 'team', id: 'ws-demo', current: null, entries: [] } }));
+  await openManage(page);
+  const permission = page.getByTestId('manage-permission-row');
+  await permission.getByRole('button', { name: 'Renew for 7 days' }).click();
+  const status = permission.getByTestId('team-grant-renewal');
+  await expect(status).toContainText('Renewed for 1 member until 3 January, 10:40.');
+  await expect(status).toContainText('River (Quality lead) has no access identity. Deactivate and activate this member.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      // The page around the row shows the distance to the next one.
+      await permission.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: join(resultDir, `team-grant-renewal-${theme}-${width}.png`) });
+    }
+    expect(await status.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await status.getByRole('link', { name: 'River' }).click();
+  await expect(page).toHaveURL(/#\/workspace\/team\/prs_proj-003/);
+  await expect(page.getByTestId('team-member-page').getByRole('heading', { level: 1 })).toContainText('River');
+  expect(errors).toEqual([]);
+});
+
 test('member sheet shows goal sessions below the weekly allowance only for a goal lead', async ({ page }) => {
   await setup(page);
   const details = page.getByTestId('team-member-details');
@@ -1096,7 +1139,11 @@ test('character sheet shows distinct time-window and revision statistics in both
   await expect(sessions.getByText('No host took this session within 30 minutes.')).toBeVisible();
   await expect(sessions.getByText('The host offers no model that this member may use.')).toBeVisible();
   await expect(sessions.getByText('The hiring of this member is not finished.')).toBeVisible();
-  await expect(sessions.getByTestId('status-indicator').first()).toHaveAttribute('data-tone', 'neutral');
+  await expect(sessions.getByText('The answer had the wrong format: $.figures[0].value: number expected')).toBeVisible();
+  await expect(sessions.getByText(longAnswerDetail)).toBeVisible();
+  await expect(sessions.getByTestId('team-member-refused-answer'))
+    .toHaveAttribute('href', '/api/workspaces/ws-demo/team-members/mira/refused-answers/answer-1');
+  await expect(sessions.getByTestId('status-indicator').nth(1)).toHaveAttribute('data-tone', 'neutral');
   await expect(sessions.getByTestId('status-indicator').last()).toHaveAttribute('data-tone', 'warning');
   for (const [size, width] of [['phone', 390], ['desktop', 1280]] as const) {
     await page.setViewportSize({ width, height: 900 });
@@ -1248,6 +1295,25 @@ test('shows project member names, renames by the owner and finds the old name', 
   expect(pageErrors).toEqual([]);
 });
 
+/** A member of the People page with its place and state. */
+const agent = (id: string, name: string, role: string, state: string, projectId?: string) => {
+  const base = makeEntry(id, name, id, 40_000);
+  const descriptor = { ...base.descriptor, title: role, charter: 'Reviews evidence, records findings and proposes changes for the workspace.',
+    model: { capabilityClass: 'Balanced', thinking: 'medium' } };
+  return { ...base, title: role, descriptor, activation: { ...base.activation, instanceId: id, name, displayName: name,
+    handle: '@' + name.toLowerCase(), state, activationRevision: 3, descriptor,
+    place: projectId ? { kind: 'project', id: projectId } : { kind: 'workspace', id: workspace.id } } };
+};
+const reporting = (from: string, to: string) => ({ kind: 'reports-to', from, to });
+const teamState = (roles: ReturnType<typeof agent>[], relations: { kind: string; from: string; to: string }[]) => ({
+  scope: { workspaceId: workspace.id }, owner: 'Studio Owner', version: 'a'.repeat(40), roles: [], operations: [], workspaceMembers: [],
+  members: roles.map(({ activation, descriptor }) => ({
+    id: activation.instanceId, name: activation.name, handle: activation.handle, previousHandles: [],
+    roleId: activation.roleId, role: descriptor.title, revision: '1', state: activation.state, place: activation.place, grantable: [],
+  })),
+  definition: { schemaVersion: 1, members: roles.map(role => role.id), relations, rights: [] as Record<string, unknown>[] },
+});
+
 test('People shows the saved chart, selects members, and opens existing Team workflows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1256,14 +1322,6 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 
-  const agent = (id: string, name: string, role: string, state: string, projectId?: string) => {
-    const base = makeEntry(id, name, id, 40_000);
-    const descriptor = { ...base.descriptor, title: role, charter: 'Reviews evidence, records findings and proposes changes for the workspace.',
-      model: { capabilityClass: 'Balanced', thinking: 'medium' } };
-    return { ...base, title: role, descriptor, activation: { ...base.activation, instanceId: id, name, displayName: name,
-      handle: '@' + name.toLowerCase(), state, activationRevision: 3, descriptor,
-      place: projectId ? { kind: 'project', id: projectId } : { kind: 'workspace', id: workspace.id } } };
-  };
   const roles = [
     agent('quinn', 'Quinn', 'Quality lead', 'active'),
     agent('morgan', 'Morgan', 'Team lead', 'active'),
@@ -1278,21 +1336,11 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   const newest = 'a'.repeat(40);
   const old = 'b'.repeat(40);
   const teamScope = { workspaceId: workspace.id };
-  const reporting = (from: string, to: string) => ({ kind: 'reports-to', from, to });
-  const team = {
-    scope: teamScope, owner: 'Studio Owner', version: newest, roles: [], operations: [], workspaceMembers: [],
-    members: roles.map(({ activation, descriptor }) => ({
-      id: activation.instanceId, name: activation.name, handle: activation.handle, previousHandles: [],
-      roleId: activation.roleId, role: descriptor.title, revision: '1', state: activation.state, place: activation.place, grantable: [],
-    })),
-    definition: {
-      schemaVersion: 1, members: roles.map(role => role.id),
-      relations: [reporting('morgan', 'owner'), ...roles.filter(role => role.id !== 'morgan' && role.activation.place.kind === 'workspace')
-        .map(role => reporting(role.id, 'morgan')),
-        { kind: 'second-opinion-for', from: 'sam', to: 'quinn' }],
-      rights: [{ decisionKind: 'review.release', right: 'with-second-opinion', holder: '@quinn', team: teamScope }],
-    },
-  };
+  const team = teamState(roles, [
+    reporting('morgan', 'owner'), ...roles.filter(role => role.id !== 'morgan' && role.activation.place.kind === 'workspace')
+      .map(role => reporting(role.id, 'morgan')),
+    { kind: 'second-opinion-for', from: 'sam', to: 'quinn' }]);
+  team.definition.rights = [{ decisionKind: 'review.release', right: 'with-second-opinion', holder: '@quinn', team: teamScope }];
   const history = {
     kind: 'team', id: workspace.id, current: newest,
     entries: [
@@ -1362,8 +1410,8 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   await expect(view.getByRole('heading', { name: 'Team', level: 1, exact: true })).toBeVisible();
   await expect(tabs.getByRole('button')).toHaveText(['Chart', 'List', 'Departments']);
   await expect(chart.getByRole('region', { name: 'Owner', exact: true })).toContainText('Studio Owner');
-  await expect(chart.getByRole('region', { name: 'Lead', exact: true })).toContainText('Morgan');
-  await expect(chart.getByRole('region', { name: 'Departments', exact: true })).toContainText('Not activated');
+  await expect(chart.getByRole('region', { name: 'Reports to Studio Owner', exact: true })).toContainText('Morgan');
+  await expect(chart.getByRole('region', { name: 'Reports to Morgan', exact: true })).toContainText('Not activated');
   await expect(chart.getByTestId('team-node-rowan')).toContainText('Shadow');
   await chart.getByTestId('team-node-rowan').click();
   await expect(details.getByRole('heading', { name: 'Rowan', exact: true })).toBeVisible();
@@ -1422,7 +1470,7 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   expect(savedCategory).toBeUndefined();
   await details.getByTestId('change-preview-confirm').click();
   await expect(details).toContainText('Frontier');
-  await expect(chart.getByTestId('team-node-mara')).toContainText('v4');
+  await expect(details.getByText('role 1', { exact: false })).toContainText('v4');
   const changes = view.getByRole('button', { name: 'Team changes', exact: true });
   await changes.click();
   await expect(view.getByRole('heading', { name: 'Changes since v5' })).toBeVisible();
@@ -1457,13 +1505,19 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     test.setTimeout(150_000);
     await page.setViewportSize(viewport);
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
     await setup(page, { owner: true });
     await mockAssignmentFlow(page);
     const members = ['Quinn', 'Morgan', 'Mara', 'Rowan', 'Sam', 'Avery', 'Noa', 'Jules']
-      .map(name => makeEntry(name.toLowerCase(), name, name.toLowerCase(), 61_875));
-    let permissionEndsAtUtc = new Date(2027, 0, 3, 10, 40).toISOString();
+      .map(name => makeEntry(name.toLowerCase(), name, name.toLowerCase(), 61_875))
+      .map(entry => ({ ...entry, activation: { ...entry.activation, instanceId: entry.id } }));
+    let permissionEndsAtUtc: string | null = new Date(2027, 0, 3, 10, 40).toISOString();
+    let permissionDuration = '7-days';
+    let pausedPermissions: { instanceId: string; pausedAtUtc: string }[] = [];
     await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
-      json: { workspaceId: 'ws-demo', permissionEndsAtUtc, modelCategories: ['Balanced'], teamMembers: members } }));
+      json: { workspaceId: 'ws-demo', permissionEndsAtUtc, permissionDuration,
+        permissionUntilEnded: permissionDuration === 'until-ended', pausedPermissions, modelCategories: ['Balanced'], teamMembers: members } }));
     await page.route('**/api/workspaces/ws-demo/team-members/budget', route => route.fulfill({ json: {
       poolTokens: 1_200_000, usedTokens: 29_135, startUtc: '2026-12-21T00:00:00Z', endUtc: '2026-12-28T00:00:00Z',
       teamMembers: Object.fromEntries(members.map((member, i) => [member.id, { allowanceTokens: 61_875, usedTokens: i ? 0 : 29_135 }])) } }));
@@ -1479,8 +1533,17 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await page.route('**/team-members/renew-grants', route => {
       if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
       renewals++;
-      permissionEndsAtUtc = new Date(2027, 0, 5, 9, 15).toISOString();
-      return route.fulfill({ json: {} });
+      if (permissionDuration === '7-days') permissionEndsAtUtc = new Date(2027, 0, 5, 9, 15).toISOString();
+      pausedPermissions = [];
+      return route.fulfill({ json: { grants: [{ principalId: 'opa_quinn', expiresAt: permissionEndsAtUtc ?? '2027-01-26T09:15:00Z',
+        untilEnded: permissionDuration === 'until-ended' }], skipped: [] } });
+    });
+    await page.route('**/team-members/grant-duration', route => {
+      if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+      permissionDuration = route.request().postDataJSON().duration;
+      permissionEndsAtUtc = null;
+      return route.fulfill({ json: { duration: permissionDuration, skipped: [],
+        grants: [{ principalId: 'opa_quinn', expiresAt: '2027-01-26T09:15:00Z', untilEnded: true }] } });
     });
     await page.route('**/team-members/stop-all', route => { stops++; return route.fulfill({ json: {} }); });
 
@@ -1496,6 +1559,8 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await expect(page.getByRole('heading', { name: 'Goals by project' })).toHaveCount(0);
     await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
     const view = page.getByTestId('team-page');
+    const rights = page.getByTestId('team-rights');
+    await expect(rights).toHaveText('Rights last until 3 January 2027, 10:40');
     expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     mkdirSync(resultDir, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {
@@ -1514,6 +1579,42 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await expect(permission).toContainText('Ends on 5 January, 09:15.');
     await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
     expect(renewals).toBe(1);
+
+    verified = false;
+    const duration = permission.getByLabel('How long the team permission lasts');
+    await duration.selectOption('until-ended');
+    await permission.getByLabel('Authenticator or recovery code').fill('123456');
+    await expect(duration).toHaveValue('until-ended');
+    pausedPermissions = [{ instanceId: members[0].id, pausedAtUtc: '2026-12-27T09:00:00Z' }];
+    const headerShots = async (state: string) => {
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await rights.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(resultDir, `team-rights-${state}-${size}-${theme}--mocked.png`) });
+      }
+    };
+    await permission.getByRole('button', { name: 'Verify and save' }).click();
+    await expect(rights).toContainText('Rights paused for Quinn: no completed run for 30 days');
+    await expect(permission).toContainText('Paused for Quinn: no completed run for 30 days.');
+    expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    // Manage continues in its own row; the header offers it on People only.
+    await expect(rights.getByRole('button')).toHaveCount(0);
+    await expect(permission.getByRole('button', { name: 'Continue' })).toBeVisible();
+    await headerShots('paused-manage');
+    await page.getByRole('group', { name: 'Team page' }).getByRole('button', { name: 'People' }).click();
+    const proceed = rights.getByRole('button', { name: 'Continue' });
+    await expect(proceed).toBeVisible();
+    if (viewport.width < 700) expect((await proceed.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await view.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await headerShots('paused-people');
+    await proceed.click();
+    await expect(rights).toHaveText('Rights last until you end them');
+    await expect(permission).toContainText('Lasts until you end it. A member without a completed run for 30 days pauses.');
+    await headerShots('until-ended');
+    expect(pageErrors).toEqual([]);
+    expect(renewals).toBe(2);
     await page.getByRole('button', { name: 'Stop all members' }).click();
     await expect.poll(() => stops).toBe(1);
 
@@ -1554,6 +1655,117 @@ test('a person without owner rights sees neither the owner rows nor their button
   }
   await expect(page.getByRole('button', { name: 'Dispatch review of Demo Project' })).toBeVisible();
 });
+
+/** Eight members, five of them departments, in the reporting shapes the chart has to draw. */
+const chartRoles = () => [
+  agent('mara', 'Mara', 'Architecture lead', 'active'),
+  agent('avery', 'Avery', 'Design lead', 'active'),
+  agent('rowan', 'Rowan', 'Card steward', 'shadow'),
+  agent('hosting', 'Deployment and hosting · DEMO', 'Deployment and hosting', 'active', project.id),
+  agent('ellis', 'Ellis', 'Organisation', 'inactive', project.id),
+  agent('noa', 'Noa', 'Cost', 'active', project.id),
+  agent('jules', 'Jules', 'Delivery flow', 'active', project.id),
+  agent('quinn', 'Quinn', 'Quality lead', 'paused', project.id),
+];
+const chartShapes = {
+  flat: chartRoles().map(role => reporting(role.id, 'owner')),
+  levels: [reporting('mara', 'owner'), reporting('avery', 'owner'), reporting('hosting', 'avery'), reporting('ellis', 'mara'),
+    ...['noa', 'jules', 'quinn', 'rowan'].map(id => reporting(id, 'hosting'))],
+  // Two managers with reports in one row, a cycle, and a member without a relation.
+  mixed: [reporting('mara', 'owner'), reporting('avery', 'owner'), reporting('hosting', 'mara'), reporting('ellis', 'mara'),
+    reporting('jules', 'avery'), reporting('noa', 'quinn'), reporting('quinn', 'noa')],
+};
+
+/** The lines that run through a card or a label, and the parts of card text that are cut off or broken inside a word. */
+const chartGeometry = (chart: Locator) => chart.evaluate(element => {
+  const boxes = [...element.querySelectorAll('h2, h3, [data-member-id]')].map(part => ({ name: part.textContent!.trim(), rect: part.getBoundingClientRect() }));
+  const lines = [...element.querySelectorAll<SVGPathElement>('[data-testid="team-chart-line"]')];
+  const crossings = lines.flatMap(line => {
+    const matrix = line.getScreenCTM()!;
+    const points = Array.from({ length: Math.ceil(line.getTotalLength()) + 1 }, (_, at) => line.getPointAtLength(at).matrixTransform(matrix));
+    return boxes.filter(({ rect }) => points.some(point => point.x > rect.left + 1 && point.x < rect.right - 1
+      && point.y > rect.top + 1 && point.y < rect.bottom - 1)).map(box => box.name);
+  });
+  const badText = [...element.querySelectorAll('[data-member-id] strong, [data-member-id] small, [data-member-id] span')].flatMap(part => {
+    if (part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).display !== 'inline') return ['cut off: ' + part.textContent];
+    if (part.scrollHeight > part.clientHeight + 1 && getComputedStyle(part).display !== 'inline') return ['cut off: ' + part.textContent];
+    return [...part.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).flatMap(node =>
+      [...node.textContent!.matchAll(/[^\s·]+/g)].filter(word => {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size > 1;
+      }).map(word => 'broken word: ' + word[0]));
+  });
+  const sizes = [...new Set([...element.querySelectorAll('[data-member-id]')].map(card => {
+    const rect = card.getBoundingClientRect();
+    return `${Math.round(rect.width)}x${Math.round(rect.height)}`;
+  }))];
+  const chartRect = element.getBoundingClientRect();
+  return { lines: lines.length, crossings, badText, sizes, width: chartRect.width,
+    overflow: boxes.filter(({ rect }) => rect.right > chartRect.right || rect.left < chartRect.left).map(box => box.name) };
+});
+
+for (const shape of ['flat', 'levels', 'mixed'] as const) {
+  test(`the team chart draws ${shape} reporting lines only between the rows`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await setup(page, { owner: true });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    const roles = chartRoles();
+    await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({
+      json: teamState(roles, [...chartShapes[shape], { kind: 'second-opinion-for', from: 'mara', to: 'avery' },
+        { kind: 'second-opinion-for', from: 'quinn', to: 'mara' }]) }));
+    await page.route('**/api/projects/PROJ-002/team/load', route => route.fulfill({ json: teamState([], []) }));
+    await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
+      json: { teamMembers: roles, instances: roles.map(role => role.activation) } }));
+    await page.route('**/api/workspaces/ws-demo/team-members/departments', route => route.fulfill({ json: roles
+      .filter(role => role.activation.place.kind === 'project').map(role => ({ projectId: project.id, instanceId: role.id,
+        name: role.activation.name, report: null, stubReason: null, lastRunAtUtc: null, nextWake: null })) }));
+    await page.route('**/api/workspaces/ws-demo/team-members/instances/*/profile', route => route.fulfill({ json: profileFixture }));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+
+    const chart = page.getByTestId('team-chart');
+    const hosting = chart.getByTestId('team-node-hosting');
+    await expect(hosting).toContainText('Deployment and hosting · Department');
+    await expect(hosting).not.toContainText('DEMO');
+    await expect(hosting).toContainText('$0.23 / wk');
+    await expect(chart.locator('[data-member-id]')).toHaveCount(9);
+    await chart.getByTestId('team-node-mara').click();
+    mkdirSync(resultDir, { recursive: true });
+    for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => document.fonts.ready);
+      const lines = chart.getByTestId('team-chart-line');
+      if (width === 390) await expect(lines).toHaveCount(0);
+      else await expect(lines).not.toHaveCount(0);
+      const geometry = await chartGeometry(chart);
+      expect(geometry).toMatchObject({ crossings: [], badText: [], overflow: [] });
+      expect(geometry.sizes).toHaveLength(1);
+      if (width === 390) expect(parseInt(geometry.sizes[0], 10)).toBeGreaterThan(geometry.width - 40);
+      else expect(geometry.sizes[0]).toMatch(/^208x/);
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(resultDir, `team-chart-${shape}-${width}x${height}-${theme}.png`) });
+      }
+      // The whole chart, also where the page scrolls.
+      await page.setViewportSize({ width, height: 1900 });
+      await setTheme(page, 'light');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      await chart.screenshot({ path: join(resultDir, `team-chart-${shape}-${width}-whole.png`) });
+    }
+    // Keyboard focus is visible on a card.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(chart.getByTestId('team-chart-line')).not.toHaveCount(0);
+    await chart.getByTestId('team-node-mara').focus();
+    await page.keyboard.press('Tab');
+    await expect(chart.locator('[data-member-id]:focus-visible')).toHaveCSS('outline-width', '2px');
+    await page.screenshot({ path: join(resultDir, `team-chart-${shape}-focus.png`) });
+    expect(errors).toEqual([]);
+  });
+}
 
 test('team and team member pages render in light and dark', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });

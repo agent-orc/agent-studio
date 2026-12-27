@@ -1,0 +1,76 @@
+:host {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+}
+
+.claude-limit__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-5);
+  margin: 0;
+}
+
+.claude-limit__facts dt { color: var(--studio-fg-dim); }
+
+.claude-limit__facts dd {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.claude-limit__note {
+  margin: 0;
+  color: var(--studio-fg-dim);
+}
+
+.claude-limit__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3) var(--studio-spacing-4);
+}
+
+.claude-limit__field,
+.claude-limit__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+// The shared button style brings its own margin; the form gap spaces the row.
+.claude-limit__form button { margin: 0; }
+
+.claude-limit__toggle input { accent-color: var(--studio-accent); }
+
+.claude-limit__field input {
+  width: 72px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-7);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.claude-limit__field input[aria-invalid='true'] { border-color: var(--notify-error-border); }
+.claude-limit__field input:disabled { color: var(--studio-fg-dim); }
+
+.claude-limit__error {
+  margin: 0;
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  background: var(--notify-error-tint);
+  color: var(--notify-error-icon-fg);
+}
+
+// Narrow screens are touch screens: every control gets the coarse target height.
+@media (max-width: 640px), (pointer: coarse) {
+  .claude-limit__toggle,
+  .claude-limit__field input,
+  .claude-limit__form button { min-height: var(--studio-target-coarse-min); }
+}

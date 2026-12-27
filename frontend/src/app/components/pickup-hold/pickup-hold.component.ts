@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import type { PickupHoldResolution, PickupHoldStatus, TaskInfo } from '../../models/task.model';
-import { hostCapabilityWait, pickupHoldMechanismLabel, quotaWaitHeadline, titleCaseToken } from '../../models/ready-wait-reason';
+import { CLAUDE_CAP_HEADLINE, hostCapabilityWait, pickupHoldMechanismLabel, quotaWaitHeadline, titleCaseToken } from '../../models/ready-wait-reason';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { NowTickService } from '../../services/now-tick.service';
@@ -85,6 +85,7 @@ export class PickupHoldComponent {
     if (!hold) return '';
     if (hold.mechanism === 'host-capability-missing') return hostCapabilityWait(hold.reason).headline;
     if (hold.mechanism === 'quota-wait') return quotaWaitHeadline(hold.reason);
+    if (hold.mechanism === 'claude-parallel-cap') return CLAUDE_CAP_HEADLINE;
     return hold.classification === 'unsatisfiable' || hold.unsatisfiable
       ? 'Held: this cannot clear by itself'
       : hold.classification === 'stalled'
@@ -120,6 +121,7 @@ export class PickupHoldComponent {
     // below whenever the card carries it for the current lane stay.
     const duplicated = this.variant() === 'card'
       && (hold.mechanism === 'dispatch-rejection' || hold.mechanism === 'quota-wait'
+        || hold.mechanism === 'claude-parallel-cap'
         || (hold.mechanism === 'host-capability-missing' && !!this.task().executionLocation?.lastRejection));
     return duplicated ? null : hold.reason;
   });

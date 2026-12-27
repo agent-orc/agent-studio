@@ -46,6 +46,11 @@ export async function mockBackend(page: Page, options: { networked?: boolean } =
   await page.route('**/api/runner/orchestrator-feed**', route => json(route, { entries: [], generatedAtUtc: '2026-12-27T09:00:00.000Z' }));
   await page.route('**/api/cli/quota**', route => json(route, { at: '2026-12-27T09:00:00.000Z', ttlSeconds: 600, snapshots: [] }));
   await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: 'ws-default', clis: [], cost: null }));
+  await page.route('**/api/operator/now', route => json(route, {
+    at: '2026-12-27T09:00:00.000Z', timeZone: 'UTC', health: { state: 'good', problems: [] },
+    counts: { running: 0, waiting: 0, inReview: 0, finishedToday: 0 }, days: [], running: [],
+    version: null, subscriptions: [], unavailable: [],
+  }));
   return boot;
 }
 

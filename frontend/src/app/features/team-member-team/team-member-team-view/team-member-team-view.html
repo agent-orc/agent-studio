@@ -80,14 +80,14 @@
     <app-team-overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
       [page]="pageTab()" [owner]="installationOwner()" [cards]="cards()"
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
-      (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
+      [rights]="rights()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event, 'Model settings could not be saved.')">
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
-          [memberCount]="servingCount()" [roleCount]="agentRoles().length" [permissionEndsAt]="permissionEndsAt()"
+          [memberCount]="servingCount()" [roleCount]="agentRoles().length" [rights]="rights()" [chosenDuration]="manage.chosenDuration()"
           [totals]="totals()" [members]="reviewMembers()" [verification]="verification" [busy]="!!busy()"
-          [pending]="managePending()" [verifying]="manageVerifying()" [refresh]="overviewRefresh()"
-          (openView)="openManaged($event)" (run)="manage($event)" (changed)="load()" />
+          [pending]="manage.pending()" [verifying]="manage.verifying()" [renewal]="manage.renewal()" [refresh]="overviewRefresh()"
+          (openView)="openManaged($event)" (run)="manage.run($event)" (durationChosen)="manage.saveDuration($event)" (changed)="load()" />
       }
     </app-team-overview>
   } @else if (current(); as person) {

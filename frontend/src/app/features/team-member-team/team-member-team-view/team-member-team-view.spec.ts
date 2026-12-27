@@ -79,17 +79,54 @@ describe('TeamMemberTeamViewComponent', () => {
     view.workspaceId.set('team');
     const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
 
-    const refused = view.manage('renew');
-    expect([view.managePending(), view.manageVerifying()]).toEqual(['renew', null]);
+    const refused = view.manage.run('renew');
+    expect([view.manage.pending(), view.manage.verifying()]).toEqual(['renew', null]);
     http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
     await refused;
-    expect([view.managePending(), view.manageVerifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect([view.manage.pending(), view.manage.verifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect(view.manage.renewal()).toBeNull();
     expect(load).not.toHaveBeenCalled();
 
-    const renewed = view.manage('renew');
-    http.expectOne(url).flush({});
+    const renewed = view.manage.run('renew');
+    const answer = { grants: [{ principalId: 'a', expiresAt: '2027-01-03T10:40:00Z' }], skipped: [] };
+    http.expectOne(url).flush(answer);
     await renewed;
-    expect(view.manageVerifying()).toBeNull();
+    expect(view.manage.renewal()).toEqual({ ...answer, workspaceId: 'team' });
+    expect(view.manage.verifying()).toBeNull();
+    expect(load).toHaveBeenCalledOnce();
+
+    const stopped = view.manage.run('stop');
+    expect(view.manage.renewal()).toBeNull();
+    http.expectOne('/api/workspaces/team/team-members/stop-all').flush({});
+    await stopped;
+    http.verify();
+  });
+
+  it('keeps a chosen duration visible until its second factor is verified and saves it once', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/workspaces/team/team-members/grant-duration';
+    view.workspaceId.set('team');
+    const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
+
+    const refused = view.manage.saveDuration('until-ended');
+    http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await refused;
+    expect([view.manage.pending(), view.manage.verifying(), view.manage.chosenDuration(), view.error()]).toEqual([null, 'duration', 'until-ended', '']);
+
+    const saved = view.manage.saveDuration('until-ended');
+    const request = http.expectOne(url);
+    expect([request.request.method, request.request.body]).toEqual(['PUT', { duration: 'until-ended' }]);
+    const grants = [{ principalId: 'a', expiresAt: '2027-01-26T10:40:00Z', untilEnded: true }];
+    request.flush({ duration: 'until-ended', grants, skipped: [] });
+    await saved;
+    expect([view.manage.verifying(), view.manage.chosenDuration()]).toEqual([null, null]);
+    expect(view.manage.renewal()).toEqual({ workspaceId: 'team', grants, skipped: [] });
     expect(load).toHaveBeenCalledOnce();
     http.verify();
   });
