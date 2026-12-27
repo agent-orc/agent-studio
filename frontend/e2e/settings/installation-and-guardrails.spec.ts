@@ -3,15 +3,14 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { openSidebarItem } from '../helpers/studio-nav';
 import { installRoutes } from '../helpers/ui-foundation-surfaces';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
 
 test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
 
 async function fixture(page: Page) {
   await installRoutes(page);
-  await page.route('**/api/projects/*/milestones*', route => route.fulfill({
-    json: { summary: { unreadCount: 0 }, milestones: [] },
-  }));
+  await page.route('**/api/projects/*/milestones*', route => route.fulfill({ json: fixtureMilestoneList([]) }));
   await page.route('**/healthz', route => route.fulfill({
     json: 'ok', headers: { 'X-Agent-Studio-Tag': 'v2.14.0', 'X-Agent-Studio-Commit': 'abcd12345' },
   }));
@@ -71,6 +70,9 @@ async function fixture(page: Page) {
     }
     await route.fulfill({ json: caps });
   });
+  await page.route('**/api/cli/quota/claude-parallel-limit', route => route.fulfill({
+    json: { limit: 6, activeAttempts: 4, defaultLimit: 6, minLimit: 1, maxLimit: 40, canChange: true },
+  }));
   await page.route('**/api/cli/quota/wait-policy', route => route.fulfill({ json: { enabled: true, thresholdMinutes: 30 } }));
   await page.route('**/api/cli/quota/history*', route => route.fulfill({ json: { windows: [] } }));
   await page.route('**/api/cli/contracts', route => route.fulfill({

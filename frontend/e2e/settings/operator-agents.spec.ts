@@ -590,7 +590,10 @@ function approvalState() {
     requestedAt: '2026-11-04T09:00:00Z', expiresAt: '2026-11-04T09:15:00Z', state: 'pending',
     decidedBy: null as string | null, decidedAt: null as string | null, decisionNote: null as string | null,
     approvalExpiresAt: null as string | null, usedAt: null as string | null, resultStatus: null as number | null,
-    cancelledAt: null as string | null, cancelReason: null as string | null, ...overrides,
+    cancelledAt: null as string | null, cancelReason: null as string | null,
+    explanation: { sentence: 'Delete card AGT-12', effect: 'The card and its files are gone from Studio.', undo: 'Can be undone: no.',
+      contentNotice: null as string | null },
+    ...overrides,
   });
   return {
     approvals: [
@@ -600,6 +603,9 @@ function approvalState() {
         parameters: '{\n  "name": "DEPLOY_VALUE",\n  "value": "[masked]",\n  "environment": "stage"\n}',
         parameterDigest: `sha256:${'9b2e61af'.repeat(8)}`, instructionSource: 'web-page', reason: null,
         requestedAt: '2026-11-04T09:04:00Z', expiresAt: '2026-11-04T09:19:00Z', target: 'project:PROJ-001',
+        explanation: { sentence: 'Save secret DEPLOY_VALUE for project PROJ-001',
+          effect: 'Programs that use this name get the new value. The value is not shown to you.',
+          undo: 'Can be undone: no, the earlier value must be entered again.', contentNotice: 'Values that look like secrets are hidden.' },
       }),
       approval('apr_done', {
         operation: 'gate.bypass', operationTitle: 'Bypass a gate', method: 'POST', path: '/api/tasks/AGT-9/external-completion', query: '',
@@ -764,6 +770,12 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   const section = page.getByTestId('operator-single-sheet').getByTestId('access-operator-approvals');
 
   const waiting = section.getByTestId('access-approval-apr_wait');
+  await expect(section.getByTestId('access-approval-sentence-apr_wait')).toHaveText('Delete card AGT-12');
+  await expect(section.getByTestId('approval-undo-apr_wait')).toBeVisible();
+  await expect(section.getByTestId('access-approval-notice-apr_web')).toHaveText('Values that look like secrets are hidden.');
+  await expect(section.getByTestId('access-approval-request-apr_wait')).toBeHidden();
+  await section.getByTestId('approval-show-request-apr_wait').click();
+  await expect(section.getByTestId('access-approval-request-apr_wait')).toBeVisible();
   await expect(waiting).toContainText('T2 high risk');
   await expect(waiting).toContainText('Delete data');
   await expect(section.getByTestId('access-approval-request-apr_wait')).toHaveText('DELETE /api/tasks/AGT-12?project=PROJ-001');
@@ -1071,7 +1083,8 @@ test('owner confirms several waiting requests at once with one second factor', a
   await expect(section.getByTestId('access-approvals-confirm-selected')).toBeDisabled();
   await expect(section.getByTestId('access-approvals-bar-hint')).toHaveText('Select requests to confirm or deny several at once.');
   await section.getByTestId('access-approvals-select-all').check();
-  await expect(section.getByTestId('access-approvals-bar-hint')).toHaveText('2 selected. One second factor confirms or denies all of them.');
+  await expect(section.getByTestId('access-approvals-bar-hint')).toHaveText(
+    '2 selected. One second factor confirms or denies all of them. 1 of them does not show all content.');
   await section.getByTestId('access-approval-note-apr_web').fill('Rotation agreed');
   await section.getByTestId('access-approvals-confirm-selected').click();
   await expect(section.getByTestId('access-approvals-awaiting')).toContainText('You confirm: approve these 2 requests: ');

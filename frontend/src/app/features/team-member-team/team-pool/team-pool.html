@@ -1,0 +1,10 @@
+<section class="team-pool" aria-label="Weekly team member pool">
+  @for (figure of figures(); track figure.label) {
+    <div>
+      <span>{{ figure.label }}</span>
+      <app-first-load [read]="read()" [label]="figure.label.toLowerCase() + ' tokens'">
+        <strong [attr.data-testid]="figure.testid">{{ figure.value | number }}</strong>
+      </app-first-load>
+    </div>
+  }
+</section>

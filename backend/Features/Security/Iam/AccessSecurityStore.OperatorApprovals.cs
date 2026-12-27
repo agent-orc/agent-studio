@@ -277,7 +277,7 @@ public sealed partial class AccessSecurityStore
             approval.InstructionSource, approval.Reason, approval.RequestedAt, approval.ExpiresAt,
             OperatorApprovalPolicy.State(approval, Now), approval.DecidedBy, approval.DecidedAt, approval.DecisionNote,
             approval.ApprovalExpiresAt, approval.UsedAt, approval.ResultStatus, approval.CancelledAt, approval.CancelReason)
-        { Level = level };
+        { Level = level, Explanation = OperatorApprovalExplainer.Explain(approval) };
     }
 
     internal const string AcceptanceWithdrawalReason = "unsigned acceptance exception withdrawn";

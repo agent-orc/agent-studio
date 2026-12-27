@@ -15,9 +15,148 @@ Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the install
 
 Keep the review stack's `REVIEW_IMAGE_REF` parameter wired to every configured service. Supply the immutable review base image from the existing review build, register a distinct client for each configured service, and set each work root to that client's disposable work directories. The review SSH account needs Docker and a non-interactive `sudo -n lsof` rule for those roots. Quarantine moves old directories to a sibling named `<root>-deploy-stale`. The catalog reads the review runner directory from the running container. The configured Studio runner services are the coding and review units managed by `agent-runner-deploy`.
 
+## Prepare a version on the server
+
+`studio-deploy-prepare@<commit>.service` builds one commit on the Studio host and takes it up to the point before the switch. It needs no laptop. It never switches a version, never recreates a running container and has no timer. A person starts it and later starts the switch.
+
+The unit runs `studio-deploy --prepare-only`. That option starts the three image builds, the agent-host publish and the gate worker publish, copies the worker and the commit to the gate host, and then runs steps 1 to 4 and 7 of the [chain](#chain). It holds the deploy lock for the whole attempt, so a deploy cannot start in the meantime. Artifacts that already exist for the same commit are checked and used again.
+
+### Start and read the result
+
+Set `commit` to the approved full SHA in lowercase.
+
+```sh
+sudo systemctl start --no-block "studio-deploy-prepare@$commit.service"
+systemctl status "studio-deploy-prepare@$commit.service"
+sudo journalctl -u "studio-deploy-prepare@$commit.service"
+```
+
+The unit ends as `inactive (dead)` after success and as `failed` after a stop. To stop it early, run `sudo systemctl stop` with the same unit name. The last log line names the result file `<journalDirectory>/prepare-<time>-<sha9>-<id>/prepared.json`:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Name of the attempt and of its directory. |
+| `outcome` | `prepared` when all five steps succeeded, `failed` after a stop, `running` during the attempt or after the process was killed. |
+| `commit`, `version`, `liveCommit` | The prepared commit and version, and the commit that was live at the start. |
+| `images` | Reference and image ID of `api`, `web` and `engine`. |
+| `agentHostReleaseId`, `workerCommit` | Identity of the agent-host release and of the gate worker. Null until step 1 has succeeded. |
+| `reviewImage` | Reference and image ID on the review host. Null with `--skip-kori` or before step 3 has succeeded. |
+| `startedAtUtc`, `endedAtUtc`, `note` | Time and notes of the attempt. |
+| `steps` | Name, `outcome`, start, end and note of each step. |
+
+Build, verification and preflight logs are in the same directory. If the unit fails before it creates the directory, the reason is only in `journalctl`. A preparation writes no deployment history and sends no run report, because nothing was deployed. After a failure, repair the cause and start the unit again.
+
+### Start the switch with the prepared attempt
+
+After the owner's approval, load `STUDIO_DEPLOY_TOKEN` as described above and run the installed script under the account of the unit. Set `attempt` to the `id` in `prepared.json`.
+
+```sh
+sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \
+  /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --commit "$commit" --prepared "$attempt"
+```
+
+`--prepared` accepts only an attempt with the outcome `prepared` for the same commit. The chain compares the current image IDs, agent-host release ID and review image with the attempt and stops if one of them changed. It reuses the green verification and the review image (steps 2 and 3). All other steps run again, including the catalog and the preflight, because the live data and the readers can have changed. Add `--skip-kori` if the attempt has no review image. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
+
+Use the same account for the preparation and the switch. Files that root creates in the journal or the catalog directory can block the next preparation. Run reporting needs root to read its token file. A switch under this account therefore prints a warning and continues without run reports.
+
+### Lost connections, disk space and cleanup
+
+Reads and file copies over SSH and HTTP are repeated for up to ten minutes with growing pauses, in a preparation and in a deploy. After ten minutes the attempt ends with `<host> did not answer for 10 minutes`. A failure that the host itself reports is not repeated. Commands that change state are repeated only when they are safe to run twice, and the result of the first try is checked first. A POST to Studio and a `docker compose up` are never repeated. The full verification still uses one connection. If that connection breaks, start the unit again.
+
+Before the builds, the Docker disk and the journal disk each need 20 GB and 15 % of free space. Otherwise the attempt stops in step 1 and names the disk.
+
+Before this check, the unit removes artifacts that its own older attempts made: images, agent-host publishes, gate workers, Git references on the gate and review images. `<journalDirectory>/artifacts/<commit>.json` lists what the service made. Artifacts from other producers are never removed. The live version, the version before it, the last prepared version and the version in preparation stay. The version before the live one comes from the `deploy-record.json` files in the journal. Without such a record, all older artifacts stay. Catalog rows, release approvals and attempt logs also stay.
+
+### Rights of the unit
+
+| Right | Used for |
+| --- | --- |
+| Own account `studio-deploy`, not `agent` and not root | The `agent` account must not be able to write a release that gets an approval. |
+| Group `docker` | Builds, image inspection, catalog archives. This is equal to root on the Studio host. |
+| Read `/etc/agent-studio/studio-deploy.json`, `runnerCurrent` and `runnerApprovals` | Configuration, live agent-host release, approval check. |
+| Read both Compose directories with their environment files | Find the live containers and compare the stack. The environment files hold secrets. |
+| Write `journalDirectory`, `buildStatusRoot`, `runnerBuildRoot`, `catalogDirectory` and `sourceRepository` | Result and logs, build output, catalog rows, fetched commits. |
+| SSH to the gate host | Write below `releases`, push the commit to `sourceRepository` as `refs/studio-deploy-prepare/<sha40>`, run the verification with .NET, Node and Git. |
+| SSH to the review host | Use Docker there to read the readers, build the review image and remove older ones. |
+| Read access to the Git `origin` of `sourceRepository` | Fetch the target commit, for example with a read-only deploy key. |
+| Outgoing HTTPS | Base images, NuGet and npm packages for the builds. |
+| Programs on the Studio host | Docker with Buildx, the .NET SDK of `global.json`, Git, tar, Python 3 and PyYAML. |
+| Two sudo rules, no password | The preflight wrapper with a version tag and `240`, and `studio-deploy-approve` with a commit. |
+
+The unit needs no `STUDIO_DEPLOY_TOKEN`, no reporter token and no right to write the Compose files. The switch by hand needs the token, write access to the stack configuration and the runner incoming directory, and the sudo rule for `agent-runner-deploy --restart-review-drain`.
+
+[studio-deploy-prepare.sudoers](../../../deploy/systemd/studio-deploy-prepare.sudoers) holds the two rules:
+
+```text
+studio-deploy ALL=(root) NOPASSWD: /usr/local/sbin/studio-deploy-approve ^[0-9a-f]{40}$, \
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$
+```
+
+`studio-deploy-approve <commit>` writes `<runnerApprovals>/<release-id>.sha256`. It takes the paths from the root-owned configuration and refuses in these cases:
+
+- The caller is not a process of the system unit `studio-deploy-prepare@<commit>.service`. The helper reads this from the control group, which the kernel keeps.
+- The publish directory, a file in it or a parent directory can be changed by an account other than the unit's account and root, or it contains a link.
+- `COMMIT` or `release-id` names another commit.
+- An approval with other content exists for the same release ID.
+
+It gets the digest from `agent-runner-deploy --release-digest` and never executes a file of the release. The approval trusts the unit's account and its build environment, in the same way as the [approval procedure for a build by hand](linux-runner-host.md#2-build-agent-host) trusts the operator.
+
+### Install or update the unit
+
+The unit runs an installed copy of the scripts, never the scripts of the target commit. Run these commands on the Studio host from a trusted checkout of the approved script version. The paths are those of the example configuration. Repeat the first block to update the scripts.
+
+```sh
+(
+  set -eu
+  sha=$(git rev-parse HEAD)
+  id studio-deploy >/dev/null 2>&1 || sudo useradd --system --create-home --shell /usr/sbin/nologin studio-deploy
+  sudo usermod -aG docker studio-deploy
+  sudo install -d -m 0755 "/opt/agent-studio-deploy/$sha"
+  git -c tar.umask=0022 archive "$sha" deploy/compose/scripts deploy/networked/remote_host.py |
+    sudo tar -xf - --no-same-owner -C "/opt/agent-studio-deploy/$sha"
+  sudo ln -sfnT "$sha" /opt/agent-studio-deploy/current
+  sudo install -m 0755 deploy/compose/scripts/studio-deploy-approve /usr/local/sbin/studio-deploy-approve
+  # Set the preflight path in the file first if studio.preflight differs from the example.
+  sudo visudo -cf deploy/systemd/studio-deploy-prepare.sudoers
+  sudo install -m 0440 deploy/systemd/studio-deploy-prepare.sudoers /etc/sudoers.d/studio-deploy-prepare
+  sudo install -m 0644 deploy/systemd/studio-deploy-prepare@.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  systemd-analyze verify "/etc/systemd/system/studio-deploy-prepare@$sha.service"
+)
+```
+
+Prepare the configuration and the directories once. Set `origin` to the SSH URL of the Studio repository.
+
+```sh
+(
+  set -eu
+  # The approval helper requires a configuration and approval directory that only root can change.
+  sudo chown root:root /etc/agent-studio /etc/agent-studio/studio-deploy.json
+  sudo chmod 0755 /etc/agent-studio
+  sudo chmod 0644 /etc/agent-studio/studio-deploy.json
+  sudo install -d -m 0755 /etc/agent-host /etc/agent-host/release-approvals
+  sudo install -d -o studio-deploy -g studio-deploy -m 0700 /var/lib/agent-studio-deploy
+  sudo install -d -o studio-deploy -g studio-deploy -m 0755 /srv/agent-studio/deploy-build-status \
+    /srv/agent-studio/runner-builds /srv/agent-studio/source /srv/agent-studio/data/runtime-compatibility
+  # Files of earlier deploys, so that the unit can add catalog rows and read the deploy records.
+  sudo chown -R studio-deploy:studio-deploy /srv/agent-studio/data/runtime-compatibility /var/lib/agent-studio-deploy
+  sudo -H -u studio-deploy git clone --no-checkout "$origin" /srv/agent-studio/source
+)
+```
+
+Set `studio.sourceRepository` in the configuration to the cloned repository. A run from a Git checkout uses that checkout instead. Every parent directory of `runnerBuildRoot` must belong to root or to the unit's account, without write access for others. Otherwise the helper refuses the approval after the builds. Give the account an SSH key for `origin`, the gate host and the review host, and record their host keys in `~studio-deploy/.ssh/known_hosts`. Give it read access to both Compose directories. Then check the connections:
+
+```sh
+sudo -H -u studio-deploy ssh -o BatchMode=yes agent@kori-gate true
+sudo -H -u studio-deploy ssh -o BatchMode=yes agent@kori-docker docker version
+sudo -H -u studio-deploy git -C /srv/agent-studio/source ls-remote origin HEAD
+```
+
+If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` (`sudo systemctl edit studio-deploy-prepare@.service`).
+
 ## Start the builds
 
-Builds are started before the chain. Point the producers at the same full commit, using clean source exported from that commit. They can run in parallel. Publish terminal status as the single word `green` or `red`, by renaming a temporary status file on the same filesystem after the producer exits. A missing file or `pending` means the producer has yet to finish. Reset status before rebuilding the same commit, and keep successful artifacts immutable during the attempt.
+The [preparation unit](#prepare-a-version-on-the-server) starts these builds itself. This section is for a deploy without it. Builds are then started before the chain. Point the producers at the same full commit, using clean source exported from that commit. They can run in parallel. Publish terminal status as the single word `green` or `red`, by renaming a temporary status file on the same filesystem after the producer exits. A missing file or `pending` means the producer has yet to finish. Reset status before rebuilding the same commit, and keep successful artifacts immutable during the attempt.
 
 | Producer | Output and success condition |
 | --- | --- |
@@ -39,8 +178,12 @@ To rehearse from the repository root:
 ```sh
 deploy/compose/scripts/studio-deploy --commit 0123456789abcdef0123456789abcdef01234567 --dry-run \
   --config deploy/compose/scripts/tests/studio-deploy.fixture.json
+deploy/compose/scripts/studio-deploy --commit 0123456789abcdef0123456789abcdef01234567 --prepare-only \
+  --config deploy/compose/scripts/tests/studio-deploy.fixture.json
 python3 -B deploy/compose/scripts/tests/studio-deploy.test.py
 ```
+
+The second command writes a complete `prepared.json` below `/tmp/studio-deploy-rehearsal` and contacts no host.
 
 ## Chain
 

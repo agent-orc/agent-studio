@@ -27,6 +27,8 @@
                          [tone]="tab.id === activeTabId() ? 'active' : 'default'"
                          variant="pane-tab"
                          [attr.data-testid]="tab.testid ? tab.testid + '-badge' : null" />
+      } @else if (tab.badgeSlot) {
+        <span class="pane-tab__badge-slot" aria-hidden="true"></span>
       }
       @if (tab.indicator === 'spinner') {
         <span class="pane-tab__spinner" aria-hidden="true"></span>
@@ -65,6 +67,8 @@
                          [value]="tab.badge"
                          tone="default"
                          variant="pane-tab" />
+      } @else if (tab.badgeSlot) {
+        <span class="pane-tab__badge-slot"></span>
       }
       @if (tab.indicator === 'spinner') {
         <span class="pane-tab__spinner"></span>

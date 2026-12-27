@@ -272,11 +272,46 @@ Other eligible hosts can claim the card throughout. An operator lane move, a
 new continuation round or a changed continuation base clears the hold for
 the next pickup. The server keeps this state across restarts. Existing cards
 without a record start with the full budget.
+On the Studio API, failures of several different cards pause the host itself
+and leave no hold on the cards; see
+[Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 Standalone host reports omit held work permits for that host. Attempting to
 accept an earlier permit during the hold returns HTTP 409 with code
 `coding-preparation-held`. Fenced release replay acknowledges the existing
 release without spending another retry.
+
+## Codex sign-in admission and the ten-minute wait
+
+AGT-5481: `POST /api/runner/claim` offers a coding card with a Codex route only
+to a runner whose host has a free, valid Codex sign-in. `CodexSignInGate` reads
+the `codex-sign-in:<id>` entries of the last capability report and the active
+leases of the host, and `CodexSignInAdmissionPolicy` decides. Coding leases
+record their provider in `signInPool`; a lease without this field counts by the
+CLI of its card. Codex agent reviews on the host count too. A refused card stays
+in Ready with code `codex-sign-in-busy` or `codex-sign-in-required` and pickup
+hold `sign-in-wait`, and the claim goes on with the next card. A runner that
+reports no such entry claims as before.
+
+The detached worker writes its wait to `provider-admission.json` in its worker
+directory. The lease heartbeat sends it as `capacityWait` (reason and start
+time), and a heartbeat without the field ends the wait. The card then shows
+queue state `capacity-wait` instead of an active step. The wait changes no
+lease and still holds the slot.
+
+After ten minutes without a sign-in, the first worker ends before any agent
+process, and the runner releases the lease with outcome
+`provider-capacity-wait-expired`. The slot is free again. The backend moves the
+card back to Ready with its old lane time and order. It also restores the start
+inputs that the claim had consumed (`claim-return.json`), and leaves the claim
+failure budget as it was. An operator follow-up is acknowledged only after the
+worker has its sign-in, so an expired run keeps it. A release without an
+acknowledgement is sent again; the backend answers a repeated release without a
+second move.
+
+The standalone Task Server accepts the outcome and keeps its infrastructure
+failure count. Its claim does not check Codex sign-ins, and it does not store
+or show the wait.
 
 ## Clean context storage
 
@@ -1816,8 +1851,9 @@ unreported claim expires with its lease and is queued again.
   exact runner, instance, lease id, and fence. A completed lease needs no later
   release request.
   The runner selects bounded files, excludes Playwright traces, videos,
-  dependency trees, and build output, then uploads one manifest-bound file per
-  request. The attempt-scoped host evidence copy survives a later task results
+  dependency trees, and build output, then uploads the manifest-bound files in
+  packages (see [Result file packages](#result-file-packages)). The
+  attempt-scoped host evidence copy survives a later task results
   reset. Deterministic skips are
   written to `results/deliverables.md` before the manifest is created. A legacy
   repository-root `status.md` edited by a coding run is copied to the card's
@@ -1856,6 +1892,46 @@ unreported claim expires with its lease and is queued again.
   deploy helper's post-restart completion check fails with
   `reason=artifacts-rejected` when the first accepted task's uploads were
   refused with 409 ([runbook](../../operations/setup/linux-runner-host.md)).
+<a id="result-file-packages"></a>
+
+- **Result file packages** (AGT-5484): `runner/ArtifactPackagePlanner.cs`,
+  `runner/ResultFileTransfer.cs`, `runner/ArtifactAcknowledgementJournal.cs`,
+  `backend/Features/RunnerProtocol/ArtifactPackage.cs`, and
+  `task-server/TaskServerArtifactPackages.cs`. The live run and the recovery in
+  `runner/DurableHandoffRecovery.cs` use the same transfer.
+  - **Size.** One request carries up to 50 files or 6 MiB of file content,
+    whichever comes first (`ArtifactPackageProtocol`). A small request budget
+    lowers the content limit to half of `maxRequestBodyBytes`, because base64
+    expands the content. A larger file travels alone; on the v1 plane that
+    starts at 4 MiB, where the file goes in chunks.
+  - **Which server.** The limits response states `maxFilesPerRequest`. A server
+    that omits it gets one file per request. A server that states it still
+    accepts requests with one file from an older runner.
+  - **Route.** The legacy plane takes a package on `POST /api/runner/artifacts`
+    (more than one entry in `artifacts`). The v1 plane takes it on
+    `POST /api/v1/runs/{runId}/artifacts/package`.
+  - **Digest and refusal.** Each file carries its own SHA-256, and the server
+    checks it. The answer names the stored files and, in `refused`, each refused
+    file with the status code and reason it gets when it is sent alone. The other
+    files count. A lost lease or fence refuses the whole package.
+  - **Repetition.** The legacy idempotency key of a package covers every path
+    and digest in it. On the v1 plane every file keeps the key it has when it is
+    sent alone. A repeated package therefore stores no file twice. After three
+    failed deliveries of a package the runner sends its files one by one.
+  - **Restart.** The runner appends each acknowledged path and digest to
+    `acknowledged.jsonl` beside the evidence copy of the attempt. A restarted
+    runner sends only the files that are missing there.
+  - **Once per package.** The server resolves the card, checks the lease, and
+    makes one workspace commit (legacy) or one store transaction (v1) for each
+    request. The `runner-artifact-ingest` log line states `resolveMs`,
+    `storeMs`, `documentMs`, and `gitMs`. `gitMs` includes the wait for the
+    repository lock that all workspace commits share.
+  - **Progress.** On the legacy plane each request states how many files the
+    server already has and how many the run sends. The board returns them as
+    `executionLocation.resultUpload` while the run is live, and the card shows
+    "Sending results: 120 of 397 files". The value is kept in memory; after a
+    server restart the next package states it again. The v1 board has no run
+    facts, so it shows no count.
 - [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
@@ -3944,8 +4020,9 @@ remain on the remote work branch, and the immutable delivery ref and commit
 become the queued follow-up's continuation base unless a newer base was already
 selected. The next claim consumes the prompt and starts from that delivery.
 
-A Ready card routed to Claude is skipped with `claude-parallel-cap` while six
-heavy Claude attempts hold a lease for the same sign-in on any host (AGT-5225).
+A Ready card routed to Claude is skipped with `claude-parallel-cap` while as many
+heavy Claude attempts as the shared limit allows (six by default, AGT-5482) hold
+a lease for the same sign-in on any host (AGT-5225).
 The refusal is recorded as a `quota_admission_decision` with
 `reasonCode: claude-parallel-cap`; its source names the claim path. The card
 shows the pickup hold `claude-parallel-cap`, "Waiting for a free Claude slot".

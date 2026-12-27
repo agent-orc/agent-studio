@@ -45,13 +45,14 @@ function versionsOf(artifact: (typeof ARTIFACTS)[number]) {
   }));
 }
 
-async function routeWiki(page: Page, projectName: string): Promise<unknown[]> {
+const GUIDE_PAGE = { name: 'guide.md', title: 'Guide', relPath: 'guide.md', type: 'md', children: [] };
+
+async function routeWiki(page: Page, projectName: string, root: unknown[] = [GUIDE_PAGE]): Promise<unknown[]> {
   const project = encodeURIComponent(projectName);
   await page.route(`**/api/projects/${project}/wiki/tree`, route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
-      projectName, baseDir: '/repo/docs', exists: true,
-      root: [{ name: 'guide.md', title: 'Guide', relPath: 'guide.md', type: 'md', children: [] }],
+      projectName, baseDir: '/repo/docs', exists: true, root,
     }),
   }));
   await page.route(`**/api/projects/${project}/wiki/pulse**`, route => route.fulfill({
@@ -188,6 +189,49 @@ for (const variant of VARIANTS) {
     expect(card.args.prompt).toContain('Version: v2');
     await proposal.scrollIntoViewIfNeeded();
     await page.screenshot({ path: shot('proposal-created') });
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+/** AGT-5441: a project without any Wiki page still reaches its artifacts. */
+for (const variant of [
+  { name: '1440x900-light', theme: 'light', viewport: { width: 1440, height: 900 } },
+  { name: '1440x900-dark', theme: 'dark', viewport: { width: 1440, height: 900 } },
+  { name: '390x844-light', theme: 'light', viewport: { width: 390, height: 844 } },
+] as const) {
+  test(`wiki without pages opens the artifacts (${variant.name})`, async ({ page }, testInfo) => {
+    const [{ name: projectName }] = await api<WatchPath[]>('/api/watch-paths');
+    const screenshotDir = process.env.JOB_RESULTS_DIR;
+    if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
+    const shot = (name: string): string => screenshotDir
+      ? path.join(screenshotDir, `agt-5441-${variant.name}-${name}.png`)
+      : testInfo.outputPath(`${name}.png`);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+
+    await page.setViewportSize(variant.viewport);
+    await page.emulateMedia({ colorScheme: variant.theme });
+    await page.addInitScript(theme => localStorage.setItem('atp.studio.theme', theme), variant.theme);
+    await routeWiki(page, projectName, []);
+
+    await page.goto(`/#/projects/${slugFor(projectName)}/wiki`);
+    await expect(page.getByTestId('project-wiki-no-pages')).toHaveText('No pages under /repo/docs yet.', { timeout: 15_000 });
+    await expect(page.getByTestId('project-wiki-nav-empty')).toBeVisible();
+    await expect(page.getByTestId('project-wiki-overview-node')).toHaveCount(0);
+    if (variant.viewport.width < 880) {
+      const nav = (await page.getByTestId('project-wiki-tree').boundingBox())!;
+      const notice = (await page.getByTestId('project-wiki-no-pages').boundingBox())!;
+      expect(notice.y - (nav.y + nav.height), 'the viewer follows the short navigation without a gap').toBeLessThan(4);
+    }
+    await page.screenshot({ path: shot('no-pages') });
+
+    await page.getByTestId('project-wiki-artifacts-node').click();
+    await expect(page.locator('[data-testid^="wiki-artifact-row-"]')).toHaveCount(ARTIFACTS.length);
+    await expect(page.getByTestId('wiki-artifact-row-pomodoro')).toBeVisible();
+    await page.screenshot({ path: shot('artifacts') });
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);

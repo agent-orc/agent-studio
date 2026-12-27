@@ -15,6 +15,8 @@ public static class StepUpActions
     public const string StandingGrantIssue = "standing-grant.issue";
     public const string StandingGrantRenew = "standing-grant.renew";
     public const string TeamGrantsRenew = "team-grants.renew";
+    /// <summary>Choose how long the team grants last; it also renews them.</summary>
+    public const string TeamGrantDurationChange = "team-grants.duration";
     public const string OperatorSignInConfirm = "operator-sign-in.confirm";
     public const string OperatorBatchDecide = "operator-batch.decide";
     /// <summary>One request, or the shown list of a bulk decision: either way one confirmation.</summary>
@@ -36,7 +38,7 @@ public static class StepUpActions
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
         SessionRevoke, AuthenticatorAdd, PasskeyAdd, HostEnrollmentApprove, StandingGrantIssue, StandingGrantRenew,
-        TeamGrantsRenew, OperatorSignInConfirm, OperatorBatchDecide, OperatorApprovalDecide, SessionLimitsChange,
+        TeamGrantsRenew, TeamGrantDurationChange, OperatorSignInConfirm, OperatorBatchDecide, OperatorApprovalDecide, SessionLimitsChange,
         AgentLifetimeLimitChange, OperatorClassRearm, ConfirmationLevelChange, BreakGlassCredentialIssue,
         BreakGlassWindowOpen, TeamMemberChange, OperatorFamilyEnable, RouteChangeConfirm, RunnerCapacityChange,
         DevelopStopLift, BenchRunStart,

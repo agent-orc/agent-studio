@@ -922,8 +922,7 @@ public class AttemptContainmentTests
         using var state = new TempDir();
         var directory = Directory.CreateDirectory(Path.Combine(state.Path, "bin")).FullName;
         var binary = Path.Combine(directory, "docker");
-        await File.WriteAllTextAsync(binary, "#!/bin/sh\nprintf approved");
-        File.SetUnixFileMode(binary, (UnixFileMode)0x1c0);
+        ExecutableScript.Write(binary, "#!/bin/sh\nprintf approved");
         using var executable = WorkContainerLauncherCommand.ResolveRuntime("docker", [directory], default,
             path => RoleImageManifest.OpenPath(-100, path));
         var descriptorPath = executable.ExecutionPath;
@@ -933,8 +932,7 @@ public class AttemptContainmentTests
             Directory.CreateDirectory(directory);
         }
         else File.Move(binary, binary + ".parked");
-        await File.WriteAllTextAsync(binary, "#!/bin/sh\nprintf substituted; exit 91");
-        File.SetUnixFileMode(binary, (UnixFileMode)0x1c0);
+        ExecutableScript.Write(binary, "#!/bin/sh\nprintf substituted; exit 91");
         var result = await ProcessRunner.RunAsync(descriptorPath, []);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("approved", result.StdOut.Trim());
@@ -965,8 +963,7 @@ public class AttemptContainmentTests
         if (!OperatingSystem.IsLinux()) return;
         using var state = new TempDir();
         var binary = Path.Combine(state.Path, "docker");
-        await File.WriteAllTextAsync(binary, "#!/bin/sh\nexit 0");
-        File.SetUnixFileMode(binary, (UnixFileMode)0x1c0);
+        ExecutableScript.Write(binary, "#!/bin/sh\nexit 0");
         File.CreateSymbolicLink(Path.Combine(state.Path, "podman"), "/usr/bin/true");
         Assert.Throws<InvalidDataException>(() => RoleImageManifest.OpenRootControlled(binary, directory: false, executable: true));
         Assert.Throws<InvalidDataException>(() => RoleImageManifest.OpenRootControlled(

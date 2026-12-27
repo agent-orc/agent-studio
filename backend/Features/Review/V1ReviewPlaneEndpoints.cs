@@ -701,7 +701,7 @@ public static class V1ReviewPlaneEndpoints
                 string? quotaDeferredReason;
                 string? hostCapabilityDeferredCode;
                 var claudeCapReached = false;
-                bool BookClaude() => authority.TryBookClaudeReview(review.AttemptId, review.LastFence,
+                string? BookClaude() => authority.BookClaudeReview(review.AttemptId, review.LastFence,
                     signIns.Use(runnerId, CliTypes.Claude));
                 var checkoutRouteUnavailable = false;
                 var deniedSteps = new List<ReviewStepRequirement>();
@@ -733,11 +733,11 @@ public static class V1ReviewPlaneEndpoints
                         decisionIdentity: review.AttemptId);
                 else
                 {
-                    claudeCapReached = subject.Plan.Commands.Any(command =>
+                    quotaDeferredReason = subject.Plan.Commands.Any(command =>
                             Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
                             && CliTypes.Normalize(command.CliType ?? command.FileName) == CliTypes.Claude)
-                        && !BookClaude();
-                    quotaDeferredReason = claudeCapReached ? ClaudeParallelCap.Reason : null;
+                        ? BookClaude() : null;
+                    claudeCapReached = quotaDeferredReason is not null;
                     hostCapabilityDeferredCode = null;
                 }
                 if (!string.IsNullOrWhiteSpace(quotaDeferredReason))
@@ -2673,6 +2673,17 @@ public static class V1ReviewPlaneEndpoints
         api.MapGet("/runs/{runId}/result-handoff", (
             [FromServices] GetRunResultHandoffHandler handler,
             string runId) => handler.Handle(runId));
+
+        api.MapGet("/runs/{runId}/artifacts", (
+            [FromServices] ListRunArtifactsHandler handler,
+            HttpContext context,
+            string runId) => handler.Handle(context, runId));
+
+        api.MapGet("/runs/{runId}/artifacts/{artifactId}/content", (
+            [FromServices] GetRunArtifactContentHandler handler,
+            HttpContext context,
+            string runId,
+            string artifactId) => handler.Handle(context, runId, artifactId));
     }
 
     private static RemoteDeliverySettlementRecord? AdvanceDeliverySettlement(
@@ -3063,7 +3074,7 @@ public static class V1ReviewPlaneEndpoints
         out string? hostCapabilityDeferredCode,
         out bool checkoutRouteUnavailable,
         out bool claudeCapReached,
-        Func<bool> bookClaude,
+        Func<string?> bookClaude,
         List<ReviewStepRequirement> deniedSteps,
         bool immutablePlan = false,
         string? decisionIdentity = null)
@@ -3180,13 +3191,14 @@ public static class V1ReviewPlaneEndpoints
         checkoutRouteUnavailable = checkoutUnavailable;
         // AGT-5225: count the routes that will run, after every fallback, and
         // before a switch is announced that this claim would not carry out.
-        claudeCapReached = string.IsNullOrWhiteSpace(deferred) && claudeRoute is not null && !bookClaude();
-        if (claudeCapReached)
+        var claudeRefusal = string.IsNullOrWhiteSpace(deferred) && claudeRoute is not null ? bookClaude() : null;
+        claudeCapReached = claudeRefusal is not null;
+        if (claudeRefusal is not null)
         {
-            deferredReason = ClaudeParallelCap.Reason;
+            deferredReason = claudeRefusal;
             // Its own identity: the launch decision of a later claim must not
             // reset the de-duplication of this wait.
-            recorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(claudeRoute!), source: "review-claim",
+            recorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(claudeRoute!, claudeRefusal), source: "review-claim",
                 decisionIdentity: $"{decisionIdentity}:{ClaudeParallelCap.Code}",
                 host: claimingHost, attemptId: decisionIdentity);
             return subject;
@@ -5667,6 +5679,34 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             return capability is null
                 ? null
                 : new CliModelCapability(capability.Version, capability.SupportedModels);
+        }
+    }
+
+    /// <summary>
+    /// AGT-5481: the Codex sign-ins of every connected coding runner. A runner
+    /// that reports none is listed with no entries.
+    /// </summary>
+    internal IReadOnlyList<CodexSignInReport> ListCodexSignInReports()
+    {
+        lock (_gate)
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            var cli = Contract.CapabilityProtocol.CliExecution(CliTypes.Codex);
+            return _registrations
+                .Where(entry => entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
+                .Select(entry => (Runner: entry, State: _capabilityStates.GetValueOrDefault(entry.Key)))
+                .Where(item => item.State is { } state && state.InstanceId == item.Runner.Value.InstanceId)
+                .Select(item => (item.Runner, Codex: item.State!.Capabilities.FirstOrDefault(capability =>
+                    capability.Key == cli && capability.FreshUntil > now && Claimable(capability.AdvertisedStatus)),
+                    Entries: item.State.Capabilities.Where(capability =>
+                        capability.Key.StartsWith("codex-sign-in:", StringComparison.Ordinal)).ToArray()))
+                .Where(item => item.Codex is not null)
+                .Select(item => new CodexSignInReport(item.Runner.Key, item.Runner.Value.Name, item.Runner.Value.HostId,
+                    item.Codex!.AdvertisedAt,
+                    item.Entries.Select(entry => new AgentStudio.OrchestrationDecisions.CodexSignInEntry(
+                        Valid: entry.CredentialHealth != "invalid" && entry.Signal != "signed-out",
+                        Busy: entry.Signal == "busy")).ToArray()))
+                .ToArray();
         }
     }
 

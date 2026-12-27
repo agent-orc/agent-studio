@@ -1,6 +1,6 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, formatDate } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, TemplateRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LOCALE_ID, output, signal, TemplateRef } from '@angular/core';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { catchError, from, mergeMap, of, toArray } from 'rxjs';
@@ -10,6 +10,7 @@ import { DepartmentsViewComponent, type WorkspaceRows } from '../departments-vie
 import { TeamEditorAddComponent } from '../team-editor-add/team-editor-add';
 import { editorPath, type TeamEditorState } from '../team-editor.model';
 import type { TeamMemberCard } from '../team-member-team-view/team-member-team.model';
+import { memberNames, NO_TEAM_RIGHTS, type TeamRights } from '../team-rights.model';
 import { TeamRosterComponent } from '../team-roster/team-roster';
 
 type OverviewTab = 'chart' | 'members' | 'departments';
@@ -26,12 +27,14 @@ interface TeamChange { decisionId: string; question: string; atUtc: string; acto
 })
 export class TeamOverviewComponent {
   private readonly http = inject(HttpClient);
+  private readonly locale = inject(LOCALE_ID);
   readonly workspaces = input.required<readonly RegistryWorkspaceListItem[]>();
   readonly workspaceId = input.required<string>();
   /** Manage renders the projected settings list; People renders the views of this component. */
   readonly page = input<TeamPageTab>('people');
   readonly ready = input(false);
   readonly owner = input(false);
+  readonly rights = input<TeamRights>(NO_TEAM_RIGHTS);
   readonly cards = input.required<readonly TeamMemberCard[]>();
   readonly modelCategories = input<readonly string[]>([]);
   readonly verification = input<TemplateRef<unknown>>();
@@ -41,6 +44,7 @@ export class TeamOverviewComponent {
   readonly pageChanged = output<TeamPageTab>();
   readonly openView = output<string>();
   readonly saved = output<void>();
+  readonly continueRights = output<void>();
   readonly failed = output<{ failure: unknown; member: string }>();
 
   readonly tab = signal<OverviewTab>('chart');
@@ -68,6 +72,14 @@ export class TeamOverviewComponent {
       relations: definitions.flatMap(definition => definition.relations),
       rights: definitions.flatMap(definition => definition.rights),
     } };
+  });
+  /** Until when the rights of the team last. Ended rights are named in Manage only. */
+  protected readonly rightsLine = computed(() => {
+    if (!this.ready()) return '';
+    const { endsAt, untilEnded, paused } = this.rights();
+    if (paused.length) return `Rights paused for ${memberNames(paused)}: no completed run for 30 days`;
+    if (endsAt) return Date.parse(endsAt) > Date.now() ? `Rights last until ${formatDate(endsAt, 'd MMMM y, HH:mm', this.locale)}` : '';
+    return untilEnded ? 'Rights last until you end them' : '';
   });
   protected readonly pages = [
     { value: 'people', label: 'People' },

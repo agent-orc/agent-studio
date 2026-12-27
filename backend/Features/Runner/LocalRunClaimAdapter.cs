@@ -40,7 +40,7 @@ public sealed class LocalRunClaimAdapter(
         return result;
     }
 
-    internal bool HasClaudeRoom(string cliType) => leases.HasClaudeRoom(Use(cliType));
+    internal string? ClaudeRefusal(string cliType) => leases.ClaudeRefusal(Use(cliType));
 
     // The backend names no account for its own CLI sign-in.
     private static ProviderLeaseUse Use(string cliType) => new(CliTypes.Normalize(cliType), SignIn: null);

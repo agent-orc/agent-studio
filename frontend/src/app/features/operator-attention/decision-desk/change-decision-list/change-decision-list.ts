@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
   changeActorLabel, changeDiffLabel, changeEffectLabel, changeEffectTone, versionKindLabel, type DecisionChangeEntry,
@@ -17,6 +17,7 @@ export type { DecisionChangeEntry };
 export class ChangeDecisionListComponent {
   readonly entries = input<readonly DecisionChangeEntry[] | null>(null);
   readonly failed = input(false);
+  readonly retry = output<void>();
   protected readonly actor = changeActorLabel;
   protected readonly diff = changeDiffLabel;
   protected readonly kindLabel = versionKindLabel;

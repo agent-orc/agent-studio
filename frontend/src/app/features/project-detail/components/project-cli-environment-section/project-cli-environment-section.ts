@@ -1,10 +1,13 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { TaskService } from '../../../../services/task.service';
 import { CLI_TYPES, type CliType } from '../../../../models/task.model';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import type { CliSessionInfo, CliUsageReport, CliUsageSection } from '../../../../features/cli';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { IconName } from '../../../../models/icon-name';
 
 interface ProjectCliEnvironmentPaths {
   path: string;
@@ -28,7 +31,7 @@ interface ProjectCliContextModeRow {
 interface ProjectCliEnvironmentRow {
   cliType: string;
   label: string;
-  icon: string;
+  icon: IconName;
   available: boolean;
   version: string | null;
   path: string | null;
@@ -56,7 +59,7 @@ interface ProjectCliOnboardingTile {
 @Component({
   selector: 'app-project-cli-environment-section',
   standalone: true,
-  imports: [TooltipDirective, StatusIndicatorComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, TooltipDirective, StatusIndicatorComponent],
   templateUrl: './project-cli-environment-section.html',
   styleUrl: './project-cli-environment-section.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

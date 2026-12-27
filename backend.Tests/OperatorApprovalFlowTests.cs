@@ -194,6 +194,11 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
             (pending.GetProperty("instructionSource").GetString(), pending.GetProperty("reason").GetString()));
         Assert.Equal(pending.GetProperty("requestedAt").GetDateTime().AddMinutes(15), pending.GetProperty("expiresAt").GetDateTime());
 
+        var explanation = pending.GetProperty("explanation");
+        Assert.Equal("Delete card alpha-card", explanation.GetProperty("sentence").GetString());
+        Assert.Equal("Can be undone: no.", explanation.GetProperty("undo").GetString());
+        Assert.Equal(JsonValueKind.Null, explanation.GetProperty("contentNotice").ValueKind);
+
         // A pending request does not run, and repeating it does not open a second request.
         await AssertRefused(Delete(agent, "alpha-card", approvalId), "approval-pending");
         var repeated = await AssertRefused(Delete(agent, "alpha-card", source: "owner-chat", reason: "Remove the duplicate card"),

@@ -2,6 +2,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
+import { SUB_APPS, SubAppRouteService } from '../sub-apps';
 import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -101,12 +102,17 @@ import { sumSentence, summarizeOpenWork } from '../../models/work-lanes';
 import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
+import { PROJECT_SETTINGS_TOPICS } from '../../models/project-settings-topic.model';
 import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
 import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
+const SETTINGS_TOPIC_TABS: readonly PaneTabDef[] = PROJECT_SETTINGS_TOPICS.map(topic => ({
+  id: topic.key, label: topic.label, testid: `studio-view-tab-${topic.key.replace('/', '-')}`,
+}));
+
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -243,6 +249,9 @@ export class StudioShellComponent {
   readonly chatToggle = output<void>();
   /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
   readonly phoneViewRequested = output<void>();
+  /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
+  readonly subAppList = SUB_APPS;
+  readonly subApps = inject(SubAppRouteService);
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 
@@ -350,6 +359,12 @@ export class StudioShellComponent {
     return this.projectRows().find(r => r.name === name)?.totalJobs ?? 0;
   });
 
+  /** The project whose pickup mode is known (AGT-5403): "Manual" is a fact only from its settings or the runner status. */
+  protected readonly autoToggleProject = computed(() => {
+    const name = this.activeProjectName();
+    return name && (this.pickupModes()[name] || this.jobService.runnerRead.loadedAt() !== null) ? name : null;
+  });
+
   autoModeFor(name: string): string {
     return projectRunnerMode(name, this.pickupModes(), this.jobService.runnerStatus().projects);
   }
@@ -410,7 +425,7 @@ export class StudioShellComponent {
   /** Reload the registry workspace list whenever the create-dialog or
    *  delete path bumps the counter via WorkspaceManagerService. */
   private readonly registryChangedFx = effect(() => {
-    const rev = this.workspaceManager.registryChanged();
+    const rev = this.workspaceManager.registryChanged() + this.projectLookup.reloadRequested();
     if (rev === 0) return;
     untracked(() => this.reloadRegistryWorkspaces());
   });
@@ -440,6 +455,7 @@ export class StudioShellComponent {
       },
       error: (err: unknown) => {
         this.registryWorkspacesError.set(requestErrorMessage(err));
+        this.projectLookup.registryRead.fail();
         this.registryWorkspacesLoading.set(false);
         this.registryLoaded.set(true);
       },
@@ -650,7 +666,7 @@ export class StudioShellComponent {
   private readonly closeChatDockOnNavigation = effect(() => {
     this.chatDockView();
     untracked(() => {
-      if (this.chatOpen()) this.chatPanel.setOpen(false);
+      if (this.chatOpen()) this.chatPanel.closeOnNavigation();
     });
   });
   readonly chatView = viewChild<ChatViewComponent>('chatView');
@@ -665,19 +681,30 @@ export class StudioShellComponent {
       tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null);
   });
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
-  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
+  /** AGT-5459: the open topic of a project's settings; its topics are the tabs of the view bar. */
+  readonly settingsTopic = computed(() => {
+    const tab = this.activeTab();
+    const rail = tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null;
+    return PROJECT_SETTINGS_TOPICS.find(topic => topic.key === rail)?.key ?? null;
+  });
+  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.settingsTopic() ? SETTINGS_TOPIC_TABS : this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
       badge: this.activeNavItem().id === 'decisions'
-        ? this.decisionViewCount(view.id) : undefined })));
+        ? this.decisionViewCount(view.id) : undefined,
+      badgeSlot: this.activeNavItem().id === 'decisions' && ['needs', 'log', 'changes'].includes(view.id) })));
 
   private decisionViewCount(view: string): number | undefined {
-    if (view === 'needs') return this.r3.counts().decisionsTotal;
+    if (view === 'needs') return this.decisionsKnown() ? this.r3.counts().decisionsTotal : undefined;
     if (view === 'log' || view === 'changes') return this.decisionsArea()?.tabCounts()[view];
     return undefined;
   }
 
+  /** AGT-5403: a counter is absent until its source answered. */
+  protected readonly boardKnown = computed(() => this.workspaceScope.boardRead.loadedAt() !== null);
+  private readonly decisionsKnown = computed(() => this.r3.decisionsRead.loadedAt() !== null);
   protected readonly decisionLaneSum = computed(() => {
+    if (!this.decisionsKnown()) return null;
     const { escalatedCount, humanReviewCount, pendingReleaseCount } = this.r3.counts();
     return sumSentence([
       { label: laneName(TaskState.Escalated), value: escalatedCount },
@@ -707,7 +734,7 @@ export class StudioShellComponent {
     const counts: Partial<Record<StudioNavItemId, StudioNavCount>> = {};
     if (!this.productWithoutProject()) {
       const project = this.activeProjectName();
-      counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
+      if (this.boardKnown()) counts.taskboard = { value: summarizeOpenWork(project ? this.grouped() : this.workspaceScope.grouped(), project).total, acute: false };
       const catalogues = {
         documents: this.r3.counts().activeDocsCount,
         goals: this.catalogueCounts.goals(),
@@ -719,8 +746,10 @@ export class StudioShellComponent {
       }
     }
     if (!this.headerCockpit.shellAccess.operator()) return counts;
-    const count = this.r3.counts().decisionsTotal;
-    counts.decisions = { value: count, acute: count > 0 };
+    if (this.decisionsKnown()) {
+      const count = this.r3.counts().decisionsTotal;
+      counts.decisions = { value: count, acute: count > 0 };
+    }
     const unread = this.milestoneDigest.unreadCount();
     if (unread > 0) counts.progress = { value: unread, acute: false };
     return counts;
@@ -812,6 +841,11 @@ export class StudioShellComponent {
   }
 
   onAreaView(viewId: string): void {
+    const tab = this.activeTab();
+    if (this.settingsTopic() && tab?.kind === 'hub') {
+      this.tabState.open({ kind: 'hub', projectName: tab.projectName, section: viewId });
+      return;
+    }
     const target = this.activeNavItem().views.find(view => view.id === viewId)?.target;
     if (target) this.openNavTarget(target);
   }

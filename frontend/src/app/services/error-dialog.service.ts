@@ -2,6 +2,7 @@ import { ErrorHandler, Injectable, NgZone, signal, inject } from '@angular/core'
 import { HttpErrorResponse } from '@angular/common/http';
 import { ErrorDialogOptions, ErrorDialogState } from '@studio/ui/models/error-dialog.model';
 import { AuthSessionState } from './auth.service';
+import { serverErrorMessage } from '../utils/server-error-message';
 
 @Injectable({ providedIn: 'root' })
 export class ErrorDialogService {
@@ -210,21 +211,7 @@ function extractHttpMessage(error: HttpErrorResponse): string | null {
     return 'Backend returned 500 with an empty body — the API is likely down or crashed mid-request. Run `./api.sh status` and `./api.sh restart` to recover.';
   }
 
-  if (typeof error.error === 'string' && error.error.trim()) {
-    return error.error.trim();
-  }
-
-  if (typeof error.error === 'object' && error.error !== null) {
-    const payload = error.error as Record<string, unknown>;
-    const candidates = [payload['error'], payload['message'], payload['detail']];
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        return candidate.trim();
-      }
-    }
-  }
-
-  return error.message || null;
+  return serverErrorMessage(error, error.message) || null;
 }
 
 function isEmptyHttpPayload(payload: unknown): boolean {

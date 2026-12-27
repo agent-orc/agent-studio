@@ -23,6 +23,24 @@ public sealed class RunLeaseService
     internal SemaphoreSlim LocalStopGate(string taskKey)
         => _localStopGates.GetOrAdd(taskKey, static _ => new SemaphoreSlim(1, 1));
 
+    // The result upload each lease is in, for the card. A restart forgets it
+    // and the next package states it again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskResultUpload> _resultUploads =
+        new(StringComparer.Ordinal);
+
+    internal void RecordResultUpload(string? leaseId, int sent, int total)
+    {
+        if (Blank(leaseId) || total <= 0) return;
+        _resultUploads[leaseId!] = new TaskResultUpload(Math.Clamp(sent, 0, total), total);
+    }
+
+    internal void EndResultUpload(string? leaseId)
+    {
+        if (!Blank(leaseId)) _resultUploads.TryRemove(leaseId!, out _);
+    }
+
+    internal TaskResultUpload? ResultUpload(string leaseId) => _resultUploads.GetValueOrDefault(leaseId);
+
     private readonly AttemptAuthorityService _authority;
     private readonly Func<DateTime> _utcNow;
     private readonly IntegrationConflictOwnership? _conflicts;
@@ -94,6 +112,7 @@ public sealed class RunLeaseService
             request.LeaseInstanceId,
             request.BriefVersion,
             inventory,
+            request.SignInPool,
             providerUse);
 
         return result.Status switch
@@ -114,6 +133,9 @@ public sealed class RunLeaseService
     /// repeats the check in the same step that takes the lease.
     /// </summary>
     internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
+
+    /// <summary>The waiting reason behind <see cref="HasClaudeRoom"/>, or null when there is room.</summary>
+    internal string? ClaudeRefusal(ProviderLeaseUse use) => _authority.ClaudeRefusal(use);
 
     /// <summary>
     /// Replays a daemon acquire delivery before the server selects a Ready
@@ -148,7 +170,8 @@ public sealed class RunLeaseService
 
         var result = _authority.RenewRun(
             reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew,
-            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory);
+            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory,
+            capacityWait: request.CapacityWait);
         return MapMutation(result, "Renewed");
     }
 
@@ -187,6 +210,7 @@ public sealed class RunLeaseService
         var result = _authority.ReleaseRun(reference, request.RunnerId, request.LeaseId,
             expectedTaskKey: request.TaskKey, beforeActiveRelease: beforeActiveRelease);
         var mapped = MapMutation(result, "Released");
+        if (result.Accepted) EndResultUpload(request.LeaseId);
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
 
@@ -210,6 +234,21 @@ public sealed class RunLeaseService
             || run.Lease.ExpiresAt <= _utcNow())
             return new RunLeaseResponse("Free", false, null);
         return new RunLeaseResponse("Held", false, ToLease(run));
+    }
+
+    /// <summary>
+    /// AGT-5439: the live lease of a card and the key it was found under.
+    /// Remote claims file the run under the authority key (the visible card
+    /// key); older callers can still hold a lease under the storage key.
+    /// Without a live lease the key is the authority key.
+    /// </summary>
+    internal CardRunLease FindLive(TaskInfo card)
+    {
+        var authorityKey = TaskIdentity.AuthorityKey(card);
+        if (Peek(authorityKey).Lease is { } lease) return new(authorityKey, lease);
+        return authorityKey != card.TaskKey && Peek(card.TaskKey).Lease is { } stored
+            ? new(card.TaskKey, stored)
+            : new(authorityKey, null);
     }
 
     /// <summary>
@@ -357,3 +396,6 @@ public sealed record RunLeaseInspection(string State, RunLeaseInfoDto? Lease);
 
 /// <summary>AGT-4774: a run attempt whose completion the server has not yet acknowledged.</summary>
 internal sealed record PendingRunCompletion(string AttemptId, DateTime Since);
+
+/// <summary>A card's live run lease, or null, with the key that holds it (AGT-5439).</summary>
+internal sealed record CardRunLease(string Key, RunLeaseInfoDto? Lease);

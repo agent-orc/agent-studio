@@ -4,6 +4,7 @@ import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
+import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
@@ -73,6 +74,8 @@ import type {
   OrchestratorChatFollowUpList,
   OrchestratorChatFollowUpQueued,
   OrchestratorChatSendNowAccepted,
+  ChatOpinionAccepted,
+  ChatOpinionPreview,
   ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
@@ -575,7 +578,11 @@ export class TaskService {
   readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Whether `grouped` and `jobs` come from an answer (AGT-5403); an empty board before that says nothing. */
+  readonly boardRead = new ReadStatus(() => this.refresh(true));
   readonly runnerStatus = signal<RunnerStatus>({ projects: {} });
+  /** The same for `runnerStatus`. */
+  readonly runnerRead = new ReadStatus(() => this.refreshRunnerStatus(true));
 
   /**
    * F35: resolved per-lane sort strategy for every project, keyed
@@ -710,6 +717,7 @@ export class TaskService {
           this.gitStateAt.set(body.gitStateAt ?? null);
           this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
+          this.boardRead.succeed();
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
           // The optimistic guards discarded this snapshot, so the rendered board
@@ -728,6 +736,7 @@ export class TaskService {
         if (err instanceof HttpErrorResponse && err.status === 304) {
           if (rejectRacedSnapshot()) return;
           if (this.groupedETag) this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
+          this.boardRead.succeed();
           if (silent) this.error.set(null);
           return;
         }
@@ -738,6 +747,7 @@ export class TaskService {
             : err.error?.error || err.message || 'Failed to load jobs';
 
         this.groupedETag = null;
+        this.boardRead.fail();
         this.error.set(message);
         if (!silent) {
           this.errorDialog.show(err, {
@@ -2572,7 +2582,7 @@ export class TaskService {
    * One-shot interim summary while a run is in flight. Calls Haiku
    * against the live cli-output.log and returns the markdown directly;
    * status.md on disk is left untouched so the post-run summary still
-   * owns it. Used by the `📊 Interim status` button in the protocol pane.
+   * owns it. Used by the `Interim status` button in the protocol pane.
    */
   requestInterimSummary(jobId: string, watchPath?: string) {
     return this.http.post<{ markdown: string; durationMs: number }>(
@@ -2599,11 +2609,19 @@ export class TaskService {
     );
   }
 
-  /** Read the newest orchestrator events across every watched project. */
-  getGlobalOrchestratorFeed() {
+  /** Read the newest orchestrator events across every watched project. A known `etag` answers 304 when nothing changed. */
+  getGlobalOrchestratorFeed(etag: string | null = null) {
     return this.http.get<import('../features/orchestrator').GlobalOrchestratorFeedResponse>(
       `${this.baseUrl}/runner/orchestrator-feed`,
+      { headers: etag ? new HttpHeaders({ 'If-None-Match': etag }) : undefined, observe: 'response' },
     );
+  }
+
+  /** Read the full text of a feed entry the list marked `truncated`. */
+  getOrchestratorFeedEntry(entry: import('../features/orchestrator').OrchestratorLogEntry) {
+    return this.http.get<{ summary: string; reasoning: string | null }>(`${this.baseUrl}/runner/orchestrator-feed/entry`, {
+      params: { project: entry.project ?? '', ts: entry.ts, topic: entry.topic, textId: entry.textId ?? '' },
+    });
   }
 
   getOperationalStalls() {
@@ -3428,6 +3446,33 @@ export class TaskService {
     );
   }
 
+  /** AGT-5103: giver, dispute decider, turn count and estimated cost of a second opinion, before it starts. */
+  previewChatOpinion(contextKey: string,
+    body: { turnId?: string; text?: string; recipient?: { instanceId: string | null } }) {
+    return this.http.post<ChatOpinionPreview>(this.chatOpinionsUrl(contextKey) + '/preview', body);
+  }
+
+  /** Ask for a second opinion on a stored member answer, or continue an interrupted one. */
+  startChatOpinion(contextKey: string, turnId: string, decisionId?: string) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey), { turnId, decisionId });
+  }
+
+  /** Send a new question to its member and to the second-opinion giver at the same time. */
+  askWithSecondOpinion(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey) + '/ask', body);
+  }
+
+  /** The owner's own choice for a finished exchange; the coordinator records it as an override. */
+  overrideChatOpinion(contextKey: string, decisionId: string,
+    body: { expectedSteps: number; choice: string; reason: string }) {
+    return this.http.post<ChatOpinionAccepted>(
+      `${this.chatOpinionsUrl(contextKey)}/${encodeURIComponent(decisionId)}/override`, body);
+  }
+
+  private chatOpinionsUrl(contextKey: string): string {
+    return `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/opinions`;
+  }
+
   /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */
   getOrchestratorChatTurnEvents(contextKey: string, turnId: string, after: number) {
     return this.http.get<OrchestratorChatTurnEventPage>(
@@ -3604,8 +3649,12 @@ export class TaskService {
     this.getRunnerStatus().pipe(
       finalize(() => this.finishRunnerRefresh()),
     ).subscribe({
-      next: (status) => this.runnerStatus.set(status),
+      next: (status) => {
+        this.runnerStatus.set(status);
+        this.runnerRead.succeed();
+      },
       error: (err) => {
+        this.runnerRead.fail();
         if (!silent && !(err instanceof HttpErrorResponse && err.status === 403)) {
           this.errorDialog.show(err, {
             title: 'Failed to load runner status',

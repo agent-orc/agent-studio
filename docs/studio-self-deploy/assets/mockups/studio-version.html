@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: Delivery, Studio version</title>
+<!-- Mockup of AGT-5492. Example data. Token names and values copied from
+     frontend/projects/studio-ui/src/styles/_tokens-semantic.scss (light and dark).
+     Open with ?state=progress (default) or ?state=back. -->
+<style>
+:root{color-scheme:light dark;
+--studio-bg-titlebar:light-dark(#ffffff,#181825);--studio-bg-sidebar:light-dark(#ffffff,#181825);--studio-bg-editor:light-dark(#f8f8f9,#0f0f1a);
+--studio-bg-elevated:light-dark(#f3f4f6,#1e1e2e);--studio-bg-surface:light-dark(#ffffff,#181825);
+--studio-border:light-dark(#e4e6ec,#2a2b3d);--studio-border-strong:light-dark(#d1d5df,#3b3d54);--studio-border-muted:light-dark(#edf0f5,#212233);
+--studio-fg:light-dark(#2c3444,#cdd6f4);--studio-fg-strong:light-dark(#111827,#f1f5f9);--studio-fg-dim:light-dark(#5e687a,#9aa3bd);
+--studio-accent:light-dark(#b65f44,#e08263);--studio-accent-strong:light-dark(#9b4b33,#ed9b7f);--studio-accent-3-strong:light-dark(#2e59c7,#89b4fa);
+--studio-accent-success-strong:light-dark(#1d7a46,#a6e3a1);--studio-accent-warn-strong:light-dark(#b05c0d,#fab387);--studio-accent-6-strong:light-dark(#c6362b,#f38ba8);
+--font-ui:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;--font-mono:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace;
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--r:6px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--studio-bg-editor);color:var(--studio-fg);font:13px/1.5 var(--font-ui)}
+h1,h2,h3,p,ul,ol,dl,dd{margin:0;padding:0}ul,ol{list-style:none}
+button{font:inherit}
+.shell{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100vh}
+aside{border-right:1px solid var(--studio-border);background:var(--studio-bg-sidebar);padding:var(--s4) var(--s2)}
+.brand{padding:0 var(--s2) var(--s4);color:var(--studio-fg-strong);font-size:14px;font-weight:700}
+.grp{padding:var(--s3) var(--s2) var(--s1);color:var(--studio-fg-dim);font-size:12px;font-weight:600}
+aside li{padding:5px var(--s2);border-radius:var(--r);color:var(--studio-fg)}
+aside li.on{background:color-mix(in srgb,var(--studio-accent) 14%,transparent);color:var(--studio-fg-strong);font-weight:600}
+.phonebar{display:none}
+main{min-width:0;padding:0 24px 24px}
+.tabs{display:flex;gap:var(--s4);border-bottom:1px solid var(--studio-border);margin:0 -24px;padding:0 24px;background:var(--studio-bg-titlebar);overflow-x:auto;scrollbar-width:none}
+.tabs span{padding:11px 0 9px;color:var(--studio-fg-dim);white-space:nowrap;border-bottom:2px solid transparent}
+.tabs .on{color:var(--studio-fg-strong);font-weight:600;border-color:var(--studio-accent)}
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);padding:18px 0 14px}
+.head h1{color:var(--studio-fg-strong);font-size:18px;font-weight:650}
+.head p{color:var(--studio-fg-dim);font-size:12px}
+.hold{display:flex;align-items:center;gap:var(--s2);margin-left:auto;font-weight:600;color:var(--studio-fg-strong)}
+.sw{position:relative;width:38px;height:22px;flex:none;border:1px solid var(--studio-border-strong);border-radius:999px;background:var(--studio-bg-elevated)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--studio-fg-dim)}
+.sw.is-on{background:var(--studio-accent-warn-strong);border-color:var(--studio-accent-warn-strong)}.sw.is-on::after{left:19px;background:var(--studio-bg-surface)}
+.panel{border:1px solid var(--studio-border);border-radius:var(--r);background:var(--studio-bg-surface);margin-bottom:var(--s4)}
+.ph{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s3);padding:var(--s3) var(--s4)}
+.ph h2{color:var(--studio-fg-strong);font-size:14px;font-weight:650}.ph .sub{color:var(--studio-fg-dim);font-size:12px}
+.pb{padding:0 var(--s4) var(--s4)}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--c)}
+.st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c)}
+.ok{--c:var(--studio-accent-success-strong)}.run{--c:var(--studio-accent-3-strong)}.warn{--c:var(--studio-accent-warn-strong)}.bad{--c:var(--studio-accent-6-strong)}.dim{--c:var(--studio-fg-dim)}
+.mono{font-family:var(--font-mono);font-size:12px}
+.two{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:var(--s4)}
+.lead{color:var(--studio-fg-strong);font-size:14px;font-weight:600;margin-bottom:var(--s2)}
+.what li{display:grid;grid-template-columns:76px minmax(0,1fr);gap:var(--s3);padding:7px 0;border-top:1px solid var(--studio-border-muted)}
+.what .mono{color:var(--studio-accent-strong);font-weight:600}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--s2) var(--s4);font-size:12px}dt{color:var(--studio-fg-dim)}dd b{color:var(--studio-fg-strong)}
+.acts{display:flex;flex-wrap:wrap;gap:var(--s2);padding-top:var(--s4)}
+.btn{min-height:32px;padding:0 var(--s3);border:1px solid var(--studio-border-strong);border-radius:var(--r);background:var(--studio-bg-surface);color:var(--studio-fg-strong);font-weight:600}
+.steps{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:var(--s2)}
+.steps li{padding:var(--s2) 10px;border:1px solid var(--studio-border-muted);border-radius:var(--r);background:var(--studio-bg-elevated)}
+.steps li.now{border-color:var(--studio-accent-3-strong);background:color-mix(in srgb,var(--studio-accent-3-strong) 9%,var(--studio-bg-surface))}
+.steps li.failed{border-color:var(--studio-accent-6-strong);background:color-mix(in srgb,var(--studio-accent-6-strong) 9%,var(--studio-bg-surface))}
+.steps b{display:block;color:var(--studio-fg-strong);font-size:12px}.steps small{display:block;color:var(--studio-fg-dim);font-size:12px}
+.track{height:4px;border-radius:999px;background:var(--studio-border);margin-top:6px;overflow:hidden}.track i{display:block;height:100%;background:var(--studio-accent-3-strong)}
+table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+th{padding:var(--s2) var(--s4);border-block:1px solid var(--studio-border-muted);background:var(--studio-bg-elevated);color:var(--studio-fg-dim);font-weight:600;text-align:left;white-space:nowrap}
+td{padding:var(--s2) var(--s4);border-bottom:1px solid var(--studio-border-muted);vertical-align:top}tr:last-child td{border-bottom:0}.r{text-align:right}
+.note{display:flex;gap:var(--s3);align-items:flex-start;padding:var(--s3) var(--s4);border:1px solid var(--studio-border-strong);border-radius:var(--r);background:color-mix(in srgb,var(--studio-accent-warn-strong) 9%,var(--studio-bg-surface));margin-bottom:var(--s4)}
+.note b{color:var(--studio-fg-strong);display:block;font-size:14px}
+[data-s]{display:none}
+body[data-state=progress] [data-s=progress],body[data-state=back] [data-s=back]{display:revert}
+body[data-state=back] .note[data-s=back]{display:flex}body[data-state=progress] ol[data-s=progress],body[data-state=back] ol[data-s=back]{display:grid}
+body[data-state=progress] .st[data-s=progress],body[data-state=back] .st[data-s=back]{display:inline-flex}
+@media(width<720px){
+.shell{display:block}aside{display:none}
+.phonebar{display:flex;align-items:center;gap:var(--s3);padding:12px 16px;border-bottom:1px solid var(--studio-border);background:var(--studio-bg-titlebar);color:var(--studio-fg-strong);font-size:14px;font-weight:700}
+.phonebar span:last-child{margin-left:auto;color:var(--studio-fg-dim);font-weight:500;font-size:12px}
+main{padding:0 16px 24px}.tabs{margin:0 -16px;padding:0 16px}.tabs span{padding:14px 0 12px}
+.hold{width:100%;margin:0;min-height:48px;padding:0 14px;border:1px solid var(--studio-border);border-radius:var(--r);background:var(--studio-bg-surface)}.hold .sw{margin-left:auto}
+.two{grid-template-columns:minmax(0,1fr);gap:0}.btn{min-height:48px;flex:1 1 100%}
+.what li{grid-template-columns:minmax(0,1fr);gap:0}
+.steps{grid-template-columns:minmax(0,1fr);gap:0}
+.steps li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--s3);align-items:center;border-width:0 0 1px;border-radius:0;background:none;padding:10px 0}
+.steps li.now,.steps li.failed{margin:4px 0;padding:10px;border-width:1px;border-radius:var(--r)}.steps b{font-size:13px}.steps small{text-align:right}.steps .track,.steps .st{grid-column:1/-1}
+table,tbody,tr,td{display:block}thead{display:none}tr{padding:10px 16px;border-top:1px solid var(--studio-border-muted)}td{border:0;padding:1px 0}td.r{text-align:left}td.r::before{content:attr(data-l) " ";color:var(--studio-fg-dim)}
+}
+</style></head>
+<body data-state="progress">
+<div class="phonebar"><span>Agent Studio</span><span>Run · Delivery</span></div>
+<div class="shell">
+<aside aria-label="Navigation"><div class="brand">Agent Studio</div>
+<div class="grp">Work</div><ul><li>Overview</li><li>Tasks</li><li>Needs you</li></ul>
+<div class="grp">Context</div><ul><li>Documents</li><li>Goals</li></ul>
+<div class="grp">Run</div><ul><li>Development</li><li class="on">Delivery</li><li>Operations</li><li>Insights</li></ul>
+<div class="grp">Administration</div><ul><li>Users</li><li>Settings</li></ul></aside>
+<main>
+<div class="tabs"><span class="on">Studio version</span><span>Environments</span><span>Deploy flow</span><span>Deploy history</span><span>Runbooks</span><span>Releases</span></div>
+<header class="head"><div><h1>Studio version</h1>
+<p data-s="progress">Live: <span class="mono">0.9.61 · 4c1e07ab2</span> since today 09:12. All hosts follow this version.</p>
+<p data-s="back">Live: <span class="mono">0.9.61 · 4c1e07ab2</span>, back since today 14:33.</p></div>
+<div class="hold"><span>Hold new versions</span><span class="sw" role="switch" aria-checked="false" aria-label="Hold new versions"></span></div></header>
+
+<div class="note" data-s="back"><div><b>Agent Studio went back to the version of this morning</b>
+The new version started at 14:12, but cards could no longer be delivered to GitHub. Studio was not reachable for 1 minute 48 seconds in total. Nothing you entered since 14:12 is lost. You do not have to do anything. Card <span class="mono">AGT-5601</span> repairs the cause.</div></div>
+
+<div class="two">
+<section class="panel"><div class="ph"><h2 data-s="progress">Next version</h2><h2 data-s="back">Last try</h2><span class="mono">0.9.62 · 9d03be5f1</span>
+<span class="st run" data-s="progress">Full check is running</span><span class="st bad" data-s="back">Went back, will not be tried again</span></div>
+<div class="pb"><p class="lead" data-s="progress">What changes for you</p><p class="lead" data-s="back">What was in it</p>
+<ul class="what"><li><span class="mono">AGT-5467</span><span>An approval says in one sentence what will happen.</span></li>
+<li><span class="mono">AGT-5458</span><span>The team chart shows who reports to whom without lines through the cards.</span></li>
+<li><span class="mono">AGT-5459</span><span>Project settings have tabs, with one row per setting.</span></li>
+<li><span class="mono">AGT-5482</span><span>You can set how many Claude runs work at once across all hosts.</span></li>
+<li><span class="mono">+ 11 cards</span><span>Repairs and faster checks. Nothing to see on the screen.</span></li></ul>
+<div class="acts"><button class="btn" data-s="progress">Not this version</button><button class="btn">Show all 15 cards</button></div></div></section>
+<section class="panel"><div class="ph"><h2>Your part</h2></div><div class="pb"><dl>
+<dt>To do</dt><dd><b>Nothing.</b> Reload open tabs once<span data-s="progress"> afterwards</span>.</dd>
+<dt>Stored data</dt><dd>Unchanged. Going back is possible and was tried on a copy.</dd>
+<dt>Rights, sign-in</dt><dd>Unchanged</dd>
+<dt>Server setup</dt><dd>Unchanged</dd>
+<dt data-s="progress">Planned switch</dt><dd data-s="progress"><b>Today, about 14:10.</b> About 1 minute without Studio.</dd>
+<dt data-s="back">Next try</dt><dd data-s="back"><b>With the next version.</b> It needs a new full check.</dd>
+<dt>Limits</dt><dd><span data-s="progress">1 of 3 today.</span><span data-s="back">2 of 3 today.</span> None from 21:00 to 07:00.</dd>
+<dt>Responsible</dt><dd>Release manager</dd></dl></div></section></div>
+
+<section class="panel"><div class="ph"><h2>Progress</h2><span class="sub" data-s="progress">Started 13:31. You can still stop it until the switch.</span><span class="sub" data-s="back">Started 13:31, ended 14:33</span></div><div class="pb">
+<ol class="steps" data-s="progress">
+<li><b>Chosen</b><small>13:31</small><span class="st ok">Done</span></li>
+<li><b>Built</b><small>7 min</small><span class="st ok">Done</span></li>
+<li class="now"><b>Full check</b><small>11 of about 14 min</small><span class="st run">Running</span><div class="track"><i style="width:78%"></i></div></li>
+<li><b>Tried on a copy</b><small>about 2 min</small><span class="st dim">Next</span></li>
+<li><b>Quiet moment</b><small>up to 45 min</small><span class="st dim">Open</span></li>
+<li><b>Switch</b><small>about 1 min</small><span class="st dim">Open</span></li>
+<li><b>Watched</b><small>30 min</small><span class="st dim">Open</span></li>
+<li><b>Hosts follow</b><small>1 to 7 h</small><span class="st dim">Open</span></li></ol>
+<ol class="steps" data-s="back">
+<li><b>Chosen</b><small>13:31</small><span class="st ok">Done</span></li>
+<li><b>Built</b><small>7 min</small><span class="st ok">Done</span></li>
+<li><b>Full check</b><small>14 min</small><span class="st ok">Green</span></li>
+<li><b>Tried on a copy</b><small>2 min</small><span class="st ok">Done</span></li>
+<li><b>Quiet moment</b><small>18 min</small><span class="st ok">Done</span></li>
+<li><b>Switch</b><small>52 s</small><span class="st ok">Done</span></li>
+<li class="failed"><b>Watched</b><small>20 of 30 min</small><span class="st bad">Delivery failed twice</span></li>
+<li><b>Hosts follow</b><small>not started</small><span class="st dim">Unchanged</span></li></ol></div></section>
+
+<section class="panel" style="overflow:hidden"><div class="ph"><h2>History</h2><span class="sub">Newest first</span></div><table>
+<thead><tr><th>When</th><th>Version</th><th>Result</th><th>What happened</th><th class="r">Cards</th><th class="r">Not reachable</th></tr></thead><tbody>
+<tr data-s="back" class="hr"><td>Today 14:12</td><td class="mono">0.9.62 · 9d03be5f1</td><td><span class="st bad">Went back</span></td><td>Cards could not be delivered to GitHub. AGT-5601 repairs it.</td><td class="r" data-l="Cards">15</td><td class="r" data-l="Not reachable">1 min 48 s</td></tr>
+<tr><td>Today 09:12</td><td class="mono">0.9.61 · 4c1e07ab2</td><td><span class="st ok">Live</span></td><td>Went live by itself after a green check.</td><td class="r" data-l="Cards">9</td><td class="r" data-l="Not reachable">51 s</td></tr>
+<tr><td>Yesterday 17:40</td><td class="mono">0.9.60 · b7720e9ac</td><td><span class="st dim">Live until 09:12</span></td><td>One test failed once and passed 5 of 5 repetitions. AGT-5588 repairs it.</td><td class="r" data-l="Cards">12</td><td class="r" data-l="Not reachable">58 s</td></tr>
+<tr><td>Yesterday 11:05</td><td class="mono">0.9.59 · 02fd6c18e</td><td><span class="st dim">Waited for you</span></td><td>Changes stored data. You started it at 13:10.</td><td class="r" data-l="Cards">7</td><td class="r" data-l="Not reachable">1 min 4 s</td></tr>
+<tr><td>2 days ago 15:22</td><td class="mono">0.9.58 · e81a43d07</td><td><span class="st dim">Not started</span></td><td>The full check was red in 2 tests. The live version stayed.</td><td class="r" data-l="Cards">10</td><td class="r" data-l="Not reachable">0 s</td></tr></tbody></table></section>
+</main></div>
+<script>document.body.dataset.state=new URLSearchParams(location.search).get('state')==='back'?'back':'progress'</script>
+<style>body[data-state=back] tr.hr{display:table-row}@media(width<720px){body[data-state=back] tr.hr{display:block}}</style>
+</body></html>

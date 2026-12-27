@@ -76,6 +76,24 @@ describe('PaneTabsComponent (smoke)', () => {
     expect(evidenceBadge?.classList.contains('count-badge--active')).toBe(true);
   });
 
+  it('keeps the room of a badge whose number is not known yet (AGT-5403)', () => {
+    TestBed.configureTestingModule({ imports: [PaneTabsComponent], providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(PaneTabsComponent);
+    const show = (badge: number | null) => {
+      fixture.componentRef.setInput('tabs', [{ id: 'team', label: 'Team', badge, badgeSlot: true, testid: 'tab-team' }, { id: 'log', label: 'Log' }]);
+      fixture.detectChanges();
+    };
+    fixture.componentRef.setInput('activeTabId', 'log');
+    fixture.componentRef.setInput('panelId', 'test-panel');
+    show(null);
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="tab-team"] .pane-tab__badge-slot')).not.toBeNull();
+    expect(root.querySelector('.count-badge')).toBeNull();
+    show(4);
+    expect(root.querySelector('.pane-tab__badge-slot')).toBeNull();
+    expect(root.querySelector('.pane-tab--badge-slot .count-badge')?.textContent?.trim()).toBe('4');
+  });
+
   it('keeps the active tab inline and moves the remaining tabs into one overflow model', async () => {
     await TestBed.configureTestingModule({
       imports: [PaneTabsComponent],
@@ -253,5 +271,26 @@ describe('PaneTabsComponent (smoke)', () => {
     const inlineTabs = Array.from(fixture.nativeElement.querySelectorAll('[role="tablist"] [role="tab"]')) as HTMLButtonElement[];
     expect(inlineTabs.map(tab => tab.dataset['testid'])).toEqual(['tab-overview']);
     expect(inlineTabs.map(tab => tab.tabIndex)).toEqual([0]);
+  });
+
+  it('keeps every tab in a scrolling strip and reveals the active one', async () => {
+    await TestBed.configureTestingModule({
+      imports: [PaneTabsComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(PaneTabsComponent);
+    fixture.componentRef.setInput('tabs', [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }, { id: 'three', label: 'Three' }]);
+    fixture.componentRef.setInput('activeTabId', 'one');
+    fixture.componentRef.setInput('panelId', 'test-panel');
+    fixture.componentInstance.availableWidth.set(100);
+    fixture.componentInstance.measuredTabWidths.set({ one: 80, two: 80, three: 80 });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.overflowTabs()).toHaveLength(2);
+
+    fixture.componentRef.setInput('overflow', 'scroll');
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelectorAll('[role="tablist"] [role="tab"]')).toHaveLength(3);
+    expect(host.querySelector('[data-testid="pane-tabs-overflow"]')).toBeNull();
   });
 });

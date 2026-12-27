@@ -1,7 +1,6 @@
 @use '../../../../../styles/mixins' as m;
 
 :host { display: block; }
-.pdrift__icon { margin-right: var(--studio-compat-space-2); }
 .pdrift__count {
   display: inline-block;
   margin-left: var(--studio-spacing-2);

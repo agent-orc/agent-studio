@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
@@ -40,13 +40,9 @@ describe('OrchestratorSideSheetComponent · steer and queue follow-ups', () => {
     });
   }
 
-  async function nextPost(http: HttpTestingController, url: string) {
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const [request] = http.match(candidate => candidate.method === 'POST' && candidate.url === url);
-      if (request) return request;
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
-    throw new Error(`No POST to ${url}`);
+  /** The first post loads the lazy send-body chunk. On a busy host that takes longer than any fixed number of ticks. */
+  function nextPost(http: HttpTestingController, url: string): Promise<TestRequest> {
+    return vi.waitFor(() => http.expectOne({ method: 'POST', url }), { timeout: 15_000, interval: 5 });
   }
 
   it('offers steer only while the running turn reports a steering session', async () => {

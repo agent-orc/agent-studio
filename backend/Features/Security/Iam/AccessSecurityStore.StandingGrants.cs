@@ -147,7 +147,7 @@ public sealed partial class AccessSecurityStore
         return new StandingGrantResponse(grant.Id, grant.PrincipalId, name, grant.Tier, grant.Operations, grant.Scope,
             grant.RatePerHour, grant.Window, grant.IssuedBy, grant.IssuedAt, grant.ExpiresAt, grant.RenewedAt, grant.RenewedBy,
             grant.RevokedAt, grant.RevokedBy, grant.Reason, grant.RevokeReason, OperatorPolicy.State(grant, now),
-            OperatorPolicy.UsesInRateWindow(grant, now));
+            OperatorPolicy.UsesInRateWindow(grant, now)) { UntilEnded = grant.UntilEnded, PausedAt = grant.PausedAt };
     }
 
     /// <summary>Revokes every live grant of an operator agent; the caller saves and audits.</summary>

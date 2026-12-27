@@ -61,6 +61,7 @@ internal static class StepUpTestSupport
             _ when Under(iam + "operator-agents/") => Ends("/rearm") ? StepUpActions.OperatorClassRearm : StepUpActions.AgentLifetimeLimitChange,
             _ when Under(iam + "operator-confirmation-levels") => StepUpActions.ConfirmationLevelChange,
             _ when Ends("/team-members/renew-grants") => StepUpActions.TeamGrantsRenew,
+            _ when Ends("/team-members/grant-duration") => StepUpActions.TeamGrantDurationChange,
             "/api/bench/runs" => StepUpActions.BenchRunStart,
             _ => StepUpActions.TeamMemberChange,
         };

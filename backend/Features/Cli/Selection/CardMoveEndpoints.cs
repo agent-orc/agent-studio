@@ -19,6 +19,10 @@ public static class CardMoveEndpoints
             .RequirePermission(IamPermissions.WorkspaceOperate);
         app.MapGet("/api/quota-distribution/step-moves", (CardMoveStore store) => Results.Ok(store.ReadStepMoves()))
             .RequirePermission(IamPermissions.WorkspaceOperate);
+        // AGT-5440: a move that has already ended answers with its unchanged record.
+        app.MapPost("/api/quota-distribution/step-moves/{id}/undo", (string id, HttpContext context, StepMoveService steps) =>
+            steps.Undo(id, TaskCrudEndpoints.OperatorActor(context)) is { } move ? Results.Ok(move) : Results.NotFound())
+            .RequirePermission(IamPermissions.WorkspaceOperate);
         app.MapGet("/api/quota-distribution/allowances", (CardMoveStore store) => Results.Ok(store.ReadAllowances()))
             .RequirePermission(IamPermissions.WorkspaceOperate);
         // AGT-5246: distribution rounds, newest first, and the undo of every applied move of one round.

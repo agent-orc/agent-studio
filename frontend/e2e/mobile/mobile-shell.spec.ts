@@ -34,22 +34,21 @@ for (const phone of PHONES) {
       for (const { id, title } of PAGES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
-        // Read (AGT-5396) and Now (AGT-5398) are built; mobile-read.spec.ts and mobile-now.spec.ts cover their content.
-        if (id !== 'read' && id !== 'now') {
-          await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : 'This page is being built.')).toBeVisible();
+        if (id === 'team') {
+          await expect(page.getByText('There is no goal yet. The owner creates goals on the desktop.')).toBeVisible();
+        } else if (id === 'decide') {
+          await expect(page.getByText('No question waits for you.')).toBeVisible();
         }
         await expect(page.getByTestId(`mobile-tab-${id}`)).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('app-shell')).toHaveCount(0);
         await expectNoHorizontalOverflow(page, `#/m/${id}`);
       }
       // A sub-path shows its page without the navigation bar.
-      await load(page, '/#/m/team/agent-studio/quinn');
-      await expectPage(page, 'Team');
+      await load(page, '/#/m/team/member/prs_quinn');
+      await expect(page.getByTestId('mobile-page-team-member')).toBeVisible();
       await expect(page.getByTestId('mobile-tabs')).toHaveCount(0);
-      await expectNoHorizontalOverflow(page, '#/m/team/<project>/<member>');
+      await expectNoHorizontalOverflow(page, '#/m/team/member/<instance>');
       // Its back button leads up the path and brings the navigation bar back.
-      await page.getByTestId('mobile-page-back').tap();
-      await expect(page).toHaveURL(/#\/m\/team\/agent-studio$/);
       await page.getByTestId('mobile-page-back').tap();
       await expect(page).toHaveURL(/#\/m\/team$/);
       await expect(page.getByTestId('mobile-tabs')).toBeVisible();
@@ -240,8 +239,8 @@ test.describe('screenshots at 390x844', () => {
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
         await capture(page, `page-${id}--${theme}`);
       }
-      await page.goto('/#/m/team/agent-studio/quinn');
-      await expectPage(page, 'Team');
+      await page.goto('/#/m/team/member/prs_quinn');
+      await expect(page.getByTestId('mobile-page-team-member')).toBeVisible();
       await capture(page, `sub-page--${theme}`);
 
       await load(page, '/#/m/decide');

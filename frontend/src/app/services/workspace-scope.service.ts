@@ -1,5 +1,6 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { TaskState, type GroupedJobs, type RegistryProjectSummary, type RegistryWorkspaceListItem, type TaskInfo } from '../models/task.model';
+import { combineReads, settledBy } from '../utils/first-load';
 import { ProjectLookupService } from './project-lookup.service';
 import { TaskService } from './task.service';
 
@@ -20,7 +21,7 @@ const ALL_WORKSPACES = '';
 export class WorkspaceScopeService {
   private readonly lookup = inject(ProjectLookupService);
   private readonly tasks = inject(TaskService);
-  private readonly chosen = signal<string | null>(readStoredScope());
+  private readonly chosen = signal<string | null>(readStoredWorkspaceScope());
   private readonly settledDefault = signal<string | null>(null);
 
   readonly workspaceId = computed<string>(() => {
@@ -68,6 +69,14 @@ export class WorkspaceScopeService {
       .filter(workspace => !id || workspace.id === id)
       .flatMap(workspace => workspace.projects.filter(project => !project.archived));
   });
+  /**
+   * Whether `grouped` and `jobs` come from an answer (AGT-5403). They wait for
+   * the registry too, so a count does not change when the scope arrives.
+   */
+  readonly boardRead = settledBy(this.tasks.boardRead, this.lookup.registryRead);
+  readonly projectsRead = this.lookup.registryRead;
+  /** The same for a figure of cards per registry project. */
+  readonly projectBoardRead = combineReads(this.boardRead, this.projectsRead);
   /** The board feed limited to the cards of the chosen workspace. */
   readonly grouped = computed<GroupedJobs>(() => scopeGrouped(this.tasks.grouped(), this.projectNames()));
   readonly jobs = computed<TaskInfo[]>(() => {
@@ -97,7 +106,8 @@ export class WorkspaceScopeService {
   }
 }
 
-function readStoredScope(): string | null {
+/** The workspace chosen on this device: `''` for All workspaces, null without a choice. */
+export function readStoredWorkspaceScope(): string | null {
   try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
 }
 

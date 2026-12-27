@@ -4,7 +4,7 @@
     <p class="reviews__note">People partner reviews every active member once a month. A proposal changes nothing until it is accepted.</p>
   </div>
   @if (error()) { <p class="reviews__error" role="alert">{{ error() }}</p> }
-  @if (loaded()) {
+  <app-first-load [read]="read" kind="list" label="monthly reviews">
     <ul class="reviews__list">
       @for (line of lines(); track line.memberId) {
         <li class="reviews__line" [attr.data-testid]="'review-' + line.memberId">
@@ -51,7 +51,5 @@
         <li class="reviews__note">People partner has not reviewed a member yet.</li>
       }
     </ul>
-  } @else {
-    <p class="reviews__note" role="status">Loading the monthly reviews…</p>
-  }
+  </app-first-load>
 </section>

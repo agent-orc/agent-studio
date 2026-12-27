@@ -75,15 +75,14 @@ public sealed partial class BatchGatePilotService
             recovering, pushPending, perTask, hold);
     }
 
+    /// <summary>
+    /// The holder names its batch from the moment of the grant. The flight's own
+    /// record of the reservation follows later, and a tick in between must not
+    /// take the flight for a waiting one (AGT-5485).
+    /// </summary>
     private bool ReservationHeldByOther(string project, string batchId)
-    {
-        if (_reservations is null) return false;
-        lock (_flights)
-            if (_flights.TryGetValue(batchId, out var flight) && flight.Reservation is not null)
-                return false;
-        using var probe = _reservations.TryAcquire(project);
-        return probe is null;
-    }
+        => _reservations?.ReadHolder(project) is { } holder
+            && !(holder.Kind == IntegrationReservationKinds.BatchFlight && holder.TaskKey == batchId);
 
     private void RecordLaneIdle(string project, BatchLaneIdleCause? cause, string? batchId,
         BatchLaneIdleInterval? open, DateTimeOffset now)

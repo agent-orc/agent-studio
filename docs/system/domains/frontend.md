@@ -338,7 +338,7 @@ lives in `features/mobile/`:
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
   a history entry, `up()` returns from a sub-path. The app root injects it
-  first, so its entry rule runs before any desktop service reads the hash: a
+  right after `SubAppRouteService`, so its entry rule runs before any desktop service reads the hash: a
   `(pointer: coarse)` device below 768 px without a hash route goes to
   `#/m/decide` unless `atp.studio.mobile.full-studio` is set. "Open the full
   Studio" sets that key; "Phone view" in the compact header's More menu clears it.
@@ -374,6 +374,17 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
+- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
+  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
+  two details for the workspace selected on this device, else the first one with
+  members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
+  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  `ChatComposerHandoffService.address()` and opens the member's project in the
+  full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
+  dock open until its composer took the text.
+- `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
+  share, lets the link of a card or row cover all of it.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
   lets its writes through.
@@ -399,6 +410,38 @@ of team members at `#/m/read/reports/<workspace>/<report>`.
   under `atp.studio.mobile.reading.v1`, at most 300 documents.
   `AuthService.logout` deletes the key; an expired session does not.
 - `frontend/e2e/mobile/mobile-read.spec.ts` covers the page at 390x844 and 360x740.
+
+### Sub-apps (AGT-5495)
+
+`#/apps/<id>` is a sub-app: another way to look at the same work, with the
+session and the routes of Studio. The design is the
+[sub-apps Dossier](../../studio-sub-apps/index.html). The code lives in
+`features/sub-apps/`:
+
+- `sub-app.registry.ts` holds one manifest per sub-app: `id`, `name`, `icon`,
+  `owner`, `state` (`experiment` or `adopted`), `since`, `reviewOn` (a day while
+  it is an experiment, else null), `reads`, `actions`, `phone` and the lazy
+  `load`. Update `reads` and `actions` with every route the page starts or stops
+  using. `sub-app.registry.spec.ts` checks the manifests.
+- `SubAppRouteService` reads `#/apps/<id>/<sub-path>`, writes the canonical
+  address and keeps other hash segments such as `filters=`. An `#/apps` address
+  without a registered id opens the normal Studio. `enter()` notes the page it was
+  opened from in the history entry (`subAppFrom`), and a followed link does the
+  same; `leave()` returns there. Without such a page it opens
+  `STUDIO_HOME_ROUTE`: the phone view on a phone, else the desktop.
+- When Studio opens, the order is: an address, the start choice
+  `atp.studio.sub-app.start` (a sub-app id), the phone rule, the desktop. An
+  address is any hash, any query (older `?task=` links, invitations) or a path of
+  its own such as the return from GitHub. A stored id that no longer exists is ignored.
+- `app.html` renders `<app-sub-app-root>` in place of `.app-shell`, with the
+  sign-in notice, the public demo banner and the confirm dialog. As for the
+  phone view, the desktop does not run meanwhile (`App.shellReplaced`).
+- `app-sub-app-root` is the frame of every sub-app: name, Experiment label and
+  the "Studio" control, whose menu holds "Open at start on this device".
+- The account menu, the More menu below 768 px and the phone menu list the
+  registry; the phone menu only entries with `phone: true`.
+- The morning round has an empty page; AGT-5496 fills it.
+  `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 ## Manual task creation
 
@@ -863,27 +906,38 @@ the suite is independent of the workstation's operating-system locale.
 Project settings expose the batch gate's scope, planner, bounds, risk policy,
 calibration, stacking, review test level, timeout, and advisor mode. Enabling
 the gate while the scope is Documentation switches the scope to Code and says
-so; the operator can switch it back before saving. A link at the top of the
-project settings page jumps to the section (AGT-3592).
+so; the operator can switch it back before saving. The settings are on the
+Review and integration topic, `#/projects/<id>/settings/review`.
 
 ### Project settings topics
 
 The Project Hub settings overview is at `#/projects/<id>/settings`. It links
-to missing setup fields and the individual topics. The topic route suffixes
-are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
+to missing setup fields and the individual topics. From 768 px the topics are
+tabs in the tool window bar next to the page title; a strip that does not fit
+scrolls inside itself. Below 768 px the **Topic** select replaces the tabs.
+The topic route suffixes are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
 The Project Hub URL service resolves the immutable project id and accepts
 legacy name slugs. The former `settings-defaults` and `settings-overrides`
 routes resolve to Agents and models and Review and integration respectively.
 A topic may carry a `?field=<setting-key>` query. The setting-focus directive
 waits for the matching `data-setting-key` element, scrolls it into view, and
-focuses it.
+focuses it. `remedy-navigation.service.ts` maps every setup and readiness key
+to its topic and field. Its unit test table lists each key with the expected
+topic, so a new key needs an entry there.
+
+Topics share one layout from `@studio/ui`: `sui-setting-group` is a heading
+with one card below it, and `sui-setting-row` is a row with label and sentence
+on the left and the control on the right. Do not nest a group in a group or put
+a card inside a row. The overview shows **Finish project setup** only while
+something is missing, then one row per topic with its most important value.
 
 Project basics uses the existing registry form on General, Repository and
 Agents and models, with only the corresponding form section visible.
 Repository contains the checkout notice, paths, URL, visibility, integration
 branch and human co-author. Its save bar stages the registry fields and
-repository metadata and applies their existing writes in sequence. Failed
-writes remain in the draft for retry or discard. Workspace default agent and usage caps are
+repository metadata and applies their existing writes in sequence. The success
+message appears after the last write. A failed write names the field that was
+not saved and remains in the draft for retry or discard. Workspace default agent and usage caps are
 summarised under Agents and models and Execution and quota. Workspace
 orchestrator model and autonomy are read-only on the project and editable
 under Workspace settings / Workspaces, using the existing workspace settings
@@ -1023,6 +1077,12 @@ surface and shares the same live feed store. Alert treatment follows the
 AGT-2410 acute-only status contract, and every event kind uses the same
 row-width grid so Watcher Problem and Decision projections can join the stream
 without a parallel surface.
+
+The feed is requested only while the Activity view or the project feed overlay
+is open. The store sends the last `ETag` and keeps its entries after a 304. The
+list carries shortened texts; opening an entry loads the full text in the
+detail pane. The shortened text stays until then, and also after a failed
+request, with the line "The full text could not be loaded."
 
 Owner actions join the workspace chronology from the task timeline and Dossier
 decision descriptor. The Owner actions class includes accepted and reissued
@@ -1801,7 +1861,11 @@ occur. It is not a claim about tunnel transfer time.
   `.../{id}/approve` and `.../{id}/reject` (security model SM-5), or several
   selected requests through `.../decide`; a request at `second-factor` asks
   for the factor when the Owner confirms or denies it, and one verification
-  covers the whole selection. A `?approval=<id>` query, the target of the push
+  covers the whole selection. `ApprovalExplanationComponent` shows the
+  server's plain texts first and the request below "Show the request";
+  `ApprovalDecisionComponent` adds the decision and is what the Decision Desk
+  and its receipts mount, so an Owner decides there in place. The phone page
+  shows the same texts with its own kit (AGT-5467). A `?approval=<id>` query, the target of the push
   link, puts that request in focus. The API tokens section creates a token
   through `POST /api/auth/api-tokens`, explains each role in one line, and
   shows the secret once with a studio-op setup line that reads the token from
@@ -2145,6 +2209,20 @@ A member is overdue when its latest report is older than its report period;
 before the first report the period starts with `activatedAt`. Paused, inactive
 and retired members are never overdue. A member that never ran shows
 `plannedModel` from its profile with the word "planned".
+
+The **chart** (`app-team-roster`, AGT-5458) orders its rows by the distance to
+the Owner along `reports-to`. A row is named "Reports to <name>", or "Level 3"
+when its members have different managers. Members whose reporting line does not
+end at the Owner stand in the row "Not linked to the Owner", members without a
+`reports-to` relation in the last row "No reporting line". A reader who cannot
+load the team definition sees one row "Members". A row that does not fit into
+one line stands in a frame, and one line leads to the frame; it names each
+manager above their reports when there are several. Lines are drawn only in the
+space between two rows (`team-roster.lines.ts`). A relation of the selected
+member that would cross a card is not drawn; it stands in the member panel. On
+a phone there are no lines and the cards take the full width. All cards have
+one size. The project stands on a card only when the members work for
+different projects; model and version stand in the member panel and the list.
 
 ## Line guardian weekly review (RT-9)
 

@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/access/components/approval-explanation/approval-explanation.html",
     "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",
@@ -84,6 +85,10 @@
     "src/app/features/shell/components/account-control/account-control.html": {
       "kind": "popup-trigger",
       "reason": "The account control opens a text-only overlay menu for theme, Sessions and sign-out; it does not expand content in the titlebar."
+    },
+    "src/app/features/sub-apps/components/sub-app-root/sub-app-root.html": {
+      "kind": "popup-trigger",
+      "reason": "The start options button opens the shared text-only overlay menu beside Studio; nothing expands in the frame bar."
     },
     "src/app/features/studio-shell/components/live-state-control/live-state-control.html": {
       "kind": "popup-trigger",

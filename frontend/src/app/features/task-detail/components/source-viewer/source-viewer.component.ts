@@ -17,6 +17,8 @@ import { detectLanguage } from '../protocol-pane/run-git-viewer/diff-utils';
 import { highlightBlock } from '../beautiful-results/highlight-lazy';
 import { splitHighlightedLines, splitPlainLines } from './source-highlight';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { copyFeedback, type CopyState } from '../../../../services/copy-feedback.util';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 export interface SourceViewerRequest {
   path: string;
@@ -43,7 +45,7 @@ const HIGHLIGHT_CHAR_LIMIT = 200_000;
   selector: 'app-source-viewer',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [OverlayPortalDirective, AppTooltipDirective],
+  imports: [IconComponent, OverlayPortalDirective, AppTooltipDirective],
   templateUrl: './source-viewer.component.html',
   styleUrl: './source-viewer.component.scss',
 })
@@ -57,7 +59,7 @@ export class SourceViewerComponent {
   readonly state = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   readonly error = signal<string | null>(null);
   readonly lines = signal<SourceLine[]>([]);
-  readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
+  readonly copyState = signal<CopyState>('idle');
 
   private content = '';
 
@@ -96,10 +98,7 @@ export class SourceViewerComponent {
     });
   }
 
-  copyLabel(): string {
-    const s = this.copyState();
-    return s === 'copied' ? '✓ Copied' : s === 'failed' ? '⚠ Failed' : 'Copy';
-  }
+  readonly copyLabel = computed(() => copyFeedback(this.copyState(), { icon: null, text: 'Copy' }, 'Failed'));
 
   copyContent(): void {
     if (!this.content) return;

@@ -1,9 +1,9 @@
 <app-workspace-view title="Goals" testid="workspace-goals">
   <ng-container meta>
-    @if (reads()) {
+    <app-first-load [read]="read" kind="line" label="goal counts">
       {{ allRows().length }} {{ allRows().length === 1 ? 'goal' : 'goals' }} in {{ goalProjects() }} of {{ projectOptions().length }}
       {{ projectOptions().length === 1 ? 'project' : 'projects' }} in {{ scopeLabel() }}.
-    }
+    </app-first-load>
     Teams work toward goals; each goal links its decisions, cards and reports in its project.
   </ng-container>
   <ng-container controls>
@@ -11,16 +11,14 @@
                        [options]="projectOptions()" [value]="activeProject()" (valueChange)="project.set($event)" />
   </ng-container>
 
-  @if (failed().length) {
+  @if (failed().length && read.state() === 'loaded') {
     <p class="workspace-goals__status" role="alert" data-testid="workspace-goals-failed">
       Could not read the goals of {{ failed().join(', ') }}.
-      <button type="button" class="studio-button studio-button--secondary" (click)="reload()">Reload goals</button>
+      <button type="button" class="studio-button studio-button--secondary" (click)="reload()">Try again</button>
     </p>
   }
 
-  @if (!reads()) {
-    <app-loading-surface kind="list" label="Loading goals…" />
-  } @else {
+  <app-first-load [read]="read" kind="list" label="goals">
     <div class="workspace-goals__body">
       <app-data-grid label="Goals of the workspace" testId="workspace-goals-table" [columns]="columns" [rows]="rows()"
                      [rowId]="rowId" [rowLabel]="rowLabel" [rowTestId]="rowTestId" [selectable]="true"
@@ -42,7 +40,7 @@
           <app-status-indicator [tone]="goalStateTone(row.goal)" [label]="goalStateLabel(row.goal.state)" />
         </ng-template>
         <p gridEmpty class="workspace-goals__status" data-testid="workspace-goals-empty">
-          @if (activeProject()) { This project has no goals yet. } @else { No project in this workspace has goals yet. }
+          @if (unread()) { No goals in the projects that could be read. } @else if (activeProject()) { This project has no goals yet. } @else { No project in this workspace has goals yet. }
         </p>
       </app-data-grid>
 
@@ -55,5 +53,5 @@
         </aside>
       }
     </div>
-  }
+  </app-first-load>
 </app-workspace-view>

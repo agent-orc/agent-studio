@@ -1,173 +1,143 @@
-<article class="execution-card" data-testid="project-execution-card">
-  <div class="execution-card__heading">
-    <div>
-      <p class="execution-card__eyebrow">Execution</p>
-      <h4 class="execution-card__title">Execution location</h4>
-    </div>
-    <span class="execution-card__scope">Project dedicated</span>
-  </div>
-
-  @if (managedPlacement()) {
-    <p class="execution-card__description">Pin the project to one coding runner to collect its first-run proof. The assigned location applies to the project queue.</p>
-  } @else {
-    <p class="execution-card__description">
-      Pickup intent and execution placement are independent. Moving the project
-      to another runner does not pause or resume its queue.
-    </p>
-
-    @if (pickupMode() === 'auto' && selectedHostId() === 'local' && !localCodingAdmitted()) {
-      <p class="execution-card__placement-warning" role="alert" data-testid="local-coding-disabled-warning">
-        Local coding is disabled on this orchestrator. Ready coding tasks will wait until this project is routed to a remote runner.
-      </p>
+<div class="setting-stack" data-testid="project-execution-card">
+  <sui-setting-group heading="Execution location">
+    @if (!managedPlacement()) {
+      <sui-setting-row label="Pickup mode" data-testid="project-pickup-mode-control"
+                       [hint]="pickupMode() === 'auto'
+                         ? 'Ready tasks are offered automatically.'
+                         : pickupMode() === 'paused'
+                           ? 'Automatic pickup is paused; the location stays assigned.'
+                           : 'Tasks start only when requested explicitly.'">
+        <app-segmented-control [disabled]="saving() || probing()" [options]="segmentedPickupModes" [value]="pickupMode()" ariaLabel="Pickup mode" (valueChange)="setPickupMode($event)" />
+      </sui-setting-row>
     }
-
-    <fieldset class="execution-card__field" data-testid="project-pickup-mode-control">
-      <legend>Pickup mode</legend>
-      <app-segmented-control [disabled]="saving() || probing()" [options]="segmentedPickupModes" [value]="pickupMode()" ariaLabel="Pickup mode" (valueChange)="setPickupMode($event)" />
-      <small>
-        {{ pickupMode() === 'auto'
-          ? 'Ready tasks are offered automatically.'
-          : pickupMode() === 'paused'
-            ? 'Automatic pickup is paused; the location stays assigned.'
-            : 'Tasks start only when requested explicitly.' }}
-      </small>
-    </fieldset>
-
-  }
-
-  <label class="execution-card__field" data-setting-key="execution-runner">
-    <span>Execution location</span>
-    <select
-      data-testid="project-execution-host-select"
-      [disabled]="saving() || probing() || placementUnavailable()"
-      (change)="assign($any($event.target).value)">
-      @if (managedPlacement()) {
-        <option value="" [selected]="!selectedHostId()">No runner pin</option>
-        @if (selectedHostId() && !selectedHost()) {
-          <option [value]="selectedHostId()" selected disabled>{{ selectedHostId() }} (unavailable)</option>
-        }
-      }
-      @for (host of assignableHosts(); track host.id) {
-        <option
-          [value]="hostId(host)"
-          [selected]="hostId(host) === selectedHostId()"
-          [disabled]="!!unavailableReason(host)"
-          [attr.title]="unavailableReason(host) || null">
-          {{ host.role === 'local' ? 'Local' : host.name }}{{ host.role === 'remote' ? ' · ' + host.os : '' }}{{ unavailableReason(host) ? ' (' + unavailableReason(host) + ')' : '' }}
-        </option>
-      }
-      @if (!managedPlacement()) {
-        @for (hostClass of hostClasses; track hostClass.id) {
-          <option [value]="hostClass.id" [selected]="hostClass.id === selectedHostId()">{{ hostClass.label }}</option>
-        }
-      }
-    </select>
-  </label>
-
-  @if (selectedClass(); as hostClass) {
-    <div class="execution-card__class" data-testid="project-execution-class">
-      <p class="execution-card__class-limit" data-testid="project-execution-class-limit">
-        {{ hostClass.label }}: up to <span class="execution-card__metric">{{ maxParallelism() }}</span>
-        {{ maxParallelism() === 1 ? 'run' : 'parallel runs' }} for this project across all qualifying hosts
-        (project parallelism limit).
-      </p>
-      @if (qualifyingHosts().length) {
-        <ul class="execution-card__class-hosts" data-testid="project-execution-class-hosts">
-          @for (host of qualifyingHosts(); track host.id) {
-            <li [attr.data-testid]="'project-execution-class-host-' + host.id">
-              <label>
-                <input type="radio" name="project-execution-probe-host" [value]="host.id"
-                       [checked]="host.id === probeHost()?.id" [disabled]="probing()"
-                       (change)="selectProbeHost(host.id)" />
-                <strong>{{ host.name }}</strong>
-              </label>
-              <app-status-indicator [tone]="hostTone(host.status)" [label]="host.status" [compact]="true" />
-              @if (preflightFor(host); as preflight) {
-                <app-status-indicator [tone]="preflight.status === 'ready' ? 'success' : 'danger'" [compact]="true"
-                                      [label]="preflight.status === 'ready' ? 'Preflight passed' : 'Preflight blocked'" />
-              } @else {
-                <app-status-indicator tone="neutral" [compact]="true" label="No preflight yet" />
-              }
-            </li>
+    <sui-setting-row label="Execution location" controlId="project-execution-host-select" data-setting-key="execution-runner"
+                     [hint]="managedPlacement()
+                       ? 'Pin the project to one coding runner to collect its first-run proof. The assigned location applies to the project queue.'
+                       : 'Where the tasks of this project run. Another location does not pause or resume the queue.'">
+      <select id="project-execution-host-select"
+              data-testid="project-execution-host-select"
+              [disabled]="saving() || probing() || placementUnavailable()"
+              (change)="assign($any($event.target).value)">
+        @if (managedPlacement()) {
+          <option value="" [selected]="!selectedHostId()">No runner pin</option>
+          @if (selectedHostId() && !selectedHost()) {
+            <option [value]="selectedHostId()" selected disabled>{{ selectedHostId() }} (unavailable)</option>
           }
-        </ul>
-      } @else {
-        <p class="execution-card__placement-warning" data-testid="project-execution-class-empty">
-          No connected coding host advertises {{ hostClass.capability }} right now. Ready tasks wait until one does.
+        }
+        @for (host of assignableHosts(); track host.id) {
+          <option
+            [value]="hostId(host)"
+            [selected]="hostId(host) === selectedHostId()"
+            [disabled]="!!unavailableReason(host)"
+            [attr.title]="unavailableReason(host) || null">
+            {{ host.role === 'local' ? 'Local' : host.name }}{{ host.role === 'remote' ? ' · ' + host.os : '' }}{{ unavailableReason(host) ? ' (' + unavailableReason(host) + ')' : '' }}
+          </option>
+        }
+        @if (!managedPlacement()) {
+          @for (hostClass of hostClasses; track hostClass.id) {
+            <option [value]="hostClass.id" [selected]="hostClass.id === selectedHostId()">{{ hostClass.label }}</option>
+          }
+        }
+      </select>
+      @if (selectedHost(); as host) {
+        <div class="execution-card__host" data-testid="project-execution-selected-host">
+          <strong>{{ host.name }}</strong>
+          <app-status-indicator [tone]="hostTone(host.status)" [label]="host.status" [compact]="true"
+                                testId="project-execution-selected-host-status" />
+          <span>{{ host.os }}</span>
+        </div>
+      }
+      @if (saveError()) { <p class="setting-row__error" role="alert">{{ saveError() }}</p> }
+      @if (saveConfirmation()) {
+        <small class="setting-row__source" role="status" data-testid="project-execution-save-confirmation">{{ saveConfirmation() }}</small>
+      }
+    </sui-setting-row>
+    @if (!managedPlacement() && pickupMode() === 'auto' && selectedHostId() === 'local' && !localCodingAdmitted()) {
+      <sui-setting-row role="alert" data-testid="local-coding-disabled-warning">
+        <app-status-indicator settingHint tone="warning" label="Local coding is disabled on this orchestrator." />
+        <p settingHint>Ready coding tasks will wait until this project is routed to a remote runner.</p>
+      </sui-setting-row>
+    }
+    @if (selectedClass(); as hostClass) {
+      <sui-setting-row [block]="true" data-testid="project-execution-class">
+        <p settingHint data-testid="project-execution-class-limit">
+          {{ hostClass.label }}: up to <span class="execution-card__metric">{{ maxParallelism() }}</span>
+          {{ maxParallelism() === 1 ? 'run' : 'parallel runs' }} for this project across all qualifying hosts
+          (project parallelism limit).
         </p>
-      }
-    </div>
-  }
-
-  @if (selectedHost(); as host) {
-    <div class="execution-card__host" data-testid="project-execution-selected-host">
-      <strong>{{ host.name }}</strong> ·
-      <app-status-indicator [tone]="hostTone(host.status)" [label]="host.status" [compact]="true"
-                            testId="project-execution-selected-host-status" />
-      · {{ host.os }}
-    </div>
-  }
-
-  @if (deliveryPreflight(); as preflight) {
-    <p class="execution-card__delivery" [attr.data-status]="preflight.status" data-testid="project-delivery-preflight">
-      <app-status-indicator [tone]="preflight.status === 'ready' ? 'success' : 'danger'"
-                            [label]="preflight.status === 'ready' ? 'Delivery preflight passed' : 'Delivery preflight blocked'"
-                            testId="project-delivery-preflight-status" />
-      @if (preflight.targetBranch) {
-        Target {{ preflight.targetBranch }}.
-      }
-      {{ preflight.detail }}
-    </p>
-  }
-
-  @if (latestProviderRefusal(); as refusal) {
-    <p class="execution-card__provider-refusal" data-testid="project-provider-refusal">
-      <strong>Provider request refusal.</strong>
-      {{ refusal.model }} was refused {{ refusal.count }} {{ refusal.count === 1 ? 'time' : 'times' }}
-      on {{ refusal.day }}{{ refusal.refusals.length ? ': ' + refusal.refusals.join(', ') : '.' }}
-    </p>
-  }
-
-  @if (saveError()) {
-    <p class="execution-card__error" role="alert">{{ saveError() }}</p>
-  }
-  @if (saveConfirmation()) {
-    <p role="status" data-testid="project-execution-save-confirmation">{{ saveConfirmation() }}</p>
-  }
+        @if (qualifyingHosts().length) {
+          <ul class="execution-card__class-hosts" data-testid="project-execution-class-hosts">
+            @for (host of qualifyingHosts(); track host.id) {
+              <li [attr.data-testid]="'project-execution-class-host-' + host.id">
+                <label>
+                  <input type="radio" name="project-execution-probe-host" [value]="host.id"
+                         [checked]="host.id === probeHost()?.id" [disabled]="probing()"
+                         (change)="selectProbeHost(host.id)" />
+                  <strong>{{ host.name }}</strong>
+                </label>
+                <app-status-indicator [tone]="hostTone(host.status)" [label]="host.status" [compact]="true" />
+                @if (preflightFor(host); as preflight) {
+                  <app-status-indicator [tone]="preflight.status === 'ready' ? 'success' : 'danger'" [compact]="true"
+                                        [label]="preflight.status === 'ready' ? 'Preflight passed' : 'Preflight blocked'" />
+                } @else {
+                  <app-status-indicator tone="neutral" [compact]="true" label="No preflight yet" />
+                }
+              </li>
+            }
+          </ul>
+        } @else {
+          <app-status-indicator tone="warning" [wrap]="true" data-testid="project-execution-class-empty"
+                                [label]="'No connected coding host advertises ' + hostClass.capability + ' right now. Ready tasks wait until one does.'" />
+        }
+      </sui-setting-row>
+    }
+    @if (deliveryPreflight(); as preflight) {
+      <sui-setting-row [attr.data-status]="preflight.status" data-testid="project-delivery-preflight">
+        <app-status-indicator settingHint [tone]="preflight.status === 'ready' ? 'success' : 'danger'"
+                              [label]="preflight.status === 'ready' ? 'Delivery preflight passed' : 'Delivery preflight blocked'"
+                              testId="project-delivery-preflight-status" />
+        <p settingHint>@if (preflight.targetBranch) { Target {{ preflight.targetBranch }}. } {{ preflight.detail }}</p>
+      </sui-setting-row>
+    }
+    @if (latestProviderRefusal(); as refusal) {
+      <sui-setting-row data-testid="project-provider-refusal">
+        <app-status-indicator settingHint tone="warning" label="Provider request refusal." />
+        <p settingHint class="execution-card__metric">
+          {{ refusal.model }} was refused {{ refusal.count }} {{ refusal.count === 1 ? 'time' : 'times' }}
+          on {{ refusal.day }}{{ refusal.refusals.length ? ': ' + refusal.refusals.join(', ') : '.' }}
+        </p>
+      </sui-setting-row>
+    }
+  </sui-setting-group>
 
   @if (!managedPlacement()) {
-    <div class="execution-card__probe">
-      <div class="execution-card__probe-head">
-        <div>
-          <h5>Try it</h5>
-          <p>Check remote delivery, integration branch, detected stack, and host readiness.</p>
-        </div>
-        <button
-          type="button"
-          data-testid="project-execution-probe"
-          [disabled]="saving() || probing() || probeHost()?.role !== 'remote'"
-          (click)="runProbe()">
+    <sui-setting-group heading="Try it">
+      <sui-setting-row label="Probe the location" hint="Check remote delivery, integration branch, detected stack, and host readiness.">
+        <button type="button"
+                class="studio-button studio-button--primary"
+                data-testid="project-execution-probe"
+                [disabled]="saving() || probing() || probeHost()?.role !== 'remote'"
+                (click)="runProbe()">
           {{ probing() ? 'Checking…' : probePassed() ? 'Run again' : 'Start probe' }}
         </button>
-      </div>
-
-      @if (selectedHost()?.role === 'local') {
-        <small>Select a remote runner to check delivery readiness.</small>
-      }
-
-      <ol class="execution-card__checks" data-testid="project-execution-checklist">
-        @for (check of checks(); track check.key) {
-          <li class="execution-card__check" [attr.data-state]="check.state" [attr.data-testid]="'project-execution-check-' + check.key">
-            <app-status-indicator [tone]="probeTone(check.state)" [label]="check.label" [wrap]="true" />
-            <small>{{ check.detail }}</small>
-          </li>
+        @if (selectedHost()?.role === 'local') {
+          <small class="setting-row__source">Select a remote runner to check delivery readiness.</small>
         }
-      </ol>
-
-      @if (probePassed()) {
-        <app-status-indicator tone="success" testId="project-execution-ready"
-                              [label]="'Ready for project execution on ' + (probeHost()?.name ?? '') + '.'" />
-      }
-    </div>
+      </sui-setting-row>
+      <sui-setting-row [block]="true">
+        <ol class="execution-card__checks" data-testid="project-execution-checklist">
+          @for (check of checks(); track check.key) {
+            <li class="execution-card__check" [attr.data-state]="check.state" [attr.data-testid]="'project-execution-check-' + check.key">
+              <app-status-indicator [tone]="probeTone(check.state)" [label]="check.label" [wrap]="true" />
+              <small>{{ check.detail }}</small>
+            </li>
+          }
+        </ol>
+        @if (probePassed()) {
+          <app-status-indicator tone="success" testId="project-execution-ready"
+                                [label]="'Ready for project execution on ' + (probeHost()?.name ?? '') + '.'" />
+        }
+      </sui-setting-row>
+    </sui-setting-group>
   }
-</article>
+</div>

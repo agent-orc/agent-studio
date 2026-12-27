@@ -258,6 +258,7 @@ function cases({ prompt, file, article: articleFile }) {
     summary: { studio: 'fake', success: ['DEMO-4', 'Holds the review finding.'], failure: ['DEMO-4'] },
     park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
     unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    improvement: { studio: 'fake', success: ['DEMO-4', '--loss', 'coding.build', '--target', '20'], failure: ['DEMO-4', '--loss', 'coding.unknown', '--target', '20'] },
     exclusive: { studio: 'fake', success: ['DEMO-4', 'on', '--reason', 'Migration touches every module.'], failure: ['DEMO-4', 'on'] },
     delete: { studio: 'fake', success: ['DEMO-12', '--yes'], failure: ['DEMO-12'] },
     // AGT-4761: the Dossier commands against test/dossier-fake.mjs.

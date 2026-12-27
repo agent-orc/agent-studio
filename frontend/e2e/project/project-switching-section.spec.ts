@@ -30,6 +30,6 @@ test('project picker keeps Settings when switching projects', async ({ page }) =
   await page.getByTestId(`studio-project-picker-item-${second.name}`).click();
   await expect(page.getByRole('heading', { name: `${secondProject.shortCode} Settings`, exact: true })).toBeVisible();
   await expect(page.getByTestId('project-settings-panel')).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Project settings topic' })).toHaveValue('settings/repository');
+  await expect(page.getByRole('tab', { name: 'Repository' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('project-basics-id')).toHaveText(secondProject.id);
 });

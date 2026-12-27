@@ -7,7 +7,7 @@ import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.mode
 import { refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
-import type { OperatorApproval } from '../../access';
+import { approvalIdFromOccurrence, type OperatorApproval } from '../../access';
 import {
   DecisionActionService, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
 } from '../../operator-attention';
@@ -27,7 +27,6 @@ export type DecideOutcome =
 
 const DETAIL = '/api/operator/attention/detail';
 const APPROVALS = '/api/auth/iam/operator-approvals';
-const APPROVAL_OCCURRENCE = 'operator-approval.pending|';
 const FAILED = 'Your answer was not saved. Please try again.';
 /** Identifiers a server message may carry and the phone does not show. */
 const MACHINE_TEXT = /\brun_\w+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|^[a-z0-9]+(-[a-z0-9]+)+$/i;
@@ -67,7 +66,7 @@ export class DecideQuestionService {
       const detail = await this.read(item);
       if (detail.dueState === 'decided') return null;
       const question = detailQuestion(item, detail);
-      return item.occurrenceId.startsWith(APPROVAL_OCCURRENCE) ? await this.approval(question) : question;
+      return approvalIdFromOccurrence(item.occurrenceId) ? await this.approval(question) : question;
     } catch (error: unknown) {
       if (error instanceof HttpErrorResponse && error.status === 404) return null;
       throw error;
@@ -102,7 +101,7 @@ export class DecideQuestionService {
       case 'delivery': return this.review(question, reply, key);
       case 'stuck': return this.instruct(question, reply);
       case 'approval':
-        await firstValueFrom(this.http.post(`${APPROVALS}/${encodeURIComponent(this.approvalId(item))}/${choice}`, {}));
+        await firstValueFrom(this.http.post(`${APPROVALS}/${encodeURIComponent(approvalIdFromOccurrence(item.occurrenceId)!)}/${choice}`, {}));
         return;
       case 'hire':
         await firstValueFrom(this.http.post(recordUrl(item) + '/approve-team-hire', null));
@@ -178,13 +177,9 @@ export class DecideQuestionService {
 
   private async approval(question: DecideQuestion): Promise<DecideQuestion | null> {
     if (!question.detail?.personStep?.canAct) return approvalQuestion(question, null);
-    const id = this.approvalId(question.item);
+    const id = approvalIdFromOccurrence(question.item.occurrenceId);
     const approval = (await firstValueFrom(this.http.get<OperatorApproval[]>(APPROVALS))).find(entry => entry.id === id);
     return approval?.state === 'pending' ? approvalQuestion(question, approval) : null;
-  }
-
-  private approvalId(item: DecideItem): string {
-    return item.occurrenceId.slice(APPROVAL_OCCURRENCE.length);
   }
 
   private reason(question: DecideQuestion, reply: DecideReply): string {

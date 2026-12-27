@@ -92,6 +92,7 @@
 }
 
 .task-live__headline {
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -231,7 +232,8 @@
   min-width: 0;
 }
 
-.task-live--breaker-cooldown .task-live__detail {
+.task-live--breaker-cooldown .task-live__detail,
+.task-live--capacity-wait .task-live__detail {
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
@@ -284,6 +286,24 @@
 
   .task-live--manual-remote.task-live--detail .task-live__attempt {
     grid-column: 3;
+  }
+
+  // AGT-5481: the start time and the reason each get their own line.
+  .task-live--capacity-wait.task-live--detail .task-live__current {
+    grid-template-columns: 3rem 8px minmax(0, 1fr);
+  }
+
+  .task-live--capacity-wait.task-live--detail .task-live__summary {
+    flex-direction: column;
+    gap: var(--studio-spacing-1);
+  }
+
+  .task-live--capacity-wait.task-live--detail .task-live__attempt {
+    grid-column: 3;
+  }
+
+  .task-live--capacity-wait.task-live--detail .task-live__separator {
+    display: none;
   }
 }
 

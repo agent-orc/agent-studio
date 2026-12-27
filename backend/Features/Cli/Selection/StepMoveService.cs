@@ -2,6 +2,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using static AgentStudio.Cli.DistributionMoveStatus;
 
 namespace AgentStudio.Cli;
@@ -23,7 +24,7 @@ public sealed record StepMoveResponse(StepMove? Move, string? Reason);
 /// refused because a later write changed the step ends the move as superseded; it never forces.
 /// </summary>
 public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService settings, StepRouteWriter writer,
-    DistributionFeed feed, TimeProvider clock, ILogger<StepMoveService> logger)
+    DistributionFeed feed, TimeProvider clock, IConfiguration configuration, ILogger<StepMoveService> logger)
 {
     internal const string Actor = "system:quota-distribution";
     private const int MaxWriterReasonChars = 500;
@@ -41,7 +42,8 @@ public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService 
         if (feed.Project(request.Project) is not { } project) return new(null, "unknown-project");
         var type = PipelineTypes.Normalize(request.PipelineType);
         var step = request.StepId.Trim();
-        if (!StepRouteEndpoints.Routable(type).Any(candidate => candidate.Id == step)) return new(null, "unknown-step");
+        if (StepRouteEndpoints.Routable(type).FirstOrDefault(candidate => candidate.Id == step) is not { } definition)
+            return new(null, "unknown-step");
 
         bool Subject(string kind, string subject, string? pipeline, string? stepId) => kind == "step-move"
             && subject.Equals(project, StringComparison.OrdinalIgnoreCase) && pipeline == type && stepId == step;
@@ -67,6 +69,7 @@ public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService 
         lock (_gate)
         {
             if (settings.StepRouteHardPinned(project, type, step)) return new(null, "hard-pin");
+            var from = ConfiguredRoute(project, type, definition);
             var (move, refusal, created) = store.TransactStepMoves<(StepMove?, string?, bool)>(rows =>
             {
                 bool Same(StepMove row) => row.Project == project && row.PipelineType == type && row.StepId == step;
@@ -75,7 +78,8 @@ public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService 
                 if (repeated is not null) return (null, (repeated, null, false));
                 if (rows.Any(row => Same(row) && row.Status == Active)) return (null, (null, "active-move", false));
                 var row = new StepMove(Guid.NewGuid().ToString("N"), project, type, step, cli, model, thinking, until,
-                    request.RoundId, request.DecisionRecordId, request.Reason.Trim(), actor, now, Active);
+                    request.RoundId, request.DecisionRecordId, request.Reason.Trim(), actor, now, Active,
+                    From: from, StepName: definition.DisplayName);
                 return ([.. rows, row], (row, null, true));
             });
             if (move is null) return new(null, refusal);
@@ -131,7 +135,7 @@ public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService 
     }
 
     /// <summary>
-    /// Undoes an active step move before its expiry, for a round undo (AGT-5246). The writer's undo
+    /// Undoes an active step move before its expiry, for a round undo (AGT-5246) or a single one (AGT-5440). The writer's undo
     /// restores the replaced route; a later write to the step ends the move as superseded and stays.
     /// Returns null for an unknown id and the ended or unchanged record otherwise.
     /// </summary>
@@ -154,6 +158,16 @@ public sealed class StepMoveService(CardMoveStore store, ProjectSettingsService 
             }
             return RecordEvents(move);
         }
+    }
+
+    /// <summary>The route the step runs on before the move, as the effective route view and the round read it.</summary>
+    private SelectionRoute ConfiguredRoute(string project, string type, PipelineStep step)
+    {
+        var (route, _) = PipelineStepModelDefaults.ResolveRoute(PipelineTypeSettings.ForType(settings.Get(project), type),
+            step, configuration, ReviewAspectModelPolicy.ResolveHost(configuration));
+        var cli = CliTypes.Normalize(route.CliType);
+        var model = string.IsNullOrWhiteSpace(route.Model) ? null : ModelMetadataRegistry.NormalizeForCli(cli, route.Model);
+        return new(cli, model, ModelMetadataRegistry.ResolveThinkingLevel(cli, model, route.ThinkingLevel));
     }
 
     private static string WriterReason(StepMove move)

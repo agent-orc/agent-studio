@@ -21,14 +21,13 @@ public sealed class CodexSessionCaptureTests
         if (!OperatingSystem.IsLinux()) return;
         using var directory = new TempWorkspace("codex-ledger");
         var executable = Path.Combine(directory.Path, "version-probe");
-        File.WriteAllText(executable, $"""
+        ExecutableScript.Write(executable, $"""
             #!/bin/sh
             [ "$1" = "--version" ] || exit 1
             printf 'codex-cli 0.154.0\nextra output\n'
             /bin/sleep 30 {redirect} &
             echo "$!" > descendant.pid
             """);
-        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         var capture = new CodexSessionCapture(new(directory.Path, "runner", "host", "project", "run", "lease", "instance", 1),
             _ => { });
 

@@ -14,6 +14,7 @@ export const STEP_UP_ACTIONS = {
   standingGrantIssue: 'standing-grant.issue',
   standingGrantRenew: 'standing-grant.renew',
   teamGrantsRenew: 'team-grants.renew',
+  teamGrantDurationChange: 'team-grants.duration',
   operatorSignInConfirm: 'operator-sign-in.confirm',
   operatorBatchDecide: 'operator-batch.decide',
   operatorApprovalDecide: 'operator-approval.decide',

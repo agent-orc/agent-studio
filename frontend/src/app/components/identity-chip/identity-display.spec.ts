@@ -8,9 +8,16 @@ describe('identityDisplay', () => {
     const view = identityDisplay(SA_ID, { tokenName: 'operator session' });
     expect(view.kind).toBe('service-account');
     expect(view.label).toBe('operator session');
+    expect(view.icon).toBe('key');
     expect(view.fallback).toBe(false);
     expect(view.tooltip).toContain(SA_ID);
     expect(view.label).not.toContain('sa_62c9');
+  });
+
+  it('returns the icon of the kind apart from the label', () => {
+    expect(identityDisplay('user:rainer-m', { name: 'Rainer M' })).toMatchObject({ icon: 'user', label: 'Rainer M' });
+    expect(identityDisplay('team-member:quinn', { name: 'Quinn' })).toMatchObject({ icon: 'users', label: 'Quinn' });
+    expect(identityDisplay('x-1', { name: 'Someone' })).toMatchObject({ icon: 'user', label: 'Someone' });
   });
 
   it('prefers the account name over the token name', () => {

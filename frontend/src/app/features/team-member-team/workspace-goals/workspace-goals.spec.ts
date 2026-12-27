@@ -77,7 +77,37 @@ describe('WorkspaceGoalsComponent (AGT-5116)', () => {
     select.value = 'PROJ-3';
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-    expect(root.querySelector('[data-testid="workspace-goals-empty"]')!.textContent).toContain('This project has no goals yet.');
+    expect(root.querySelector('[data-testid="workspace-goals-empty"]')!.textContent).toContain('No goals in the projects that could be read.');
+  });
+
+  it('says that there are no goals only after every project answered, and offers a retry when none did (AGT-5403)', async () => {
+    TestBed.configureTestingModule({
+      imports: [WorkspaceGoalsComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    TestBed.inject(ProjectLookupService).setWorkspaces([WORKSPACE]);
+    TestBed.inject(WorkspaceScopeService).select('ws');
+    const fixture = TestBed.createComponent(WorkspaceGoalsComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const http = TestBed.inject(HttpTestingController);
+    const answer = async (reply: (id: string) => void) => {
+      ['PROJ-1', 'PROJ-2', 'PROJ-3'].forEach(reply);
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="first-load-skeleton"]')).not.toBeNull();
+    expect(root.textContent).not.toMatch(/\b0\b|no goals|No project/);
+
+    await answer(id => http.expectOne(`/api/projects/${id}/goals`).flush('down', { status: 500, statusText: 'Error' }));
+    expect(root.textContent).toContain('Not available');
+    expect(root.textContent).not.toMatch(/\b0\b|no goals|No project/);
+
+    root.querySelector<HTMLButtonElement>('[data-testid="first-load-retry"]')!.click();
+    fixture.detectChanges();
+    await answer(id => http.expectOne(`/api/projects/${id}/goals`).flush(list(id, [])));
+    expect(root.querySelector('[data-testid="workspace-goals-empty"]')!.textContent).toContain('No project in this workspace has goals yet.');
+    expect(root.querySelector('[data-testid="workspace-goals-meta"]')!.textContent).toContain('0 goals');
   });
 
   it('opens the chosen goal on its project Goals page', async () => {

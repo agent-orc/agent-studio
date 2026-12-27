@@ -1585,7 +1585,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         var detail = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new TaskServerException((int)response.StatusCode, $"Artifact fetch failed: {Trim(detail)}");
+            throw new TaskServerException((int)response.StatusCode, ArtifactReadFailure("Artifact fetch", response.StatusCode, detail));
         return JsonSerializer.Deserialize<Contract.ArtifactContentDto>(detail, Json);
     }
 
@@ -1596,9 +1596,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             $"/api/v1/runs/{Uri.EscapeDataString(runId)}/artifacts", ct);
         var detail = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new TaskServerException((int)response.StatusCode, $"Artifact list failed: {Trim(detail)}");
+            throw new TaskServerException((int)response.StatusCode, ArtifactReadFailure("Artifact list", response.StatusCode, detail));
         return JsonSerializer.Deserialize<Contract.ArtifactDto[]>(detail, Json) ?? [];
     }
+
+    /// <summary>Names the status even when the answer has no body, as for a route the server does not have.</summary>
+    private static string ArtifactReadFailure(string operation, HttpStatusCode status, string detail)
+        => $"{operation} failed (HTTP {(int)status})"
+           + (string.IsNullOrWhiteSpace(detail) ? string.Empty : $": {Trim(detail)}");
 
     /// <summary>
     /// AGT-3063: a shadow orchestrator decision call queued on the monolith
@@ -2345,11 +2350,29 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         // before completion.
         var authority = OutboxAuthority(req.TaskKey);
         var files = new List<string>();
+        if (req.Artifacts.Count > 1)
+        {
+            var package = await PostJsonAsync<Contract.ArtifactPackageRequest, Contract.ArtifactPackageResponse>(
+                $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts/package",
+                new Contract.ArtifactPackageRequest(
+                    req.Artifacts.Select(artifact =>
+                    {
+                        var sha = artifact.Sha256 ?? Convert.ToHexString(
+                            SHA256.HashData(Convert.FromBase64String(artifact.ContentBase64))).ToLowerInvariant();
+                        return new Contract.ArtifactPackageFile(
+                            $"art_{Guid.NewGuid():N}", artifact.Path, MediaType(artifact.Path),
+                            artifact.ContentBase64, sha, ArtifactKey(authority.RunId, artifact.Path, sha));
+                    }).ToList(),
+                    authority.Fence, authority.RunnerId, authority.InstanceId, authority.LeaseId),
+                ct) ?? throw new TaskServerException(502, "Task Server returned an empty artifact package acknowledgement.");
+            return new ArtifactIngestResponse(req.TaskKey, package.Stored.Count, package.Stored.ToList(),
+                Refused: package.Refused.ToList());
+        }
         foreach (var artifact in req.Artifacts)
         {
             var bytes = Convert.FromBase64String(artifact.ContentBase64);
             var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-            var key = $"runner-artifact:{authority.RunId}:{artifact.Path}:{sha}";
+            var key = ArtifactKey(authority.RunId, artifact.Path, sha);
             if (bytes.Length > ArtifactChunkBytes)
             {
                 await UploadArtifactChunksAsync(authority, artifact.Path, bytes, sha, key, ct);
@@ -2386,6 +2409,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 ? "generated"
                 : $"degraded:{finalization.Error ?? "summary retry budget exhausted"}");
     }
+
+    /// <summary>The same for a file sent alone and in a package, so neither stores a second copy.</summary>
+    private static string ArtifactKey(string runId, string path, string sha) => $"runner-artifact:{runId}:{path}:{sha}";
+
+    /// <summary>A larger file travels alone; the versioned plane sends it in chunks.</summary>
+    internal long LargestPackagedFileBytes
+        => _useV1 ? ArtifactChunkBytes : Contract.ArtifactPackageProtocol.MaxContentBytes;
 
     private async Task UploadArtifactChunksAsync(
         RunOutboxAuthority authority, string path, byte[] bytes,

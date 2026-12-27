@@ -50,7 +50,7 @@ public sealed partial class DecisionDeskReadTests
     }
 
     [Fact]
-    public async Task PersonStep_Pending_approval_links_the_exact_request_and_observes_its_outcome()
+    public async Task PersonStep_Pending_approval_is_decided_in_place_and_observes_its_outcome()
     {
         using var factory = Build(networked: true);
         var security = factory.Services.GetRequiredService<AccessSecurityStore>();
@@ -66,12 +66,15 @@ public sealed partial class DecisionDeskReadTests
         var listed = Assert.Single((await Body(response))["items"]!.AsArray(), item => Value(item!, "id") == occurrence)!;
         Assert.True(listed["isDecision"]!.GetValue<bool>());
         Assert.False(listed["canDismiss"]!.GetValue<bool>());
+        // The row says what the request does; the agent's own words stay inside the request.
+        Assert.Equal("Add or remove a host of this workspace", Value(listed, "title"));
+        Assert.DoesNotContain("Prepare the fixture coding host.", listed.ToJsonString());
 
         var query = new DecisionDeskQuery(occurrence, "attention", occurrence, Project: null);
         using var detail = await http.PostAsJsonAsync(Route, query);
         var step = (await Body(detail))["personStep"]!;
         Assert.Contains(approval.Id, Value(step, "subject"));
-        Assert.Equal($"/workspace/settings/access?approval={approval.Id}", Value(step["surface"]!, "href"));
+        Assert.Null(step["surface"]);
         Assert.Equal("required", Value(step, "status"));
         Assert.True(step["canAct"]!.GetValue<bool>());
 

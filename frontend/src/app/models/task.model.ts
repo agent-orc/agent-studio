@@ -516,7 +516,7 @@ export interface PickupHoldStatus {
   classification?: 'satisfiable-soon' | 'stalled' | 'unsatisfiable' | string;
   /**
    * `dependency-gate` | `dispatch-rejection` |
-   * `crash-backoff` | `pickup-policy` | `host-capability-missing`.
+   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait`.
    */
   mechanism: string;
   /** The specific reason, in one operator-facing sentence. */
@@ -843,7 +843,7 @@ export interface TaskInfo {
    * count - the commit total derives strictly from `commits[]` (SSOT).
    */
   codeActivityDetected?: boolean;
-  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as a ⏳ badge. */
+  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as an hourglass badge. */
   pendingIntent?: PendingIntent | null;
   /** Durable question that caused a NeedsInput completion or queued steer. */
   needsInput?: NeedsInputStatus | null;
@@ -1182,6 +1182,23 @@ export interface TaskOutcomeIssue {
 }
 
 /**
+ * AGT-5478: a host gets no new coding work because the environment preparation
+ * of several cards failed there. Mirrors the backend `HostCodingPause` record.
+ */
+export interface HostCodingPause {
+  host: string;
+  /** `awaits-card`: the time is over and the next claim gets one card; `tests-card`: that card is preparing. */
+  state: 'paused' | 'awaits-card' | 'tests-card';
+  /** Why the host is paused, in one sentence. */
+  reason: string;
+  startedAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  cards: readonly { taskKey: string; failedAt: string; reason: string }[];
+  testCard?: string | null;
+}
+
+/**
  * One entry returned by GET /api/clients. Keep in sync with the backend
  * `ClientSummary` record.
  */
@@ -1203,6 +1220,8 @@ export interface ClientSummary {
   runnerGitCheckedAt?: string | null;
   runnerProjectPreflights?: RunnerProjectPreflight[];
   drainRequestedAt?: string | null;
+  /** AGT-5478: the pause after failed environment preparations of several cards. */
+  codingPause?: HostCodingPause | null;
   retireRequestedAt?: string | null;
   runnerDaemonState?: 'running' | 'read-only' | 'stopped' | null;
   runnerLastClaimAt?: string | null;
@@ -2355,13 +2374,14 @@ export interface TaskLiveQueue {
    * AGT-3094: `reviewing` while a review executor holds the ReviewAttempt lease,
    * `retry-scheduled` while a lost review waits for its automatic retry (AGT-3690),
    * `stalled` when nothing will review the delivery without an operator,
-   * `integration` after review passes, else `queued`.
+   * `integration` after review passes, `capacity-wait` while a claimed run has
+   * no provider sign-in yet (AGT-5481), else `queued`.
    * Absent on payloads from older servers; read it as `queued`.
    */
   state?: TaskLiveQueueState;
   /** Executor holding the review lease; set only while `reviewing`. */
   executorId?: string | null;
-  /** UTC instant the review lease was acquired; set only while `reviewing`. */
+  /** UTC instant the review lease was acquired (`reviewing`) or the sign-in wait began (`capacity-wait`). */
   since?: string | null;
   /** Terminal review outcome token behind a `stalled` or retrying review. */
   outcome?: string | null;
@@ -2393,7 +2413,7 @@ export interface TaskLiveReviewUnclaimable {
  * AGT-3690: `retry-scheduled` is a review attempt that was lost (see `lost`)
  * while its automatic retry is due (see `retry`).
  */
-export type TaskLiveQueueState = 'queued' | 'reviewing' | 'stalled' | 'integration' | 'retry-scheduled';
+export type TaskLiveQueueState = 'queued' | 'reviewing' | 'stalled' | 'integration' | 'retry-scheduled' | 'capacity-wait';
 
 /** AGT-3690: the cause of a lost review attempt, as the card names it. */
 export interface TaskLiveReviewLoss {

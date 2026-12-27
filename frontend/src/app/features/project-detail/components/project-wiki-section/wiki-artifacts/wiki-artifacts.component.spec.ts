@@ -189,6 +189,25 @@ describe('WikiArtifactsComponent (AGT-5178)', () => {
     expect(root.querySelector('[data-testid="wiki-artifact-proposal-create"]')).not.toBeNull();
   });
 
+  it.each([
+    ['the error code of a JSON body', '{"error":"artifact-not-found"}', 'artifact-not-found'],
+    ['the message of a JSON body before its code', '{"error":"artifact-not-found","message":"No such version."}', 'No such version.'],
+    ['a short plain text', 'Gateway timed out', 'Gateway timed out'],
+    ['the fallback for a long plain text', 'x'.repeat(200), 'This version could not be loaded.'],
+    ['the fallback for JSON without a message', '{"status":404}', 'This version could not be loaded.'],
+    ['the fallback for an HTML page', '<html><body>502</body></html>', 'This version could not be loaded.'],
+  ])('shows %s when a version cannot be read (AGT-5441)', async (_case, body, expected) => {
+    const { fixture, http, root } = await setup();
+    root.querySelector<HTMLButtonElement>('[data-testid="wiki-artifact-row-release-board"]')!.click();
+    await settle(fixture);
+    http.expectOne('/api/projects/Demo/artifacts/release-board/versions').flush(VERSIONS);
+    await settle(fixture);
+    http.expectOne('/api/projects/Demo/artifacts/release-board/versions/2').flush(body, { status: 404, statusText: 'Not Found' });
+    await settle(fixture);
+
+    expect(root.querySelector('[data-testid="wiki-artifact-viewer-error"]')!.textContent!.trim()).toBe(expected);
+  });
+
 });
 
 describe('normalizeDocsFolder (AGT-5178)', () => {

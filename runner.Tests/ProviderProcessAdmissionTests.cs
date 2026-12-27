@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -97,6 +98,33 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         {
             foreach (var lease in heavy.Concat(chats)) lease.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task ALimitedWaitEndsAfterTenMinutesAndAnUnlimitedWaitGoesOn()
+    {
+        Directory.CreateDirectory(_root);
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(Path.Combine(_root, ".codex"), Path.Combine(_root, ".claude"), clock);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var limited = pool.AcquireAsync("codex", true, null, timeout.Token, maximumWait: TimeSpan.FromMinutes(10));
+        var unlimited = pool.AcquireAsync("codex", true, null, timeout.Token);
+
+        clock.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromMilliseconds(1));
+        await Task.Delay(50, timeout.Token);
+        Assert.False(limited.IsCompleted);
+
+        while (!limited.IsCompleted)
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            clock.Advance(TimeSpan.FromMilliseconds(250));
+            await Task.Delay(10, timeout.Token);
+        }
+        var expired = await Assert.ThrowsAsync<ProviderProcessWaitExpiredException>(() => limited);
+        Assert.Equal("codex-sign-in-required", expired.Reason);
+        Assert.False(unlimited.IsCompleted);
+        await timeout.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unlimited);
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

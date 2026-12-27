@@ -301,6 +301,9 @@ public sealed class OrchestratorContextStoreTests
             RunId = $"team-member:{workspace.WorkspaceId}:chat:project:Agent Studio:http_user",
             Decisions = [new("DEC-AGT-1", "upward-only", "@lead", null)],
             Noted = new(workspace.WorkspaceId, "member-1", ["N-17", "N-20"]),
+            Verdict = new("Ship it.", "yes", "release"),
+            Opinion = new("second-opinion", user.TurnId, "DEC-AGT-1", 2),
+            SendContext = """{"navigationContext":{"currentPage":"board"}}""",
         };
         var turnsPath = "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns";
         using var invalidReceipt = await client.PostAsJsonAsync(turnsPath,
@@ -318,6 +321,10 @@ public sealed class OrchestratorContextStoreTests
         using var receiptConflict = await client.PostAsJsonAsync(turnsPath,
             new AppendOrchestratorContextTurnRequest(memberReply with { Noted = memberReply.Noted! with { NoteIds = ["N-31"] } }));
         Assert.Equal(System.Net.HttpStatusCode.Conflict, receiptConflict.StatusCode);
+
+        using var verdictConflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Verdict = new("Wait.", "no") }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, verdictConflict.StatusCode);
 
         var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(turnsPath);
         Assert.Equal(2, transcript!.Turns.Count);

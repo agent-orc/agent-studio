@@ -3,7 +3,9 @@
     <div>
       <h2 id="goal-journal-title">Journal</h2>
       <p class="journal__meta" data-testid="goal-journal-count">
-        @if (filter() === 'all') { {{ entries().length }} entries loaded } @else { {{ shown().length }} of {{ entries().length }} loaded entries }
+        @if (!loading() && (!error() || entries().length)) {
+          @if (filter() === 'all') { {{ entries().length }} entries loaded } @else { {{ shown().length }} of {{ entries().length }} loaded entries }
+        }
       </p>
     </div>
     <app-segmented-control [options]="filters" [value]="filter()" ariaLabel="Journal kind" (valueChange)="filter.set($event)" />

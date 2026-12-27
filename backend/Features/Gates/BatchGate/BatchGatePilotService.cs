@@ -83,6 +83,8 @@ public sealed partial class BatchGatePilotService
     internal Action<string>? AfterMemberMoveForTesting { get; set; }
     // AGT-3562: a hold before the reservation that ignores the lease deadline.
     internal Func<BatchGateManifest, Task>? BeforeReservationForTesting { get; set; }
+    /// <summary>Runs once the flight was granted its reservation, before the flight records it.</summary>
+    internal Func<BatchGateManifest, Task>? AfterReservationForTesting { get; set; }
     // AGT-3755: holds a tick after it took the tick lock.
     internal Func<Task>? DuringTickForTesting { get; set; }
 
@@ -1797,6 +1799,8 @@ public sealed partial class BatchGatePilotService
             return;
         }
         using var reservation = acquired;
+        if (flight is not null && AfterReservationForTesting is { } granted)
+            await granted(manifest).ConfigureAwait(false);
         HoldReservation(flight, acquired);
         // A flight whose claim expired while it waited must not take the lease.
         if (!AdvanceFlight(flight, BatchFlightStage.Assembling)) return;

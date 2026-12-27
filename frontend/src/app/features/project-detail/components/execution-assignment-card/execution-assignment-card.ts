@@ -1,4 +1,6 @@
 import { hostStatusIndicatorTone } from '../../../remote-hosts/models/remote-host.model';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
@@ -65,7 +67,7 @@ export function probeCheckTone(state: ProbeState): StatusTone {
 @Component({
   selector: 'app-execution-assignment-card',
   standalone: true,
-  imports: [StatusIndicatorComponent, SegmentedControlComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, StatusIndicatorComponent, SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './execution-assignment-card.html',
   styleUrl: './execution-assignment-card.scss',

@@ -1254,8 +1254,8 @@ Team member principals (PT-2, PT-D10 option B) use the same identity store and
 operator policy step. Each activated team member has an `opa_teamMember_*` service
 account of origin `teamMember`, linked to its role descriptor and workspace.
 Activation issues one T1 standing grant for its descriptor operations and
-project scope for seven days; deactivation revokes the grant and every
-occurrence session.
+project scope for the team duration of the workspace (seven days by default);
+deactivation revokes the grant and every occurrence session.
 The platform mints an `oas.*` session for one occurrence id, valid for at most
 30 minutes. Calls must carry the matching `X-TeamMember-Occurrence-Id`; the actor
 is `team member:<id>/session:<sid>` and `delegatedBy` names the activating Owner.
@@ -1270,8 +1270,9 @@ step-up. It disables every team member principal in that workspace, revokes all
 their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
 `team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
-Owner step-up and renews the live grants of every active team member for seven
-days; an expired grant is replaced. The answer has `grants` and `skipped`. A
+Owner step-up and renews the live grants of every active team member for the
+team duration; an expired grant is replaced and a paused grant continues. The
+answer has `grants` and `skipped`. A
 member without an enabled access identity does not stop the others: `skipped`
 lists it as `{ instanceId, displayName, roleTitle, reason }` with the reason
 `team-member-principal-not-found`, and the list is empty when every member has
@@ -1279,9 +1280,31 @@ one. Renewal neither creates nor enables an identity; deactivate and activate
 the member to get one. When no member has an identity, the route answers `404
 team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
-team member records; an account that already has an id keeps it. The SM-2 End
-all operator access action also disables team member principals and revokes
-their sessions and grants.
+team member records; an account that already has an id keeps it.
+
+`GET .../team-members/brief` and its details
+`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`workspace.read` as the other team member reads do; they return only goals,
+card titles and documents of projects the person may read, no grant ids, and
+whether the person is the Owner who may renew.
+
+The SM-2 End all operator access action also disables team member principals
+and revokes their sessions and grants.
+
+The Owner sets the team duration with one fresh step-up for exactly that choice:
+`PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,
+and renews every active team member in the same save (AGT-5466). Its answer has
+the same `grants` and `skipped`, and it saves the choice even when no member has
+an access identity. The 30-day
+maximum of operator agent grants does not change. A grant with `until-ended`
+has the state `paused` once its member completed no run for 30 days. The
+deadline is in the grant's `expiresAt`, so admission stops there even while no
+sweep runs. The IAM audit records the choice as
+`team-member.grants.set-duration` (actor, `duration`, `previous`, `grantIds`),
+a pause as `standing-grant.pause` (actor `system`, `lastRunAt`) and the
+continuation as `standing-grant.continue`. Stop all, deactivation and the kill
+switch end such a grant at once. See
+[Duration of team rights](../../system/contracts/team-definition.md#duration-of-team-rights).
 
 ### Operator kill switch (security model SM-2)
 
@@ -1416,21 +1439,36 @@ with step-up; an optional push notification only links there).
   answers the same `approvalId`. One session holds at most 20 open (pending
   or approved) requests; the next answers 429 `approval-queue-full`. A body
   too large to digest in full (over 16 MB) answers 403 `approval-unbindable`.
-- **What the Owner sees.** The operation and its tier, the request line
+- **What the Owner reads first (AGT-5467).** `explanation` says in plain
+  words what the request does: `sentence` ("Delete card AGT-12"), `effect`,
+  `undo` ("Can be undone: yes, by moving the card back."), and
+  `contentNotice`. Studio writes them from the texts of the operation in
+  `OperatorApprovalTexts` and fills in names only from the bound method,
+  path, query, body, and target, never from the agent's reason or another
+  free text. A value that is no clear name (markup, a second sentence, a
+  field named twice) is left out, and a cut body lends no value at all.
+  `contentNotice` says when content is cut, hidden, or left out; the pages
+  show it next to the approve button, and it is `null` when everything is
+  shown. The agent's reason stands apart as its own words. The request
+  itself is below **Show the request**. An operation that can wait for the
+  Owner needs texts; `OperatorApprovalExplanationTests` fails without them.
+- **What the request shows.** The operation and its tier, the request line
   (method, path, query), the parameters (the JSON body indented, with the
   values of secret-like fields such as `value`, `token`, `password`, `key`,
-  or `credential` masked, other bodies through the credential redactor), the
+  or `credential` masked, reference names such as `cardKey` or
+  `idempotencyKey` readable, other bodies through the credential redactor), the
   parameter digest, the target (project and task), the session actor
   `operator-agent:<id>/session:<sid>`, the instruction source, and the
   agent's stated reason. The agent states the source in
   `X-Operator-Instruction-Source` (`owner-chat`, `card`, `repository-file`,
   `web-page`, or `log`; anything else is recorded as `unstated`) and the
-  reason in `X-Operator-Reason` (percent-encoded UTF-8, at most 500
-  characters). Every source except `owner-chat` is shown as untrusted
+  reason in `X-Operator-Reason` (percent-encoded UTF-8; a longer reason is
+  cut to 500 characters, ends with an ellipsis, and sets `contentNotice`). Every source except `owner-chat` is shown as untrusted
   content that can propose but never authorize. The masked view is for
   review only; the digest binds the exact bytes.
 - **Deciding.** Only an active Owner approves or rejects, in Settings →
-  Access → Waiting requests. Each decision consumes a fresh step-up
+  Access → Waiting requests, in the Decision Desk, or on the phone page. Each
+  decision consumes a fresh step-up
   (`POST /api/auth/step-up` within the five minutes before, single use) for
   exactly this decision and its note; without one the decision is refused with
   403 `step-up-required`, with one for something else with 403
@@ -1479,7 +1517,7 @@ with step-up; an optional push notification only links there).
 
   | Method and route | Permission | Body and answer |
   |---|---|---|
-  | `GET /api/auth/iam/operator-approvals?principalId=<opa id>` | `access.read` | Answers every approval, newest first: `id` (`apr_*`), `principalId`, `principalName`, `sessionId`, `actor`, `delegatedBy`, `operation`, `operationTitle`, `tier`, `method`, `path`, `query`, `parameters`, `parameterDigest`, `target`, `instructionSource`, `reason`, `requestedAt`, `expiresAt`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, or `cancelled`), `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`, `usedAt`, `resultStatus`, `cancelledAt`, and `cancelReason`. |
+  | `GET /api/auth/iam/operator-approvals?principalId=<opa id>` | `access.read` | Answers every approval, newest first: `id` (`apr_*`), `principalId`, `principalName`, `sessionId`, `actor`, `delegatedBy`, `operation`, `operationTitle`, `tier`, `method`, `path`, `query`, `parameters`, `parameterDigest`, `target`, `instructionSource`, `reason`, `requestedAt`, `expiresAt`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, or `cancelled`), `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`, `usedAt`, `resultStatus`, `cancelledAt`, `cancelReason`, and `explanation` (`sentence`, `effect`, `undo`, `contentNotice`). |
   | `POST /api/auth/iam/operator-approvals/{id}/approve` | `access.manage`, active Owner, fresh step-up | Takes optional `note` (at most 500 characters). Answers the approval. Refusals: 403 `owner-required`, `step-up-required`, `step-up-other-action`, or `human-session-required`; 404 `approval-not-found`; 409 `approval-expired`, `approval-decided`, `approval-cancelled`, or `approval-used`; 400 `invalid-note`. |
   | `POST /api/auth/iam/operator-approvals/{id}/reject` | `access.manage`, active Owner, fresh step-up | As approve. |
   | `POST /api/auth/iam/operator-approvals/decide` | `access.manage`, active Owner's Studio session; a fresh step-up when any named request is decided at `second-factor` | Decides several waiting requests at once (AGT-4748). Takes `approve` (`true` or `false`, required) and `items` (1 to 100 `{ id, note? }`, each id at most once). A request that is no longer waiting is answered with its refusal and does not block the others. If any request to decide needs a second factor, one step-up for exactly this list covers them all and is spent once; without it nothing is decided (403 `step-up-required`), and with one for another list neither (403 `step-up-other-action`). Each decision gets its own audit entry with `bulkSize`. Answers one outcome per item in request order: `id`, `approval` (the decided approval or `null`), `error`, and `message` (for example `approval-not-found`, `approval-decided`, `approval-expired`). Refusals: 400 `invalid-approval-decisions`, `duplicate-approval-decision`, or `invalid-note`; 403 `owner-required`, `step-up-required`, `step-up-other-action`, or `human-session-required`. |

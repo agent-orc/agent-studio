@@ -492,6 +492,26 @@ describe('RemoteHostsService client registry hydration', () => {
     http.verify();
   });
 
+  it('ends a coding pause through the resume action and reads the open host back', () => {
+    TestBed.configureTestingModule({ providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()] });
+    const svc = TestBed.inject(RemoteHostsService);
+    svc.hosts.set([seedRemoteHosts(0)[0], knownRunner()]);
+    const http = TestBed.inject(HttpTestingController);
+    const client = { id: 'agent-runner-01', displayName: 'agent-runner-01', kind: 'service',
+      registeredAt: new Date().toISOString(), lastSeenAt: null };
+    const pause = { host: 'agent-runner-01', state: 'paused', reason: '3 different cards failed.',
+      startedAt: '2026-12-27T11:20:00Z', endsAt: '2026-12-27T11:30:00Z', durationMinutes: 10, cards: [] };
+    const runner = () => svc.hosts().find(host => host.id === 'agent-runner-01');
+    svc.reload();
+    http.expectOne('/api/clients').flush([{ ...client, codingPause: pause }]);
+    expect(runner()?.codingPause).toEqual(pause);
+
+    svc.resume('agent-runner-01');
+    http.expectOne({ method: 'POST', url: '/api/clients/agent-runner-01/resume' }).flush(client);
+    http.expectOne('/api/clients').flush([client]);
+    expect(runner()?.codingPause).toBeNull();
+  });
+
   it('persists drain through the lifecycle API before reloading', () => {
     TestBed.configureTestingModule({ providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()] });
     const svc = TestBed.inject(RemoteHostsService);

@@ -1,11 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { ChatComponent } from 'coding-agent-chat/composer';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrchestratorChatAttachmentsDirective } from './orchestrator-side-sheet.attachments';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
 
@@ -44,14 +44,9 @@ describe('OrchestratorSideSheetComponent attachments', () => {
   }
 
   const tick = () => new Promise(resolve => setTimeout(resolve));
-  /** The first send loads the lazy send-body chunk, so the upload starts a few ticks later. */
-  async function nextUpload(http: HttpTestingController) {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const [request] = http.match(UPLOAD);
-      if (request) return request;
-      await tick();
-    }
-    return http.expectOne(UPLOAD);
+  /** The first send loads the lazy send-body chunk. On a busy host that takes longer than any fixed number of ticks. */
+  function nextUpload(http: HttpTestingController): Promise<TestRequest> {
+    return vi.waitFor(() => http.expectOne(UPLOAD), { timeout: 15_000, interval: 5 });
   }
 
   it('stages a pasted image as a draft, uploads it on send and puts its path in the turn body', async () => {

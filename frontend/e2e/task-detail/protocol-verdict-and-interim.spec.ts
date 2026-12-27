@@ -209,8 +209,8 @@ test.describe('Protocol pane - verdict chip + interim status', () => {
     const duration = page.getByTestId('protocol-verdict-duration');
     await expect(duration).toBeVisible();
     await expect(duration).toContainText('4 min');
-    // Icon affordance: a clock glyph sits before the value.
-    await expect(duration).toContainText('⏱');
+    // Icon affordance: a clock icon sits before the value.
+    await expect(duration.locator('app-icon[data-icon="clock"]')).toBeVisible();
 
     // The Status section (heading + Result/Duration list) must not appear in
     // the rendered markdown body — that is the whole point of the collapse.
