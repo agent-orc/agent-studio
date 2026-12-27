@@ -512,9 +512,9 @@ for (const theme of ['light', 'dark'] as const) {
     mkdirSync(RESULTS_DIR, { recursive: true });
     const shoot = async (name: string) => {
       await expectFits(page);
-      // The sheet rises for 0.22 s; capture its resting place.
+      // The sheet rises for 0.22 s; capture its resting place. An animation of a removed element is cancelled.
       await page.evaluate(() => Promise.all(document.getAnimations()
-        .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)));
+        .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
       await page.screenshot({ path: path.join(RESULTS_DIR, `${name}--${theme}.png`) });
     };
     const question = (id: string) => open(page, '/#/m/decide/' + encodeURIComponent(id));

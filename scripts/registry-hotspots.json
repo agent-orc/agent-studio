@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "docs/operations/operator-api.md",
+      "status": "measured-backlog",
+      "strategy": "Every card that adds an operator route or attention field documents it here. Split by feature into linked pages under docs/operations/operator-api/: capacity with the shared Claude limit, runner hosts with claim decisions and queue evidence, attention with the Needs you and Decision Desk reads and decisions, and deploy preflight with batch triage. Keep studio-op, access and confirmation levels, and the route index in operator-api.md, with links at the existing headings.",
+      "lines": 975,
+      "bytes": 61432
+    },
+    {
       "path": "docs/operations/goals.md",
       "status": "measured-backlog",
       "strategy": "Split the goal lifecycle and state policy, journal and team-lead operation, and API and UI reference into linked feature-owned documents. Retain the Goals overview as the entry point.",
