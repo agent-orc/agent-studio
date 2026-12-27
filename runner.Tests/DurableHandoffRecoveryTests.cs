@@ -383,8 +383,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload("Done", null), WebJson));
 
         var hook = Path.Combine(origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'Temporary receiver failure' >&2\nexit 1\n");
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(hook, "#!/bin/sh\necho 'Temporary receiver failure' >&2\nexit 1\n");
         var handler = new RecordingHandler(loseFirstCompletionAcknowledgement: alwaysRefuse);
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
         using var client = new TaskServerClient(http, "runner-a", usesDurableTaskServer: true);

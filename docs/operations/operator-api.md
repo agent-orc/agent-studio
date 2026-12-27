@@ -249,6 +249,36 @@ event carries the provider, window and reset in `reason`, with a link to
 hour, and a new event starts a distribution round at once. See
 [Distribution rounds](../system/contracts/model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
 
+## Shared Claude limit
+
+`/api/cli/quota/claude-parallel-limit` (AGT-5482) holds how many heavy Claude
+attempts may hold a lease at the same time per Claude sign-in. The limit counts
+coding runs and reviews on all hosts together.
+
+| Route | Right | Body |
+|---|---|---|
+| `GET` | `workspace.read` | None |
+| `PUT` | `workspace.settings.write`, as for `PUT /api/cli/quota/caps` | `{ "limit": 12 }`, or `{ "limit": null }` for no shared limit |
+
+Both answer with:
+
+| Field | Content |
+|---|---|
+| `limit` | The value in force. `null` means no shared limit. Without a stored value it is 6. |
+| `activeAttempts` | Coding and review leases on Claude that are live now, over all hosts and sign-ins. |
+| `defaultLimit`, `minLimit`, `maxLimit` | 6, 1 and 40. |
+| `canChange` | Whether the caller may use `PUT`. |
+
+`PUT` accepts a whole number from 1 to 40 or an explicit `null`. Any other
+value, and a body without `limit`, answers 400 with the allowed range in `error`
+and leaves the stored value as it is. A caller without the right gets 403. A
+change applies to the next claim and ends no run: after a lower value, new
+claims wait until the count is below it. Each change writes one
+`claude-parallel-limit-set` entry with the actor, `previous` and `limit` to the
+control-plane audit log; without that entry the change is taken back. Saving the
+value in force again writes nothing. The limit inside each host is separate, see
+[Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
+
 ## Now
 
 `GET /api/operator/now` (AGT-5398) answers the Now page of the
@@ -366,6 +396,16 @@ like the rest of the installation-wide runner facts. The answer is
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
   health drain Studio holds reads `unavailable`.
+
+- `codingPause`: the pause of the host after failed environment preparations,
+  or null. It has `host`, `state` (`paused`; `awaits-card` when the time is over
+  and the next claim gets one card; `tests-card` while that card prepares),
+  `reason` in one sentence, `startedAt`, `endsAt`, `durationMinutes`, `cards[]`
+  (`taskKey`, `failedAt`, `reason`) and `testCard`. See
+  [Pause of a host after failed preparations](remote-hosts.md#pause-of-a-host-after-failed-preparations).
+
+`GET /api/clients` and `GET /api/clients/{id}/drain-status` return the same
+`codingPause`; `POST /api/clients/{id}/resume` ends it.
 
 The same optional `claimHold` is returned by
 `GET /api/clients/{id}/drain-status`. It is independent of the drain flags

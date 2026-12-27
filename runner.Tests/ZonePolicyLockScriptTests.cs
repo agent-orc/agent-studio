@@ -121,8 +121,6 @@ public sealed class ZonePolicyLockScriptTests : IDisposable
 
     private static void WriteExecutable(string path, string content)
     {
-        File.WriteAllText(path, content);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(path, content);
     }
 }

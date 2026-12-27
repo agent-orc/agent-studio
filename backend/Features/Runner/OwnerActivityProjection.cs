@@ -1,35 +1,25 @@
+using System.Text.Json.Serialization;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 
 namespace AgentStudio.Runner;
 
-/// <summary>Read-only cross-project projection of durable owner activity.</summary>
+/// <summary>
+/// Read-only cross-project projection of durable owner activity: rows of the
+/// timelines and of the Dossier decisions.
+/// </summary>
 public static class OwnerActivityProjection
 {
     public sealed record Entry(
         string Project, string? WatchPath, DateTime Ts, string Kind,
         string Topic, string Summary, string? Reasoning, string? JobId,
-        string? DossierId);
-
-    /// <summary>
-    /// Owner rows of the timeline and of the Dossier decisions.
-    /// <paramref name="dossiers"/> answers from the published Wiki snapshot: a
-    /// live catalogue resolved the Wiki source and walked docs/ of every
-    /// project on each feed poll, about 50 Git processes per request (AGT-3793).
-    /// </summary>
-    public static List<Entry> Read(
-        IEnumerable<TaskInfo> tasks, TimelineLog timeline,
-        Func<string, IEnumerable<WorkbenchListItem>> dossiers, IReadOnlySet<string> allowedProjects)
+        string? DossierId) : IFeedRow
     {
-        var entries = new List<Entry>();
-        foreach (var task in tasks.Where(task => !task.Fixture && allowedProjects.Contains(task.ProjectName)))
-            entries.AddRange(FromTimeline(task, timeline.ReadAll(task.FolderPath)));
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Truncated { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TextId { get; init; }
 
-        foreach (var project in allowedProjects)
-            foreach (var dossier in dossiers(project))
-                if (FromDossier(project, dossier) is { } entry) entries.Add(entry);
-
-        return entries.OrderByDescending(entry => entry.Ts).Take(500).ToList();
+        IFeedRow IFeedRow.Shortened(string summary, string? reasoning, string textId)
+            => this with { Summary = summary, Reasoning = reasoning, Truncated = true, TextId = textId };
     }
 
     public static IEnumerable<Entry> FromTimeline(TaskInfo task, IEnumerable<TimelineEvent> events)

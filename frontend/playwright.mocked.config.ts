@@ -45,6 +45,7 @@ export default defineConfig({
       '**/settings/elevated-sessions.spec.ts',
       '**/orchestrator/chat-structured-question.spec.ts',
       '**/orchestrator/chat-attachments.spec.ts',
+      '**/orchestrator/orchestrator-feed-main-view.spec.ts',
       '**/workspace/deployment-dashboard.spec.ts',
       '**/workspace/structure-view.spec.ts',
       '**/workspace/structure-live.spec.ts',

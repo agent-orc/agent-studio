@@ -172,6 +172,8 @@ public sealed partial class AttemptAuthorityService
     private readonly Func<DateTime> _utcNow;
     private readonly IAtomicJsonFileWriter _writer;
     private readonly Func<string, string> _readArchiveText;
+    /// <summary>Holds the shared Claude limit; null for offline tools, which use the default.</summary>
+    private readonly ModelSelectionPolicyStore? _policy;
     private readonly int _terminalRetentionCount;
     private readonly bool _useJournal;
     private readonly Dictionary<string, string> _recordHashes = new(StringComparer.Ordinal);
@@ -277,9 +279,11 @@ public sealed partial class AttemptAuthorityService
         IConfiguration configuration,
         ILogger<AttemptAuthorityService> logger,
         Func<DateTime>? utcNow = null,
-        IAtomicJsonFileWriter? writer = null)
+        IAtomicJsonFileWriter? writer = null,
+        ModelSelectionPolicyStore? policy = null)
         : this(configuration, logger, utcNow, writer, File.ReadAllText, suppressStartupWrites: false)
     {
+        _policy = policy;
     }
 
     /// <summary>
@@ -553,6 +557,7 @@ public sealed partial class AttemptAuthorityService
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
 
+        var claudeLimit = ClaudeLimit(providerUse);
         // A new lease supersedes the reviewed delivery, so it is ordered against
         // a review-driven publication the same way successor review creation is
         // (AGT-3091): strictly before (the push is refused) or after.
@@ -578,9 +583,9 @@ public sealed partial class AttemptAuthorityService
                         : $"Task '{Normalize(taskKey)}' is leased by '{current.Lease!.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
                     RunAttempt: ToDto(current));
             }
-            if (providerUse is not null && !HasClaudeRoomLocked(providerUse, now))
+            if (providerUse is not null && ClaudeRefusalLocked(providerUse, claudeLimit, now) is { } claudeRefusal)
                 return new AttemptWriteResult(
-                    AttemptWriteStatus.ClaudeParallelCap, string.Empty, ClaudeParallelCap.Reason);
+                    AttemptWriteStatus.ClaudeParallelCap, string.Empty, claudeRefusal);
 
             if (current is not null && !Terminal(current.State))
             {

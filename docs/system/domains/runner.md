@@ -272,6 +272,9 @@ Other eligible hosts can claim the card throughout. An operator lane move, a
 new continuation round or a changed continuation base clears the hold for
 the next pickup. The server keeps this state across restarts. Existing cards
 without a record start with the full budget.
+On the Studio API, failures of several different cards pause the host itself
+and leave no hold on the cards; see
+[Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 Standalone host reports omit held work permits for that host. Attempting to
 accept an earlier permit during the hold returns HTTP 409 with code
@@ -3937,8 +3940,9 @@ remain on the remote work branch, and the immutable delivery ref and commit
 become the queued follow-up's continuation base unless a newer base was already
 selected. The next claim consumes the prompt and starts from that delivery.
 
-A Ready card routed to Claude is skipped with `claude-parallel-cap` while six
-heavy Claude attempts hold a lease for the same sign-in on any host (AGT-5225).
+A Ready card routed to Claude is skipped with `claude-parallel-cap` while as many
+heavy Claude attempts as the shared limit allows (six by default, AGT-5482) hold
+a lease for the same sign-in on any host (AGT-5225).
 The refusal is recorded as a `quota_admission_decision` with
 `reasonCode: claude-parallel-cap`; its source names the claim path. The card
 shows the pickup hold `claude-parallel-cap`, "Waiting for a free Claude slot".

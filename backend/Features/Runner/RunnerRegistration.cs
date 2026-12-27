@@ -84,6 +84,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ReviewVerifyReceiptStore>();
         registrations.AddSingleton<RemoteDispatchRejectionStore>();
         registrations.AddSingleton<RemoteClaimDecisionLog>();
+        registrations.AddSingleton<HostPreparationPauses>();
         registrations.AddSingleton<RemoteQueueStarvationWatchdog>();
         registrations.AddSingleton<AutoReviewQueueStagnationWatchdog>();
         registrations.AddSingleton<ReviewClaimStallRecovery>();
@@ -165,6 +166,7 @@ internal static class RunnerRegistration
         // here until the owning runner picks it up on its next lease renewal.
         registrations.AddSingleton<RemoteRunStopRequestStore>();
         registrations.AddSingleton<SteeringFeedbackProjection>();
+        registrations.AddSingleton<OrchestratorFeedReader>();
         registrations.AddSingleton<ProviderRejectionContinuationService>();
         if (!TaskServerPlaneProxy.IsConfigured(hostConfiguration))
             registrations.AddSingleton<TaskServerCpuMonitor>();

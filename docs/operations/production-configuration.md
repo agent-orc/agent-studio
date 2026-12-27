@@ -463,6 +463,10 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>Runner:CompletionPendingIntervalSeconds</code> | <code>60</code> | Default | Default | Default | [CompletionPendingWatchdog.cs](../../backend/Features/Runner/CompletionPendingWatchdog.cs) |
 | <code>Runner:CompletionPendingThresholdMinutes</code> | <code>30</code> | Default | Default | Default | [PendingCompletionRecovery.cs](../../backend/Features/Runner/PendingCompletionRecovery.cs) |
 | <code>Runner:FollowUpStartWindowMs</code> | <code>1200</code> | Default | Default | Default | [TaskRunnerService.cs](../../backend/Features/Runner/TaskRunnerService.cs) |
+| <code>Runner:HostPreparationPause:FailedCards</code> | <code>3</code> | Default | Default | Default | [HostPreparationPauses.cs](../../backend/Features/Runner/HostPauses/HostPreparationPauses.cs) |
+| <code>Runner:HostPreparationPause:MaxPauseMinutes</code> | <code>60</code> | Default | Default | Default | [HostPreparationPauses.cs](../../backend/Features/Runner/HostPauses/HostPreparationPauses.cs) |
+| <code>Runner:HostPreparationPause:PauseMinutes</code> | <code>10</code> | Default | Default | Default | [HostPreparationPauses.cs](../../backend/Features/Runner/HostPauses/HostPreparationPauses.cs) |
+| <code>Runner:HostPreparationPause:WindowMinutes</code> | <code>30</code> | Default | Default | Default | [HostPreparationPauses.cs](../../backend/Features/Runner/HostPauses/HostPreparationPauses.cs) |
 | <code>Runner:LoadThrottle:CpuThresholdPercent</code> | <code>90</code> | Default | Default | Default | [SystemLoadThrottle.cs](../../backend/Features/Runner/SystemLoadThrottle.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Runner:LoadThrottle:SampleSeconds</code> | <code>15</code> | Default | Default | Default | [SystemLoadThrottle.cs](../../backend/Features/Runner/SystemLoadThrottle.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Runner:LoadThrottle:SustainedSeconds</code> | <code>60</code> | Default | Default | Default | [SystemLoadThrottle.cs](../../backend/Features/Runner/SystemLoadThrottle.cs), [appsettings.json](../../backend/appsettings.json) |
