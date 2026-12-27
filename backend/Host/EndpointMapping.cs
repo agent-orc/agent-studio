@@ -93,6 +93,7 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapOperatorNowEndpoints();
+        app.MapOperatorPushEndpoints();
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
@@ -155,6 +156,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
+        app.MapGreenDeployReleaseSettingEndpoints();
         app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();

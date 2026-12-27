@@ -1,6 +1,74 @@
+@use '../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
 :host {
-  display: grid;
-  place-content: center;
-  height: 100%;
-  text-align: center;
+  display: block;
+  min-height: 100%;
+  color: var(--studio-fg);
+  font-size: var(--studio-mobile-body);
+  line-height: 1.5;
+}
+
+.btn {
+  min-height: var(--studio-target-coarse-min);
+  font-family: inherit;
+  font-size: var(--studio-font-size-lg);
+  text-decoration: none;
+}
+
+.round { padding: var(--studio-spacing-6); }
+
+// The project in the bar. The picker is as high as a touch target without making the bar higher.
+.project {
+  position: relative;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
+.project--only {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project__select {
+  min-width: 0;
+  max-width: 220px;
+  height: var(--studio-target-coarse-min);
+  margin-block: calc(var(--studio-spacing-3) * -1);
+  margin-inline-start: calc(var(--studio-spacing-1) * -1);
+  padding: 0 var(--studio-spacing-5) 0 var(--studio-spacing-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+
+  &:hover { color: var(--studio-fg-strong); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -8px; }
+
+  option {
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg);
+  }
+}
+
+.project__arrow {
+  margin-inline-start: calc(var(--studio-spacing-5) * -1);
+  pointer-events: none;
+}
+
+@media (width < 768px) {
+  // The navigation covers the lowest part of the screen.
+  .round { padding: var(--studio-spacing-4) var(--studio-spacing-4) calc(var(--studio-spacing-6) * 3 + env(safe-area-inset-bottom)); }
 }

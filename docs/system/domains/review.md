@@ -58,6 +58,29 @@ time on a held delivery. The operator can submit a new delivery after resolving
 the cause, and its review receives a fresh budget. The existing stranding
 watchdog can surface the same hold on the escalation.
 
+## Build commands of a fast review
+
+A coding review in strategy `fast` runs only the build commands that its
+changed paths and selected tests need. `BuildCommandScope` applies the path
+scopes of the [integration compile check](pipeline.md): the `integrationBuild`
+map, or the built-in Studio map when the definition omits it.
+
+- A build that no changed path selects is left out.
+- A build command that calls `dotnet build` stays whenever the review runs a
+  `dotnet test` command with `--no-build`.
+- `bash scripts/check-release-build.sh` is left out when the scope of the
+  changed paths contains it and the integration step runs it for them. It stays
+  for a review deferred to the batch gate, for a repeated delivery, and before
+  the merge in a project with a `testSelection` map.
+- Every declared build stays when a path belongs to no scope, a document was
+  deleted, the project has no valid scope, or the delivery diff is unknown.
+  Strategies `balanced` and `strict` always keep every build.
+
+The plan lists each command it left out in `suiteSelection.omittedBuilds` with
+the reason, and the review report repeats the list in `suiteCoverage`. The
+integration gate does not reuse the verdict of a review that left a build to
+it, even for an identical tree, so a failing Release build still stops the merge.
+
 ## Required fast-review tests (AGT-4483)
 
 Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
@@ -1541,7 +1564,11 @@ either. Two paths are deliberately outside the attempt directory (AGT-3429):
 A baseline checkout (`baseline-<12 hex>`, `baseline-clean-*`), a clean-repeat
 or target-merge clone, its `baseline-runtime-*` folder and its `TMPDIR`
 segment are removed as soon as the checkout's last command has ended,
-including after a failed or cancelled run (AGT-5326). Their evidence is in
+including after a failed or cancelled run (AGT-5326). A clean baseline, clean
+repeat or target merge also has its own project preparation cache,
+`cache/project-preparation/<role>-project-prepare-<id>.json`, which goes with
+the checkout (AGT-5512); `cache/project-preparation/shared` stays until the
+attempt cleanup. Their evidence is in
 `artifacts` and the merge-base result is in the baseline result cache by then,
 so a later step that needs the same commit reads those. Baselines run one at a
 time while the step holds the turn, so an attempt holds at most one baseline

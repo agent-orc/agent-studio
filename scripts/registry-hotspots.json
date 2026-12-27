@@ -543,10 +543,10 @@
     },
     {
       "path": "docs/operations/operator-api.md",
-      "status": "measured-backlog",
-      "strategy": "Every card that adds an operator route or field edits this page. Split it into linked feature-owned pages under docs/operations/operator-api/: capacity, claims, runner hosts and queue order; attention, plain reasons, the waiting list and the decision detail; deliveries, deploy preflight and batch triage. Keep studio-op, access and confirmation levels and the route overview in this page, with links at the existing section anchors.",
-      "lines": 993,
-      "bytes": 62305
+      "status": "split-by-feature",
+      "strategy": "AGT-5446: keep the shared conventions and the existing route sections in this page. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section, such as the shared Claude limit or the team brief, to its own page when a card next changes it. AGT-5405: when the existing sections move, group them as capacity, claims, runner hosts and queue order; attention, plain reasons, the waiting list and the decision detail; deliveries, deploy preflight and batch triage, with links at the existing section anchors. Keep studio-op, access and confirmation levels and the route overview in this page.",
+      "lines": 999,
+      "bytes": 62577
     }
   ]
 }

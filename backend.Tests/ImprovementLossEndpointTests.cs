@@ -51,6 +51,7 @@ public sealed class ImprovementLossEndpointTests : IDisposable
 
         var none = await Get(client, Route);
         Assert.Equal(JsonValueKind.Null, none.GetProperty("day").ValueKind);
+        Assert.Equal(JsonValueKind.Null, none.GetProperty("finishedCards").ValueKind);
         Assert.Equal(0, none.GetProperty("losses").GetArrayLength());
         Assert.Equal(["human", "dependency"], Names(none.GetProperty("excludedHours")));
         Assert.All(none.GetProperty("excludedHours").EnumerateObject(), p => Assert.Equal(JsonValueKind.Null, p.Value.ValueKind));
@@ -63,9 +64,18 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         Assert.Equal("Extra rounds are part of the coding hours above.", newest.GetProperty("overlapNote").GetString());
         Assert.Equal(1, newest.GetProperty("excludedHours").GetProperty("dependency").GetDouble());
         var loss = Assert.Single(newest.GetProperty("losses").EnumerateArray());
-        Assert.Equal(["day", "excludedHours", "losses", "overlapNote"], Names(newest).Order(StringComparer.Ordinal));
+        Assert.Equal(["day", "excludedHours", "finishedCards", "losses", "overlapNote"], Names(newest).Order(StringComparer.Ordinal));
         Assert.Equal(["key", "label", "group", "hours", "minutesPerCard", "minutesPerCardBefore", "changePercent", "examples"], Names(loss));
         Assert.Equal((120.0, -50.0), (loss.GetProperty("minutesPerCardBefore").GetDouble(), loss.GetProperty("changePercent").GetDouble()));
+
+        Assert.Equal(10, newest.GetProperty("finishedCards").GetInt32());
+
+        // A list stored before AGT-5423 has no count of finished cards and still loads.
+        File.WriteAllText(Path.Combine(Store(factory).Root, project.Id, "2026-12-24.json"),
+            """{"day":"2026-12-24","losses":[],"excludedHours":{"human":0,"dependency":0}}""");
+        var older = await Get(client, Route + "?day=2026-12-24");
+        Assert.Equal(("2026-12-24", JsonValueKind.Null),
+            (older.GetProperty("day").GetString(), older.GetProperty("finishedCards").ValueKind));
 
         var selected = await Get(client, $"/api/projects/{project.Id}/improvements/losses?day=2026-12-26");
         Assert.Equal("2026-12-26", selected.GetProperty("day").GetString());
@@ -168,7 +178,7 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         => factory.Services.GetRequiredService<ImprovementLossStore>();
 
     private static ImprovementLossList List(int day) => new(new DateOnly(2026, 12, day),
-        [new("coding.build", "Builds in coding runs", "run", day, 60, 120, -50, [])], new(2, 1));
+        [new("coding.build", "Builds in coding runs", "run", day, 60, 120, -50, [])], new(2, 1), 10);
 
     private static FileStream Lock(WebApplicationFactory<Program> factory, ProjectRecord project, string day)
         => new(Path.Combine(Store(factory).Root, project.Id, day + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);

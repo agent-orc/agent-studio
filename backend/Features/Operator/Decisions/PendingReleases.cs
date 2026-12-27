@@ -21,6 +21,9 @@ public sealed record PendingRelease(string JobId, string WatchPath, string? Summ
 {
     /// <summary>The reader holds the permission <c>PUT /api/tasks/{id}/release</c> checks; that route stays the authority.</summary>
     public bool CanRelease { get; init; }
+
+    /// <summary>AGT-5469: why the green deploy policy does not release the card, in one sentence. Null while the project setting is off.</summary>
+    public string? PolicyHold { get; init; }
 }
 
 /// <summary>
@@ -32,7 +35,8 @@ public sealed record PendingRelease(string JobId, string WatchPath, string? Summ
 public static class PendingReleases
 {
     public static IReadOnlyList<OperatorDecisionFact> Find(IEnumerable<TaskInfo> cards,
-        Func<TaskInfo, WaitsOnStatus> waitsOn, Func<string, TaskInfo?> resolve, Func<TaskInfo, DateTime?> completedAt)
+        Func<TaskInfo, WaitsOnStatus> waitsOn, Func<string, TaskInfo?> resolve, Func<TaskInfo, DateTime?> completedAt,
+        Func<TaskInfo, string?>? policyHold = null)
     {
         var held = new Dictionary<string, (TaskInfo Finished, List<(TaskInfo Card, bool Freed)> Waiting)>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in Candidates(cards))
@@ -49,7 +53,8 @@ public static class PendingReleases
             }
         }
         return held.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .Select(pair => Fact(pair.Key, pair.Value.Finished, pair.Value.Waiting, completedAt(pair.Value.Finished)))
+            .Select(pair => Fact(pair.Key, pair.Value.Finished, pair.Value.Waiting, completedAt(pair.Value.Finished),
+                policyHold?.Invoke(pair.Value.Finished)))
             .ToArray();
     }
 
@@ -71,7 +76,7 @@ public static class PendingReleases
                     && string.Equals(edge.Key.Trim(), key, StringComparison.OrdinalIgnoreCase)));
 
     private static OperatorDecisionFact Fact(string key, TaskInfo finished,
-        IReadOnlyList<(TaskInfo Card, bool Freed)> waiting, DateTime? completedAt)
+        IReadOnlyList<(TaskInfo Card, bool Freed)> waiting, DateTime? completedAt, string? policyHold)
     {
         // Without a recorded completion the lane entry is the latest possible one, so the wait is never overstated.
         var finishedAt = Utc(completedAt ?? finished.EnteredLaneAt);
@@ -89,7 +94,8 @@ public static class PendingReleases
             finished.ProjectName, key, reason, rows.Min(row => row.WaitingSince),
             [new("card", "/api/tasks/" + Uri.EscapeDataString(finished.Id))], Title: finished.Title)
         {
-            PendingRelease = new(finished.Id, finished.WatchPath, finished.Summary, rows, rows.Length, rows.Count(row => row.Freed), ready),
+            PendingRelease = new(finished.Id, finished.WatchPath, finished.Summary, rows, rows.Length, rows.Count(row => row.Freed), ready)
+                { PolicyHold = policyHold },
         };
     }
 
@@ -108,7 +114,8 @@ public sealed class PendingReleaseFactSource(
     Func<TaskIndexPublication?> published,
     Func<IReadOnlyCollection<TaskInfo>, IReadOnlyDictionary<string, TaskIntegrationStatus>> dependencyIntegration,
     Func<string, string?> integrationBranch,
-    Func<TaskInfo, DateTime?> lastCompletion) : IOperatorDecisionFactSource
+    Func<TaskInfo, DateTime?> lastCompletion,
+    Func<TaskInfo, string?>? policyHold = null) : IOperatorDecisionFactSource
 {
     // Archiving restamps the lane entry, so an archived card's completion comes from its history, read once per lane entry.
     private readonly ConcurrentDictionary<string, (DateTime EnteredLaneAt, DateTime? Completed)> _completions = new(StringComparer.Ordinal);
@@ -124,7 +131,7 @@ public sealed class PendingReleaseFactSource(
         var integration = dependencyIntegration(references.DependencyTargets(candidates));
         return PendingReleases.Find(candidates,
             card => references.EvaluateWaitsOn(card, integration, integrationBranch(card.ProjectName)),
-            references.Resolve, CompletedAt);
+            references.Resolve, CompletedAt, policyHold);
     }
 
     private DateTime? CompletedAt(TaskInfo card)

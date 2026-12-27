@@ -6,6 +6,7 @@ internal static class RegistryRegistration
     {
         registrations.AddSingleton<LocalFirstRunRepositoryProbe>();
         registrations.AddSingleton<LocalFirstRunGitSetup>();
+        registrations.AddSingleton<ProjectRepositoryAccess>();
         registrations.AddSingleton<ProjectServerCheckoutService>();
 
         // F45a: workspace / project registries + jobKey resolver. Additive layer;

@@ -601,6 +601,12 @@ for the Owner, the open team decisions. Notices are not part of it.
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
 
+### Push messages to a phone
+
+`/api/operator/push` registers the phones of a signed-in person, which then get
+a message for every new question and stuck card of this list. Routes, fields,
+refusals and sending rules: [Push messages to a phone](operator-push-messages.md).
+
 ### Read how the team works
 
 `GET /api/workspaces/{id}/team-members/brief` answers whether the team works,

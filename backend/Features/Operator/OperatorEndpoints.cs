@@ -169,11 +169,10 @@ public static class OperatorEndpoints
            && (item.Type != OperatorDecisionTypes.AcceptanceCandidateChanged
                || ProjectAccessAuthorization.AllowsTasks(context, [item.Project], IamPermissions.ProjectRead, projects));
 
-    internal static OperatorDecisionReader ReaderFor(HttpContext context, ProjectRegistry projects)
+    internal static OperatorDecisionReader ReaderFor(AccessViewer viewer, ProjectRegistry projects)
     {
-        if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-            || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
-            return context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+        if (viewer.Human is not { } human || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
+            return viewer.Access is { } access
                 ? OperatorDecisionReader.Everything with
                 {
                     InstallationHandoffs = access.Allows(IamPermissions.ProjectRunsOperate, PermissionTarget.WorkspaceWide),

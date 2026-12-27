@@ -15,6 +15,46 @@ Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the install
 
 Keep the review stack's `REVIEW_IMAGE_REF` parameter wired to every configured service. Supply the immutable review base image from the existing review build, register a distinct client for each configured service, and set each work root to that client's disposable work directories. The review SSH account needs Docker and a non-interactive `sudo -n lsof` rule for those roots. Quarantine moves old directories to a sibling named `<root>-deploy-stale`. The catalog reads the review runner directory from the running container. The configured Studio runner services are the coding and review units managed by `agent-runner-deploy`.
 
+## Files for open tabs
+
+Studio loads many parts only when they are needed. The chain keeps the files of the last two versions so that a tab opened before a switch can still open them. The frontend serves its own files first and then those under `/srv/retained`, using the [`Caddyfile.frontend`](../../../deploy/compose/monolith-networked/Caddyfile.frontend) rule and the `web-assets/files` and `web-assets/releases` layout of the [networked deploy](networked-deploy.md#traffic-switch-behind-the-stable-edge).
+
+At the end of step 7 the script adds the files of the live and the target web image to the mounted directory. It keeps only names that end in an Angular content hash, so `index.html`, icons and service worker files always come from the running version. If a name already exists with different content, the deploy stops before the switch. Step 9 records both versions before it replaces a container. After the switch or the way back it removes files that neither of the two newest records names. The files of a version taken back therefore stay available.
+
+A [preparation](#prepare-a-version-on-the-server) runs step 7 too. It adds the same files or reports the missing mount, but records no version. The switch adds the files again, so a cleanup between the two does no harm.
+
+A record older than seven days is removed at the next deploy. To hold the limit between deploys as well, run the cleanup once a day under the account that runs the deploy:
+
+```sh
+deploy/compose/scripts/studio-deploy --prune-web-assets
+```
+
+It uses the same configuration file, needs no token and changes nothing while a deploy or preparation runs or a `switch-pending` marker exists.
+
+**Owner step.** The installed stack needs both of these parts. If one is missing, step 7 reports `Open tabs lose their files at this switch` and the deploy continues without keeping files.
+
+1. Add the mount to the `frontend` service in the installed `compose.yaml`:
+
+   ```yaml
+   - ${STUDIO_DATA_DIR}/web-assets/${STUDIO_WEB_ASSET_PATH:-files}:/srv/retained:ro
+   ```
+
+2. Install the current `Caddyfile.frontend`, which contains the `@retained` rule.
+3. Create the directory for the account that runs the preparation and the deploy, before Docker creates it as root. Replace the path with the installed `STUDIO_DATA_DIR`, and the account if it is not `studio-deploy`:
+
+   ```sh
+   sudo install -d -o studio-deploy -g studio-deploy -m 0755 \
+     /srv/agent-studio/data/web-assets /srv/agent-studio/data/web-assets/files
+   ```
+
+4. Schedule the daily cleanup for the same account, for example with this `crontab` line. It uses the [installed copy](#install-or-update-the-unit) of the script:
+
+   ```text
+   17 4 * * * /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --prune-web-assets
+   ```
+
+The next deploy recreates the frontend with the mount. No separate restart is needed.
+
 ## Prepare a version on the server
 
 `studio-deploy-prepare@<commit>.service` builds one commit on the Studio host and takes it up to the point before the switch. It needs no laptop. It never switches a version, never recreates a running container and has no timer. A person starts it and later starts the switch.
@@ -41,6 +81,7 @@ The unit ends as `inactive (dead)` after success and as `failed` after a stop. T
 | `images` | Reference and image ID of `api`, `web` and `engine`. |
 | `agentHostReleaseId`, `workerCommit` | Identity of the agent-host release and of the gate worker. Null until step 1 has succeeded. |
 | `reviewImage` | Reference and image ID on the review host. Null with `--skip-kori` or before step 3 has succeeded. |
+| `verification` | `result` of the full check and `repeatedTests`, the names of the tests that were repeated. Null before step 2 has a result. |
 | `startedAtUtc`, `endedAtUtc`, `note` | Time and notes of the attempt. |
 | `steps` | Name, `outcome`, start, end and note of each step. |
 
@@ -55,17 +96,17 @@ sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \
   /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --commit "$commit" --prepared "$attempt"
 ```
 
-`--prepared` accepts only an attempt with the outcome `prepared` for the same commit. The chain compares the current image IDs, agent-host release ID and review image with the attempt and stops if one of them changed. It reuses the green verification and the review image (steps 2 and 3). All other steps run again, including the catalog and the preflight, because the live data and the readers can have changed. Add `--skip-kori` if the attempt has no review image. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
+`--prepared` accepts only an attempt with the outcome `prepared` for the same commit. The chain compares the current image IDs, agent-host release ID and review image with the attempt and stops if one of them changed. It reuses the passed verification and the review image (steps 2 and 3). If another version became live after the preparation, it compares the repeated tests with that version again. All other steps run again, including the catalog and the preflight, because the live data and the readers can have changed. Add `--skip-kori` if the attempt has no review image. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
 
 Use the same account for the preparation and the switch. Files that root creates in the journal or the catalog directory can block the next preparation. Run reporting needs root to read its token file. A switch under this account therefore prints a warning and continues without run reports.
 
 ### Lost connections, disk space and cleanup
 
-Reads and file copies over SSH and HTTP are repeated for up to ten minutes with growing pauses, in a preparation and in a deploy. After ten minutes the attempt ends with `<host> did not answer for 10 minutes`. A failure that the host itself reports is not repeated. Commands that change state are repeated only when they are safe to run twice, and the result of the first try is checked first. A POST to Studio and a `docker compose up` are never repeated. The full verification still uses one connection. If that connection breaks, start the unit again.
+Reads and file copies over SSH and HTTP are repeated for up to ten minutes with growing pauses, in a preparation and in a deploy. After ten minutes the attempt ends with `<host> did not answer for 10 minutes`. A failure that the host itself reports is not repeated. Commands that change state are repeated only when they are safe to run twice, and the result of the first try is checked first. A POST to Studio and a `docker compose up` are never repeated. The full check runs on the gate host without a connection. The chain reads its state every 30 seconds and accepts lost connections until the time limit of the check.
 
 Before the builds, the Docker disk and the journal disk each need 20 GB and 15 % of free space. Otherwise the attempt stops in step 1 and names the disk.
 
-Before this check, the unit removes artifacts that its own older attempts made: images, agent-host publishes, gate workers, Git references on the gate and review images. `<journalDirectory>/artifacts/<commit>.json` lists what the service made. Artifacts from other producers are never removed. The live version, the version before it, the last prepared version and the version in preparation stay. The version before the live one comes from the `deploy-record.json` files in the journal. Without such a record, all older artifacts stay. Catalog rows, release approvals and attempt logs also stay.
+Before this check, the unit removes artifacts that its own older attempts made: images, agent-host publishes, gate workers, Git references and full-check directories on the gate, and review images. `<journalDirectory>/artifacts/<commit>.json` lists what the service made. Artifacts from other producers are never removed. The live version, the version before it, the last prepared version and the version in preparation stay. A full check that still runs keeps its directory until the next cleanup. The version before the live one comes from the `deploy-record.json` files in the journal. Without such a record, all older artifacts stay. Catalog rows, release approvals and attempt logs also stay.
 
 ### Rights of the unit
 
@@ -76,7 +117,8 @@ Before this check, the unit removes artifacts that its own older attempts made: 
 | Read `/etc/agent-studio/studio-deploy.json`, `runnerCurrent` and `runnerApprovals` | Configuration, live agent-host release, approval check. |
 | Read both Compose directories with their environment files | Find the live containers and compare the stack. The environment files hold secrets. |
 | Write `journalDirectory`, `buildStatusRoot`, `runnerBuildRoot`, `catalogDirectory` and `sourceRepository` | Result and logs, build output, catalog rows, fetched commits. |
-| SSH to the gate host | Write below `releases`, push the commit to `sourceRepository` as `refs/studio-deploy-prepare/<sha40>`, run the verification with .NET, Node and Git. |
+| Write `web-assets` below `STUDIO_DATA_DIR`, if the frontend mounts it | Add the [files for open tabs](#files-for-open-tabs) in step 7. |
+| SSH to the gate host | Write below `releases`, push the commit to `sourceRepository` as `refs/studio-deploy-prepare/<sha40>`, run the full check with .NET, Node, Git, `flock` and Python 3.11 or newer. The check must outlive its SSH session, so keep the systemd-logind default `KillUserProcesses=no`. |
 | SSH to the review host | Use Docker there to read the readers, build the review image and remove older ones. |
 | Read access to the Git `origin` of `sourceRepository` | Fetch the target commit, for example with a read-only deploy key. |
 | Outgoing HTTPS | Base images, NuGet and npm packages for the builds. |
@@ -112,7 +154,8 @@ The unit runs an installed copy of the scripts, never the scripts of the target 
   id studio-deploy >/dev/null 2>&1 || sudo useradd --system --create-home --shell /usr/sbin/nologin studio-deploy
   sudo usermod -aG docker studio-deploy
   sudo install -d -m 0755 "/opt/agent-studio-deploy/$sha"
-  git -c tar.umask=0022 archive "$sha" deploy/compose/scripts deploy/networked/remote_host.py |
+  git -c tar.umask=0022 archive "$sha" deploy/compose/scripts deploy/networked/remote_host.py \
+    scripts/operator/verify_full_reports.py |
     sudo tar -xf - --no-same-owner -C "/opt/agent-studio-deploy/$sha"
   sudo ln -sfnT "$sha" /opt/agent-studio-deploy/current
   sudo install -m 0755 deploy/compose/scripts/studio-deploy-approve /usr/local/sbin/studio-deploy-approve
@@ -190,18 +233,50 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | Step | Host | Precondition and action | Failure exit |
 | --- | --- | --- | --- |
 | 1. Builds | Studio and gate | Capture the live API commit. Wait up to 120 minutes for the image, agent-host and gate-worker producer statuses. Verify image revisions, agent-host build identity and approval presence, and the gate worker DLL and commit. | Stop with `image build not green`, `agent-host build missing` or `worker DLL missing`. |
-| 2. Full verification | Gate | Export the exact commit into a disposable directory. Within 100 minutes, restore, build .NET and Angular, run the frontend tests in regular order and with two shuffle seeds, run frontend and repository lint, run non-MachineBound .NET tests including the engine, and run guards. | Stop on a failed or incomplete check. For red tests only, use `--accept-red-verification "<reason>"` after every failed test passes five targeted reruns at the same commit or qualifies as a guard or inventory exception. The script runs the full suites and records the operator's reason. The operator supplies the rerun evidence. Restore, build, lint and transport failures still stop the chain. |
+| 2. Full verification | Gate | Start the full check of the exact commit as its own process, or join the one that runs. Within 100 minutes, it restores, builds .NET and Angular, runs the frontend tests in regular order and with two shuffle seeds, runs frontend and repository lint, runs non-MachineBound .NET tests including the engine, and runs guards. It repeats up to three failed tests. | Continue with `green` and `green-after-repeat`. Stop with `red` and `no-result`. See [Results of the full check](#results-of-the-full-check). |
 | 3. Review image | Review | Copy the verified agent-host publish output into a review image build context. Replace an unused tag left by an earlier attempt. A target image already serving a container can be reused after its revision is checked. | Stop on copy, identity or image build failure. No review or coding container is recreated in this step. |
 | 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
 | 5. Switch window | Studio API | Poll `GET /api/projects/<project>/batch-gate/state` with the environment token for up to 120 minutes. Require null `pushWait`, no queued push waits and no running batch or live flight. | Stop with `no switch window` on timeout. An API or schema failure stops the deploy. |
 | 6. Idle integration lane | Studio | Read API logs for the last 30 minutes every 20 seconds, for up to 20 minutes. The last integration-lane line must not be a `remote-delivery-integration started` line. | Stop with `integration lane busy` on timeout. A container or log inspection error stops the deploy. |
-| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. | Stop with `preflight failed, not switched`. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
+| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous override if validation or writing fails. A recovery marker remains if restoration fails. |
-| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced the API, stop with `replaced` and preserve the recovery marker for the operator. |
+| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. Remove the web files of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced the API, stop with `replaced` and preserve the recovery marker for the operator. |
 | 10. Agent host install | Studio | Copy the approved publish output into the existing agent-owned deploy incoming directory using the approved release ID. Promote with `agent-runner-deploy --restart-review-drain`. The installer verifies root-managed provenance, restarts the coding and review services, and checks restart completion. Check the release and both active units. | Stop as `partial` on a staging, promotion or service failure. Retain the successful server switch. |
 | 11. Catalog after the host install | Studio, gate and review | Read the newly installed Studio runner and current remote readers and refresh the additive catalog. | Stop as `partial` if an identity or artifact cannot be verified. |
 | 12. Review host rollout | Review and Studio API | Drain the registered old-image services. Every 60 seconds, inspect remaining old-image containers for active leases, reported slots and detached workers. Move unused work folders older than six hours aside. Recreate each idle service separately, verify its image and health, register its reader in the catalog and resume it. Finish within the 120-minute rollout window. | Stop as `partial` on failure or timeout. Resume untouched services that this attempt drained. A service whose switch is uncertain stays drained for repair. |
 | 13. Catalog after the rollout | Studio, gate and review | Refresh the catalog with the observed final reader identities. Save the closed attempt record before posting it to Studio. | Close as `partial` if the catalog fails. If the record upload fails, keep the exact saved snapshot for replay. |
+
+## Results of the full check
+
+The check writes `<releases>/verification/<sha40>/result.json` on the gate host when it ends. It has one of four results:
+
+| Result | When | What follows |
+| --- | --- | --- |
+| `green` | All builds, tests, guards and lints pass. | The chain continues. |
+| `green-after-repeat` | At most three tests failed, and each passed 5 of 5 repetitions on the same build. | The chain continues. The attempt names the tests, so that a repair card can be created for each. |
+| `red` | A build, lint or guard fails, more than three tests fail, a repetition fails, or a suite fails without a complete list of its failed tests. Also when a repeated test failed in the live version too. | The chain stops. The next version needs a new commit. |
+| `no-result` | The time limit or the memory ended the check, the process or the gate host was lost, or the export or download of source and packages failed. | The chain starts one new run. After a second `no-result` it stops. This result says nothing about the version. |
+
+Each failed case of a theory counts as one test. A frontend test is repeated with the test order in which it first failed. The time limit includes the repetitions. For the comparison, the chain reads the `result.json` of the live commit. If that file does not exist, for example for a version from before this check, the chain prints this and continues without the comparison.
+
+| Field of `result.json` | Meaning |
+| --- | --- |
+| `commit`, `run` | The checked commit and the ID of the run. The chain refuses a file that names another commit. |
+| `startedAtUtc`, `endedAtUtc`, `exitCode` | Time of the check, and the exit code of its stages before the repetitions. The code is 0 for green, 42 for failed tests or guards, and null if the stages did not end. |
+| `result`, `reason` | One of the four results, and why it is not `green`. |
+| `failedStages` | Kind and name of each failed stage. |
+| `failedTests` | `suite`, `test`, failed `cases` and `passes`, the number of passed repetitions. `passes` is null for a test that was not repeated. |
+| `log` | Path of the log on the gate host. |
+
+The attempt directory on the Studio host gets the log as `verification.log`, the log of a new run as `verification-rerun.log`, and `verification.json`. That file is `result.json` with the names in `repeatedTests` and with the comparison to the live version applied.
+
+The check goes on when the chain is stopped. The next attempt for the same commit joins it or reads its result, so `green`, `green-after-repeat` and `red` stay for the commit. Only `no-result` leads to a new run. If a `red` came from a fault of the gate host, such as a full disk, repair the fault and run this on the gate host with the full commit. It removes the stored result and refuses while a check runs:
+
+```sh
+flock -n "/srv/studio/releases/verification/$commit/lock" rm -r "/srv/studio/releases/verification/$commit"
+```
+
+In a deploy without `--prepare-only`, the operator can accept a `red` that has only failed tests or guards: `--accept-red-verification "<reason>"`. Use it after every failed test has passed five targeted reruns at the same commit or qualifies as a guard or inventory exception. The operator supplies this evidence, and the script records the reason. The chain reads the stored result again and does not repeat the check. A failed build or lint and `no-result` cannot be accepted. `--prepare-only` refuses the option.
 
 ## Check installed stack differences
 

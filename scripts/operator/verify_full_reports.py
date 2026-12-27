@@ -46,8 +46,8 @@ def trx_report(path, *, recorded_at, host, host_load, exit_code, allow_skipped_o
         ns = root.tag.removesuffix("TestRun")
         if not root.tag.endswith("TestRun") or ns and not ns.endswith("}"):
             raise ValueError("Expected a VSTest TestRun.")
-        classes = {
-            unit.get("id"): unit.find(f"{ns}TestMethod").get("className")
+        methods = {
+            unit.get("id"): unit.find(f"{ns}TestMethod")
             for unit in root.findall(f"{ns}TestDefinitions/{ns}UnitTest")
             if unit.find(f"{ns}TestMethod") is not None
         }
@@ -55,12 +55,13 @@ def trx_report(path, *, recorded_at, host, host_load, exit_code, allow_skipped_o
         sums = defaultdict(float)
         for item in root.iter(f"{ns}UnitTestResult"):
             test_id = item.get("testId")
-            class_name = classes.get(test_id) or "unknown"
+            method = methods[test_id].attrib if test_id in methods else {}
+            class_name = method.get("className") or "unknown"
             seconds = case_seconds(item.get("duration"))
             sums[class_name] += seconds
             cases.append({
                 "testId": test_id, "executionId": item.get("executionId"),
-                "class": class_name, "name": item.get("testName"), "seconds": seconds,
+                "class": class_name, "method": method.get("name"), "name": item.get("testName"), "seconds": seconds,
                 "outcome": item.get("outcome"), "startedAt": item.get("startTime"),
                 "finishedAt": item.get("endTime"),
             })

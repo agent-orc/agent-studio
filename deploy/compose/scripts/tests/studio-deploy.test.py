@@ -1,6 +1,7 @@
 """Exercise the CLI against read-only fixtures, without host access."""
 
 from contextlib import redirect_stdout, redirect_stderr
+import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -111,6 +112,10 @@ class DeployDryRunTests(DryRunFixture):
     def test_red_verification(self):
         self.facts["verification"] = "red"
         self.refused("Full verification", "verification red", "--skip-kori")
+
+    def test_check_without_result_cannot_be_accepted(self):
+        self.facts["verification"] = "no-result"
+        self.refused("Full verification", "verification has no result", "--accept-red-verification", "exception")
 
     def test_no_switch_window(self):
         for state in ({"pushWait": {"taskKey": "AGT-1"}, "batches": []},
@@ -411,6 +416,11 @@ class StackComparisonTests(unittest.TestCase):
         self.assertIn("Introduced by this release:", message)
         self.assertIn("Older differences:", message)
         self.assertIn("see record", message)
+        missing = self.namespace["NOT_RETAINED"]
+        message = reporter.message(report + "\n" + missing)
+        self.assertLessEqual(len(message.encode("utf-16-le")), 1024)
+        self.assertIn("Older differences:", message)
+        self.assertTrue(message.endswith(missing))
 
     def test_standalone_command(self):
         config = self.stack / "config.json"
@@ -425,11 +435,12 @@ class StackComparisonTests(unittest.TestCase):
         self.assertNotIn(self.secret, stdout.getvalue())
 
 
-class ServerTransactionTests(unittest.TestCase):
+class ServerTransactionFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))
         cls.installation = namespace["Installation"]
+        cls.namespace = namespace["execute"].__globals__
         cls.refusal = namespace["Refusal"]
 
     def setUp(self):
@@ -459,6 +470,7 @@ class ServerTransactionTests(unittest.TestCase):
         driver.ids = {"api": "api-new", "web": "web-new", "engine": "engine-new"}
         driver.base_images = {"api": "api-old", "frontend": "web-old", "orchestrator-engine": "engine-old"}
         driver.outcome = "stopped-before-switch"
+        driver.web_root, driver.web_releases = None, []
         driver.assert_original = Mock()
         driver.check_candidate_images = Mock()
         driver.gate_is_quiet = Mock(return_value=True)
@@ -469,6 +481,8 @@ class ServerTransactionTests(unittest.TestCase):
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
 
+
+class ServerTransactionTests(ServerTransactionFixture):
     def assert_restored(self):
         for path, contents in self.original.items():
             self.assertEqual(path.read_bytes(), contents)
@@ -503,6 +517,165 @@ class ServerTransactionTests(unittest.TestCase):
         self.assertEqual(self.driver.outcome, "partial")
 
 
+class RetainedWebAssetTests(ServerTransactionFixture):
+    """Files for open tabs across preflight, switch, way back and cleanup."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent
+        self.assets = self.root / "data/web-assets"
+        (self.assets / "files").mkdir(parents=True)
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        self.volumes = [
+            {"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile", "read_only": True},
+            {"type": "bind", "source": str(self.assets / "files"), "target": "/srv/retained", "read_only": True}]
+        self.driver.studio = {"images": {"api": "repo/api"}, "preflight": "preflight"}
+        self.driver.compose = Mock(side_effect=lambda *_args, **_kwargs: json.dumps({"services": {
+            "api": {"image": "repo/api:old"}, "frontend": {"volumes": self.volumes}}}))
+        self.driver.observe_switch = Mock()
+        self.bundles = {version: {f"chunk-AAAAAAA{version.upper()}.js": version, "media/font-SHAREDAA.woff2": "font",
+                                  "index.html": version, "ngsw.json": version, "favicon.ico": version}
+                        for version in "abcd"}
+
+        def docker(argv, **_kwargs):
+            if argv[1] == "create":
+                return argv[-1]
+            self.assertEqual(argv[1], "cp")
+            for name, content in self.bundles[argv[2].split(":")[1][0]].items():
+                target = Path(argv[3]) / name
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(content)
+            return ""
+
+        shared = self.namespace["stage_web_assets"].__globals__
+        for patcher in (patch.dict(shared, run=docker), patch.object(shared["subprocess"], "run"),
+                        patch.dict(self.namespace, run=Mock(return_value="healthy"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def files(self):
+        root = self.assets / "files"
+        return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+    def expected(self, versions):
+        return {f"chunk-AAAAAAA{version.upper()}.js" for version in versions} | {"media/font-SHAREDAA.woff2"}
+
+    def prepare(self, live, target):
+        self.driver.base_images["frontend"] = "sha256:" + live * 64
+        self.driver.ids["web"] = "sha256:" + target * 64
+        return self.driver.preflight()
+
+    def deploy(self, live, target):
+        self.assertIsNone(self.prepare(live, target))
+        self.driver.override()
+        return self.driver.switch()
+
+    def test_third_version_removes_the_files_of_the_first(self):
+        self.assertIsNone(self.deploy("a", "b"))
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.assertIsNone(self.prepare("b", "c"))
+        # The running frontend serves this directory, so nothing disappears before the switch.
+        self.assertEqual(self.files(), self.expected("abc"))
+        self.driver.override()
+        self.driver.switch()
+        self.assertEqual(self.files(), self.expected("bc"))
+        self.assertEqual({path.stem[0] for path in (self.assets / "releases").glob("*.json")}, {"b", "c"})
+
+    def test_files_are_complete_before_compose_replaces_a_container(self):
+        def observe(_ready):
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.assertEqual(len(list((self.assets / "releases").glob("*.json"))), 2)
+            self.assertEqual((self.assets / "files/media").stat().st_mode & 0o777, 0o755)
+
+        self.driver.observe_switch.side_effect = observe
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        self.deploy("a", "b")
+        self.driver.observe_switch.assert_called_once()
+
+    def test_way_back_serves_the_version_taken_back(self):
+        self.driver.observe_switch.side_effect = self.refusal("API health timed out")
+        with self.assertRaisesRegex(self.refusal, "API health timed out"):
+            self.deploy("a", "b")
+        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.driver.observe_switch.side_effect = None
+        self.deploy("a", "c")
+        self.assertEqual(self.files(), self.expected("ac"))
+
+    def test_different_content_stops_before_the_switch(self):
+        self.deploy("a", "b")
+        self.bundles["c"]["chunk-AAAAAAAB.js"] = "other content"
+        with self.assertRaisesRegex(self.refusal, "not switched.*chunk-AAAAAAAB.js"):
+            self.prepare("b", "c")
+        self.assertEqual((self.assets / "files/chunk-AAAAAAAB.js").read_text(), "b")
+        self.assertFalse(self.driver.pending.exists())
+        self.driver.observe_switch.assert_called_once()
+
+    def test_stop_before_the_switch_keeps_both_earlier_versions(self):
+        self.deploy("a", "b")
+        self.prepare("b", "c")
+        self.prune()
+        self.assertEqual(self.files(), self.expected("ab"))
+
+    def test_missing_mount_is_reported_and_does_not_stop(self):
+        for volumes in (self.volumes[:1], [self.volumes[1]], [self.volumes[0], self.volumes[1] | {"read_only": False}]):
+            with self.subTest(volumes=volumes):
+                self.volumes = volumes
+                self.assertEqual(self.prepare("a", "b"), self.namespace["NOT_RETAINED"])
+                self.driver.override()
+                self.assertIsNone(self.driver.switch())
+                self.assertEqual(self.files(), set())
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        self.prepare("a", "b")
+        self.driver.override()
+        with (patch.dict(self.namespace, prune_web_releases=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("read-only", self.driver.switch())
+        self.assertFalse(self.driver.pending.exists())
+
+    def prune(self):
+        config = self.root / "config.json"
+        config.write_text(json.dumps({"studio": {"stack": str(self.driver.stack)}, "journalDirectory": str(self.root)}))
+        rendered = self.driver.compose()
+        stdout = io.StringIO()
+        with (patch.object(sys, "argv", ["studio-deploy", "--prune-web-assets", "--config", str(config)]),
+              patch.dict(self.namespace, run=Mock(return_value=rendered)), redirect_stdout(stdout)):
+            self.assertEqual(self.namespace["main"](), 0)
+        return stdout.getvalue()
+
+    def test_files_go_after_seven_days(self):
+        self.deploy("a", "b")
+        for days, versions in ((6.9, "ab"), (7.1, "")):
+            for path in (self.assets / "releases").glob("*.json"):
+                manifest = json.loads(path.read_text())
+                manifest["retainedAt"] = time.time() - days * 24 * 3600
+                path.write_text(json.dumps(manifest))
+            self.driver.pending.touch()
+            self.assertIn("unfinished", self.prune())
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.driver.pending.unlink()
+            self.assertIn("pruned", self.prune())
+            self.assertEqual(self.files(), self.expected(versions) if versions else set())
+        self.assertTrue((self.assets / "files").is_dir())
+
+    def test_cleanup_leaves_files_alone_during_a_deploy(self):
+        self.deploy("a", "b")
+        with (self.root / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("a deploy or preparation is running", self.prune())
+
+    def test_only_names_with_a_content_hash_count(self):
+        hashed = self.namespace["hashed_asset"]
+        for name in ("chunk-2ABCDEF7.js", "media/inter-ABCDEFGH.woff2", "catalogue/main-ABCDEFGH.js.map"):
+            self.assertTrue(hashed(name), name)
+        for name in ("index.html", "catalogue/index.html", "ngsw.json", "worker-basic.min.js", "icons/icon-512x512.png",
+                     "chunk-abcdefgh.js", "chunk-ABCDEFGH"):
+            self.assertFalse(hashed(name), name)
+
+
 class PreparedFixtureTests(DryRunFixture):
     def test_fixture_run_writes_complete_result(self):
         self.config["journalDirectory"] = str(self.root / "journal")
@@ -532,6 +705,7 @@ def assert_complete(case, prepared, commit, live):
     for image in (*prepared["images"].values(), prepared["reviewImage"]):
         case.assertTrue(image["ref"] and image["id"])
     case.assertRegex(prepared["agentHostReleaseId"], r"^\d{8}T\d{6}Z-v0\.9\.5-" + commit[:9] + "$")
+    case.assertEqual(prepared["verification"], {"result": "green", "repeatedTests": []})
     case.assertEqual([step["name"] for step in prepared["steps"]], PREPARED_STEPS)
     for step in prepared["steps"]:
         case.assertEqual(step["outcome"], "succeeded")
@@ -568,7 +742,7 @@ release() {
 case "$*" in
     "info -f"*) echo "$STUB" ;;
     compose*" ps -aq "*) echo "c-$last" ;;
-    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"}}}' ;;
+    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"},"frontend":{}}}' ;;
     *"{{json .Config.Env}} c-api") echo '[]' ;;
     *"{{json .Config.Env}} c-review") echo "[\\"RUNNER_RELEASE_ID=live\\",\\"RUNNER_RELEASE_COMMIT=$LIVE\\"]" ;;
     *"{{.Image}} c-"*) echo live-image ;;
@@ -604,8 +778,8 @@ echo "sudo $*" >> "$STUB/calls"
 OLD, PREVIOUS, LIVE = "c" * 40, "b" * 40, "a" * 40
 
 
-class PreparationTests(unittest.TestCase):
-    """Run the real preparation against stub programs, with real Git, tar and shell commands."""
+class HostFixture(unittest.TestCase):
+    """Stub programs for the hosts, with real Git, tar and shell commands."""
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -631,13 +805,14 @@ class PreparationTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixture")
         self.commit = self.git("rev-parse", "HEAD")
         subprocess.run(["git", "init", "-q", "--bare", root / "gate/source"], check=True)
-        # An installed copy holds only these files and no Git repository.
+        # An installed copy holds only the files of the runbook's install command and no Git repository.
         self.script = root / "opt/deploy/compose/scripts/studio-deploy"
         self.script.parent.mkdir(parents=True)
-        for name in ("studio-deploy", "studio-deploy-verify.sh"):
+        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-verify.sh"):
             shutil.copy2(SCRIPTS / name, self.script.parent)
-        (root / "opt/deploy/networked").mkdir()
-        shutil.copy2(SCRIPTS.parents[1] / "networked/remote_host.py", root / "opt/deploy/networked")
+        for name in ("deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py"):
+            (root / "opt" / name).parent.mkdir(parents=True)
+            shutil.copy2(SCRIPTS.parents[2] / name, root / "opt" / name)
         self.journal = root / "journal"
         self.config = root / "config.json"
         self.config.write_text(json.dumps({
@@ -669,6 +844,9 @@ class PreparationTests(unittest.TestCase):
                 real_sleep(seconds)
             else:
                 self.now += seconds
+                self.while_waiting()
+                # The full check is a real process and needs real time between two reads.
+                real_sleep(0.05)
 
         for replaced in (patch.dict(os.environ, environment), patch("time.sleep", side_effect=sleep),
                          patch("time.monotonic", side_effect=lambda: self.now),
@@ -678,6 +856,9 @@ class PreparationTests(unittest.TestCase):
         self.addCleanup(os.umask, os.umask(0o077))
         for signum in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+
+    def while_waiting(self):
+        """Tests replace this to change a host while the chain waits."""
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root / "source", *args], check=True, text=True,
@@ -696,10 +877,15 @@ class PreparationTests(unittest.TestCase):
     def calls(self):
         return (self.root / "calls").read_text().splitlines()
 
+
+class PreparationTests(HostFixture):
+    """Run the real preparation."""
+
     def test_prepares_without_touching_a_running_container(self):
         code, prepared, stderr = self.prepare()
         self.assertEqual(code, 0, stderr)
         assert_complete(self, prepared, self.commit, LIVE)
+        self.assertIn("Open tabs lose their files at this switch", prepared["steps"][-1]["note"])
         self.assertFalse((self.journal / "switch-pending").exists())
         self.assertEqual(list(self.journal.glob("*/deploy-record.json")), [])
         changes = [call for call in self.calls() if "docker" in call
@@ -814,7 +1000,7 @@ class PreparationTests(unittest.TestCase):
         self.assertIn(prepared["id"], driver.verification(None))
         self.assertIn(prepared["id"], driver.review_image())
         self.assertEqual(driver.review_id, prepared["reviewImage"]["id"])
-        self.assertFalse(any("bash -s" in call or "build" in call.split() for call in self.calls()))
+        self.assertFalse(any("studio-deploy-check.py" in call or "build" in call.split() for call in self.calls()))
         (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
         with self.assertRaisesRegex(namespace["Refusal"], "the builds changed after"):
             driver.builds()
@@ -842,6 +1028,334 @@ class PreparationTests(unittest.TestCase):
         driver.gate_repeat = Mock(side_effect=namespace["Abort"]("deploy interrupted by signal 15"))
         with self.assertRaisesRegex(namespace["Abort"], "signal 15"):
             driver.check_builds()
+
+
+# Stands in for .NET and for the frontend scripts of the commit. STUB/plan.json maps a test to
+# the outcomes of its next runs, or a command to its next exit codes. Everything else passes.
+SUITES_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, sys, time
+from pathlib import Path
+from xml.sax.saxutils import quoteattr
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+with (stub / "calls").open("a") as calls: calls.write("suites " + " ".join(args) + "\\n")
+plan = json.loads((stub / "plan.json").read_text())
+def following(name, default):
+    planned = plan.get(name) or [default]
+    value = planned.pop(0)
+    (stub / "plan.json").write_text(json.dumps(plan))
+    return value
+while (stub / "hold").exists(): time.sleep(0.02)
+code = following(" ".join(args[:2]), 0)
+if code: sys.exit(code)
+def option(name): return args[args.index(name) + 1] if name in args else None
+report = os.environ.get("AGENT_STUDIO_GATE_VITEST_REPORT") if args[0] != "test" else option("--results-directory")
+if not report or "Tests" not in args[1] and args[1] != "test:ci": sys.exit(0)
+frontend = args[0] != "test"
+if not frontend and not args[1].startswith("backend.Tests/"): sys.exit(0)
+selected = option("--filter")
+names = ["opens (x) + y"] if frontend else ["Area.Unstable.One", "Area.Unstable.Two", "Area.Rows.All(n: 1)", "Area.Rows.All(n: 2)"]
+if frontend and selected: assert selected == "^opens\\\\ \\\\(x\\\\)\\\\ \\\\+\\\\ y$", selected
+if not frontend and "FullyQualifiedName=" in selected:
+    names = [name for name in names if name.split("(")[0] == selected.split("=")[-1].rstrip(")")]
+outcomes = {name: following(name, "Passed") for name in names}
+failed = "Failed" in outcomes.values()
+if frontend:
+    Path(report).write_text(json.dumps({"testResults": [{"name": str(Path("frontend/src/app/x.spec.ts").resolve()),
+        "status": "failed" if failed else "passed", "message": "", "assertionResults": [
+            {"fullName": name, "status": outcome.lower()} for name, outcome in outcomes.items()]}]}))
+else:
+    results = "".join(f'<UnitTestResult executionId="e{i}" testId="t{i}" testName={quoteattr(name)} duration="00:00:01" '
+                      f'outcome="{outcome}"/>' for i, (name, outcome) in enumerate(outcomes.items()))
+    units = "".join('<UnitTest id="t%d"><TestMethod className="%s" name="%s"/></UnitTest>'
+                    % (i, *name.split("(")[0].rsplit(".", 1)) for i, name in enumerate(names))
+    count = list(outcomes.values()).count("Failed")
+    (Path(report) / option("--logger").split("=")[1]).write_text(
+        '<TestRun><Times start="2026-12-27T10:00:00+00:00" finish="2026-12-27T10:00:01+00:00"/>'
+        f'<Results>{results}</Results><TestDefinitions>{units}</TestDefinitions>'
+        f'<ResultSummary outcome="{"Failed" if failed else "Completed"}"><Counters total="{len(names)}" '
+        f'passed="{len(names) - count}" failed="{count}"/></ResultSummary></TestRun>')
+sys.exit(1 if failed else 0)
+"""
+
+
+class FullCheckTests(HostFixture):
+    """Run the real check process on a simulated gate host."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("dotnet", "npm-suites"):
+            (self.root / "bin" / name).write_text(SUITES_STUB)
+            (self.root / "bin" / name).chmod(0o755)
+        (self.root / "source/scripts/npm-frontend.sh").write_text('exec npm-suites "$@"\n')
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "suites")
+        self.commit = self.git("rev-parse", "HEAD")
+        subprocess.run(["git", "-C", self.root / "source", "push", "-q", self.root / "gate/source", "HEAD:refs/heads/x"],
+                       check=True)
+        self.plan({})
+        (self.root / "calls").touch()
+        self.temporary = self.root / "tmp"
+        self.temporary.mkdir()
+        environment = patch.dict(os.environ, {"TMPDIR": str(self.temporary), "STUDIO_DEPLOY_TOKEN": "fixture"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.checks = self.root / "gate/releases/verification"
+        self.namespace = runpy.run_path(str(self.script))["execute"].__globals__
+        self.namespace["SOURCE"] = self.root / "source"
+        self.driver = self.namespace["Installation"](json.loads(self.config.read_text()), self.commit, False)
+        self.driver.previous = LIVE
+        self.driver.journal = self.journal
+        self.journal.mkdir()
+        self.addCleanup(self.end_check)
+
+    def end_check(self):
+        (self.root / "hold").unlink(missing_ok=True)
+        for lock in self.checks.glob("*/lock"):
+            subprocess.run(["flock", lock, "true"], check=True, timeout=30)
+
+    def plan(self, outcomes):
+        (self.root / "plan.json").write_text(json.dumps(outcomes))
+
+    def result(self, commit=None):
+        return json.loads((self.checks / (commit or self.commit) / "result.json").read_text())
+
+    def saved(self):
+        return json.loads((self.journal / "verification.json").read_text())
+
+    def verify(self, reason=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                return self.driver.verification(reason)
+            finally:
+                self.stdout, self.stderr = stdout.getvalue(), stderr.getvalue()
+
+    def refused(self, message, reason=None):
+        with self.assertRaisesRegex(self.namespace["Refusal"], message):
+            self.verify(reason)
+
+    def runs(self):
+        """Number of started checks."""
+        return self.suites("restore").count("suites restore agent-taskboard.sln")
+
+    def suites(self, text):
+        return [call for call in (self.root / "calls").read_text().splitlines()
+                if call.startswith("suites ") and text in call]
+
+    def live_result(self, commit=LIVE, tests=("Area.Unstable.One",)):
+        path = self.checks / LIVE / "result.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"commit": commit, "run": "live", "result": "green-after-repeat",
+                                    "failedTests": [{"test": test, "passes": 5} for test in tests]}))
+
+    def test_green_result_and_unchanged_test_selection(self):
+        self.assertIsNone(self.verify())
+        result = self.result()
+        self.assertEqual((result["result"], result["commit"], result["exitCode"], result["failedTests"]),
+                         ("green", self.commit, 0, []))
+        self.assertTrue(result["startedAtUtc"] <= result["endedAtUtc"])
+        self.assertEqual(Path(result["log"]).read_text(), (self.journal / "verification.log").read_text())
+        self.assertEqual(list(self.temporary.iterdir()), [], "the scratch directory is removed")
+        projects = ["backend.Tests/OrchestratorApi", "backend.Isolated.Tests/OrchestratorApi.Isolated",
+                    "runner.Tests/AgentRunner", "task-server.Tests/TaskServer", "orchestrator-engine.Tests/OrchestratorEngine"]
+        self.assertEqual([call.split(" --logger")[0] for call in self.suites("suites test ")],
+                         [f"suites test {project}.Tests.csproj --no-build --filter {selection}" for project in projects
+                          for selection in ("Category!=MachineBound", "FullyQualifiedName~.Architecture.|Category=Guard")])
+        self.assertEqual(self.suites("suites run "), ["suites run build", *["suites run test:ci"] * 3, "suites run lint"])
+
+    def test_result_is_read_after_five_minutes_without_a_connection(self):
+        (self.root / "hold").touch()
+
+        def while_waiting():
+            if not (self.root / "down").exists():
+                self.lost_at = self.now
+                (self.root / "down").touch()
+                (self.root / "hold").unlink()
+            elif self.now - self.lost_at >= 300:
+                (self.root / "down").unlink()
+                self.while_waiting = lambda: None
+
+        self.while_waiting = while_waiting
+        self.assertIsNone(self.verify())
+        self.assertGreaterEqual(self.now - self.lost_at, 300)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(self.stderr.count("did not answer, the check goes on"), 1)
+
+    def test_lost_start_does_not_start_twice(self):
+        (self.root / "lost/start-after").write_text("*studio-deploy-check.py*start*")
+        self.assertIsNone(self.verify())
+        self.assertEqual(list((self.root / "lost").iterdir()), [])
+        self.assertEqual(self.runs(), 1)
+
+    def test_one_test_passes_five_of_five(self):
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.assertIn("Area.Unstable.One (5 of 5)", self.verify())
+        self.assertEqual(self.result()["result"], "green-after-repeat")
+        self.assertEqual(self.result()["failedTests"], [
+            {"suite": "backend.Tests/OrchestratorApi.Tests.csproj", "test": "Area.Unstable.One",
+             "cases": ["Area.Unstable.One"], "passes": 5}])
+        self.assertEqual(self.saved()["repeatedTests"], ["Area.Unstable.One"])
+        repeated = self.suites("FullyQualifiedName=Area.Unstable.One")
+        self.assertEqual(len(repeated), 5)
+        self.assertIn("--no-build --filter (Category!=MachineBound)&(FullyQualifiedName=Area.Unstable.One)", repeated[0])
+        self.assertEqual(len(self.suites("suites build ")), 1, "the repetitions use the same build")
+        self.assertIn("No full check of the live version", self.stdout)
+
+    def test_one_test_passes_four_of_five(self):
+        self.plan({"Area.Unstable.One": ["Failed", "Passed", "Passed", "Failed"]})
+        self.refused(r"verification red: .*Area.Unstable.One \(4 of 5\)")
+        self.assertEqual((self.result()["result"], self.saved()["repeatedTests"]), ("red", ["Area.Unstable.One"]))
+        # The result of a commit stays. The manual chain can accept it without another full check.
+        self.assertIn("rerun evidence", self.verify("rerun evidence"))
+        self.assertEqual(self.runs(), 1)
+
+    def test_repetition_without_the_test_is_not_a_pass(self):
+        self.plan({"Area.Unstable.One": ["Failed", *["NotExecuted"] * 5]})
+        self.refused(r"0 of 5")
+
+    def test_frontend_test_is_repeated_in_its_order(self):
+        # It passes in the regular order and fails with the first shuffle seed.
+        self.plan({"opens (x) + y": ["Passed", "Failed"]})
+        self.assertIn("app/x.spec.ts > opens (x) + y (5 of 5)", self.verify())
+        self.assertEqual(self.result()["failedTests"][0]["suite"], "frontend shuffle seed 17")
+        self.assertEqual(len(self.suites("run test:ci -- --include app/x.spec.ts --filter ^opens")), 5)
+
+    def test_four_failed_tests_are_not_repeated(self):
+        self.plan({name: ["Failed"] for name in ("Area.Unstable.One", "Area.Unstable.Two", "Area.Rows.All(n: 1)",
+                                                 "Area.Rows.All(n: 2)")})
+        self.refused("verification red: 4 tests failed")
+        self.assertEqual(self.suites("FullyQualifiedName="), [])
+        self.assertEqual([test["cases"] for test in self.result()["failedTests"]][-1],
+                         ["Area.Rows.All(n: 1)", "Area.Rows.All(n: 2)"])
+
+    def test_failed_lint_build_and_guard_are_red(self):
+        guards = "test runner.Tests/AgentRunner.Tests.csproj"
+        for outcomes, name in (({"run lint": [1]}, "frontend lint"), ({"build agent-taskboard.sln": [1]}, ".NET build"),
+                               ({guards: [0, 1]}, "guards")):
+            with self.subTest(name=name):
+                self.plan({"opens (x) + y": ["Failed"], **outcomes})
+                shutil.rmtree(self.checks, ignore_errors=True)
+                self.refused(f"verification red: .*{name} failed")
+                self.assertEqual(self.suites("--include"), [])
+                if name == "guards":
+                    self.assertIn("exception", self.verify("exception"))
+                else:
+                    self.refused("verification red", "exception")
+
+    def test_suite_that_names_no_test_is_red(self):
+        self.plan({"test backend.Tests/OrchestratorApi.Tests.csproj": [1]})
+        self.refused("without a complete list of failed tests")
+
+    def test_same_test_in_the_live_version_is_red(self):
+        self.live_result()
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.refused("verification red: failed in the live version aaaaaaaaa too: Area.Unstable.One")
+        self.assertEqual((self.saved()["result"], self.saved()["repeatedTests"]), ("red", ["Area.Unstable.One"]))
+
+    def test_other_test_in_the_live_version_is_green(self):
+        self.live_result(tests=("Area.Unstable.Two",))
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.assertIn("green after repetition", self.verify())
+
+    def test_memory_end_gets_one_new_run(self):
+        backend = "test backend.Tests/OrchestratorApi.Tests.csproj"
+        self.plan({backend: [137]})
+        self.assertIsNone(self.verify())
+        self.assertEqual(self.runs(), 2)
+        self.assertIn("the memory ended during backend.Tests", self.stderr)
+        self.assertTrue((self.journal / "verification-rerun.log").exists())
+
+    def test_second_memory_end_stops_without_a_result(self):
+        # The guards use the same command, so every other exit code belongs to the suite.
+        self.plan({"test backend.Tests/OrchestratorApi.Tests.csproj": [137, 0, 137]})
+        self.refused("verification has no result: the memory ended", "exception")
+        self.assertEqual((self.result()["result"], self.saved()["result"], self.runs()), ("no-result", "no-result", 2))
+
+    def test_killed_check_gets_one_new_run(self):
+        (self.root / "hold").touch()
+
+        def while_waiting():
+            run = json.loads((self.checks / self.commit / "run.json").read_text())
+            if "group" in run:
+                self.while_waiting = lambda: None
+                pids = subprocess.run(["pgrep", "-f", f"studio-deploy-check.py run {self.checks / self.commit}"],
+                                      text=True, capture_output=True, check=True).stdout.split()
+                for pid in pids:
+                    os.kill(int(pid), signal.SIGKILL)
+                self.group = run["group"]
+                (self.root / "hold").unlink()
+
+        self.while_waiting = while_waiting
+        self.assertIsNone(self.verify())
+        self.assertIn("the check process ended without a result", self.stderr)
+        self.assertEqual(self.result()["result"], "green")
+        self.assertEqual(list(self.temporary.iterdir()), [], "the new run removes the scratch directory of the old one")
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(self.group, 0)
+
+    def test_gate_down_until_the_limit_has_no_result(self):
+        self.while_waiting = lambda: (self.root / "down").touch()
+        (self.root / "hold").touch()
+        started = self.now
+        self.refused("verification has no result: gate-host did not answer for 10 minutes")
+        self.assertIn("gate-host did not answer until the time limit", self.stderr)
+        self.assertEqual(self.now - started, 6300 + 600)
+
+    def test_time_limit_ends_the_check(self):
+        self.namespace["CHECK_SECONDS"] = 1
+        self.namespace["CHECK_MARGIN"] = 6000
+        (self.root / "hold").touch()
+        self.refused("the time limit of 0 minutes ended the check")
+        self.assertEqual(list(self.temporary.iterdir()), [])
+
+    def test_second_start_joins_the_running_check(self):
+        (self.root / "hold").touch()
+        directory = self.checks / self.commit
+        first = self.driver.start_check(directory, "first")
+        second = self.driver.start_check(directory, "second")
+        self.assertEqual((first["run"], second["run"], second["state"]), ("first", "first", "running"))
+        self.assertEqual([path.name for path in directory.glob("run-*")], ["run-first"])
+        (self.root / "hold").unlink()
+        self.assertIsNone(self.verify())
+        self.assertEqual((self.result()["run"], self.runs()), ("first", 1))
+
+    def test_result_of_another_commit_is_refused(self):
+        self.live_result(commit=PREVIOUS)
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.refused(f"result.json .* another commit than {LIVE}", "exception")
+        result = self.checks / self.commit / "result.json"
+        result.write_text(json.dumps({**self.result(), "commit": PREVIOUS, "result": "green"}))
+        self.refused(f"result.json .* another commit than {self.commit}", "exception")
+
+    def test_preparation_records_the_repeated_test(self):
+        (self.root / "bin/dotnet").write_text(
+            '#!/bin/sh\n[ "$1" != publish ] || exec "$STUB/bin/publish" "$@"\nexec npm-suites "$@"\n')
+        (self.root / "bin/publish").write_text(DOTNET_STUB)
+        (self.root / "bin/publish").chmod(0o755)
+        os.environ["TARGET"] = self.commit
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(prepared["verification"], {"result": "green-after-repeat", "repeatedTests": ["Area.Unstable.One"]})
+        self.assertIn("Area.Unstable.One", prepared["note"])
+        self.assertIn(["verification", None], json.loads((self.journal / "artifacts" / f"{self.commit}.json").read_text()))
+        # Another version became live after the preparation, and the same test failed there.
+        self.driver.use_prepared(prepared["id"])
+        self.assertIn("Area.Unstable.One", self.verify())
+        self.live_result()
+        self.driver.prepared["liveCommit"] = PREVIOUS
+        self.refused("verification red: failed in the live version")
+
+    def test_cleanup_keeps_a_running_check(self):
+        (self.root / "hold").touch()
+        directory = self.checks / self.commit
+        self.driver.start_check(directory, "first")
+        remove = self.namespace["Preparation"].remove
+        with self.assertRaises(self.namespace["Refusal"]):
+            remove(self.driver, "verification", None, self.commit)
+        self.assertTrue(directory.exists())
+        self.end_check()
+        remove(self.driver, "verification", None, self.commit)
+        self.assertFalse(directory.exists())
 
 
 class HttpRepeatTests(unittest.TestCase):

@@ -42,7 +42,7 @@ internal sealed partial class DecisionDeskReadModel(
     internal static bool IsCardDecision(string type) => type is OperatorDecisionTypes.HumanReviewReady
         or OperatorDecisionTypes.EscalationOpened or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.PushBlocked;
 
-    internal bool CanRead(HttpContext context, ProjectRecord project) => Allows(context, project.Id, IamPermissions.ProjectRead);
+    internal bool CanRead(AccessViewer viewer, ProjectRecord project) => Allows(viewer, project.Id, IamPermissions.ProjectRead);
 
     private async Task<DecisionDeskDetail?> ReadCurrent(HttpContext context, DecisionDeskQuery query,
         IReadOnlyList<OperatorAttentionItem>? open, CancellationToken ct)
@@ -472,19 +472,19 @@ internal sealed partial class DecisionDeskReadModel(
         : (projects.FindByIdOrDisplayName(handle) ?? projects.FindByShortCode(handle)) is { Archived: false } project
             ? project : null;
 
-    private bool Allows(HttpContext context, string? project, string permission)
-        => project is not null ? ProjectAccessAuthorization.AllowsTasks(context, [project], permission, projects)
-            : context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+    private bool Allows(AccessViewer viewer, string? project, string permission)
+        => project is not null ? ProjectAccessAuthorization.AllowsTasks(viewer, [project], permission, projects)
+            : viewer.Access is { } access
                 ? access.Allows(permission, PermissionTarget.WorkspaceWide)
-                : OperatorEndpoints.ReaderFor(context, projects).Unrestricted;
+                : OperatorEndpoints.ReaderFor(viewer, projects).Unrestricted;
 
-    private IReadOnlyList<DeskWait> VisibleWaits(HttpContext context, ProjectRecord project, IEnumerable<string> projectCardKeys)
+    private IReadOnlyList<DeskWait> VisibleWaits(AccessViewer viewer, ProjectRecord project, IEnumerable<string> projectCardKeys)
         => projectCardKeys.Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(key => ResolveTaskLink(context, project, key))
+            .Select(key => ResolveTaskLink(viewer, project, key))
             .OfType<OperatorEvidenceLink>().Select(link => new DeskWait(link.Label, link)).ToArray();
 
-    private OperatorEvidenceLink? ResolveTaskLink(HttpContext context, ProjectRecord project, string? key)
-        => !string.IsNullOrWhiteSpace(key) && Allows(context, project.Id, IamPermissions.ProjectRead)
+    private OperatorEvidenceLink? ResolveTaskLink(AccessViewer viewer, ProjectRecord project, string? key)
+        => !string.IsNullOrWhiteSpace(key) && Allows(viewer, project.Id, IamPermissions.ProjectRead)
             && scanner.FindJob(key, project.StorageLocation) is { Fixture: false } card
             ? new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")) : null;
 

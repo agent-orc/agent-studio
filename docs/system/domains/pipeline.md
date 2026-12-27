@@ -624,6 +624,43 @@ compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
 
+**A card that leaves its lane (AGT-5487).** A queued delivery is owed only while
+its card is in its expected lane: Auto Review, or the source lane of a catalog
+retry (`CatalogRetrySourceLane`). `QueuedDeliveryLanePolicy` in
+`orchestration-decisions/` holds the rule; `DeliveryLaneRule` reads the facts.
+The rule covers every delivery in the queue, also one that the batch gate's
+per-task handoff queued without a review attempt. It is checked four times:
+
+1. When the card moves. A waiting delivery leaves the queue at once.
+2. When the queue takes the delivery, before its integration starts.
+3. When the gate returned, whatever its verdict was.
+4. Inside the publication fence, under the project's lane mutex, directly before
+   the push. The check and the lane row `publication-started` are one step, so a
+   move either stops the push or is answered with the notice below.
+
+A delivery that a person or an operator took out this way is not pushed, and
+its local merge is rolled back. It leaves the train: the next planning compiles
+the remaining cards again when their tree contained it. The card gets one
+timeline entry, `integration_withdrawn`, which names the move and says that the
+delivery was not merged. The lane row is `ejected` with outcome `Withdrawn`.
+Nothing else happens: no failed step, no agent round, no retry and no
+intervention. Only a rollback that needs manual repair is still reported as a
+failure. A move by the engine keeps the result `stale-attempt`.
+
+When the push has started or is done, the move still succeeds and the merge ends
+normally. The answer to the move carries `message`: "This delivery is already
+being merged into develop. Moving the card does not stop it." The card detail,
+the board and `studio-op move` show the sentence. A card that the engine moved
+to Human Review after the merge gets it too, for every move except its
+acceptance. A publication of an earlier round does not count.
+
+When the card returns to Auto Review with the same reviewed delivery, the
+delivery joins the queue again and the passed review counts. A delivery whose
+build test is deferred to the batch gate joins on the next batch gate tick, any
+other one on the next Auto Review resume pass. When the orchestration engine
+owns Auto Review, the stranding watchdog asks the engine again after its
+threshold (30 minutes by default).
+
 **Speculative integration gate.** Reviewed remote deliveries with direct
 publication to `develop` use a queue depth of two. When the head starts its
 normal gate, the coordinator can test the next eligible delivery on the exact
@@ -6106,13 +6143,15 @@ their existing ownership. No warm workspace can authorize publication.
 The root project definition deliberately omits `integrationBuild` until the
 reader support has been deployed to every run host (AGT-4173). For this
 repository's exact three build commands and owned preparation entry points,
-`IntegrationCompilePlan` supplies the same frontend/backend map by default.
+`BuildCommandScope` supplies the same frontend/backend map by default.
 Other layouts and unknown/shared paths keep the full build. The explicit map
 is exercised through `testdata/project-integration-build.project.yml`.
 
 An optional repository `integrationBuild` map selects build-command indices
-and preparation shell commands for compile-only integration checks. This does
-not change review plans or post-merge checks. Each row has inline `paths`,
+and preparation shell commands for compile-only integration checks. Reviews in
+strategy `fast` use the same scopes to select their build commands; see
+[Build commands of a fast review](review.md#build-commands-of-a-fast-review).
+Reviews in other strategies and post-merge checks do not use the map. Each row has inline `paths`,
 `build` (zero-based indices of `commands.build`) and `prepare` lists. Every
 changed path must match a row or be an added or modified document
 (`DocsOnlyDeliveryPolicy.IsDocsPath`), which selects no build. A row that
@@ -6174,6 +6213,8 @@ A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
 ancestry or mechanical replay alone does not invalidate identical tree proof.
 A changed or missing tree still requires one check on the final candidate.
+A review that left a build to the integration step (`deferredBuildCommands` in
+`review-verification.json`) is not reused, so that build runs before the merge.
 A push rejected by a moved origin may require another cycle; its old green
 build is reused only if the replay also reproduces the exact tested tree.
 

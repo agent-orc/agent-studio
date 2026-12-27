@@ -41,6 +41,9 @@ public sealed partial class RemoteReviewWorkspace
     private string? _integrationHeadSha;
     private string? _reviewedIntegrationTipSha;
     private readonly HashSet<string> _measuredBaselineCachePaths = new(StringComparer.Ordinal);
+    /// <summary>AGT-5512: the own project preparation cache root of each isolated checkout, by checkout path.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _isolatedPreparationCaches =
+        new(StringComparer.Ordinal);
     private bool _baselineCachePruned;
     private bool _dirtyBefore;
     private string _visualScreenshotEvidence = VisualReviewScreenshotBundle.NoScreenshots;
@@ -2423,8 +2426,10 @@ public sealed partial class RemoteReviewWorkspace
         var head = await GitValueAtAsync(workspacePath, ["rev-parse", "HEAD"], environment, ct);
         var name = $"{workspaceRole}-project-prepare-{Guid.NewGuid():N}.json";
         var manifestPath = Path.Combine(ArtifactPath, name);
-        var preparationCache = Path.Combine(CachePath, "project-preparation",
-            restoreCache ? "shared" : name);
+        var preparationCache = Path.Combine(ProjectPreparationCacheRoot,
+            restoreCache ? SharedPreparationCacheName : name);
+        // Recorded before the first write, so a failed or cancelled preparation is removed too.
+        if (!restoreCache) _isolatedPreparationCaches[workspacePath] = preparationCache;
         var result = await ProjectPreparationExecutor.RunCodingCheckoutAsync(
             workspacePath, preparationCache, manifestPath, head, _log, ct,
             environmentOverrides: environment);
@@ -4210,23 +4215,32 @@ public sealed partial class RemoteReviewWorkspace
 
     private const string BaselineRuntimePrefix = "baseline-runtime-";
 
+    private const string SharedPreparationCacheName = "shared";
+
+    private string ProjectPreparationCacheRoot => Path.Combine(CachePath, "project-preparation");
+
     /// <summary>
     /// AGT-5326: removes a checkout that runs on a baseline runtime (the merge
     /// base, a clean repeat, a target merge) with its runtime and temp folders
-    /// once its last command has ended and its evidence is in the artifacts.
+    /// and its own project preparation cache (AGT-5512), which no later step
+    /// can read, once its last command has ended and its evidence is in the artifacts.
     /// A review measures its baselines one at a time while the step holds the
     /// turn, so the attempt holds at most one baseline checkout. A failed
     /// removal is logged and never changes the verdict; the attempt cleanup
     /// removes the rest.
     /// </summary>
     private Task RemoveIsolatedCheckoutAsync(string checkout, string runtimeKey, bool worktree, string stepId)
-        => RemoveIsolatedFoldersAsync(
-            [checkout, BaselineRuntimeRoot(runtimeKey), BaselineTempPath(runtimeKey)],
-            worktree, $"step={stepId} checkout={Path.GetFileName(checkout)}");
+    {
+        var folders = new List<string> { checkout, BaselineRuntimeRoot(runtimeKey), BaselineTempPath(runtimeKey) };
+        if (_isolatedPreparationCaches.TryRemove(checkout, out var preparationCache)) folders.Add(preparationCache);
+        return RemoveIsolatedFoldersAsync(
+            folders, worktree, $"step={stepId} checkout={Path.GetFileName(checkout)}");
+    }
 
     /// <summary>
     /// AGT-5326: a worker that died during a baseline, clean repeat or target
-    /// merge left that checkout and its runtime folders behind. The daemon
+    /// merge left that checkout, its runtime folders and its own project
+    /// preparation cache behind. The daemon
     /// reaped the worker's processes before the relaunch, so nothing still
     /// runs in them.
     /// </summary>
@@ -4242,6 +4256,9 @@ public sealed partial class RemoteReviewWorkspace
                 && name.Length >= BaselineRuntimePrefix.Length + 12)
                 folders.Add(BaselineTempPath(name[BaselineRuntimePrefix.Length..]));
         }
+        if (Directory.Exists(ProjectPreparationCacheRoot))
+            folders.AddRange(Directory.GetDirectories(ProjectPreparationCacheRoot)
+                .Where(path => Path.GetFileName(path) != SharedPreparationCacheName));
         if (folders.Count > 0) await RemoveIsolatedFoldersAsync(folders, worktree: true, "restart");
     }
 

@@ -24,6 +24,7 @@
     "src/app/features/team-member-team/team-overview/team-overview.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
+    "src/app/features/improvements/components/improvements-page/improvements-page.component.html",
     "src/app/features/project-cycle-time/components/task-journeys/task-journeys.component.html",
     "src/app/features/operator-attention/decision-commit-files/decision-commit-files.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",

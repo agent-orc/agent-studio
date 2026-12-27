@@ -303,7 +303,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'POST' && rest === '/move' && body?.targetState === '7-archive' && entry.archiveNeedsOwner)
         return send(409, { error: 'archive-needs-owner', requested: true,
           message: `${entry.card.key ?? 'The card'} has delivered work that is not in the integration branch (pending).` });
-      if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, { moved: true }); }
+      if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, entry.moveNotice ? { message: entry.moveNotice } : { moved: true }); }
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });
       if (method === 'PUT' && rest === '/title') { entry.card.title = body?.title; return send(200, { title: body?.title }); }
