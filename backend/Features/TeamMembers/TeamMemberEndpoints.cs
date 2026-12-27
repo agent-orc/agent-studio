@@ -409,8 +409,15 @@ public static class TeamMemberEndpoints
         {
             var owner = AccessSecurityEndpoints.RequireHuman(context, security);
             var workspace = store.List(id);
-            var grants = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, ServingMembers(workspace), owner);
-            return Results.Ok(new { grants = grants.Select(security.ToStandingGrantResponse).ToList() });
+            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, ServingMembers(workspace), owner);
+            return Results.Ok(new TeamMemberGrantRenewalResponse(
+                renewed.Select(security.ToStandingGrantResponse).ToList(),
+                skippedIds.Select(instanceId =>
+                {
+                    var member = workspace.Instances.First(instance => instance.InstanceId == instanceId);
+                    return new TeamMemberGrantSkipResponse(instanceId, member.DisplayName, member.Descriptor.Title,
+                        AccessSecurityStore.TeamMemberPrincipalNotFoundCode);
+                }).ToList()));
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
 

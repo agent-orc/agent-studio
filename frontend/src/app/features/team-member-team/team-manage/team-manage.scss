@@ -24,6 +24,8 @@ li + li { border-top: 1px solid var(--studio-card-border); }
 .buttons select { @include studio.form-control('sm'); max-width: 100%; }
 .below { display: grid; gap: var(--studio-spacing-2); grid-column: 1 / -1; min-width: 0; }
 .below--empty { display: none; }
+.renewal { overflow-wrap: anywhere; }
+.renewal a { color: var(--studio-link-ink); text-underline-offset: .15em; }
 meter { width: 100%; }
 
 @media (width < 700px) {

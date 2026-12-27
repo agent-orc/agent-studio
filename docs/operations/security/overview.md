@@ -1240,8 +1240,17 @@ their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
 `team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
 Owner step-up and renews the live grants of every active team member for seven
-days; an expired grant is replaced. The SM-2 End all operator access action
-also disables team member principals and revokes their sessions and grants.
+days; an expired grant is replaced. The answer has `grants` and `skipped`. A
+member without an enabled access identity does not stop the others: `skipped`
+lists it as `{ instanceId, displayName, roleTitle, reason }` with the reason
+`team-member-principal-not-found`, and the list is empty when every member has
+one. Renewal neither creates nor enables an identity; deactivate and activate
+the member to get one. When no member has an identity, the route answers `404
+team-member-principal-not-found` and the step-up stays unused. An account from
+before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
+team member records; an account that already has an id keeps it. The SM-2 End
+all operator access action also disables team member principals and revokes
+their sessions and grants.
 
 ### Operator kill switch (security model SM-2)
 

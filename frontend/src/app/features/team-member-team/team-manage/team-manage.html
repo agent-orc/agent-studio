@@ -21,6 +21,14 @@
           <app-owner-step-up codeLabel="Verify and renew" [disabled]="busy()" (verified)="run.emit('renew')" />
         </div>
       }
+      @if (renewed(); as result) {
+        <div class="below renewal" role="status" data-testid="team-grant-renewal">
+          <p>Renewed for {{ result.members }}@if (result.until; as until) { until {{ until | date:'d MMMM, HH:mm' }}}.</p>
+          @for (member of result.skipped; track member.instanceId) {
+            <p><a [href]="member.href">{{ member.displayName }}</a> ({{ member.roleTitle }}) has no access identity. Deactivate and activate this member.</p>
+          }
+        </div>
+      }
     </li>
     <li data-testid="manage-stop-row">
       <div class="text">
