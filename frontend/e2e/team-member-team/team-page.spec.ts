@@ -1295,6 +1295,25 @@ test('shows project member names, renames by the owner and finds the old name', 
   expect(pageErrors).toEqual([]);
 });
 
+/** A member of the People page with its place and state. */
+const agent = (id: string, name: string, role: string, state: string, projectId?: string) => {
+  const base = makeEntry(id, name, id, 40_000);
+  const descriptor = { ...base.descriptor, title: role, charter: 'Reviews evidence, records findings and proposes changes for the workspace.',
+    model: { capabilityClass: 'Balanced', thinking: 'medium' } };
+  return { ...base, title: role, descriptor, activation: { ...base.activation, instanceId: id, name, displayName: name,
+    handle: '@' + name.toLowerCase(), state, activationRevision: 3, descriptor,
+    place: projectId ? { kind: 'project', id: projectId } : { kind: 'workspace', id: workspace.id } } };
+};
+const reporting = (from: string, to: string) => ({ kind: 'reports-to', from, to });
+const teamState = (roles: ReturnType<typeof agent>[], relations: { kind: string; from: string; to: string }[]) => ({
+  scope: { workspaceId: workspace.id }, owner: 'Studio Owner', version: 'a'.repeat(40), roles: [], operations: [], workspaceMembers: [],
+  members: roles.map(({ activation, descriptor }) => ({
+    id: activation.instanceId, name: activation.name, handle: activation.handle, previousHandles: [],
+    roleId: activation.roleId, role: descriptor.title, revision: '1', state: activation.state, place: activation.place, grantable: [],
+  })),
+  definition: { schemaVersion: 1, members: roles.map(role => role.id), relations, rights: [] as Record<string, unknown>[] },
+});
+
 test('People shows the saved chart, selects members, and opens existing Team workflows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1303,14 +1322,6 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 
-  const agent = (id: string, name: string, role: string, state: string, projectId?: string) => {
-    const base = makeEntry(id, name, id, 40_000);
-    const descriptor = { ...base.descriptor, title: role, charter: 'Reviews evidence, records findings and proposes changes for the workspace.',
-      model: { capabilityClass: 'Balanced', thinking: 'medium' } };
-    return { ...base, title: role, descriptor, activation: { ...base.activation, instanceId: id, name, displayName: name,
-      handle: '@' + name.toLowerCase(), state, activationRevision: 3, descriptor,
-      place: projectId ? { kind: 'project', id: projectId } : { kind: 'workspace', id: workspace.id } } };
-  };
   const roles = [
     agent('quinn', 'Quinn', 'Quality lead', 'active'),
     agent('morgan', 'Morgan', 'Team lead', 'active'),
@@ -1325,21 +1336,11 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   const newest = 'a'.repeat(40);
   const old = 'b'.repeat(40);
   const teamScope = { workspaceId: workspace.id };
-  const reporting = (from: string, to: string) => ({ kind: 'reports-to', from, to });
-  const team = {
-    scope: teamScope, owner: 'Studio Owner', version: newest, roles: [], operations: [], workspaceMembers: [],
-    members: roles.map(({ activation, descriptor }) => ({
-      id: activation.instanceId, name: activation.name, handle: activation.handle, previousHandles: [],
-      roleId: activation.roleId, role: descriptor.title, revision: '1', state: activation.state, place: activation.place, grantable: [],
-    })),
-    definition: {
-      schemaVersion: 1, members: roles.map(role => role.id),
-      relations: [reporting('morgan', 'owner'), ...roles.filter(role => role.id !== 'morgan' && role.activation.place.kind === 'workspace')
-        .map(role => reporting(role.id, 'morgan')),
-        { kind: 'second-opinion-for', from: 'sam', to: 'quinn' }],
-      rights: [{ decisionKind: 'review.release', right: 'with-second-opinion', holder: '@quinn', team: teamScope }],
-    },
-  };
+  const team = teamState(roles, [
+    reporting('morgan', 'owner'), ...roles.filter(role => role.id !== 'morgan' && role.activation.place.kind === 'workspace')
+      .map(role => reporting(role.id, 'morgan')),
+    { kind: 'second-opinion-for', from: 'sam', to: 'quinn' }]);
+  team.definition.rights = [{ decisionKind: 'review.release', right: 'with-second-opinion', holder: '@quinn', team: teamScope }];
   const history = {
     kind: 'team', id: workspace.id, current: newest,
     entries: [
@@ -1409,8 +1410,8 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   await expect(view.getByRole('heading', { name: 'Team', level: 1, exact: true })).toBeVisible();
   await expect(tabs.getByRole('button')).toHaveText(['Chart', 'List', 'Departments']);
   await expect(chart.getByRole('region', { name: 'Owner', exact: true })).toContainText('Studio Owner');
-  await expect(chart.getByRole('region', { name: 'Lead', exact: true })).toContainText('Morgan');
-  await expect(chart.getByRole('region', { name: 'Departments', exact: true })).toContainText('Not activated');
+  await expect(chart.getByRole('region', { name: 'Reports to Studio Owner', exact: true })).toContainText('Morgan');
+  await expect(chart.getByRole('region', { name: 'Reports to Morgan', exact: true })).toContainText('Not activated');
   await expect(chart.getByTestId('team-node-rowan')).toContainText('Shadow');
   await chart.getByTestId('team-node-rowan').click();
   await expect(details.getByRole('heading', { name: 'Rowan', exact: true })).toBeVisible();
@@ -1469,7 +1470,7 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   expect(savedCategory).toBeUndefined();
   await details.getByTestId('change-preview-confirm').click();
   await expect(details).toContainText('Frontier');
-  await expect(chart.getByTestId('team-node-mara')).toContainText('v4');
+  await expect(details.getByText('role 1', { exact: false })).toContainText('v4');
   const changes = view.getByRole('button', { name: 'Team changes', exact: true });
   await changes.click();
   await expect(view.getByRole('heading', { name: 'Changes since v5' })).toBeVisible();
@@ -1601,6 +1602,117 @@ test('a person without owner rights sees neither the owner rows nor their button
   }
   await expect(page.getByRole('button', { name: 'Dispatch review of Demo Project' })).toBeVisible();
 });
+
+/** Eight members, five of them departments, in the reporting shapes the chart has to draw. */
+const chartRoles = () => [
+  agent('mara', 'Mara', 'Architecture lead', 'active'),
+  agent('avery', 'Avery', 'Design lead', 'active'),
+  agent('rowan', 'Rowan', 'Card steward', 'shadow'),
+  agent('hosting', 'Deployment and hosting · DEMO', 'Deployment and hosting', 'active', project.id),
+  agent('ellis', 'Ellis', 'Organisation', 'inactive', project.id),
+  agent('noa', 'Noa', 'Cost', 'active', project.id),
+  agent('jules', 'Jules', 'Delivery flow', 'active', project.id),
+  agent('quinn', 'Quinn', 'Quality lead', 'paused', project.id),
+];
+const chartShapes = {
+  flat: chartRoles().map(role => reporting(role.id, 'owner')),
+  levels: [reporting('mara', 'owner'), reporting('avery', 'owner'), reporting('hosting', 'avery'), reporting('ellis', 'mara'),
+    ...['noa', 'jules', 'quinn', 'rowan'].map(id => reporting(id, 'hosting'))],
+  // Two managers with reports in one row, a cycle, and a member without a relation.
+  mixed: [reporting('mara', 'owner'), reporting('avery', 'owner'), reporting('hosting', 'mara'), reporting('ellis', 'mara'),
+    reporting('jules', 'avery'), reporting('noa', 'quinn'), reporting('quinn', 'noa')],
+};
+
+/** The lines that run through a card or a label, and the parts of card text that are cut off or broken inside a word. */
+const chartGeometry = (chart: Locator) => chart.evaluate(element => {
+  const boxes = [...element.querySelectorAll('h2, h3, [data-member-id]')].map(part => ({ name: part.textContent!.trim(), rect: part.getBoundingClientRect() }));
+  const lines = [...element.querySelectorAll<SVGPathElement>('[data-testid="team-chart-line"]')];
+  const crossings = lines.flatMap(line => {
+    const matrix = line.getScreenCTM()!;
+    const points = Array.from({ length: Math.ceil(line.getTotalLength()) + 1 }, (_, at) => line.getPointAtLength(at).matrixTransform(matrix));
+    return boxes.filter(({ rect }) => points.some(point => point.x > rect.left + 1 && point.x < rect.right - 1
+      && point.y > rect.top + 1 && point.y < rect.bottom - 1)).map(box => box.name);
+  });
+  const badText = [...element.querySelectorAll('[data-member-id] strong, [data-member-id] small, [data-member-id] span')].flatMap(part => {
+    if (part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).display !== 'inline') return ['cut off: ' + part.textContent];
+    if (part.scrollHeight > part.clientHeight + 1 && getComputedStyle(part).display !== 'inline') return ['cut off: ' + part.textContent];
+    return [...part.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).flatMap(node =>
+      [...node.textContent!.matchAll(/[^\s·]+/g)].filter(word => {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size > 1;
+      }).map(word => 'broken word: ' + word[0]));
+  });
+  const sizes = [...new Set([...element.querySelectorAll('[data-member-id]')].map(card => {
+    const rect = card.getBoundingClientRect();
+    return `${Math.round(rect.width)}x${Math.round(rect.height)}`;
+  }))];
+  const chartRect = element.getBoundingClientRect();
+  return { lines: lines.length, crossings, badText, sizes, width: chartRect.width,
+    overflow: boxes.filter(({ rect }) => rect.right > chartRect.right || rect.left < chartRect.left).map(box => box.name) };
+});
+
+for (const shape of ['flat', 'levels', 'mixed'] as const) {
+  test(`the team chart draws ${shape} reporting lines only between the rows`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await setup(page, { owner: true });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    const roles = chartRoles();
+    await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({
+      json: teamState(roles, [...chartShapes[shape], { kind: 'second-opinion-for', from: 'mara', to: 'avery' },
+        { kind: 'second-opinion-for', from: 'quinn', to: 'mara' }]) }));
+    await page.route('**/api/projects/PROJ-002/team/load', route => route.fulfill({ json: teamState([], []) }));
+    await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
+      json: { teamMembers: roles, instances: roles.map(role => role.activation) } }));
+    await page.route('**/api/workspaces/ws-demo/team-members/departments', route => route.fulfill({ json: roles
+      .filter(role => role.activation.place.kind === 'project').map(role => ({ projectId: project.id, instanceId: role.id,
+        name: role.activation.name, report: null, stubReason: null, lastRunAtUtc: null, nextWake: null })) }));
+    await page.route('**/api/workspaces/ws-demo/team-members/instances/*/profile', route => route.fulfill({ json: profileFixture }));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+
+    const chart = page.getByTestId('team-chart');
+    const hosting = chart.getByTestId('team-node-hosting');
+    await expect(hosting).toContainText('Deployment and hosting · Department');
+    await expect(hosting).not.toContainText('DEMO');
+    await expect(hosting).toContainText('$0.23 / wk');
+    await expect(chart.locator('[data-member-id]')).toHaveCount(9);
+    await chart.getByTestId('team-node-mara').click();
+    mkdirSync(resultDir, { recursive: true });
+    for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => document.fonts.ready);
+      const lines = chart.getByTestId('team-chart-line');
+      if (width === 390) await expect(lines).toHaveCount(0);
+      else await expect(lines).not.toHaveCount(0);
+      const geometry = await chartGeometry(chart);
+      expect(geometry).toMatchObject({ crossings: [], badText: [], overflow: [] });
+      expect(geometry.sizes).toHaveLength(1);
+      if (width === 390) expect(parseInt(geometry.sizes[0], 10)).toBeGreaterThan(geometry.width - 40);
+      else expect(geometry.sizes[0]).toMatch(/^208x/);
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(resultDir, `team-chart-${shape}-${width}x${height}-${theme}.png`) });
+      }
+      // The whole chart, also where the page scrolls.
+      await page.setViewportSize({ width, height: 1900 });
+      await setTheme(page, 'light');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      await chart.screenshot({ path: join(resultDir, `team-chart-${shape}-${width}-whole.png`) });
+    }
+    // Keyboard focus is visible on a card.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(chart.getByTestId('team-chart-line')).not.toHaveCount(0);
+    await chart.getByTestId('team-node-mara').focus();
+    await page.keyboard.press('Tab');
+    await expect(chart.locator('[data-member-id]:focus-visible')).toHaveCSS('outline-width', '2px');
+    await page.screenshot({ path: join(resultDir, `team-chart-${shape}-focus.png`) });
+    expect(errors).toEqual([]);
+  });
+}
 
 test('team and team member pages render in light and dark', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
