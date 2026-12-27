@@ -30,6 +30,7 @@ import type { QuestionChoice } from '../../chat-question';
 import { chosenReply, type ChoiceBody } from '../../chat-handover';
 import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
+import { ArtifactSwitch } from './orchestrator-side-sheet.artifact-switch';
 import { receiveComposerHandoff } from './orchestrator-side-sheet.composer-handoff';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
@@ -438,9 +439,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly selectedContextAttachmentIds = computed(() =>
     new Set(this.contextAttachments().map(source => source.id)));
 
+  readonly artifactSwitch = new ArtifactSwitch(this.contextKey, () => this.composerModel.effectiveSelection().cliType);
   /** Scope-aware prompt. The composer names no agent - the model selector does. */
-  readonly composerPlaceholder = computed(() =>
-    `Ask about this ${this.contextKind() === 'task' ? 'task' : this.contextKind() === 'workbench' ? 'Dossier' : 'project'}... `
+  readonly composerPlaceholder = computed(() => this.artifactSwitch.on() ? 'Describe the prototype, app or report'
+    : `Ask about this ${this.contextKind() === 'task' ? 'task' : this.contextKind() === 'workbench' ? 'Dossier' : 'project'}... `
     + 'try /bug <description> to file a bug');
 
   private readonly timeline = new OrchestratorThreadTimeline();
@@ -1046,7 +1048,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       } : null,
       explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
       cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
-      selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(),
+      selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(), artifact: this.artifactSwitch.on(),
     };
     const resetsInclusion = this.contextKind() === 'project' && !included;
     const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);

@@ -177,6 +177,8 @@ public sealed class OrchestratorContextStoreTests
                 null, null, null, null, null, null, null, null, null, null))
         {
             Question = question,
+            ArtifactTurn = true,
+            Artifacts = [new("pomodoro", 1, "prototype", null)],
         };
         var answer = new OrchestratorContextTurnDto(
             "usr_a", askedAt.AddSeconds(1), "user", "Answer to question `deploy-target`: Staging (option `staging`)")
@@ -196,8 +198,16 @@ public sealed class OrchestratorContextStoreTests
             new AppendOrchestratorContextTurnRequest(answer with { Answer = new("deploy-target", "production", null) }),
             "test", default));
 
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.AppendOrchestratorContextTurnAsync(
+            project.ProjectId, null,
+            new AppendOrchestratorContextTurnRequest(reply with { Artifacts = [new("pomodoro", 2, "prototype", null)] }),
+            "test", default));
+
         var transcript = await store.ReadOrchestratorContextAsync(project.ProjectId, null, 20, "test", default);
         Assert.Equal(2, transcript.Turns.Count);
+        Assert.Equal((true, false), (transcript.Turns[0].ArtifactTurn, transcript.Turns[1].ArtifactTurn));
+        Assert.Equal(reply.Artifacts, transcript.Turns[0].Artifacts);
+        Assert.Null(transcript.Turns[1].Artifacts);
         var storedQuestion = transcript.Turns[0].Question!;
         Assert.Equal((question.Id, question.Question, question.AllowOther),
             (storedQuestion.Id, storedQuestion.Question, storedQuestion.AllowOther));

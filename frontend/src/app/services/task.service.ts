@@ -3412,6 +3412,8 @@ export class TaskService {
       recipient?: { instanceId: string | null };
       /** AGT-5102: confirms the handover offer of this reply turn; the offered member answers. */
       handover?: { turnId: string };
+      /** AGT-5437: an artifact request; the turn runs in its own process and may store files. */
+      artifact?: boolean;
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(

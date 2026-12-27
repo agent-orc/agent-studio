@@ -241,7 +241,7 @@
             (modelCatalogRequested)="composerModel.requestCatalog($event)"
             (modelRefreshRequested)="composerModel.requestCatalog($event, true)">
           </cac-chat>
-          <app-orchestrator-chat-model-source />
+          <app-orchestrator-chat-model-source [artifactAvailable]="artifactSwitch.available()" [artifact]="artifactSwitch.on()" (artifactChange)="artifactSwitch.set($event)" />
         </app-orchestrator-artifact-workspace>
       } @else {
         <div class="sheet__no-project">No watched projects yet.</div>
