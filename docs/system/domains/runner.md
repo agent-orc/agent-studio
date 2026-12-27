@@ -245,6 +245,9 @@ Other eligible hosts can claim the card throughout. An operator lane move, a
 new continuation round or a changed continuation base clears the hold for
 the next pickup. The server keeps this state across restarts. Existing cards
 without a record start with the full budget.
+On the Studio API, failures of several different cards pause the host itself
+and leave no hold on the cards; see
+[Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 Standalone host reports omit held work permits for that host. Attempting to
 accept an earlier permit during the hold returns HTTP 409 with code

@@ -84,6 +84,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ReviewVerifyReceiptStore>();
         registrations.AddSingleton<RemoteDispatchRejectionStore>();
         registrations.AddSingleton<RemoteClaimDecisionLog>();
+        registrations.AddSingleton<HostPreparationPauses>();
         registrations.AddSingleton<RemoteQueueStarvationWatchdog>();
         registrations.AddSingleton<AutoReviewQueueStagnationWatchdog>();
         registrations.AddSingleton<ReviewClaimStallRecovery>();

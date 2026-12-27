@@ -324,6 +324,16 @@ like the rest of the installation-wide runner facts. The answer is
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
   health drain Studio holds reads `unavailable`.
 
+- `codingPause`: the pause of the host after failed environment preparations,
+  or null. It has `host`, `state` (`paused`; `awaits-card` when the time is over
+  and the next claim gets one card; `tests-card` while that card prepares),
+  `reason` in one sentence, `startedAt`, `endsAt`, `durationMinutes`, `cards[]`
+  (`taskKey`, `failedAt`, `reason`) and `testCard`. See
+  [Pause of a host after failed preparations](remote-hosts.md#pause-of-a-host-after-failed-preparations).
+
+`GET /api/clients` and `GET /api/clients/{id}/drain-status` return the same
+`codingPause`; `POST /api/clients/{id}/resume` ends it.
+
 The same optional `claimHold` is returned by
 `GET /api/clients/{id}/drain-status`. It is independent of the drain flags
 and the running-attempt list. Older responses can omit it.

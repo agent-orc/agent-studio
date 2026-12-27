@@ -923,4 +923,14 @@ public static class MonolithTransitionAdapter
     public static string? TransitionDecisionPolicyTargetLane(TransitionAction? action, string? sourcePayloadTarget, OrchestrationAction stageAction)
         => TransitionDecisionPolicy.TargetLane(action, sourcePayloadTarget, stageAction);
 
+    // AGT-5478: when a host is paused after failed environment preparations.
+    internal static IReadOnlyList<int> FailuresThatPauseHost(
+        IReadOnlyList<HostPreparationResult> results, HostPreparationPauseSettings settings, DateTime now)
+        => HostPreparationPausePolicy.FailuresThatPause(results, settings, now);
+    internal static TimeSpan NextHostPause(TimeSpan previous, HostPreparationPauseSettings settings)
+        => HostPreparationPausePolicy.NextPause(previous, settings);
+    internal static HostPreparationAdmission AdmitPausedHost(DateTime? pauseEndsAt, bool cardIsPreparing, DateTime now)
+        => HostPreparationPausePolicy.Admit(pauseEndsAt, cardIsPreparing, now);
+    internal static int AttemptsWithoutHostPause(int recorded, int causedByHost)
+        => HostPreparationPausePolicy.RemainingAttempts(recorded, causedByHost);
 }
