@@ -532,9 +532,11 @@ AgentStudio.Review.DesignReviewDecisions | Singleton | factory -> AgentStudio.Re
 AgentStudio.Review.DesignVerdictRunner | Singleton | AgentStudio.Review.DesignVerdictRunner
 AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
 AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
+AgentStudio.Review.GetRunArtifactContentHandler | Transient | AgentStudio.Review.GetRunArtifactContentHandler
 AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler
 AgentStudio.Review.IReviewPackageAuthority | Singleton | factory -> AgentStudio.Review.IReviewPackageAuthority
 AgentStudio.Review.IReviewPackageDeliveryFacts | Singleton | AgentStudio.Review.ReviewPackageDeliveryFacts
+AgentStudio.Review.ListRunArtifactsHandler | Transient | AgentStudio.Review.ListRunArtifactsHandler
 AgentStudio.Review.ReclaimReviewLeaseHandler | Transient | AgentStudio.Review.ReclaimReviewLeaseHandler
 AgentStudio.Review.RegisterReviewRunnerHandler | Transient | AgentStudio.Review.RegisterReviewRunnerHandler
 AgentStudio.Review.RemoteResultFinalizationService | Singleton | AgentStudio.Review.RemoteResultFinalizationService
@@ -557,6 +559,7 @@ AgentStudio.Review.ReviewPackageShadowReportService | Singleton | AgentStudio.Re
 AgentStudio.Review.ReviewPackageStore | Singleton | factory -> AgentStudio.Review.ReviewPackageStore
 AgentStudio.Review.ReviewProjectionService | Singleton | AgentStudio.Review.ReviewProjectionService
 AgentStudio.Review.ReviewQueueEvidence | Singleton | AgentStudio.Review.ReviewQueueEvidence
+AgentStudio.Review.RunScreenshotCatalog | Transient | AgentStudio.Review.RunScreenshotCatalog
 AgentStudio.Review.SummaryGenerationService | Singleton | AgentStudio.Review.SummaryGenerationService
 AgentStudio.Review.V1ReviewExecutorRegistry | Singleton | AgentStudio.Review.V1ReviewExecutorRegistry
 AgentStudio.Runner.ActiveChoiceAdmissionAdapter | Singleton | AgentStudio.Runner.ActiveChoiceAdmissionAdapter

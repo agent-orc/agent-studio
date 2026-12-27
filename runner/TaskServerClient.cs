@@ -1585,7 +1585,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         var detail = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new TaskServerException((int)response.StatusCode, $"Artifact fetch failed: {Trim(detail)}");
+            throw new TaskServerException((int)response.StatusCode, ArtifactReadFailure("Artifact fetch", response.StatusCode, detail));
         return JsonSerializer.Deserialize<Contract.ArtifactContentDto>(detail, Json);
     }
 
@@ -1596,9 +1596,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             $"/api/v1/runs/{Uri.EscapeDataString(runId)}/artifacts", ct);
         var detail = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
-            throw new TaskServerException((int)response.StatusCode, $"Artifact list failed: {Trim(detail)}");
+            throw new TaskServerException((int)response.StatusCode, ArtifactReadFailure("Artifact list", response.StatusCode, detail));
         return JsonSerializer.Deserialize<Contract.ArtifactDto[]>(detail, Json) ?? [];
     }
+
+    /// <summary>Names the status even when the answer has no body, as for a route the server does not have.</summary>
+    private static string ArtifactReadFailure(string operation, HttpStatusCode status, string detail)
+        => $"{operation} failed (HTTP {(int)status})"
+           + (string.IsNullOrWhiteSpace(detail) ? string.Empty : $": {Trim(detail)}");
 
     /// <summary>
     /// AGT-3063: a shadow orchestrator decision call queued on the monolith

@@ -153,11 +153,12 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/runners/{}/reports", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runners/{}/repository-credentials", Monolith.RunnerScope),
         new("POST", "/api/v1/runners/{}/review-claims", Monolith.RunnerScope),
-        new("GET,POST", "/api/v1/runs/{}/artifacts", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
+        new("GET", "/api/v1/runs/{}/artifacts", Monolith.RunnerScope),
+        new("POST", "/api/v1/runs/{}/artifacts", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("GET", "/api/v1/runs/{}/artifact-chunks/{}", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("POST", "/api/v1/runs/{}/artifact-chunks", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("POST", "/api/v1/runs/{}/artifact-chunks/complete", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
-        new("GET", "/api/v1/runs/{}/artifacts/{}/content", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
+        new("GET", "/api/v1/runs/{}/artifacts/{}/content", Monolith.RunnerScope),
         new("POST", "/api/v1/runs/{}/completion", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runs/{}/credentials/{}", Monolith.Optional, "The work-container canary requires the standalone attempt credential broker and executor receipt authority."),
         new("POST", "/api/v1/runs/{}/events", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
@@ -227,7 +228,9 @@ public sealed class HostRouteClassificationTests : IDisposable
             + "in AccessSecurityMiddleware or give a reason for an optional route):\n  " + string.Join("\n  ", unclassified));
         var stale = classified.Where(template => !called.Contains(template)).Order(StringComparer.Ordinal).ToList();
         Assert.True(stale.Count == 0, "Classified routes the host no longer calls:\n  " + string.Join("\n  ", stale));
-        Assert.Equal(Classified.Length, classified.Count);
+        // One template may have a row per method, but each method of a template has one row.
+        var rows = Classified.SelectMany(route => route.Methods.Split(','), (route, method) => (method, route.Template)).ToList();
+        Assert.Equal(rows.Count, rows.Distinct().Count());
     }
 
     [Fact]

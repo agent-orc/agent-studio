@@ -630,6 +630,8 @@
 /api/v1/protocol	free	-	-	-
 /api/v1/reviews/attempts/{attemptId}	free	-	-	-
 /api/v1/runners/{runnerId}/device-login/{handle}	free	-	-	-
+/api/v1/runs/{runId}/artifacts	free	-	-	-
+/api/v1/runs/{runId}/artifacts/{artifactId}/content	free	-	-	-
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
 /api/versions/history/{kind}/{**id}	free	-	-	-
