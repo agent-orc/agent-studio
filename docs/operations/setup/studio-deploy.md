@@ -82,10 +82,37 @@ The unit ends as `inactive (dead)` after success and as `failed` after a stop. T
 | `agentHostReleaseId`, `workerCommit` | Identity of the agent-host release and of the gate worker. Null until step 1 has succeeded. |
 | `reviewImage` | Reference and image ID on the review host. Null with `--skip-kori` or before step 3 has succeeded. |
 | `verification` | `result` of the full check and `repeatedTests`, the names of the tests that were repeated. Null before step 2 has a result. |
+| `ownerFacts` | The [changes that need the Owner](#owner-facts). An empty list means none. Null before step 7. |
+| `serviceUpdate` | `true` if the version brings a [new deploy service](#a-new-deploy-service), or if that cannot be read. Null before step 7. |
 | `startedAtUtc`, `endedAtUtc`, `note` | Time and notes of the attempt. |
 | `steps` | Name, `outcome`, start, end and note of each step. |
 
 Build, verification and preflight logs are in the same directory. If the unit fails before it creates the directory, the reason is only in `journalctl`. A preparation writes no deployment history and sends no run report, because nothing was deployed. After a failure, repair the cause and start the unit again.
+
+### Owner facts
+
+Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. The result is information for the operator. It stops nothing. The log and the notes carry the same list as one line:
+
+```text
+Owner facts: stored-data (TaskServerStore): 48 -> 49; server-setup (installed stack): none -> compose.yaml
+```
+
+Each fact has `rule`, `subject`, `old` and `new`:
+
+| `rule` | `subject` | `old` and `new` |
+| --- | --- | --- |
+| `stored-data` | `TaskServerStore` or `AttemptAuthorityService`, one fact for each store | Schema number of the store. |
+| `roles` | `role catalogue` | SHA-256 digest of the roles and permissions in `IamCatalog.cs`. Display names and descriptions do not count. |
+| `sign-in` | `sign-in sources` | SHA-256 digest of the files named in [`backend/sign-in-sources.txt`](../../../backend/sign-in-sources.txt). Every edit of a listed file counts, also a comment. |
+| `server-setup` | `installed stack` | `old` is always an empty list. `new` lists the differences that this version introduces, from the [stack comparison](#check-installed-stack-differences). Older differences do not count. |
+
+A value that cannot be read is null and counts as changed. For `server-setup`, null means `not checked`. An image from before this comparison has no values, so a preparation names all of them until the live version has the values too. The facts contain numbers, digests, file names, setting names and route lines of the release, never a setting value.
+
+The first three rules come from `/app/version-facts.json` in the two API images. `backend/Dockerfile` writes the file with `OrchestratorApi.dll --version-facts`. The preparation reads it in step 4 and starts no container for it. If sign-in code moves to another file, change `backend/sign-in-sources.txt` in the same commit. The build and a guard test fail when a listed file does not exist.
+
+#### A new deploy service
+
+`serviceUpdate` is `true` when the commit changes a file that [Install or update the unit](#install-or-update-the-unit) installs, compared with the commit of the installed copy. The version can still be switched with the installed service. That service stays until a person updates it.
 
 ### Start the switch with the prepared attempt
 
@@ -281,6 +308,8 @@ In a deploy without `--prepare-only`, the operator can accept a `red` that has o
 ## Check installed stack differences
 
 Before the switch, step 7 compares the installed `compose.yaml` and `Caddyfile.*` files with the files at the live and target Git commits. Comments and line endings are ignored. The result lists outstanding differences introduced by this release and older differences already present at the live commit. A file can appear in both lists. Missing release services, environment settings and volume destinations are identified using the effective installed Compose configuration, including profiles, the override and `.env` substitutions. The two installation-specific files are excluded from the file comparison. An explicitly empty environment value counts as configured; an absent or null value does not. The report includes release names and route lines only, and keeps resolved configuration values and Compose diagnostics private.
+
+A preparation uses the introduced differences for the `server-setup` rule of the [Owner facts](#owner-facts).
 
 The full comparison is printed and saved in the preflight step and the attempt note in `deploy-record.json`. Run reporting carries the comparison in the preflight message, with both categories shortened if necessary to fit the 512-character limit. If the check cannot complete, the report says `Stack comparison: not checked`. This observation is advisory. The existing preflight and switch checks still determine the deploy outcome.
 

@@ -27,6 +27,13 @@ if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAsse
     return;
 }
 
+// AGT-5535: backend/Dockerfile stores this answer in the image for the deploy service.
+if (args is [VersionFacts.Command])
+{
+    Console.Out.WriteLine(VersionFacts.Current.ToJson());
+    return;
+}
+
 if (args is [ServingGeneration.ProbeCommand, var workspace, var stateRoot])
 {
     try
