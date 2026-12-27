@@ -169,9 +169,8 @@ public sealed class RemoteReviewWorkspaceResumeTests : RemoteReviewWorkspaceTest
         var capture = promptLog is null
             ? "cat > /dev/null\n"
             : $"cat >> '{promptLog}'\nprintf '\\n--- prompt end ---\\n' >> '{promptLog}'\n";
-        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + capture
+        ExecutableScript.Write(path, "#!/bin/sh\n" + capture
             + "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Checked.\\\\n[[ASPECT_VERDICT: status=pass; summary=Aspect passed.; evidence_checked=delivery diff; missing=none]]\"}}'\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
     }
 }

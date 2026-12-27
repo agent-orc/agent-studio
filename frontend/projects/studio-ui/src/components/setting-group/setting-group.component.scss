@@ -1,0 +1,45 @@
+@use '../../styles/mixins' as m;
+
+.setting-group {
+  display: block;
+  min-width: 0;
+}
+
+.setting-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+}
+
+.setting-group__heading {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-compat-type-16);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* Above the light text colour of the project shell, as in the row. */
+.setting-group.setting-group .setting-group__description {
+  margin: var(--studio-spacing-1) 0 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.setting-group__card {
+  @include m.deck-panel(0);
+
+  min-width: 0;
+  margin-top: var(--studio-spacing-2);
+  color: var(--studio-fg);
+}
+
+/* Several groups of one component keep the distance of the page. */
+.setting-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-5);
+  min-width: 0;
+}

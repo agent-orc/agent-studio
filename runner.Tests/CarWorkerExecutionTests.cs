@@ -505,7 +505,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         const string refusal = "usage limit reached; resets at 2099-09-19T12:40:00Z";
         Directory.CreateDirectory(_root);
         var cliPath = Path.Combine(_root, "fake-claude");
-        await File.WriteAllTextAsync(
+        ExecutableScript.Write(
             cliPath,
             $$"""
               #!/bin/bash
@@ -519,9 +519,6 @@ public sealed class CarWorkerExecutionTests : IDisposable
               fi
               exit 137
               """);
-        File.SetUnixFileMode(
-            cliPath,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         async Task<ProcessResult> RunAsync(string mode)
         {
@@ -737,9 +734,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
         var candidate = "sk-ant-" + new string('c', 32);
         var previous = Environment.GetEnvironmentVariable(ProviderAuthEnvironment.ClaudeCodeOAuthToken);
         var cli = Path.Combine(_root, "fake-claude-login");
-        await File.WriteAllTextAsync(cli,
+        ExecutableScript.Write(cli,
             $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var worker = Path.Combine(_root, "candidate-worker");
         var workspace = Path.Combine(worker, "worktree");
         var results = Path.Combine(worker, "results");

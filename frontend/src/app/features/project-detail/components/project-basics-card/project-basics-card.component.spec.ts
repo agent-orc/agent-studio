@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
 import { CliCatalogStore } from '../../../cli';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -37,6 +37,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectBasicsCardComponent);
     fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('topic', 'repository');
     fixture.detectChanges();
     TestBed.inject(HttpTestingController).expectNone('/api/projects/Demo/checkout/status');
   });
@@ -119,6 +120,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectBasicsCardComponent);
     fixture.componentRef.setInput('projectName', project.displayName);
+    fixture.componentRef.setInput('topic', 'general');
     const component = fixture.componentInstance;
     component.project.set(project);
     component.workspaces.set(workspaces);
@@ -170,6 +172,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectBasicsCardComponent);
     fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('topic', 'repository');
     fixture.detectChanges();
     TestBed.inject(HttpTestingController).expectNone('/api/projects/Demo/checkout/status');
     await fixture.whenStable();
@@ -188,5 +191,104 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     const beforeUnload = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
     fixture.componentInstance.warnBeforeUnload(beforeUnload);
     expect(beforeUnload.defaultPrevented).toBe(true);
+  });
+
+  describe('saving the repository topic', () => {
+    async function repositoryTopic() {
+      const project = urlProject({ id: 'PROJ-001', displayName: 'Demo' });
+      const success = vi.fn();
+      const error = vi.fn();
+      const registry = new Subject<RegistryProjectSummary>();
+      const workspaces = [{ id: 'ws-1', displayName: 'Workspace', sortOrder: 0, isDefault: true,
+        color: null, createdAt: '2026-01-01T00:00:00Z', projects: [{ ...project, workspaceId: 'ws-1' }] }];
+      await TestBed.configureTestingModule({
+        imports: [ProjectBasicsCardComponent],
+        providers: [
+          WORKSPACE_DIRECTORY_PROVIDER,
+          provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+          { provide: TaskService, useValue: { updateRegistryProject: () => registry,
+            getRegistryWorkspaces: () => of(workspaces), getAllProjectSettings: () => of({}) } },
+          { provide: CliCatalogStore, useValue: { ensure: () => of([]), modelsFor: () => [] } },
+          { provide: NotificationService, useValue: { success, error } },
+          { provide: ProjectLookupService, useValue: { setWorkspaces: vi.fn(), allProjects: () => [project],
+            getProjectDisplay: () => ({ id: project.id }) } },
+          { provide: WorkspaceManagerService, useValue: { notifyRegistryChanged: vi.fn() } },
+          { provide: ProjectOverlaysService, useValue: {} },
+        ],
+      }).compileComponents();
+      const fixture = TestBed.createComponent(ProjectBasicsCardComponent);
+      fixture.componentRef.setInput('projectName', 'Demo');
+      fixture.componentRef.setInput('topic', 'repository');
+      fixture.detectChanges();
+      const http = TestBed.inject(HttpTestingController);
+      http.expectOne('/api/projects/settings').flush({ Demo: { repositoryVisibility: 'public', integrationBranch: 'main' } });
+      const card = fixture.componentInstance;
+      const message = (id: string) => {
+        fixture.detectChanges();
+        return fixture.nativeElement.querySelector(`[data-testid="project-basics-save-${id}"]`)?.textContent.trim() ?? null;
+      };
+      const saveRegistry = () => {
+        registry.next({ ...project, workspaceId: 'ws-1', repositoryUrl: card.repositoryUrl() });
+        registry.complete();
+      };
+      return { fixture, http, card, message, success, error, saveRegistry };
+    }
+
+    it('shows no success while a repository write is pending', async () => {
+      const { http, card, message, success, saveRegistry } = await repositoryTopic();
+      card.repositoryUrl.set('https://github.com/acme/other');
+      card.repository()!.branch.set('develop');
+      card.save();
+      saveRegistry();
+
+      const branch = http.expectOne('/api/projects/Demo/integration-branch');
+      expect(message('success')).toBeNull();
+      expect(success).not.toHaveBeenCalled();
+      expect(card.saving()).toBe(true);
+      const leave = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+      card.warnBeforeUnload(leave);
+      expect(leave.defaultPrevented).toBe(true);
+
+      branch.flush({ integrationBranch: 'develop' });
+      expect(message('success')).toBe('Project basics saved.');
+      expect(success).toHaveBeenCalledExactlyOnceWith('Project basics saved.');
+      expect(card.saving()).toBe(false);
+    });
+
+    it('names the field of a failed write and the fields that were not written after it', async () => {
+      const { http, card, message, success, saveRegistry } = await repositoryTopic();
+      card.repositoryUrl.set('https://github.com/acme/other');
+      card.repository()!.branch.set('develop');
+      card.repository()!.coAuthorName.set('Robin');
+      card.repository()!.coAuthorEmail.set('1+robin@users.noreply.github.com');
+      card.save();
+      saveRegistry();
+      http.expectOne('/api/projects/Demo/integration-branch').flush(
+        { error: 'Branch refused.' }, { status: 400, statusText: 'Bad Request' });
+
+      expect(message('error')).toBe('Integration branch was not saved: Branch refused. Also not saved: Human co-author.');
+      expect(message('success')).toBeNull();
+      expect(success).not.toHaveBeenCalled();
+      http.expectNone('/api/projects/Demo/commit-co-author');
+      expect(card.pageChanges()).toEqual(['Integration branch', 'Human co-author']);
+
+      card.save();
+      http.expectOne('/api/projects/Demo/integration-branch').flush({ integrationBranch: 'develop' });
+      http.expectOne('/api/projects/Demo/commit-co-author').flush({
+        commitCoAuthor: { name: 'Robin', email: '1+robin@users.noreply.github.com' } });
+      expect(message('success')).toBe('Repository settings saved. Recheck readiness to confirm.');
+    });
+
+    it('writes the repository values and reports a failure after the person left the topic', async () => {
+      const { fixture, http, card, error, saveRegistry } = await repositoryTopic();
+      card.repositoryUrl.set('https://github.com/acme/other');
+      card.repository()!.branch.set('develop');
+      card.save();
+      fixture.destroy();
+      saveRegistry();
+      http.expectOne('/api/projects/Demo/integration-branch').flush(
+        { error: 'Branch refused.' }, { status: 400, statusText: 'Bad Request' });
+      expect(error).toHaveBeenCalledExactlyOnceWith('Integration branch was not saved: Branch refused.');
+    });
   });
 });

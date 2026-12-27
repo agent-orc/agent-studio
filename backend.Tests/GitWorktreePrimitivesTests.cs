@@ -237,6 +237,41 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         Assert.Equal("invalid-branch", result.Status);
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task PushShaWithRetry_without_an_origin_fails_without_waiting()
+    {
+        var repo = SeedRepo("push-no-origin");
+        var git = BuildGitService(("Fixture", repo));
+        var sha = RunGit(repo, "rev-parse HEAD").Out.Trim();
+
+        var result = await git.PushShaWithRetryAsync(sha, repo, targetBranch: "task/no-origin",
+            retryDelay: TimeSpan.FromHours(1)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.False(result.Success);
+        Assert.Equal("failed", result.Status);
+        Assert.False(string.IsNullOrWhiteSpace(result.Error));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task PushShaWithRetry_retries_when_the_origin_cannot_be_reached()
+    {
+        var repo = SeedRepo("push-origin-away");
+        Assert.Equal(0, RunGit(repo, $"remote add origin \"{_workspace.Combine("missing.git")}\"").Code);
+        var logger = new CapturingLogger<GitService>();
+        var git = BuildGitService(logger, ("Fixture", repo));
+        var sha = RunGit(repo, "rev-parse HEAD").Out.Trim();
+
+        var result = await git.PushShaWithRetryAsync(sha, repo, targetBranch: "task/origin-away",
+            attempts: 3, retryDelay: TimeSpan.Zero);
+
+        Assert.False(result.Success);
+        Assert.Equal(2, logger.Entries.Count(entry => entry.Any(item =>
+            item.Key == "{OriginalFormat}"
+            && item.Value?.ToString()?.Contains("retrying attempt", StringComparison.Ordinal) == true)));
+    }
+
     [Theory]
     [InlineData("main")]
     [InlineData("develop")]
@@ -877,6 +912,10 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     }
 
     private GitService BuildGitService(params (string Name, string RepoPath)[] entries)
+        => BuildGitService(NullLogger<GitService>.Instance, entries);
+
+    private GitService BuildGitService(
+        Microsoft.Extensions.Logging.ILogger<GitService> logger, params (string Name, string RepoPath)[] entries)
     {
         var dict = new Dictionary<string, string?>();
         for (var i = 0; i < entries.Length; i++)
@@ -889,6 +928,6 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var config = new ConfigurationBuilder().AddInMemoryCollection(dict).Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
-        return new GitService(NullLogger<GitService>.Instance, scanner, config);
+        return new GitService(logger, scanner, config);
     }
 }

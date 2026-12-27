@@ -120,7 +120,7 @@ export function quotaWaitHeadline(reason: string | null | undefined): string {
   return subject ?? 'Waiting for provider quota';
 }
 
-/** AGT-5225: six heavy Claude attempts already run on this sign-in across all hosts. */
+/** AGT-5225: the shared limit of heavy Claude attempts on this sign-in is reached across all hosts. */
 export const CLAUDE_CAP_HEADLINE = 'Waiting for a free Claude slot';
 
 /** AGT-5481: no connected host has a free, valid Codex sign-in for the card. */

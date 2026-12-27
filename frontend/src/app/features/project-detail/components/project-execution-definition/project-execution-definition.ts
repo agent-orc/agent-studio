@@ -1,4 +1,6 @@
 import { HttpClient } from '@angular/common/http';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ChangeDetectionStrategy, Component, OnInit, effect, inject, input, signal, untracked } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -92,7 +94,7 @@ interface DefinitionPreview {
 @Component({
   selector: 'app-project-execution-definition',
   standalone: true,
-  imports: [PendingButtonDirective, ProjectPipelineDefinitionComponent, StatusIndicatorComponent],
+  imports: [SettingGroupComponent, SettingRowComponent, PendingButtonDirective, ProjectPipelineDefinitionComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-execution-definition.html',
   styleUrl: './project-execution-definition.scss',

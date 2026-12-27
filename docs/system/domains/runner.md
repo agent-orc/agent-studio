@@ -3972,8 +3972,9 @@ remain on the remote work branch, and the immutable delivery ref and commit
 become the queued follow-up's continuation base unless a newer base was already
 selected. The next claim consumes the prompt and starts from that delivery.
 
-A Ready card routed to Claude is skipped with `claude-parallel-cap` while six
-heavy Claude attempts hold a lease for the same sign-in on any host (AGT-5225).
+A Ready card routed to Claude is skipped with `claude-parallel-cap` while as many
+heavy Claude attempts as the shared limit allows (six by default, AGT-5482) hold
+a lease for the same sign-in on any host (AGT-5225).
 The refusal is recorded as a `quota_admission_decision` with
 `reasonCode: claude-parallel-cap`; its source names the claim path. The card
 shows the pickup hold `claude-parallel-cap`, "Waiting for a free Claude slot".

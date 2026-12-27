@@ -1293,8 +1293,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = CredentialRedactor.Redact(decoded.Trim());
-        return decoded.Length <= 500 ? decoded : decoded[..500];
+        return OperatorApprovalParameters.LimitReason(CredentialRedactor.Redact(decoded.Trim()));
     }
 
     /// <summary>Access administration and the versioned Task Server plane: no bearer principal reaches them.</summary>

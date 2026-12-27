@@ -1,4 +1,6 @@
 import { HttpClient } from '@angular/common/http';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { DeployClass } from '../../state/deploy-area.model';
@@ -12,6 +14,7 @@ interface DeploySettings {
 @Component({
   selector: 'app-deploy-class-settings',
   standalone: true,
+  imports: [SettingGroupComponent, SettingRowComponent],
   templateUrl: './deploy-class-settings.html',
   styleUrl: './deploy-class-settings.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

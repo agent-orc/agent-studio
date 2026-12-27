@@ -230,6 +230,12 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
+dated team rights end within three days. It is installation-wide, suggests
+`owner.decide` and links to the team page. A renewal or a longer duration clears
+it. See
+[Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
 is installation-wide, suggests `owner.decide`, and names the machines, the time
@@ -248,6 +254,36 @@ event carries the provider, window and reset in `reason`, with a link to
 `/api/cli/quota/outlook`. A provider window raises at most one of them per
 hour, and a new event starts a distribution round at once. See
 [Distribution rounds](../system/contracts/model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
+
+## Shared Claude limit
+
+`/api/cli/quota/claude-parallel-limit` (AGT-5482) holds how many heavy Claude
+attempts may hold a lease at the same time per Claude sign-in. The limit counts
+coding runs and reviews on all hosts together.
+
+| Route | Right | Body |
+|---|---|---|
+| `GET` | `workspace.read` | None |
+| `PUT` | `workspace.settings.write`, as for `PUT /api/cli/quota/caps` | `{ "limit": 12 }`, or `{ "limit": null }` for no shared limit |
+
+Both answer with:
+
+| Field | Content |
+|---|---|
+| `limit` | The value in force. `null` means no shared limit. Without a stored value it is 6. |
+| `activeAttempts` | Coding and review leases on Claude that are live now, over all hosts and sign-ins. |
+| `defaultLimit`, `minLimit`, `maxLimit` | 6, 1 and 40. |
+| `canChange` | Whether the caller may use `PUT`. |
+
+`PUT` accepts a whole number from 1 to 40 or an explicit `null`. Any other
+value, and a body without `limit`, answers 400 with the allowed range in `error`
+and leaves the stored value as it is. A caller without the right gets 403. A
+change applies to the next claim and ends no run: after a lower value, new
+claims wait until the count is below it. Each change writes one
+`claude-parallel-limit-set` entry with the actor, `previous` and `limit` to the
+control-plane audit log; without that entry the change is taken back. Saving the
+value in force again writes nothing. The limit inside each host is separate, see
+[Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
 
 ## Now
 
@@ -718,6 +754,12 @@ workspace operation scope can record independent passing proof at
 `POST /api/projects/{project}/operator-candidate-verifications`. The response
 reports whether proof was recorded for each named card. A covering pass
 restores the delivery to the normal acceptance authority.
+
+A waiting operator approval has `personStep.kind` `approval` and no
+`surface` link. Its title is the plain sentence of the approval, and the
+Owner approves or rejects it in the desk through the routes under
+[Owner approval with step-up](security/overview.md#owner-approval-with-step-up-sm-5).
+Other people see that the Owner can act.
 
 For a combined networked Studio, configure `DecisionDesk:TeamMemberActivations`
 with `Project` (the registered project ID), `Card` (the escalated card key)

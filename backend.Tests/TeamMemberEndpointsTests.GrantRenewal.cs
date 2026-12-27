@@ -111,6 +111,31 @@ public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEnd
         await ReadOk(owner.PostAsJsonAsync($"{path}/documentation-editor/activate", new { }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_duration_is_saved_and_names_the_members_without_an_identity(bool all)
+    {
+        var (workspace, members) = await ActivateForRenewalAsync("quality-lead", RenewalRole);
+        EditAccounts(accounts =>
+        {
+            if (all) accounts.Clear();
+            else accounts.Remove(Account(accounts, RenewalRole));
+        });
+
+        using var restarted = BuildFactory(bootstrapOwner: false);
+        using var owner = await OwnerClientAsync(restarted);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var path = $"/api/workspaces/{workspace}/team-members";
+        var body = await ReadOk(owner.PutAsJsonAsync($"{path}/grant-duration", new { duration = TeamGrantDurations.NinetyDays }));
+
+        Assert.Equal(all ? 0 : 1, body.GetProperty("grants").GetArrayLength());
+        Assert.Equal(members.Skip(all ? 0 : 1).Select(member => member.InstanceId).Order(),
+            body.GetProperty("skipped").EnumerateArray().Select(member => member.GetProperty("instanceId").GetString()).Order());
+        Assert.Equal(TeamGrantDurations.NinetyDays,
+            (await ReadOk(owner.GetAsync(path))).GetProperty("permissionDuration").GetString());
+    }
+
     private async Task<(string Workspace, TeamMemberActivationV1[] Members)> ActivateForRenewalAsync(params string[] roles)
     {
         using var factory = BuildFactory();

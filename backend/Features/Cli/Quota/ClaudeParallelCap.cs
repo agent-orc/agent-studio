@@ -13,27 +13,32 @@ public sealed record ProviderLeaseUse(string CliType, string? SignIn);
 /// <summary>
 /// The installation-wide limit of heavy Claude attempts per Claude sign-in
 /// (AGT-5225). The attempt authority applies it over the live leases of every
-/// host; <see cref="ProviderProcessAdmission"/> keeps the same limit per host.
+/// host. The Owner sets the value (<see cref="ClaudeParallelSetting"/>, AGT-5482);
+/// the separate limit per host in <see cref="ProviderProcessAdmission"/> is fixed.
 /// </summary>
 public static class ClaudeParallelCap
 {
     public const string Code = ProviderProcessAdmission.ClaudeBusy;
-    public const int Limit = ProviderProcessAdmission.ClaudeHeavyLimit;
 
-    /// <summary>Stable text: the admission recorder de-duplicates on it, so it names no current count.</summary>
-    public static readonly string Reason =
-        $"{Code}: {Limit} heavy Claude attempts already hold a lease for this Claude sign-in across all hosts; "
-        + "the card waits until one of them ends.";
+    /// <summary>
+    /// Stable text per limit: the admission recorder de-duplicates on it, so it
+    /// names the value in force and no current count.
+    /// </summary>
+    public static string Reason(int limit) =>
+        $"{Code}: the shared limit of {limit} heavy Claude attempts for this Claude sign-in across all hosts is reached; "
+        + "the card waits until enough of them end.";
 
-    public static bool HasRoom(IEnumerable<ProviderLeaseUse> liveLeases, ProviderLeaseUse claim)
-        => claim.CliType != CliTypes.Claude
-           || liveLeases.Count(live => live.CliType == CliTypes.Claude && MaySignInAlike(live.SignIn, claim.SignIn)) < Limit;
+    /// <summary>Why the claim must wait, or null when it may start. A null limit means no shared limit.</summary>
+    public static string? Refusal(IEnumerable<ProviderLeaseUse> liveLeases, ProviderLeaseUse claim, int? limit)
+        => claim.CliType == CliTypes.Claude && limit is { } value
+           && liveLeases.Count(live => live.CliType == CliTypes.Claude && MaySignInAlike(live.SignIn, claim.SignIn)) >= value
+            ? Reason(value) : null;
 
     /// <summary>The admission decision a refused claim records: the resolved route, held back.</summary>
-    public static QuotaAdmissionPlan Hold(QuotaAdmissionPlan route) => route with
+    public static QuotaAdmissionPlan Hold(QuotaAdmissionPlan route, string reason) => route with
     {
         Outcome = QuotaAdmissionOutcome.Throttle,
-        Reason = Reason,
+        Reason = reason,
         ReasonCode = Code,
         IsFallback = false,
         ModelFallback = null,

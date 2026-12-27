@@ -50,7 +50,7 @@ function fixtures(): Item[] {
       title: 'Which restore path should we use?', shortText: 'The nightly copy can come back in two ways.', waitingSince: ago(5.5), choices: 2,
       recommended: 'Cold copy' },
     { occurrenceId: 'operator-approval.pending|ap-1', subjectKind: 'attention', subjectKey: 'operator-approval.pending|ap-1', group: 'questions',
-      title: 'Allow this: Promote Stable?', shortText: 'An operator asks for your approval.', waitingSince: ago(0.2), choices: 2 },
+      title: 'Put version v2.4 of project PROJ-1 into production', shortText: 'The people who use this project get the new version.', waitingSince: ago(0.2), choices: 2 },
     { ...project, occurrenceId: 'human-review.ready|PROJ-1|ALPHA-7', subjectKind: 'card', subjectKey: 'ALPHA-7', cardKey: 'ALPHA-7', group: 'accept',
       title: 'Restore a server in one hour', shortText: 'A lost server comes back from the nightly copy. The test took 48 minutes.', waitingSince: ago(30.5), choices: 2 },
     { ...project, occurrenceId: 'human-review.ready|PROJ-1|ALPHA-8', subjectKind: 'card', subjectKey: 'ALPHA-8', cardKey: 'ALPHA-8', group: 'accept',
@@ -157,6 +157,8 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
   await page.route('**/api/auth/iam/operator-approvals', route => json(route, [{
     id: 'ap-1', principalId: 'agent', principalName: 'Release agent', operationTitle: 'Promote Stable', method: 'POST', path: '/api/deployments/promote',
     query: '', parameters: '{ "target": "stable" }', target: 'Agent Studio', instructionSource: 'owner-chat', reason: 'The release checks passed.', state: 'pending',
+    explanation: { sentence: 'Put version v2.4 of project PROJ-1 into production', effect: 'The people who use this project get the new version.',
+      undo: 'Can be undone: yes, by deploying the earlier version again.', contentNotice: 'This request is cut because it is too long to show.' },
   }]));
   await page.route('**/api/auth/iam/operator-approvals/ap-1/*', route => {
     if (backend.verified) return take(route, 'operator-approval.pending|ap-1', { id: 'ap-1', state: 'approved' });
@@ -258,9 +260,13 @@ test('walks through three kinds of questions with one undo and one second factor
   await answer(page).tap();
   await passUndo(page);
 
-  await expect(title(page)).toHaveText('Allow this: Promote Stable?');
+  await expect(title(page)).toHaveText('Put version v2.4 of project PROJ-1 into production');
   expect(backend.sent[1].body).toMatchObject({ confirmed: true, expectedFingerprint: 'print-2',
     responses: [{ decisionId: 'restore', selectedOptionIds: ['cold'] }] });
+  await expect(page.getByTestId('decide-can-undo')).toHaveText('Can be undone: yes, by deploying the earlier version again.');
+  await expect(page.getByTestId('decide-agent-words')).toContainText('Reason in the words of Release agent, not checked by Studio');
+  await expect(page.locator('.m-actions').getByTestId('decide-unseen')).toContainText('too long to show');
+  await expect(page.getByTestId('decide-details')).toHaveText('Show the request');
   await expect(answer(page), 'nothing is preselected without a recommendation').toBeDisabled();
   await page.getByTestId('decide-option-approve').tap();
   await answer(page).tap();
@@ -470,7 +476,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('decide-notice')).toHaveText(CHANGED, { timeout: 10_000 });
     await shoot('07-question-changed');
     await question('operator-approval.pending|ap-1');
-    await expect(title(page)).toHaveText('Allow this: Promote Stable?');
+    await expect(title(page)).toHaveText('Put version v2.4 of project PROJ-1 into production');
     await page.getByTestId('decide-option-approve').tap();
     await shoot('08-approval');
     await answer(page).tap();

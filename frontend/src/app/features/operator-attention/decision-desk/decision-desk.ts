@@ -8,6 +8,7 @@ import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { ApprovalDecisionComponent, approvalIdFromOccurrence } from '../../access';
 import type { TeamDecisionEntry } from '../../decision-records/decision-record';
 import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
 import { ChangeDecisionListComponent } from './change-decision-list/change-decision-list';
@@ -94,7 +95,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [ApprovalDecisionComponent, CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -184,6 +185,12 @@ export class DecisionDeskComponent {
   readonly detail = computed(() => {
     const current = this.current();
     return current?.state === 'ready' ? current.detail : null;
+  });
+  /** AGT-5467: the approval the Owner decides here; anybody else sees who can act. */
+  protected readonly approvalId = computed(() => {
+    const detail = this.detail();
+    const step = detail?.personStep;
+    return step?.kind === 'approval' && step.status === 'required' && step.canAct ? approvalIdFromOccurrence(detail!.occurrenceId) : null;
   });
   readonly options = computed(() => {
     const detail = this.detail();

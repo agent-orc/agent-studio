@@ -157,6 +157,141 @@ public sealed class ProjectExecutionStageTests : IDisposable
         Assert.Contains("\"second-suite\"", recorded);
     }
 
+    [Theory]
+    [InlineData(TestExecutionLevels.CompileOnly)]
+    [InlineData(TestExecutionLevels.BuildOnly)]
+    public async Task Short_check_runs_grouped_builds_together_and_lint_alone(string level)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // Each build ends only after it has seen the other two start.
+        string[] names = ["one", "two", "three"];
+        foreach (var name in names)
+            WriteScript(name, $"touch {name}-started\n" + string.Concat(names.Select(other => WaitFor(other + "-started"))));
+        WriteBuilds("parallelGroup: build", ["1 GiB", "1 GiB", "1 GiB"], names, lint: true);
+
+        var result = await RunLevel(level, lanes: 3);
+
+        Assert.True(result.Verdict == BuildTestGateVerdict.Ok, result.Reason + "\n" + result.Output);
+        Assert.Equal(level, result.TestSelection!.Level);
+        Assert.Contains("# full-check plan: group=build lanes=3", result.Output);
+        var builds = result.Processes.Where(process => process.CommandKind == VerifyCommandKind.Build).ToArray();
+        Assert.Equal(3, builds.Length);
+        Assert.True(builds.Max(process => process.StartedAtUtc) < builds.Min(process => process.CompletedAtUtc));
+        var lint = result.Processes.Where(process => process.CommandKind == VerifyCommandKind.Lint).ToArray();
+        Assert.Equal(level == TestExecutionLevels.BuildOnly ? 2 : 0, lint.Length);
+        Assert.DoesNotContain("group=lint", result.Output);
+        if (lint.Length == 2)
+        {
+            Assert.True(lint[0].StartedAtUtc >= builds.Max(process => process.CompletedAtUtc));
+            Assert.True(lint[1].StartedAtUtc >= lint[0].CompletedAtUtc);
+        }
+        // Suite durations stay a rule of the full level.
+        Assert.False(Directory.Exists(Path.Combine(_root, "cache", "suite-durations")));
+    }
+
+    [Fact]
+    public async Task Short_check_with_a_failed_build_keeps_the_evidence_of_every_started_build()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        WriteScript("one", "touch one-started\n" + WaitFor("two-failed") + "sleep .2\necho one-finished\n");
+        WriteScript("two", WaitFor("one-started") + WaitFor("three-started") + "touch two-failed\necho broken build\nexit 7\n");
+        WriteScript("three", "touch three-started\n" + WaitFor("two-failed") + "sleep .2\necho three-finished\n");
+        WriteBuilds("parallelGroup: build", ["1 GiB", "1 GiB", "1 GiB"], ["one", "two", "three"]);
+
+        var result = await RunLevel(TestExecutionLevels.CompileOnly, lanes: 3);
+
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(7, result.ExitCode);
+        Assert.Contains("sh two.sh", result.Reason);
+        Assert.Equal(["sh one.sh", "sh two.sh", "sh three.sh"], result.Processes.Select(process => process.Command));
+        Assert.Equal([0, 7, 0], result.Processes.Select(process => process.ExitCode));
+        Assert.Contains("one-finished", result.Processes[0].StandardOutput);
+        Assert.Contains("three-finished", result.Processes[2].StandardOutput);
+    }
+
+    [Fact]
+    public async Task Short_check_without_a_parallel_group_keeps_the_declared_order()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        foreach (var name in new[] { "one", "two", "three" }) WriteScript(name, "sleep .1\n");
+        WriteBuilds("", ["1 GiB", "1 GiB", "1 GiB"], ["one", "two", "three"]);
+
+        var result = await RunLevel(TestExecutionLevels.CompileOnly, lanes: 3);
+
+        Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
+        Assert.Equal(["sh one.sh", "sh two.sh", "sh three.sh"], result.Processes.Select(process => process.Command));
+        Assert.True(result.Processes[1].StartedAtUtc >= result.Processes[0].CompletedAtUtc);
+        Assert.True(result.Processes[2].StartedAtUtc >= result.Processes[1].CompletedAtUtc);
+        Assert.DoesNotContain("# full-check plan:", result.Output);
+    }
+
+    [Fact]
+    public async Task Short_check_runs_builds_one_after_another_when_their_memory_does_not_fit()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        foreach (var name in new[] { "one", "two" }) WriteScript(name, "sleep .5\n");
+        WriteBuilds("parallelGroup: build", ["6 GiB", "16 GiB"], ["one", "two"]);
+
+        // The host admits 90 % of its limit: 18 GiB.
+        var result = await RunLevel(TestExecutionLevels.CompileOnly, lanes: 2, memoryLimitGiB: 20);
+
+        Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
+        // Both lanes were open; only the memory admission kept the builds apart.
+        Assert.Contains("# full-check plan: group=build lanes=2", result.Output);
+        var ordered = result.Processes.OrderBy(process => process.StartedAtUtc).ToArray();
+        Assert.Equal(2, ordered.Length);
+        Assert.Equal(18 * GateHostMemory.GiB, new GateHostMemory("unused", 20 * GateHostMemory.GiB, [], _ => []).CapacityBytes);
+        Assert.True(ordered[1].StartedAtUtc >= ordered[0].CompletedAtUtc);
+    }
+
+    [Theory]
+    [InlineData(TestExecutionLevels.Full, false, false, true, true, true)]
+    [InlineData(TestExecutionLevels.CompileOnly, false, false, true, true, false)]
+    [InlineData(TestExecutionLevels.BuildOnly, false, false, true, true, false)]
+    [InlineData(TestExecutionLevels.WorkPackage, false, false, true, false, false)]
+    [InlineData(TestExecutionLevels.Continuous, false, false, true, false, false)]
+    [InlineData(TestExecutionLevels.BatchPreCheck, false, false, true, false, false)]
+    [InlineData("unknown", false, false, true, false, false)]
+    [InlineData(null, false, false, true, false, false)]
+    [InlineData(TestExecutionLevels.Full, true, false, true, false, false)]
+    [InlineData(TestExecutionLevels.CompileOnly, true, false, true, false, false)]
+    [InlineData(TestExecutionLevels.Full, false, true, true, false, false)]
+    [InlineData(TestExecutionLevels.CompileOnly, false, true, true, false, false)]
+    [InlineData(TestExecutionLevels.Full, false, false, false, false, false)]
+    [InlineData(TestExecutionLevels.CompileOnly, false, false, false, false, false)]
+    public void Phase_rules_follow_level_scope_and_declaration(
+        string? level, bool narrowCheck, bool hostPart, bool grouped, bool parallel, bool fullSuiteRules)
+        => Assert.Equal(new GatePhaseRules(parallel, fullSuiteRules), GateFullSuiteSchedule.PhaseRules(
+            level, narrowCheck, hostPart, [GroupedCommand(VerifyCommandKind.Build, "one", grouped ? "build" : null)]));
+
+    [Fact]
+    public void Only_build_groups_share_a_phase_outside_the_full_level()
+    {
+        VerifyCommand[] commands =
+        [
+            GroupedCommand(VerifyCommandKind.Build, "one", "build"), GroupedCommand(VerifyCommandKind.Build, "two", "build"),
+            GroupedCommand(VerifyCommandKind.Lint, "three", "lint"), GroupedCommand(VerifyCommandKind.Lint, "four", "lint"),
+            GroupedCommand(VerifyCommandKind.Test, "five", "suites"), GroupedCommand(VerifyCommandKind.Test, "six", "suites"),
+        ];
+        int[] Sizes(bool parallel, bool buildsOnly)
+            => GateFullSuiteSchedule.Groups(commands, parallel, buildsOnly).Select(group => group.Count).ToArray();
+
+        Assert.Equal([2, 2, 2], Sizes(parallel: true, buildsOnly: false));
+        Assert.Equal([2, 1, 1, 1, 1], Sizes(parallel: true, buildsOnly: true));
+        Assert.Equal([1, 1, 1, 1, 1, 1], Sizes(parallel: false, buildsOnly: true));
+    }
+
+    private static VerifyCommand GroupedCommand(VerifyCommandKind kind, string text, string? group)
+        => new(VerifyEcosystem.Custom, kind, "", text)
+        {
+            Stage = new ProjectExecutionStage(text, kind switch
+            {
+                VerifyCommandKind.Build => ProjectStageKind.Build,
+                VerifyCommandKind.Lint => ProjectStageKind.Lint,
+                _ => ProjectStageKind.Test,
+            }, text) { ParallelGroup = group },
+        };
+
     [Fact]
     public void Grouped_full_suite_includes_its_guards_without_a_repeated_invocation()
     {
@@ -260,8 +395,7 @@ public sealed class ProjectExecutionStageTests : IDisposable
         Assert.DoesNotContain(ordered, GuardFirstGatePlan.IsGuardStep);
         var groups = GateFullSuiteSchedule.Groups(ordered, parallel: true).ToArray();
         Assert.Collection(groups,
-            group => AssertGroup(group, "build", "solution-build", "frontend-build"),
-            group => AssertGroup(group, null, "release-build"),
+            group => AssertGroup(group, "build", "solution-build", "frontend-build", "release-build"),
             group => AssertGroup(group, "lint", "frontend-lint", "repository-lint"),
             group => AssertGroup(group, "suites", "tools-contract", "backend-tests", "backend-isolated-tests",
                 "runner-tests", "task-server-tests", "orchestrator-engine-tests", "frontend-tests", "k8s-package-tests"));
@@ -289,6 +423,46 @@ public sealed class ProjectExecutionStageTests : IDisposable
         };
         return runner.RunAsync(new BuildTestGateRequest(_root, null, "local", RequireExactSubject: false),
             null, profile, PostStepMode.Fail, TimeSpan.FromSeconds(20), CancellationToken.None);
+    }
+
+    private Task<BuildTestGateResult> RunLevel(string level, int lanes, int memoryLimitGiB = 20)
+        => new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, Path.Combine(_root, "cache"), shardLanes: lanes)
+        {
+            HostMemory = new(Path.Combine(_root, "memory"), memoryLimitGiB * GateHostMemory.GiB, [], _ => []),
+        }.RunAsync(new BuildTestGateRequest(_root, null, "local", RequireExactSubject: false)
+        {
+            RequiredTestLevel = level,
+        }, null, null, PostStepMode.Fail, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+    private void WriteScript(string name, string body) => File.WriteAllText(Path.Combine(_root, name + ".sh"), body);
+
+    /// <summary>Shell lines that wait up to ten seconds for a marker file and fail without it.</summary>
+    private static string WaitFor(string marker)
+        => $"i=0; while [ ! -f {marker} ]; do i=$((i+1)); [ $i -le 200 ] || exit 1; sleep .05; done\n";
+
+    private void WriteBuilds(string group, string[] memory, string[] names, bool lint = false)
+    {
+        var studio = Directory.CreateDirectory(Path.Combine(_root, ".agent-studio")).FullName;
+        File.WriteAllText(Path.Combine(studio, "prepare"), "#!/bin/sh\ntrue\n");
+        var lines = new List<string>
+        {
+            "schemaVersion: 1", "stack: [shell]", "commands:", "  prepare: .agent-studio/prepare", "  build:",
+        };
+        lines.AddRange(names.Select(name => $"    - sh {name}.sh"));
+        if (lint) lines.AddRange(["  lint:", "    - sleep .1", "    - sleep .2"]);
+        lines.Add("stages:");
+        for (var index = 0; index < names.Length; index++)
+        {
+            lines.AddRange([$"  - id: {names[index]}", "    kind: build", $"    command: sh {names[index]}.sh",
+                $"    memory: {memory[index]}"]);
+            if (group.Length > 0) lines.Add("    " + group);
+        }
+        if (lint)
+            foreach (var (id, command) in new[] { ("lint-one", "sleep .1"), ("lint-two", "sleep .2") })
+                lines.AddRange([$"  - id: {id}", "    kind: lint", $"    command: {command}", "    memory: 1 GiB",
+                    "    parallelGroup: lint"]);
+        File.WriteAllLines(Path.Combine(studio, "project.yml"), lines);
     }
 
     private void WriteDefinition(string command, string fields)

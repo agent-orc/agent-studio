@@ -437,9 +437,7 @@ public sealed class RemoteGateDaemonTests
                     capabilities: [git]
                     """);
                 var prepare = Path.Combine(Repository, ".agent-studio", "prepare");
-                File.WriteAllText(prepare, "#!/bin/sh\nexit 0\n");
-                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(prepare,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                ExecutableScript.Write(prepare, "#!/bin/sh\nexit 0\n");
             }
             File.WriteAllText(Path.Combine(Repository, "next.txt"), "merged");
             Git("-C", Repository, "add", ".");

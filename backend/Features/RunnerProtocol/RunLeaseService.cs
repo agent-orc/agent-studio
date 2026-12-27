@@ -116,6 +116,9 @@ public sealed class RunLeaseService
     /// </summary>
     internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
 
+    /// <summary>The waiting reason behind <see cref="HasClaudeRoom"/>, or null when there is room.</summary>
+    internal string? ClaudeRefusal(ProviderLeaseUse use) => _authority.ClaudeRefusal(use);
+
     /// <summary>
     /// Replays a daemon acquire delivery before the server selects a Ready
     /// task. A null result means the delivery has never acquired a task; any

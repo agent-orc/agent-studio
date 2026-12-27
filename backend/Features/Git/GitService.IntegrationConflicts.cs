@@ -23,9 +23,11 @@ public partial class GitService
     /// <summary>
     /// Resolves the unmerged <paramref name="conflictedFiles"/> of a merge in
     /// progress at <paramref name="worktreePath"/> by union, but only when
-    /// every hunk of every file is an add/add hunk. Nothing is written unless
-    /// all files resolve; the resolved files are staged, the merge is left
-    /// for the caller to commit.
+    /// every hunk of every file is an add/add hunk. With
+    /// <paramref name="registeredOnly"/> every file needs a valid
+    /// <see cref="AppendOnlyRegistry"/>, whose rule decides its hunks instead.
+    /// Nothing is written unless all files resolve; the resolved files are
+    /// staged, the merge is left for the caller to commit.
     /// </summary>
     public AddAddConflictResolution TryResolveAddAddConflicts(
         string worktreePath, IReadOnlyList<string> conflictedFiles, bool registeredOnly = false)
@@ -38,7 +40,7 @@ public partial class GitService
         {
             var registry = registeredOnly ? AppendOnlyRegistry.Find(worktreePath, path) : null;
             if (registeredOnly && registry is null)
-                return Refused($"{path}: no bounded append-only registration");
+                return Refused($"{path}: no valid append-only registration");
             var (stages, stageError, stageCode) = RunGitArgs(worktreePath, "ls-files", "-u", "-z", "--", path);
             if (stageCode != 0)
                 return Refused($"{path}: unmerged stages could not be read: {stageError.Trim()}");
@@ -81,7 +83,7 @@ public partial class GitService
                 }
                 var union = registry is null
                     ? AddAddUnionResolution.Resolve(path, text)
-                    : AddAddUnionResolution.ResolveWithin(path, text, registry.StartMarker, registry.EndMarker);
+                    : registry.Resolve(text);
                 if (!union.Resolved) return Refused(union.Refusal!);
                 var content = Encoding.UTF8.GetBytes(union.Content!);
                 resolved.Add((path, bom ? [0xEF, 0xBB, 0xBF, .. content] : content));

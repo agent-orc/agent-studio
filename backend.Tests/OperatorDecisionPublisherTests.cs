@@ -114,7 +114,8 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         // are published by the acceptance observer and covered in the
         // acceptance integration round trips.
         // IntegrationConflictRecoveryTests covers the conflict-hold source and
-        // DistributionRoundTests the quota distribution signals.
+        // DistributionRoundTests the quota distribution signals. TeamGrantDurationTests
+        // covers the ending team rights.
         var seededTypes = OperatorDecisionTypes.All
             .Where(type => type != OperatorDecisionTypes.DeployCompleted
                 && type != OperatorDecisionTypes.AcceptanceCandidateChanged
@@ -133,6 +134,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.CapacityUnderused
                 && type != OperatorDecisionTypes.ChainHeadHolding
                 && type != OperatorDecisionTypes.ReleasePending
+                && type != OperatorDecisionTypes.TeamRightsEnding
                 && type != OperatorDecisionTypes.ProviderSignInRequired
                 && type != OperatorDecisionTypes.OverlapStarved
                 && type != OperatorDecisionTypes.BatchRunningWithoutGate
