@@ -154,9 +154,14 @@ message review, and other calls through `CliOneShotRegistry`. The job carries a
 prompt of at most 220,000 UTF-8 bytes, a timeout of at most 300 seconds, and an
 output cap of 65,536 bytes. Up to four inline images may travel with the job,
 with a combined base64 limit of 5.6 million characters. A coding or review host
-claims it only while its current instance has fresh, ready
-`model-acceptance:<cli>:<model>`
-evidence. Claims and completions bind the runner's current instance and the
+claims it only while its current instance has fresh, ready, healthy
+`model-acceptance:<cli>:<model>` evidence. A runner that advertises any
+`provider-auth:` capability must also have fresh, ready, healthy
+`provider-auth:<cli>` evidence for that instance. Older runners that advertise
+no provider sign-in capabilities can claim with model acceptance alone.
+If no runner qualifies, the job stays pending until a runner claims it or it
+expires with `one-shot job timed out`.
+Claims and completions bind the runner's current instance and the
 claim token. A restarted runner cannot complete a prior instance's claim.
 For version-gated Claude routes, queue submission and claim also check the
 runner's current CLI version against the model's minimum.
@@ -188,9 +193,10 @@ typed `execution-disabled` response; reading an existing job remains read-only.
 
 | Method and route | Request | Response |
 |---|---|---|
-| `POST /one-shot-jobs` | `cli` (`claude` or `codex`), `model`, `prompt`, optional `thinkingLevel`, `timeoutSeconds`, `maxOutputBytes`, optional `images` entries with `base64` and `mediaType`, and optional `claudeMaxOutputTokens`. | `jobId`, `status` (`pending` or `waiting`), `capability`, and optional `error`. Waiting has an empty `jobId` and `error: "waiting for a host with <capability>"`. |
+| `POST /one-shot-jobs` | `cli` (`claude` or `codex`), `model`, `prompt`, optional `thinkingLevel`, `timeoutSeconds`, `maxOutputBytes`, optional `images` entries with `base64` and `mediaType`, and optional `claudeMaxOutputTokens` and `heavy` (defaults to false). | `jobId`, `status` (`pending` or `waiting`), `capability`, and optional `error`. Waiting has an empty `jobId` and `error: "waiting for a host with <capability>"`. |
 | `GET /one-shot-jobs/{jobId}` | No body. | `jobId`, `status` (`pending`, `claimed`, `completed`, or `failed`), `capability`, optional `text`, `error`, and `usage`. An unknown id returns HTTP 200 with an empty body; an expired job reads as `failed` with a timeout error. |
-| `POST /one-shot-jobs/claim` | `runnerId`, `instanceId`. | `jobId`, `claimToken`, and the original `request`, or an empty HTTP 200 response when no eligible job exists. Claim requires a fresh ready `model-acceptance:<cli>:<model>` capability for the runner's current instance. |
+| `POST /one-shot-jobs/claim` | `runnerId`, `instanceId`. | `jobId`, `claimToken`, and the original `request`, or HTTP 204 when no eligible job exists. The current instance needs fresh, ready, healthy `model-acceptance:<cli>:<model>` and `provider-auth:<cli>` capabilities. Only runners advertising no provider sign-in capabilities skip the sign-in check. |
+| `POST /one-shot-jobs/capacity` | `runnerId`, `instanceId`, `jobId`, `claimToken`, and `reason` (`codex-sign-in-busy`, `codex-sign-in-required`, `claude-parallel-cap`, or null on admission). | JSON `true` for an active fenced heavy claim with a valid provider reason. Renews the claim and job expiry and exposes the reason in the claimed job's `error` field. Null clears the reason and restores the run budget. |
 | `POST /one-shot-jobs/complete` | `runnerId`, `instanceId`, `jobId`, `claimToken`, `success`, optional `text`, `error`, and `usage` (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, optional `reasoningTokens`). | JSON `true` when the active fenced claim from the runner's current instance is settled, otherwise `false`. Text over the requested byte cap becomes a failed job with an output-cap error. |
 
 The server rejects an empty or over-220,000-byte UTF-8 prompt, a timeout outside
@@ -211,7 +217,17 @@ A runner identity mismatch or insufficient scope returns HTTP 403. Pending
 jobs expire 30 seconds after their requested timeout. Claiming a
 job starts a fresh run deadline: the job expires after its requested timeout
 plus 30 seconds, and its claim token expires after the timeout plus 20 seconds.
-Studio starts its run deadline when it first observes the claim. The runner
+Studio starts its run deadline when it first observes the claim. For heavy
+one-shots, the dispatcher sets `heavy` and the claim preserves it when ledger
+attribution is removed. Older review consumer records also count as heavy.
+A runner waiting for a provider sign-in or heavy slot sends capacity updates
+every five seconds using the shutdown token. Studio pauses its run deadline
+while the claimed job reports a capacity reason. The runner starts its
+execution timeout after acquisition and clears the capacity reason through
+the fenced update before launching. If the runner stops renewing, the
+existing claim and job expiry rules apply. The capacity route uses the same
+runner identity, completion scopes and public-demo restriction as completion.
+The runner
 counts raw stdout and stderr bytes before decoding either stream and reports
 timeout and output cap failures through `failed`.
 

@@ -9,6 +9,9 @@ public sealed partial class TaskServerClient
             "/api/v1/one-shot-jobs/claim", new(runnerId, RunnerInstanceId), ct,
             allowNoContentResponse: true);
 
+    internal async Task<bool> UpdateOneShotJobCapacityAsync(OneShotJobCapacityUpdate update, CancellationToken ct)
+        => await PostJsonAsync<OneShotJobCapacityUpdate, bool>("/api/v1/one-shot-jobs/capacity", update, ct);
+
     public async Task<bool> CompleteOneShotJobAsync(OneShotJobCompletion completion, CancellationToken ct)
         => await PostJsonAsync<OneShotJobCompletion, bool>(
             "/api/v1/one-shot-jobs/complete", completion, ct);

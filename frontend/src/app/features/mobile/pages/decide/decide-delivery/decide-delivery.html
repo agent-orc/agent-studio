@@ -1,0 +1,10 @@
+<p class="m-meta decide-checks" data-testid="decide-checks">
+  @for (check of checks(); track check.label) { <app-status-indicator [tone]="check.tone" [label]="check.label" /> }
+</p>
+@if (pictures().length > 0) {
+  <div class="decide-pictures" data-testid="decide-pictures">
+    @for (picture of pictures(); track picture.href) {
+      <a [href]="picture.href" target="_blank" rel="noopener"><img [src]="picture.href" [alt]="picture.name" loading="lazy" /></a>
+    }
+  </div>
+}

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { integrationLaneFixture } from '../../src/app/features/project-cycle-time/components/integration-lane/integration-lane-fixtures';
 
 /**
  * Project Deck "Cycle Time" rail. Fully mocked (only the frontend is needed):
@@ -206,6 +207,7 @@ function payload(window: string) {
       aggregate('integrationAttempts', 'Integration attempts', 'count', n, 1),
     ],
     integrationOutcomes: [{ outcome: 'Merged', count: 2 }, { outcome: 'none', count: 1 }],
+    integrationLane: integrationLaneFixture(),
     transitions: transitionSummary(n),
     tasks,
   };
@@ -506,6 +508,43 @@ test('run time section shows shares, hours per day, checks, host load, builds an
   const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
   await shoot(390, 'project-cycle-time--run-time--390--light--mocked');
+});
+
+test('integration lane section splits the time after coding and names what held the longest waits', async ({ page }, testInfo) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  const section = page.getByTestId('integration-lane');
+  await expect(section).toBeVisible({ timeout: 20_000 });
+
+  await expect(section.locator('[data-metric="lane-wait-median"] strong')).toHaveText('1h');
+  await expect(section.locator('[data-metric="lane-wait-p90"] strong')).toHaveText('2.5h');
+  expect(await section.locator('[data-testid="integration-lane-parts"] tbody tr').evaluateAll(rows =>
+    rows.map(row => row.getAttribute('data-part')))).toEqual(['reviewSlotWait', 'reviewRuns', 'laneWait', 'ownCheck', 'mergePush']);
+  await expect(section.locator('tr[data-reason="otherDelivery"]')).toContainText('Another delivery is checked');
+  await expect(section.locator('tr[data-reason="notRecorded"]')).toContainText('Reason not recorded');
+  await expect(section.locator('tr[data-task="AGT-5301"] [data-testid="integration-lane-holder"]')).toContainText('AGT-5299');
+  await expect(section.locator('tr[data-task="AGT-5310"] [data-testid="integration-lane-holder"]')).toContainText('repair AGT-5312');
+
+  const shoot = async (width: number, name: string) => {
+    await page.setViewportSize({ width, height: 900 });
+    const height = await section.evaluate(el => el.scrollHeight);
+    await page.setViewportSize({ width, height: Math.min(8000, height + 800) });
+    await section.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const shot = path.join(RESULTS_DIR, `${name}.png`);
+    await section.screenshot({ path: shot, animations: 'disabled' });
+    await testInfo.attach(name, { path: shot, contentType: 'image/png' });
+  };
+  for (const width of [1400, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await shoot(width, `project-cycle-time--integration-lane--${width}--${theme}--mocked`);
+      const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(pageErrors).toEqual([]);
 });
 
 function taskRunTime(key: string) {

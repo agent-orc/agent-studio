@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using AgentStudio.Pipeline;
 using AgentStudio.Review;
 using AgentStudio.Tasks;
@@ -6,7 +7,11 @@ namespace AgentStudio.Operator;
 
 internal sealed record DecisionDeskQuery(
     string OccurrenceId, string SubjectKind, string SubjectKey, string? Project, string? Revision = null,
-    string? DecisionId = null);
+    string? DecisionId = null, bool AllEntries = false, string? View = null)
+{
+    internal const string BriefView = "brief";
+    internal bool IsBrief => View == BriefView;
+}
 
 internal sealed record DeskEvidence<T>(string State, T? Value = default, string? Explanation = null)
 {
@@ -34,7 +39,13 @@ internal sealed record DeskAction(string Id, OperatorEvidenceLink Owner, bool Re
 internal sealed record DeskWait(string Key, OperatorEvidenceLink? Link);
 internal sealed record DeskFollowUp(string FindingId, string Title, string Key, OperatorEvidenceLink? Link);
 internal sealed record DeskResult(string Path, long SizeBytes, OperatorEvidenceLink Link);
-internal sealed record DeskCommit(TaskCommitInfo Commit, OperatorEvidenceLink Files);
+/// <summary>The commit carries at most the answer's shared share of file names; <c>FileCount</c> counts them all.</summary>
+internal sealed record DeskCommit(TaskCommitInfo Commit, OperatorEvidenceLink Files, int FileCount, string? Author);
+/// <summary>Full sizes of the lists that <see cref="DecisionDeskLimits"/> can shorten.</summary>
+internal sealed record DeskListTotals(int Results, int Commits, int PublicationCommits, int IntegrationCommits,
+    int GateNeutralCommits, int ReviewAttempts, int Timeline, int FollowUps, int GapFindings, int GapTargets, int Evidence);
+/// <summary>Full sizes of the lists outside the delivery that the brief view can shorten.</summary>
+internal sealed record DeskBriefTotals(int WhatWaits, int Evidence, int DecisionPoints);
 internal sealed record DeskStop(string Code, string Reason, string? Aspect,
     string? RunAttemptId, string? ReviewAttemptId, DateTime? ReviewedAtUtc, OperatorEvidenceLink? Report,
     string? MissingReport, string? UncoveredPublication);
@@ -52,6 +63,7 @@ internal sealed record DeskDelivery(
     DeskEvidence<IReadOnlyList<DeskFollowUp>> FollowUps)
 {
     public DeskGapTransfer? GapTransfer { get; init; }
+    public required DeskListTotals Totals { get; init; }
 }
 
 internal sealed record DecisionDeskDetail(
@@ -74,4 +86,9 @@ internal sealed record DecisionDeskDetail(
     public IReadOnlyList<DeskDecisionPoint>? DecisionPoints { get; init; }
     public DeskDelivery? Delivery { get; init; }
     public DeskPersonStep? PersonStep { get; init; }
+    /// <summary>The brief view only: the plain text of <see cref="DecisionShortText"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ShortText { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DeskBriefTotals? Totals { get; init; }
 }

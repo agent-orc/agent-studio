@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { serverDocumentState } from '../../src/app/models/testing/document-lifecycle.fixtures';
 import type { WorkbenchStatus } from '../../src/app/models/project-docs.model';
-import { openProjectDirectory, openDocumentsList } from '../helpers/studio-nav';
+import { openDocumentsList, openProjectsPage } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Dossier Demo';
@@ -298,12 +298,11 @@ test('Dossier sort and live filter share URL and session state across both overv
   await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('Proposed');
   await expect(decisionSort).toHaveValue('openDecisions');
 
+  // The project's Documents list has its own route; the sidebar Documents item opens the workspace board.
+  // Leaving the central overview first gives the project list a fresh mount, as a person coming from Projects.
   const projectRoute = `/#/projects/${PROJECT_ID}/workbenches?view=list`;
-  await openProjectDirectory(page);
-  const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-  if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
-  await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
-  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
+  await openProjectsPage(page);
+  await page.goto(projectRoute);
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(PROJECT);
   const orchestratorClose = page.locator(
     'app-orchestrator-side-sheet.is-open [data-testid="sidesheet-close"]',
@@ -393,12 +392,8 @@ test('collapsing pending decisions brings the active Dossiers into the first vie
   await page.evaluate(key => localStorage.removeItem(key),
     `dossier-overview:${PROJECT_ID}:needs-decision`);
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await openProjectDirectory(page);
-  const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-  await expect(projectRow).toBeVisible();
-  if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
-  await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
-  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
+  // The project's Documents list has its own route; the sidebar Documents item opens the workspace board.
+  await page.evaluate(route => { location.hash = route; }, `#/projects/${PROJECT_ID}/workbenches?view=list`);
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(PROJECT);
 
   const decisionHeader = page.getByTestId('workbench-overview-decision-toggle');

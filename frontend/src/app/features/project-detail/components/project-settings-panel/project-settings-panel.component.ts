@@ -1,7 +1,16 @@
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
+import { PROJECT_SETTINGS_TOPICS, projectSettingTopic, type ProjectSettingKey, type ProjectSettingsTopic } from '../../../../models/project-settings-topic.model';
+import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import {
   ChangeDetectionStrategy,
   Component,
   OnInit,
+  OnChanges,
+  SimpleChanges,
   computed,
   effect,
   inject,
@@ -21,8 +30,7 @@ import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-o
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { CliType } from '../../../../models/task.model';
 import { CLI_TYPES } from '../../../../models/task.model';
-import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
-import { CliCatalogStore } from '../../../cli';
+import { cliTypeLabel } from '../../../../services/format.util';
 import {
   WorkspaceOrchestratorSettingsService,
   type WorkspaceOrchestratorSettings,
@@ -40,8 +48,6 @@ import { ProjectBuildProfileContradictionNoticeComponent } from '../project-buil
 import { RetentionRulesTableComponent } from '../../../retention/components/retention-rules-table/retention-rules-table.component';
 import { ProjectExecutionDefinitionComponent } from '../project-execution-definition/project-execution-definition';
 import { BatchSettingsComponent } from '../../../batch-gate/batch-settings/batch-settings';
-import { ProjectSetupHeaderComponent } from '../project-setup-header/project-setup-header';
-import { AUTONOMY_STOPS } from '../autonomy-slider/autonomy-slider';
 // By path, not the barrel: the editor renders only inside @defer (initial bundle budget).
 import { WorkspaceQuotaComponent } from '../../../quota/components/workspace-quota/workspace-quota.component';
 import { QualityStudioConnectionSettingsComponent } from '../quality-studio-connection-settings/quality-studio-connection-settings.component';
@@ -56,7 +62,6 @@ const STORAGE_DEFAULT_THINKING_PREFIX = 'defaultThinkingLevel:';
 interface CapSummaryRow {
   cliType: CliType;
   label: string;
-  icon: string;
   windows: { windowLabel: string; capPct: number }[];
 }
 interface ProjectSummaryLite {
@@ -64,6 +69,8 @@ interface ProjectSummaryLite {
   displayName: string;
   workspaceId: string;
   wikiSourceBranch?: string | null;
+  repositoryUrl?: string | null;
+  repositoryPath?: string | null;
 }
 interface WorkspaceListItemLite {
   id: string;
@@ -76,6 +83,10 @@ interface WorkspaceListItemLite {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    SettingGroupComponent,
+    SettingRowComponent,
+    StudioIconComponent,
+    StatusIndicatorComponent,
     DeployClassSettingsComponent,
     AcceptanceRailSettingsComponent,
     ProjectDetailComponent,
@@ -90,7 +101,7 @@ interface WorkspaceListItemLite {
     ProjectBuildProfileContradictionNoticeComponent,
     RetentionRulesTableComponent,
     ProjectExecutionDefinitionComponent,
-    BatchSettingsComponent, ProjectSetupHeaderComponent,
+    BatchSettingsComponent,
     WorkspaceQuotaComponent,
     QualityStudioConnectionSettingsComponent,
     IncidentWebhookSettingsComponent,
@@ -99,9 +110,66 @@ interface WorkspaceListItemLite {
   templateUrl: './project-settings-panel.component.html',
   styleUrl: './project-settings-panel.component.scss',
 })
-export class ProjectSettingsPanelComponent implements OnInit {
+export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
   readonly auth = inject(AuthSessionState);
   readonly projectName = input.required<string>();
+  readonly section = input('settings');
+  readonly locked = computed(() => {
+    const status = this.auth.status();
+    return status?.profile === 'public-demo-readonly' ||
+      (status?.profile === 'networked' && ['viewer', 'contributor'].includes(status.user?.role ?? 'viewer'));
+  });
+  readonly integrationBranch = signal('');
+  readonly pickupMode = signal('');
+  readonly executionLocation = signal('');
+  readonly localCodingAdmitted = signal<boolean | null>(null);
+  readonly testingStrategy = signal('');
+  readonly deployClass = signal('');
+  readonly topicOptions = PROJECT_SETTINGS_TOPICS;
+  /** The most important current value of each topic on the overview. */
+  readonly topicValues = computed<Record<Exclude<ProjectSettingsTopic, 'settings'>, string>>(() => ({
+    'settings/general': this.workspaceName() ? 'Workspace: ' + this.workspaceName() : 'No workspace',
+    'settings/repository': this.repositoryUrl() ? (this.integrationBranch() || 'origin/HEAD') + ' · ' + this.repositoryUrl() : 'No repository URL',
+    'settings/agents': [this.defaultCli(), this.defaultModel()].filter(Boolean).join(' · ') || 'No default agent',
+    'settings/execution': 'Host: ' + (this.executionLocation() || 'local') + (this.pickupMode() ? ' · Pickup: ' + this.pickupMode() : ''),
+    'settings/review': 'Testing strategy: ' + (this.testingStrategy() || 'fast'),
+    'settings/deploy': this.deployClass() ? 'Deploy class ' + this.deployClass() : 'Deploy class not available',
+  }));
+  readonly overviewTopics = computed(() => PROJECT_SETTINGS_TOPICS.flatMap(topic =>
+    topic.key === 'settings' ? [] : [{ ...topic, value: this.topicValues()[topic.key] }]));
+  readonly topicTitle = computed(() => PROJECT_SETTINGS_TOPICS.find(topic => topic.key === this.section())?.label ?? 'Overview');
+  readonly repositoryUrl = signal<string | null>(null);
+  readonly repositoryPath = signal<string | null>(null);
+  readonly setupItems = computed(() => {
+    if (!this.projectId()) return [];
+    const items: { key: ProjectSettingKey; label: string }[] = [];
+    if (!this.repositoryUrl()) items.push({ key: 'repository-url', label: 'Repository URL' });
+    if (this.buildProfileGate()?.verifyDefinition?.state === 'checkout-missing')
+      items.push({ key: this.repositoryUrl() ? 'server-checkout' : 'repository-path', label: 'Repository checkout' });
+    if (this.localCodingAdmitted() === false && (!this.executionLocation() || this.executionLocation() === 'local'))
+      items.push({ key: 'execution-runner', label: 'Coding execution host' });
+    if (this.buildProfileGate()?.verifyDefinition?.state === 'missing')
+      items.push({ key: 'verify-definition', label: 'Verify commands' });
+    return items;
+  });
+  readonly settingTopic = projectSettingTopic;
+  topicHref(section: string, settingKey?: string): string {
+    return `#/projects/${studioProjectSlug(this.projectName())}/${section}${settingKey ? '?field=' + settingKey : ''}`;
+  }
+  openTopic(section: string, settingKey?: string, event?: MouseEvent): void {
+    // A modified click keeps the browser's own link behavior.
+    if (event && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)) return;
+    event?.preventDefault();
+    this.tabs.open({ kind: 'hub', projectName: this.projectName(), section, ...(settingKey ? { settingKey } : {}) });
+  }
+  openWorkspaceDefaults(): void {
+    this.overlays.open('workspaces');
+    this.tabs.open({ kind: 'workspace-settings' });
+  }
+  openGithub(): void {
+    this.overlays.open('github');
+    this.tabs.open({ kind: 'workspace-settings' });
+  }
   private readonly clientDefaults = inject(ClientDefaultsService);
   private readonly quotaApi = inject(QuotaApiService);
   private readonly overlays = inject(WorkspaceOverlaysService);
@@ -113,13 +181,10 @@ export class ProjectSettingsPanelComponent implements OnInit {
     this.tabs.open({ kind: 'hub', projectName: this.projectName(), section: 'deploy' });
   }
   private readonly http = inject(HttpClient);
+  private readonly notifications = inject(NotificationService);
   private readonly serverCheckout = inject(ServerCheckoutStore);
   private readyCheckoutId: string | null = null;
-  private readonly cliCatalog = inject(CliCatalogStore);
   private readonly workspaceOrchestrator = inject(WorkspaceOrchestratorSettingsService);
-  // Per-project max parallelism lives in ParallelExecutionCardComponent: it is
-  // deprecated for remote execution (host capacity is the source) but still
-  // governs local runs, so the card renders only for local projects.
   readonly projectId = signal<string | null>(null);
   readonly wikiSourceBranch = signal('');
   readonly wikiSourceSaving = signal(false);
@@ -138,34 +203,16 @@ export class ProjectSettingsPanelComponent implements OnInit {
       }
     });
   }
-  // --- AGT-1812: editable workspace-default orchestrator settings ---------
-  /** The workspace that owns this project; the tier these defaults write to. */
   readonly workspaceId = signal<string | null>(null);
   readonly workspaceName = signal<string>('');
   readonly orchestratorSettings = signal<WorkspaceOrchestratorSettings | null>(null);
-  readonly autonomyStops = AUTONOMY_STOPS;
-  readonly orchSaving = signal<boolean>(false);
-
-  /** Claude model options for the orchestrator model select ('' = workspace has no default). */
-  readonly orchModelOptions = computed(() => [
-    { id: '', label: 'Platform default' },
-    ...this.cliCatalog
-      .modelsFor('claude')
-      .filter((m) => m.available !== false)
-      .map((m) => ({ id: m.id, label: m.isDefault ? `Default (${m.label})` : m.label })),
-  ]);
-
-  /** The stored workspace-default model, or '' when none is set. */
   readonly orchModel = computed(() => this.orchestratorSettings()?.orchestratorModel ?? '');
-  /** The stored workspace-default autonomy, or -1 ("Inherit") when none is set. */
   readonly orchAutonomy = computed(() => this.orchestratorSettings()?.autonomyLevel ?? -1);
 
-  /** Global default-agent fallback, read-only; Project basics may override it. */
   readonly defaultCli = signal<CliType | null>(null);
   readonly defaultModel = signal<string | null>(null);
   readonly defaultThinkingLevel = signal<string | null>(null);
 
-  /** Global per-CLI usage caps, read-only. */
   readonly defaultCapPct = signal<number>(95);
   private readonly caps = signal<Record<string, Record<string, number>>>({});
 
@@ -180,13 +227,16 @@ export class ProjectSettingsPanelComponent implements OnInit {
       out.push({
         cliType: cli,
         label: cliTypeLabel(cli),
-        icon: cliTypeIcon(cli),
         windows,
       });
     }
     return out;
   });
 
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['section'] && !changes['section'].firstChange && this.section() === 'settings')
+      this.reloadBuildProfileGate();
+  }
   ngOnInit(): void {
     // Seed from the localStorage cache the status bar writes so the chip
     // shows a sensible value immediately, then reconcile with the durable
@@ -199,8 +249,8 @@ export class ProjectSettingsPanelComponent implements OnInit {
         const cli = r?.defaultCliType;
         if (cli && (CLI_TYPES as string[]).includes(cli)) {
           this.defaultCli.set(cli as CliType);
-          this.defaultModel.set(r?.defaultModel ?? this.readStoredModel(cli as CliType));
-          this.defaultThinkingLevel.set(r?.defaultThinkingLevel ?? this.readStoredThinkingLevel(cli as CliType));
+          this.defaultModel.set(r.defaultModel ?? null);
+          this.defaultThinkingLevel.set(r.defaultThinkingLevel ?? null);
         }
       },
       error: () => { /* keep the localStorage-seeded value */ },
@@ -212,7 +262,6 @@ export class ProjectSettingsPanelComponent implements OnInit {
       },
       error: () => { /* keep the default-cap fallback */ },
     });
-    this.loadWorkspaceOrchestratorSettings();
     this.reloadBuildProfileGate();
     this.quotaApi.getProjectQuotaWaitPolicy(this.projectName()).subscribe({
       next: policy => this.projectQuotaWait.set(policy),
@@ -221,6 +270,21 @@ export class ProjectSettingsPanelComponent implements OnInit {
   }
 
   reloadBuildProfileGate(): void {
+    this.loadWorkspaceOrchestratorSettings();
+    this.http.get<Record<string, { integrationBranch?: string; pickupMode?: string; executionLocation?: string; testingStrategy?: string; localCodingAdmitted?: boolean }>>('/api/projects/settings')
+      .subscribe({
+        next: all => {
+          const project = all[this.projectName()];
+          this.integrationBranch.set(project?.integrationBranch ?? '');
+          this.pickupMode.set(project?.pickupMode ?? '');
+          this.executionLocation.set(project?.executionLocation ?? '');
+          this.localCodingAdmitted.set(project?.localCodingAdmitted ?? null);
+          this.testingStrategy.set(project?.testingStrategy ?? '');
+        },
+        error: () => void 0,
+      });
+    if (this.section() === 'settings') this.http.get<{ deployClass?: string }>(`/api/projects/${encodeURIComponent(this.projectName())}/deploy/settings`)
+      .subscribe({ next: settings => this.deployClass.set(settings?.deployClass ?? ''), error: () => void 0 });
     this.http.get<BuildProfileGateSummary>(
       `/api/projects/${encodeURIComponent(this.projectName())}/build-profile`,
     ).subscribe({
@@ -229,13 +293,6 @@ export class ProjectSettingsPanelComponent implements OnInit {
     });
   }
 
-
-  /**
-   * AGT-1812: resolve this project's owning workspace, then load its default
-   * orchestrator settings so the "Orchestrator" card can edit the workspace
-   * tier (project overrides still win, and live in the Project overrides
-   * section below).
-   */
   private loadWorkspaceOrchestratorSettings(): void {
     this.http
       .get<WorkspaceListItemLite[]>('/api/v1/workspaces?includeArchived=true')
@@ -250,6 +307,8 @@ export class ProjectSettingsPanelComponent implements OnInit {
           if (!owner) return; // project not mapped to a registry workspace yet
           const project = (owner.projects ?? []).find((p) => p.displayName === name || p.id === name);
           this.projectId.set(project?.id ?? null);
+          this.repositoryUrl.set(project?.repositoryUrl ?? null);
+          this.repositoryPath.set(project?.repositoryPath ?? null);
           this.wikiSourceBranch.set(project?.wikiSourceBranch ?? '');
           this.loadWikiBranches();
           this.workspaceId.set(owner.id);
@@ -293,42 +352,12 @@ export class ProjectSettingsPanelComponent implements OnInit {
       next: project => {
         this.wikiSourceBranch.set(project.wikiSourceBranch ?? '');
         this.wikiSourceSaving.set(false);
+        this.notifications.success('Wiki source saved.');
       },
       error: err => {
         this.wikiSourceSaving.set(false);
         this.wikiSourceError.set(err?.error?.error ?? 'Could not update the wiki source.');
       },
-    });
-  }
-
-  /** Persist the workspace-default orchestrator model (blank clears it). */
-  onWorkspaceModelChange(model: string): void {
-    const id = this.workspaceId();
-    if (!id) return;
-    this.orchSaving.set(true);
-    this.workspaceOrchestrator.setModel(id, model || null).subscribe({
-      next: (r) => {
-        this.orchSaving.set(false);
-        this.orchestratorSettings.update((s) =>
-          s ? { ...s, orchestratorModel: r.orchestratorModel, orchestratorThinkingLevel: r.orchestratorThinkingLevel } : s,
-        );
-      },
-      error: () => this.orchSaving.set(false),
-    });
-  }
-
-  /** Persist the workspace-default autonomy level; -1 clears it (inherit platform default). */
-  onWorkspaceAutonomyChange(level: number): void {
-    const id = this.workspaceId();
-    if (!id) return;
-    const value = level < 0 ? null : level;
-    this.orchSaving.set(true);
-    this.workspaceOrchestrator.setAutonomy(id, value).subscribe({
-      next: (r) => {
-        this.orchSaving.set(false);
-        this.orchestratorSettings.update((s) => (s ? { ...s, autonomyLevel: r.autonomyLevel } : s));
-      },
-      error: () => this.orchSaving.set(false),
     });
   }
 
@@ -356,8 +385,12 @@ export class ProjectSettingsPanelComponent implements OnInit {
       next: policy => {
         this.projectQuotaWait.set(policy);
         this.quotaWaitSaving.set(false);
+        this.notifications.success('Quota reset wait saved.');
       },
-      error: () => this.quotaWaitSaving.set(false),
+      error: () => {
+        this.quotaWaitSaving.set(false);
+        this.notifications.error('Quota reset wait could not be saved.');
+      },
     });
   }
 
@@ -376,13 +409,11 @@ export class ProjectSettingsPanelComponent implements OnInit {
     return localStorage.getItem(STORAGE_DEFAULT_THINKING_PREFIX + cli);
   }
 
-  /** Open the global Workspace-settings home (where the default agent lives). */
   openWorkspaceSettings(): void {
     this.overlays.openSettings();
     this.tabs.open({ kind: 'workspace-settings' });
   }
 
-  /** Open the global Workspace-settings usage-caps section directly. */
   openUsageCaps(): void {
     this.overlays.openCliAdmin();
     this.tabs.open({ kind: 'workspace-settings' });

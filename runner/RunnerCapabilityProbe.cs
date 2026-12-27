@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -740,6 +741,15 @@ internal static class RunnerCapabilityProbe
                     Since = auth.IndeterminateSince?.UtcDateTime,
                     StatusSessionActive = auth.StatusSessionActive,
                 });
+            if (cliType == CliSelection.CodexCli)
+            {
+                foreach (var entry in ProviderProcessAdmission.ForHost().CodexInventory())
+                    capabilities.Add(new AdvertisedCapabilityDto($"codex-sign-in:{entry.Id}", "codex-sign-in",
+                        "ready", Identity: entry.Id.ToString(),
+                        Signal: entry.InUse ? "busy" : entry.SignedIn ? "ok" : "signed-out",
+                        CredentialHealth: entry.SignedIn ? "valid" : "invalid"));
+                CodexPoolProbe.RefreshEntries(binary);
+            }
             foreach (var modelCapability in RunnerModelAcceptanceProbe.Shared.Snapshot(
                          cliType, candidates
                              .Where(candidate => candidate.Provider == cliType)

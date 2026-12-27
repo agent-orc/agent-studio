@@ -76,6 +76,95 @@ public sealed class OneShotJobStoreTests
     }
 
     [Fact]
+    public async Task Invalid_sign_in_leaves_work_for_another_runner_until_sign_in_recovers()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock, Auth("codex", "unavailable"));
+        await store.RegisterRunnerAsync("runner-b", new RegisterRunnerRequest("runner", "host-b",
+            "instance-b", "1.0.0", TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]), "test", default);
+        await AdvertiseAsync(store, clock, "instance-b", "runner-b", Auth("codex"));
+        var first = await store.CreateOneShotJobAsync(Request(), default);
+        var claim = new OneShotJobClaimRequest("runner-a", "instance-a");
+
+        Assert.Null(await store.ClaimOneShotJobAsync(claim, default));
+        Assert.Equal("pending", (await store.GetOneShotJobAsync(first.JobId, default))?.Status);
+        Assert.Equal(first.JobId, (await store.ClaimOneShotJobAsync(new("runner-b", "instance-b"), default))?.JobId);
+
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion,
+            clock.GetUtcNow().UtcDateTime, 300, 2, [Auth("codex")]), "test", default);
+        var second = await store.CreateOneShotJobAsync(Request(), default);
+        Assert.Equal(second.JobId, (await store.ClaimOneShotJobAsync(claim, default))?.JobId);
+    }
+
+    [Fact]
+    public async Task Runner_without_auth_capabilities_can_claim()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock);
+        var job = await store.CreateOneShotJobAsync(Request(), default);
+
+        Assert.Equal(job.JobId, (await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default))?.JobId);
+    }
+
+    [Fact]
+    public async Task Invalid_Claude_sign_in_allows_Codex_only_with_its_own_ready_sign_in()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock, Auth("claude", "unavailable"));
+        var claim = new OneShotJobClaimRequest("runner-a", "instance-a");
+        var claude = Request("claude-sonnet-4-6") with { Cli = "claude" };
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion,
+            clock.GetUtcNow().UtcDateTime, 300, 2,
+            [new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", claude.Model),
+                "model-acceptance", "ready", CredentialGeneration: "login-1",
+                CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 2)]), "test", default);
+        var blocked = await store.CreateOneShotJobAsync(claude, default);
+        Assert.Equal("pending", blocked.Status);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var job = await store.CreateOneShotJobAsync(Request(), default);
+
+        Assert.Null(await store.ClaimOneShotJobAsync(claim, default));
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion,
+            clock.GetUtcNow().UtcDateTime, 300, 3, [Auth("claude", "unavailable"), Auth("codex")]), "test", default);
+        Assert.Equal(job.JobId, (await store.ClaimOneShotJobAsync(claim, default))?.JobId);
+        Assert.Equal("pending", (await store.GetOneShotJobAsync(blocked.JobId, default))?.Status);
+    }
+
+    [Fact]
+    public async Task Expired_sign_in_blocks_claim_until_the_job_times_out()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock);
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion,
+            clock.GetUtcNow().UtcDateTime, 30, 2, [Auth("codex")]), "test", default);
+        var job = await store.CreateOneShotJobAsync(Request(), default);
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Null(await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default));
+        Assert.Equal("pending", (await store.GetOneShotJobAsync(job.JobId, default))?.Status);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        var expired = await store.GetOneShotJobAsync(job.JobId, default);
+        Assert.Equal("failed", expired?.Status);
+        Assert.Equal("one-shot job timed out", expired?.Error);
+    }
+
+    private static AdvertisedCapabilityDto Auth(string provider, string status = "ready")
+        => new(CapabilityProtocol.ProviderAuthentication(provider), "provider-auth", status);
+
+    [Fact]
     public async Task Haiku55_queue_checks_the_cli_floor_at_submission_and_claim()
     {
         using var temp = new TempDirectory();
@@ -204,6 +293,47 @@ public sealed class OneShotJobStoreTests
     }
 
     [Fact]
+    public async Task Heavy_capacity_wait_renews_fence_and_restores_full_run_budget()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock);
+        var queued = await store.CreateOneShotJobAsync(Request() with
+        {
+            Ledger = new("aspect-code-quality", null, null, null, null, SelectionConsumers.ReviewAspect),
+        }, default);
+        var claim = (await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default))!;
+        Assert.True(claim.Request.Heavy);
+        Assert.Null(claim.Request.Ledger);
+        var wait = new OneShotJobCapacityUpdate("runner-a", "instance-a", claim.JobId, claim.ClaimToken,
+            "codex-sign-in-busy");
+        Assert.False(await store.UpdateOneShotJobCapacityAsync(wait with { ClaimToken = "wrong" }, default));
+        Assert.False(await store.UpdateOneShotJobCapacityAsync(wait with { Reason = "claude-parallel-cap" }, default));
+        for (var index = 0; index < 3; index++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(40));
+            Assert.True(await store.UpdateOneShotJobCapacityAsync(wait, default));
+            var current = await store.GetOneShotJobAsync(queued.JobId, default);
+            Assert.Equal("claimed", current?.Status);
+            Assert.Equal("codex-sign-in-busy", current?.Error);
+            Assert.Null(await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default));
+        }
+        clock.Advance(TimeSpan.FromSeconds(40));
+        Assert.True(await store.UpdateOneShotJobCapacityAsync(wait with { Reason = null }, default));
+        Assert.Null((await store.GetOneShotJobAsync(queued.JobId, default))?.Error);
+        var authority = await store.AuthorizeOneShotLedgerAsync(new("runner-a", "instance-a", claim.JobId,
+            claim.ClaimToken, clock.GetUtcNow().ToUnixTimeMilliseconds(), "completed", true, null, []), "local", default);
+        Assert.NotNull(authority);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(50).ToUnixTimeMilliseconds(), authority.DeadlineMs);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.True(await store.CompleteOneShotJobAsync(new("runner-a", "instance-a",
+            claim.JobId, claim.ClaimToken, true, "finished", null, null), default));
+        Assert.Equal("completed", (await store.GetOneShotJobAsync(queued.JobId, default))?.Status);
+        Assert.False(await store.UpdateOneShotJobCapacityAsync(wait, default));
+    }
+
+    [Fact]
     public async Task Refuses_unbounded_request_before_a_job_is_created()
     {
         using var temp = new TempDirectory();
@@ -223,22 +353,24 @@ public sealed class OneShotJobStoreTests
         return store;
     }
 
-    private static async Task<RunnerCapabilitySnapshotDto> RegisterAsync(TaskServerStore store, ManualTimeProvider clock)
+    private static async Task<RunnerCapabilitySnapshotDto> RegisterAsync(
+        TaskServerStore store, ManualTimeProvider clock, params AdvertisedCapabilityDto[] auth)
     {
         await store.RegisterRunnerAsync("runner-a", new RegisterRunnerRequest("runner", "host-a",
             "instance-a", "1.0.0", TaskServerProtocol.Current,
             [ReviewCapabilities.CodingExecutor]), "test", default);
-        return await AdvertiseAsync(store, clock, "instance-a");
+        return await AdvertiseAsync(store, clock, "instance-a", "runner-a", auth);
     }
 
     private static async Task<RunnerCapabilitySnapshotDto> AdvertiseAsync(
-        TaskServerStore store, ManualTimeProvider clock, string instanceId)
+        TaskServerStore store, ManualTimeProvider clock, string instanceId, string runnerId = "runner-a",
+        params AdvertisedCapabilityDto[] auth)
     {
         return await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            "runner-a", instanceId, CapabilityProtocol.CurrentSchemaVersion,
+            runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion,
             clock.GetUtcNow().UtcDateTime, 300, 1,
             [new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("codex", "gpt-6-sol"),
                 "model-acceptance", "ready", CredentialGeneration: "login-1",
-                CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1)]), "test", default);
+                CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1), .. auth]), "test", default);
     }
 }

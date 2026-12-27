@@ -42,6 +42,42 @@ public sealed class CarWorkerExecutionTests : IDisposable
         return data;
     }
 
+    [Fact]
+    public async Task ConcurrentHeavyCodexWorkersUseDifferentSignIns()
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "pool-user");
+        var source = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(source, "auth.json"), "{\"entry\":1}");
+        var pool = ProviderProcessAdmission.ForHost(userHome);
+        using (var added = pool.ReserveCodexSignIn(0)!)
+            File.WriteAllText(Path.Combine(added.SourceHome!, "auth.json"), "{\"entry\":2}");
+        var fixture = Fixture.Load("p1-happy-done.codex.fixture");
+        var firstSpawner = new FixtureSpawner(fixture.Path);
+        var secondSpawner = new FixtureSpawner(fixture.Path);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var first = Start("first", firstSpawner);
+        var second = Start("second", secondSpawner);
+        var results = await Task.WhenAll(first, second);
+        Assert.All(results, result => Assert.False(result.LaunchFailed));
+        var firstHome = firstSpawner.Environment!["CODEX_HOME"];
+        var secondHome = secondSpawner.Environment!["CODEX_HOME"];
+        Assert.NotEqual(firstHome, secondHome);
+        Assert.Equal("{\"entry\":1}", File.ReadAllText(Path.Combine(firstHome, "auth.json")));
+        Assert.Equal("{\"entry\":2}", File.ReadAllText(Path.Combine(secondHome, "auth.json")));
+
+        Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> Start(string name, FixtureSpawner spawner)
+        {
+            var worker = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            return CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "test", worker,
+                    20, "codex", RunId: name), worker, (_, _) => { },
+                options => options with { CodexPath = "node", Spawner = spawner,
+                    EnvironmentOverrides = new Dictionary<string, string> { ["FAKE_CLI_DELAY_MS"] = "1000" } },
+                cleanContextRoot: Path.Combine(_root, "pool-contexts"), cleanContextUserHome: userHome,
+                unattendedCoding: true, stopToken: deadline.Token, processAdmission: pool);
+        }
+    }
+
     [Theory]
     [InlineData("low")]
     [InlineData("medium")]
@@ -423,7 +459,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         const string refusal = "usage limit reached; resets at 2099-09-19T12:40:00Z";
         Directory.CreateDirectory(_root);
         var cliPath = Path.Combine(_root, "fake-claude");
-        await File.WriteAllTextAsync(
+        ExecutableScript.Write(
             cliPath,
             $$"""
               #!/bin/bash
@@ -437,9 +473,6 @@ public sealed class CarWorkerExecutionTests : IDisposable
               fi
               exit 137
               """);
-        File.SetUnixFileMode(
-            cliPath,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         async Task<ProcessResult> RunAsync(string mode)
         {
@@ -655,9 +688,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
         var candidate = "sk-ant-" + new string('c', 32);
         var previous = Environment.GetEnvironmentVariable(ProviderAuthEnvironment.ClaudeCodeOAuthToken);
         var cli = Path.Combine(_root, "fake-claude-login");
-        await File.WriteAllTextAsync(cli,
+        ExecutableScript.Write(cli,
             $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var worker = Path.Combine(_root, "candidate-worker");
         var workspace = Path.Combine(worker, "worktree");
         var results = Path.Combine(worker, "results");

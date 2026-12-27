@@ -166,7 +166,9 @@ allows its existing escalation route. The host re-reads the exact gate
 receipt and the monitor's outage bound when submitting and applying the
 occurrence, so an expired wait gets a new decision subject even in Engine
 mode. The gate environment retry sweep reuses the saved review when the host
-answers, as it does for transport escalations.
+answers, as it does for transport escalations. The fact is also true once the
+sweep recorded a final replay refusal on the receipt (AGT-5438);
+`GateEnvironmentRetryPolicy.RefusalKind` decides which refusal codes are final.
 
 The `parked-review-recall` decider also accepts ancestry-based recall facts
 (AGT-5160). Its frozen subject includes the condition kind, park cause key,
@@ -207,6 +209,10 @@ occurrence. Restart, gate-drop and requeue rules are decided positively from
 frozen facts (busy slots and claimable work, the card state the authority key
 names, the last run's rate limit and the reviewed delivery); an unknown fact
 holds or proposes.
+AGT-5480: `ProviderSignInPolicy` decides when a lost provider sign-in is
+confirmed, which machines share one request, when it closes and what it says.
+The decider submits these requests as `signIn` facts without a stall case; the
+effect checks again at apply time that every named machine is still invalid.
 AGT-3563: every batch phase change is a compare-and-swap of the batch's
 versioned phase and claim record through `BatchPhaseTransitionPolicy`. The
 store collects the current phase, version and coordinator fence, the claimed
@@ -969,7 +975,11 @@ last-green control, bisect points) and treats an unmeasured envelope canary or
 reference fingerprint as not contradicting; `Classify` and `Decide` remain the
 server's decision. `HoldScopePolicy.UsesSuiteAreaFallback` is the zero or more
 than 12 covering-folder rule that `Create` applies, so the receipt's
-`coveringFallback` cannot drift from the hold scope.
+`coveringFallback` cannot drift from the hold scope. Since AGT-5392 a fallback
+scope holds the test file, the folder of the test file without its subfolders
+and the confirmed suspect paths, never the test project's area;
+`UnprovenByFallback` names the active fallback quarantines for the gate log of
+a delivery that passed.
 
 RT-4 (AGT-4005) adds `TestQuarantineLifecyclePolicy` for explicit quarantine
 mutation admission, UTC expiry, release holds and line-stop integration
@@ -991,8 +1001,8 @@ RT-5 (AGT-4006) adopts these hold rules in both integration hosts.
 `HoldScopePolicy.ActiveHolds` projects exact active held entries to typed
 `TestQuarantineHoldFact` values; `IntegrationBlock` applies `MayIntegrate` and
 names the blocking quarantine, test and folder. Scope facts include the test
-file, covering folders, confirmed suspect files, recursive fallback areas,
-expiry and repair, revert and owner exemptions. No latest-red predicate limits
+file, covering folders (the test file's folder for a fallback scope),
+confirmed suspect files, the fallback flag, expiry and repair, revert and owner exemptions. No latest-red predicate limits
 these holds. `IntegrationQueuePriorityPolicy` recognizes the repair card from
 the active held quarantine facts independently of the develop disposition, as
 well as the existing open red-develop incident registration. The local queue

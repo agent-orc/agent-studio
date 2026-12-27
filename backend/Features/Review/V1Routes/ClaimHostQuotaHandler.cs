@@ -9,11 +9,13 @@ namespace AgentStudio.Review;
 /// </summary>
 internal sealed class ClaimHostQuotaHandler(
     V1ReviewExecutorRegistry registry,
-    Contract.HostQuotaCoordinator quota)
+    Contract.HostQuotaCoordinator quota,
+    RunnerSignInRegistry signIns)
 {
     public IResult Handle(HttpContext context, string runnerId, Contract.HostQuotaClaimRequest request)
     {
         if (!RunnerMatches(context, runnerId)) return Results.Unauthorized();
+        signIns.Observe(runnerId, request.Provider, request.SubscriptionKey);
         var healthy = registry.HealthyQuotaHosts(request.Provider);
         var canProbe = registry.HoldsQuotaCapability(runnerId, request.InstanceId,
             request.Provider, healthyOnly: true);

@@ -82,6 +82,18 @@
   --studio-font-size-lg: 14px;
   --studio-font-size-xl: 18px;
   --studio-font-size-2xl: 20px;
+  // Phone view (AGT-5394, `docs/mobile-app/`): the phone reads larger than the
+  // desktop scale. Seven text sizes, the touch target and the card corner.
+  --studio-mobile-title: 28px;
+  --studio-mobile-question: 24px;
+  --studio-mobile-heading: 20px;
+  --studio-mobile-card: 17px;
+  --studio-mobile-body: 16px;
+  --studio-mobile-small: 14px;
+  --studio-mobile-micro: 12px;
+  --studio-mobile-tap: 48px;
+  --studio-mobile-radius: 12px;
+  --studio-mobile-shadow: none;
   // ---------------------------------------------------------------------------
   // Surfaces
   // ---------------------------------------------------------------------------
@@ -687,30 +699,14 @@
   // 16 / 16 / 12px (operator polish: counts kleben zu nah am Rand).
   --studio-rail-trailing-gutter:     var(--studio-spacing-5);  // 24px
 
-  // Explorer-tree column geometry. Project rows render
-  //   [chev: 14px] [gap: 8px] [glyph: 16px] [gap: 8px] [name]
-  // at `padding-left: 8px`, so the glyph column starts at
-  //   --studio-explorer-row-glyph-x = 8 + 14 + 8 = 30px.
-  // Open-Tabs rows reuse this so their text starts buendig under the
-  // workspace project glyph (Option A in the explorer-open-tabs-alignment
-  // task). Reads as a single shared token instead of a magic number that
-  // can drift from the project-row geometry.
-  --studio-explorer-row-pad:     8px;   // Project row padding-left.
-  --studio-explorer-row-chev:    14px;  // Chevron column width.
-  --studio-explorer-row-gap:     8px;   // Gap between chev / glyph / name.
-  --studio-explorer-row-glyph:   16px;  // Glyph column width.
-  --studio-explorer-row-glyph-x:
-    calc(var(--studio-explorer-row-pad) + var(--studio-explorer-row-chev) + var(--studio-explorer-row-gap)); // 30px
-  --studio-explorer-row-name-x:
-    calc(var(--studio-explorer-row-glyph-x) + var(--studio-explorer-row-glyph) + var(--studio-explorer-row-gap)); // 54px
-
-  // Subtle nesting step for the project subtree (project row + its lane
-  // children) under its workspace folder header. Applied as padding-left on
-  // the `.studio-tree-project` wrapper, so the row and its lanes shift right
-  // together and the lane-under-project alignment stays intact. One small
-  // step (12px) reads as "project is a child of this workspace" without the
-  // heavier full-column indent the lane children already use.
-  --studio-explorer-project-indent: var(--studio-spacing-3); // 12px
+  // Override hooks of the shared tree-row and count-badge components, at the
+  // values those components fall back to. A host sets one on an ancestor to
+  // tune the rows inside it.
+  --studio-tree-row-gap:               var(--studio-spacing-2);  // 8px
+  --studio-tree-row-trailing-gutter:   var(--studio-rail-trailing-gutter);
+  --studio-count-badge-display:        inline;
+  --studio-count-badge-min-width:      18px;
+  --studio-count-badge-inline-padding: 6px;
 
   // ---------------------------------------------------------------------------
   // Density tokens — row padding, row gap, section gap, min row height.
@@ -774,6 +770,7 @@
 // Light theme — overrides only Tier 2. Tier-1 primitives stay frozen.
 // =============================================================================
 [data-studio-theme='light'] {
+  --studio-mobile-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 16px rgba(15, 23, 42, 0.05);
   // Surfaces
   --studio-bg-titlebar:     #ffffff;
   --studio-bg-activitybar:  #ffffff;

@@ -27,7 +27,7 @@ namespace AgentStudio.Tasks;
 /// callers do not have today.
 /// </para>
 /// </summary>
-public sealed class TimelineLog : IDisposable
+public sealed class TimelineLog : IDisposable, AgentStudio.Diagnostics.IBoundedCacheOwner
 {
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -86,12 +86,41 @@ public sealed class TimelineLog : IDisposable
 
     private readonly AppendOnlyLogCache _logCache;
 
+    private long _version;
+
+    /// <summary>
+    /// Advances after every append through this log and after every watched
+    /// change of a timeline file. It covers all cards; a reader that needs to
+    /// know which card changed compares the files.
+    /// </summary>
+    internal long Version => Interlocked.Read(ref _version);
+
+    /// <summary>Watcher hook for timeline writes that do not pass <see cref="Append(string, TimelineEvent)"/>.</summary>
+    internal void NotePathChanged(string path)
+    {
+        if (string.Equals(Path.GetFileName(path), TaskPaths.TimelineLogFileName, StringComparison.OrdinalIgnoreCase))
+            Interlocked.Increment(ref _version);
+    }
+
     public TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure = null,
         AppendOnlyLogCache? logCache = null)
     {
         _logger = logger;
         _structure = structure;
         _logCache = logCache ?? new AppendOnlyLogCache();
+    }
+
+    /// <summary>
+    /// The log cache for the memory monitor (AGT-5414). The host shares one
+    /// cache with the orchestrator journal, so only this owner reports it.
+    /// </summary>
+    public IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> BoundedCaches()
+    {
+        var cache = _logCache.Statistics();
+        yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(AppendOnlyLogCache), "logs",
+            cache.Entries, cache.UsedBytes, cache.BudgetBytes, null,
+            "the append-only JSONL log, read from the start of its window",
+            cache.Hits, cache.Misses, cache.Evictions);
     }
 
     /// <summary>
@@ -138,6 +167,7 @@ public sealed class TimelineLog : IDisposable
             }
             else
                 DurableJsonlProjection.AppendOnce(path, evt, matchesReceipt, WriteOpts, ReadOpts);
+            Interlocked.Increment(ref _version);
             if (evt.Kind == TimelineEventKinds.IntegrationSucceeded)
                 _structure?.Add(new(evt.Ts, "task timeline", "delivery-integrated", Path.GetFileName(jobFolderPath)));
             return true;

@@ -11,8 +11,8 @@ namespace AgentStudio.Tests;
 public sealed class ChatRecipientResolverTests
 {
     private static readonly DateTime Now = new(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
-    private static readonly ProjectRecord Project = new() { Id = "alpha", DisplayName = "Alpha", WorkspaceId = "main" };
-    private static readonly ChatRecipientContext Card = new(Project, OrchestratorContextKey.TaskKind, ["review.evidence"], []);
+    internal static readonly ProjectRecord Project = new() { Id = "alpha", DisplayName = "Alpha", WorkspaceId = "main" };
+    internal static readonly ChatRecipientContext Card = new(Project, OrchestratorContextKey.TaskKind, ["review.evidence"], []);
 
     [Fact]
     public void Explicit_handle_and_rename_alias_override_sticky_and_area_coverage()
@@ -227,7 +227,7 @@ public sealed class ChatRecipientResolverTests
         Assert.Equal(new[] { "N-1", "D-1", "D-2", "D-3", "D-4", "D-5" }, memory.Sources.Select(source => source.SourceId));
     }
 
-    private static TeamMemberActivationV1 Member(string handle, string id, string[] areas)
+    internal static TeamMemberActivationV1 Member(string handle, string id, string[] areas)
     {
         var descriptor = new TeamMemberCatalogue().Find("quality-lead")!.Descriptor with { Scope = new(["*"], areas) };
         return new(descriptor.Id, TeamMemberSources.Catalogue, TeamMemberStates.Active, 1, descriptor.Revision,

@@ -1,4 +1,12 @@
-@if (auth.studioAllowed() && !noProjectAccess()) {
+<!-- AGT-5394: while the address names the phone view (`#/m/...`) the phone root replaces the shell; the desktop does not start. -->
+@if (auth.studioAllowed() && !noProjectAccess() && mobileRoute.active()) {
+  <div class="app-phone" data-testid="app-phone">
+    <app-recovery-sign-in-notice />
+    <app-public-demo-banner />
+    @defer (on immediate) { <app-mobile-root /> }
+    @defer (when confirmDialog.active() !== null) { <app-confirm-dialog /> }
+  </div>
+} @else if (auth.studioAllowed() && !noProjectAccess()) {
     <app-recovery-sign-in-notice />
     @if (terminalSignIn.request(); as terminalSignInRequest) {
       @defer (on immediate) { <app-terminal-sign-in-confirm [linkCode]="terminalSignInRequest.code" /> }
@@ -28,6 +36,7 @@
         }
       </ng-template>
       <app-studio-shell #studioShell data-testid="studio-shell-root"
+                        (phoneViewRequested)="mobileRoute.enter()"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
                         [taskHeaderShown]="!detailPreview() && !!selectedJob()"
@@ -37,8 +46,6 @@
                         [runSecurityContent]="runSecurity"
                         [runInfrastructureContent]="runInfrastructure"
                         (chatToggle)="toggleOrchestratorChat()"
-                        (defaultCliChange)="onDefaultCliChange($event)"
-                        (defaultModelChange)="onDefaultModelChange($event)"
                         (toggleAuto)="onToggleAuto($event)">
         <app-status-bar studioStatusbar [projectNames]="projectNames()"
           (openUsageDetail)="studioShell.headerCockpit.onUsage($event)" />
@@ -387,6 +394,8 @@
             @case ('workspace-settings') {
               <app-workspace-overlays-host [open]="workspaceOverlaysOpen()"
                                       [watchPaths]="watchPaths()"
+                                      (defaultCliChange)="onDefaultCliChange($event)"
+                                      (defaultModelChange)="onDefaultModelChange($event)"
                                       (openTask)="onOpenTaskFromReel($event)"
                                       (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"
                                       (openJobDetail)="onOpenTaskFromSession($event)" />
@@ -438,6 +447,7 @@
           (watchPathChange)="createJobForm.selectProject($event)"
           [(newModel)]="createJobForm.newModel"
           [(newThinkingLevel)]="createJobForm.newThinkingLevel"
+          [(newShortVersion)]="createJobForm.newShortVersion"
           [(newSummary)]="createJobForm.newSummary"
           [(newPrompt)]="createJobForm.newPrompt"
           [(attachments)]="createJobForm.newAttachments"

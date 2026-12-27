@@ -34,6 +34,7 @@ async function settingsWithoutCheckout(project: RegistryProjectSummary) {
   }).compileComponents();
   const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
   fixture.componentRef.setInput('projectName', project.displayName);
+  fixture.componentRef.setInput('section', 'settings/repository');
   fixture.detectChanges();
   const http = TestBed.inject(HttpTestingController);
   http.expectOne(`/api/projects/${project.displayName}/build-profile`).flush(CHECKOUT_MISSING_GATE);
@@ -84,6 +85,7 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
     fixture.componentRef.setInput('projectName', 'Library');
+    fixture.componentRef.setInput('section', 'settings/repository');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('/api/projects/Library/build-profile').flush({ gateApplicable: true,
@@ -110,5 +112,42 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     expect(checkoutNotices).toHaveLength(0);
     expect(verifyNotice?.textContent).toContain('Repository checkout missing');
     expect(verifyNotice?.querySelector('a')?.getAttribute('href')).toBe('#project-basics-repository-path');
+  });
+
+  it('lists each missing setup item with a link to its field, and drops the group when nothing is missing', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ProjectSettingsPanelComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
+    fixture.componentRef.setInput('projectName', 'Library');
+    const panel = fixture.componentInstance;
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const rows = () => Array.from(host.querySelectorAll<HTMLAnchorElement>('[data-testid="project-settings-setup"] a'));
+    expect(rows()).toHaveLength(0);
+
+    panel.projectId.set('PROJ-001');
+    panel.localCodingAdmitted.set(false);
+    panel.buildProfileGate.set({ gateApplicable: false, verifyDefinition: { state: 'missing' } } as never);
+    fixture.detectChanges();
+    expect(rows().map(row => row.getAttribute('href'))).toEqual([
+      '#/projects/library/settings/repository?field=repository-url',
+      '#/projects/library/settings/execution?field=execution-runner',
+      '#/projects/library/settings/execution?field=verify-definition',
+    ]);
+    expect(rows().every(row => row.textContent?.includes('Missing'))).toBe(true);
+    rows()[2].click();
+    expect(TestBed.inject(StudioTabStateService).activeTab()).toEqual({ kind: 'hub', projectName: 'Library',
+      section: 'settings/execution', settingKey: 'verify-definition' });
+
+    panel.repositoryUrl.set('https://github.com/acme/library');
+    panel.localCodingAdmitted.set(true);
+    panel.buildProfileGate.set({ gateApplicable: true, verifyDefinition: { state: 'ready' } } as never);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="project-settings-setup"]')).toBeNull();
+    expect(Array.from(host.querySelectorAll('[data-testid="project-settings-topics"] a')).map(row => row.getAttribute('href')))
+      .toEqual(['general', 'repository', 'agents', 'execution', 'review', 'deploy'].map(topic => `#/projects/library/settings/${topic}`));
   });
 });

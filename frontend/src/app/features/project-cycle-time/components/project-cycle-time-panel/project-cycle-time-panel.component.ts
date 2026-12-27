@@ -33,6 +33,7 @@ import { CycleTimeTransitionsComponent } from '../cycle-time-transitions/cycle-t
 import { CycleTimeTaskTransitionsComponent } from '../cycle-time-task-transitions/cycle-time-task-transitions.component';
 import { TaskJourneysComponent } from '../task-journeys/task-journeys.component';
 import { FlowOverviewComponent } from '../flow-overview/flow-overview.component';
+import { IntegrationLaneComponent } from '../integration-lane/integration-lane.component';
 import { CycleTimeRunTimeComponent } from '../cycle-time-run-time/cycle-time-run-time.component';
 import { CycleTimeTaskRunTimeComponent } from '../cycle-time-task-run-time/cycle-time-task-run-time.component';
 
@@ -90,7 +91,7 @@ const FLOW_COLUMNS: readonly DrillDownColumn[] = [
   selector: 'app-project-cycle-time-panel',
   standalone: true,
   imports: [SegmentedControlComponent, TooltipDirective, CycleTimeTransitionsComponent, CycleTimeTaskTransitionsComponent,
-    FlowOverviewComponent, CycleTimeRunTimeComponent, CycleTimeTaskRunTimeComponent, TaskJourneysComponent],
+    FlowOverviewComponent, IntegrationLaneComponent, CycleTimeRunTimeComponent, CycleTimeTaskRunTimeComponent, TaskJourneysComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-cycle-time-panel.component.html',
   styleUrl: './project-cycle-time-panel.component.scss',

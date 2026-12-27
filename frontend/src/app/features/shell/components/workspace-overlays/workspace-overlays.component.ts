@@ -6,6 +6,7 @@ import {
 import { AuthSessionState } from '../../../../services/auth.service';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { TokenUsageSectionComponent } from '../../../tokens/lazy';
+import { TaskDefaultsControlComponent } from '../../../../components/task-defaults-control/task-defaults-control';
 import { CliAdminPanelComponent } from '../../../cli/lazy';
 import { RemoteHostsPanelComponent } from '../../../remote-hosts/lazy';
 import { CredentialInventoryComponent } from '../../../credentials/credential-inventory/credential-inventory.component';
@@ -70,7 +71,7 @@ const SETTINGS_GROUPS = [
 @Component({
   selector: 'app-workspace-overlays',
   standalone: true,
-  imports: [
+  imports: [TaskDefaultsControlComponent,
     GitHubAppPanelComponent,
     TokenUsageSectionComponent,
     WorkspaceScreenshotsComponent,
@@ -106,6 +107,8 @@ export class WorkspaceOverlaysComponent {
   readonly auth = inject(AuthSessionState);
   private readonly projectLookup = inject(ProjectLookupService);
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
+  readonly defaultCliChange = output<import('../../../../models/task.model').CliType>();
+  readonly defaultModelChange = output<{ cliType: import('../../../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   readonly openTask = output<TaskScreenshot>();
   /** Project name whose Settings rail the shell should open (bubbled up from
    *  the Token-usage section's per-project usage rows). */

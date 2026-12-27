@@ -77,6 +77,38 @@ empty answer's `message` repeats `detail`, so the runner's empty-claim log
 names the idle or loaded hosts. The rules are in
 [review.md](../domains/review.md#review-host-placement-d19-a-agt-3069).
 
+## Start memory in the claim answer (AGT-5431)
+
+The monolith answers a review claim with status `empty` and reason
+`host-start-memory` while runs that the executor's machine just received
+reserve the memory of the next one. `message` names the figures and the next
+check. The executor keeps polling as for every other empty answer. See
+[pipeline.md](../domains/pipeline.md#host-capacity-memory-for-run-starts-agt-5431).
+
+## Empty claims in the review queue (AGT-5431)
+
+`GET /api/runner/auto-review-queue` of the monolith lists the latest empty
+claim answer of each registered review executor as `lastEmptyReviewClaims`,
+newest first:
+
+| Field | Meaning |
+|---|---|
+| `executorId`, `instanceId` | The executor and the instance that polled. |
+| `reason` | The `reason` of the claim answer (`ReviewClaimEmptyReasons`), or `unspecified` when the answer had none. |
+| `admissionReason` | The `admissionReason` of the claim answer: the capability key that pauses the executor. Null for every other refusal, `host-start-memory` included. |
+| `observedAt` | UTC time of the answer. |
+| `detail` | The `message` of the claim answer, for every reason. Null when the answer had none. Added by AGT-5431; the field is additive. |
+
+`detail` is text for operators and its wording can change; read `reason` to
+branch. For `host-start-memory` it names the figures and the next check, and
+`studio-op why` prints it for a review that waits in Auto Review.
+
+The list holds answers of the last two minutes that are not older than the
+current wait for a claim. It is empty when no ReviewAttempt is pending. An
+entry disappears when its executor claims a review or registers a new
+instance. The list is kept in memory, so it is empty after a server restart
+until the executors poll again.
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject
@@ -426,6 +458,24 @@ skipped only when every pending tool step is reused. Model aspects always run.
 Before the report, the daemon publishes every executed candidate tool result
 with an exit code below 124 and no signal. Lookup and publish failures cost
 only reuse.
+
+**Skipped preparation.** A `Pass` report normally carries candidate evidence
+for every preparation step of the plan. That evidence may be missing only when
+the report has no preparation evidence at all, every required tool step has
+candidate verification evidence, and every reported tool step names the attempt
+it was reused from (`VerifyReusedFromAttemptId`). Agent aspects do not count as
+tool steps and still need their own evidence. One executed tool step, or
+evidence for only some of the preparation steps, makes the report invalid
+(`ReviewLibraryStepPolicy.MissingPreparationStep`). The executor does not treat
+a dependency directory that the skipped preparation would have created as lost.
+A directory that was there when the preparation was skipped and is missing
+when an aspect fails still ends as `ReviewInfra/DependencyDirectoryMissing`.
+
+**Refusal.** Evidence that does not match the leased plan is refused with
+`409 review-step-digest-mismatch`. `detail` names the first step that failed:
+`{ "stepId", "field" }` when its evidence differs (for example
+`libraryStep.digest`), or `{ "stepId", "phase" }` when the evidence is missing
+(`verification` or `preparation`). It repeats no other content of the report.
 
 **Report.** `ReviewReportRequest.VerifyReuse` (stored with the settlement)
 lists each reused command with its source and original duration

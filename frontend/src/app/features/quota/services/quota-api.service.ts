@@ -124,6 +124,16 @@ export interface CliQuotaWaitPolicy {
   thresholdMinutes: number;
 }
 
+/** The shared limit of heavy Claude attempts over all hosts (AGT-5482); a null limit means no shared limit. */
+export interface ClaudeParallelLimit {
+  limit: number | null;
+  activeAttempts: number;
+  defaultLimit: number;
+  minLimit: number;
+  maxLimit: number;
+  canChange: boolean;
+}
+
 export interface ProjectCliQuotaWaitPolicy extends CliQuotaWaitPolicy {
   source: 'project' | 'global';
   projectEnabled: boolean | null;
@@ -231,6 +241,15 @@ export class QuotaApiService {
       defaultCapPct: number;
       caps: Record<string, Record<string, number>>;
     }>(`${this.baseUrl}/cli/quota/caps`, { cliType, windowLabel, capPct });
+  }
+
+  getClaudeParallelLimit() {
+    return this.http.get<ClaudeParallelLimit>(`${this.baseUrl}/cli/quota/claude-parallel-limit`);
+  }
+
+  /** The next claim uses the new value; running attempts are never ended. */
+  setClaudeParallelLimit(limit: number | null) {
+    return this.http.put<ClaudeParallelLimit>(`${this.baseUrl}/cli/quota/claude-parallel-limit`, { limit });
   }
 
   getQuotaWaitPolicy() {

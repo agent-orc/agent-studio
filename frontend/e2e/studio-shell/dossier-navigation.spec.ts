@@ -3,7 +3,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory, viewTitle } from '../helpers/studio-nav';
+import { openDocumentsList, openProjectPage } from '../helpers/studio-nav';
 
 interface CatalogueItem {
   id: string;
@@ -33,7 +33,7 @@ async function closeOrchestratorIfOpen(page: Page): Promise<void> {
   if (await close.isVisible()) await close.click({ force: true });
 }
 
-test('Dossier navigation focuses one catalogue path, persists disclosures, and collapses all', async ({
+test('Documents list shows the Dossier states and opens a Dossier with its cards', async ({
   page,
   devBackend,
 }, testInfo) => {
@@ -124,115 +124,39 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   await page.route(/\/api\/projects\/[^/]+\/workbenches(?:\?.*)?$/, async route => {
     await route.fulfill({ status: 200, contentType: 'application/json', json: catalogue });
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.evaluate(() => {
-    localStorage.removeItem('atp.studio.explorerSections');
-    localStorage.removeItem('atp.studio.explorer.expanded');
-    sessionStorage.removeItem('atp.studio.explorer.workbenches.state.v2');
-  });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await closeOrchestratorIfOpen(page);
-  // The workspace tree is the Projects page of the Increment 3 shell (AGT-5019).
-  const tree = await openProjectDirectory(page);
+  // AGT-5388: the Projects page tree is gone; the project page opens from the
+  // portfolio and the sidebar Documents item scopes to it.
+  const projectName = catalogue!.projectName;
+  await openProjectPage(page, projectName);
+  const documents = await openDocumentsList(page);
+  await expect(documents.getByTestId('workbench-overview-scope')).toHaveText(projectName);
 
-  const projectRow = page.locator('[data-testid^="studio-explorer-project-row-"]').first();
-  await expect(projectRow).toBeVisible({ timeout: 20_000 });
-  const projectName = (await projectRow.getAttribute('data-testid'))!
-    .replace('studio-explorer-project-row-', '');
-
-  const project = page.getByTestId(`studio-explorer-project-${projectName}`);
-  await expect(project).toBeVisible({ timeout: 20_000 });
-  if (await project.getAttribute('aria-expanded') === 'false') await project.click();
-
-  const dossiers = page.getByTestId(`studio-explorer-project-workbenches-${projectName}`);
-  const styleGuideRow = page.getByTestId(`studio-explorer-project-style-guide-${projectName}`);
-  await expect(dossiers).toBeVisible();
-  await expect(styleGuideRow).toBeVisible({ timeout: 20_000 });
-  await expect(styleGuideRow).toContainText('Style Guide');
-  if (styleGuide.key) {
-    await expect(styleGuideRow).not.toContainText(styleGuide.key);
-  }
-
-  const dossierCount = catalogue!.items.filter(item => item.id !== styleGuide.id).length;
-  await expect(dossiers).toHaveAttribute('aria-label', `Documents, ${dossierCount} documents`);
-
-  // The row itself opens the Documents overview; its chevron expands it in place.
-  if (await dossiers.getAttribute('aria-expanded') === 'false') {
-    await page.getByRole('button', { name: 'Expand Documents' }).click();
-  }
-  const needsDecision = page.getByTestId(
-    `studio-explorer-workbench-group-${projectName}-needs-decision`);
-  const inImplementation = page.getByTestId(
-    `studio-explorer-workbench-group-${projectName}-in-implementation`);
-  const history = page.getByTestId(`studio-explorer-workbench-history-${projectName}`);
-  await expect(needsDecision).toHaveAttribute('aria-expanded', 'true');
-  await expect(inImplementation).toHaveAttribute('aria-expanded', 'true');
-  if (await history.getAttribute('aria-expanded') === 'true') await history.click();
-  await expect(history).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId(`studio-explorer-workbench-status-${projectName}-${pending!.id}`))
-    .toHaveAttribute('data-status', 'decision-pending');
-
-  const pendingRow = page.getByTestId(`studio-explorer-workbench-${projectName}-${pending!.id}`);
-  const pendingBox = await pendingRow.boundingBox();
-  expect(pendingBox?.height).toBe(32);
-  const needsDecisionBox = await needsDecision.boundingBox();
-  expect(needsDecisionBox?.height).toBe(32);
-  const groupChevronBox = await page.getByRole('button', { name: 'Collapse Needs a decision' }).boundingBox();
-  const pendingGlyphBox = await page.getByTestId(
-    `studio-explorer-workbench-${projectName}-${pending!.id}-glyph`,
-  ).boundingBox();
-  expect(groupChevronBox).toBeTruthy();
-  expect(pendingGlyphBox).toBeTruthy();
-  expect(Math.abs(groupChevronBox!.x - pendingGlyphBox!.x)).toBeLessThanOrEqual(1);
-  expect(await pendingRow.evaluate(row => getComputedStyle(row).whiteSpace)).toBe('nowrap');
-  await pendingRow.hover();
-  const pendingTooltip = page.getByTestId(
-    `studio-explorer-workbench-tooltip-${projectName}-${pending!.id}`,
-  );
-  await expect(pendingTooltip).toContainText(pending!.title);
-  if (pending!.key) await expect(pendingTooltip).toContainText(pending!.key);
+  // The pending Dossier sits under Needs a decision with its title, key, and backend state label.
   expect(pending!.stateLabel, 'the backend labels every valid document state').toBeTruthy();
-  await expect(pendingTooltip).toContainText(pending!.stateLabel!);
-
-  const implementationItems = catalogue!.items
-    .filter(item => item.status === 'active' || item.status === 'decided');
-  const iconPositions: number[] = [];
-  for (const item of implementationItems) {
-    const row = page.getByTestId(`studio-explorer-workbench-${projectName}-${item.id}`);
-    if (!await row.isVisible()) continue;
-    const box = await row.boundingBox();
-    const iconBox = await page.getByTestId(
-      `studio-explorer-workbench-${projectName}-${item.id}-glyph`,
-    ).boundingBox();
-    expect(box?.height).toBe(32);
-    if (iconBox) iconPositions.push(iconBox.x);
+  const pendingCard = documents.getByTestId('workbench-overview-decision-pending')
+    .getByTestId(`workbench-overview-item-${projectName}-${pending!.id}`);
+  await expect(pendingCard).toBeVisible({ timeout: 20_000 });
+  await expect(pendingCard.getByRole('heading', { level: 3 })).toHaveText(pending!.title);
+  if (pending!.key) {
+    await expect(documents.getByTestId(`workbench-overview-key-${projectName}-${pending!.id}`)).toContainText(pending!.key);
   }
-  expect(new Set(iconPositions.map(value => Math.round(value))).size).toBe(1);
+  await expect(documents.getByTestId(`workbench-overview-status-${projectName}-${pending!.id}`))
+    .toContainText(pending!.stateLabel!);
 
-  const projectNameNode = page.getByTestId(`studio-explorer-project-${projectName}-name`);
-  await expect(projectNameNode).toContainText(projectName);
-  const projectOverlay = page.getByTestId(`studio-explorer-project-${projectName}-glyph-overlay`);
-  await expect(projectOverlay.getByTestId(`studio-explorer-project-auto-pickup-${projectName}`))
-    .toHaveCount(1);
-  await expect(page.getByTestId(`studio-explorer-project-hub-link-${projectName}`)).toBeHidden();
-
-  await needsDecision.click();
-  await expect(needsDecision).toHaveAttribute('aria-expanded', 'false');
-  const implementationRow = page.getByTestId(
-    `studio-explorer-workbench-${projectName}-${implementation!.id}`);
-  await expect(implementationRow).toHaveAttribute('aria-label', new RegExp(acceptedImplementation.stateLabel!));
-  await expect(page.getByTestId(`studio-explorer-workbench-status-${projectName}-${implementation!.id}`))
-    .toHaveAttribute('data-status', 'decided');
-  const rowBox = await implementationRow.boundingBox();
-  expect(rowBox?.height).toBe(32);
+  const implementationRow = documents.getByTestId(`workbench-overview-item-${projectName}-${implementation!.id}`);
+  await expect(implementationRow).toBeVisible();
+  await expect(documents.getByTestId(`workbench-overview-status-${projectName}-${implementation!.id}`))
+    .toContainText(acceptedImplementation.stateLabel!);
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
-    await tree.screenshot({ path: evidencePath(testInfo, `workspace-tree-after-narrow-${theme}--real.png`) });
+    await documents.screenshot({ path: evidencePath(testInfo, `documents-list-dossier-states-${theme}--real.png`) });
   }
 
-  // The row opens the Dossier as the one view beside the sidebar.
-  await implementationRow.click();
+  // The card opens the Dossier as the one view beside the sidebar.
+  await implementationRow.getByRole('button', { name: 'Open full view' }).click();
   await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('workbench-viewer-status'))
     .toHaveAttribute('aria-label', `Status: ${acceptedImplementation.stateLabel}`);
@@ -278,24 +202,4 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   await setTheme(page, 'light');
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-viewer-390-light.png') });
   await page.setViewportSize(fullViewport);
-
-  // Back on the Projects page the disclosures kept their state.
-  await openProjectDirectory(page);
-  await expect(needsDecision).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('button', { name: 'Collapse Documents' }).click();
-  await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
-  await styleGuideRow.click();
-  await expect(viewTitle(page)).toContainText('Style Guide');
-
-  await openProjectDirectory(page);
-  await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
-  await page.getByTestId('studio-projects-collapse-all').click();
-  const workspaceHead = page.getByTestId('studio-explorer-workspace-head');
-  await expect(workspaceHead).toHaveAttribute('aria-expanded', 'false');
-  await workspaceHead.click();
-  await expect(page.locator('[data-testid^="studio-explorer-project-row-"]:visible')).toHaveCount(0);
-
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await closeOrchestratorIfOpen(page);
-  await expect(page.getByTestId('studio-projects')).toBeVisible({ timeout: 20_000 });
 });

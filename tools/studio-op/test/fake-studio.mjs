@@ -159,7 +159,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
     if (method === 'GET' && /^\/api\/clients\/[^/]+\/drain-status$/.test(path))
       return send(200, { clientId: decodeURIComponent(path.split('/')[3]), draining: true, drained: false,
         reportedActiveSlots: 1, running: [{ kind: 'review', attemptId: 'review-1', taskKey: 'DEMO-4',
-          acquiredAt: '2026-11-05T10:00:00Z' }] });
+          acquiredAt: '2026-11-05T10:00:00Z' }],
+        codingPause: hosts?.clients.find(item => item.id === decodeURIComponent(path.split('/')[3]))?.codingPause ?? null });
     if (method === 'GET' && path === '/api/operator/capacity')
       return send(200, { quota: [], activeFallbacks: [], waitingCards: [], modelRoutingPins: [] });
     // AGT-4780: the dispatch scenario behind queue, claims and why without a key.
@@ -311,6 +312,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'PUT' && rest === '/files/prompt.md') {
         if (running()) return send(409, { message: 'Cannot edit while the CLI is running for this task - stop it first.' });
         entry.brief = body?.content; return send(200, {});
+      }
+      if (method === 'PUT' && rest === '/short-version') {
+        entry.card.shortVersion = body.shortVersion;
+        return send(200, { shortVersion: body.shortVersion });
       }
       if (method === 'PUT' && rest === '/summary') {
         if (running()) return send(409, { error: 'task-running', message: 'Stop the run before editing the summary.' });

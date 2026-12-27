@@ -424,7 +424,8 @@ public sealed class RemoteRunnerDaemon
                 ProtectedTaskKeys,
                 _log,
                 runAdmissionGate: salvageAdmissionGate,
-                worktreeSweep: worktreeRetention.SweepOnceAsync)
+                worktreeSweep: worktreeRetention.SweepOnceAsync,
+                repositoryMaintenance: new SharedRepositoryMaintenance(_options, _log).SweepOnceAsync)
             : null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var modelCalls = _client.CanDeliverCodexCalls

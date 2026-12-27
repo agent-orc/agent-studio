@@ -9,7 +9,8 @@ public sealed record ReviewClaimEmptyObservation(
     string InstanceId,
     string Reason,
     string? AdmissionReason,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    string? Detail = null);
 
 /// <summary>
 /// Claim-side facts of the canonical review queue (AGT-2987). Read from
@@ -62,9 +63,10 @@ public sealed record ReviewUnclaimableObservation(
 {
     /// <summary>
     /// AGT-3840: true when <see cref="MissingCapabilities"/> names capability
-    /// keys. A quota deferral records its sentence there instead.
+    /// keys. A quota or parallel-cap deferral records its sentence there instead.
     /// </summary>
-    public bool NamesCapabilities => Reason != Contract.ReviewClaimEmptyReasons.QuotaDeferred
+    public bool NamesCapabilities => Reason is not (Contract.ReviewClaimEmptyReasons.QuotaDeferred
+            or Contract.ReviewClaimEmptyReasons.ClaudeParallelCap)
         && MissingCapabilities.Count > 0;
 }
 

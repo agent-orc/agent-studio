@@ -69,9 +69,12 @@ async function journey(page: Page, request: APIRequestContext, first: Member, gi
   const dismiss = page.getByTestId('crash-recovery-dismiss').first();
   if (await dismiss.isVisible().catch(() => false)) await dismiss.click({ force: true });
   const sheet = page.getByTestId('orch-side-sheet');
-  if (!await sheet.isVisible().catch(() => false)) await page.getByTestId('orch-side-sheet-toggle').click();
   const input = sheet.getByTestId('chat-input');
-  await expect(input).toBeVisible({ timeout: 30_000 });
+  // The sheet can still be opening on a busy host, and a click then closes it: retry until it stays open.
+  await expect(async () => {
+    if (!await input.isVisible()) await page.getByTestId('orch-side-sheet-toggle').click({ timeout: 2_000 });
+    await expect(input).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
 
   // 1. Without a giver in the team file, the chat says so, links the team editor and starts no turn.
   await input.fill(QUESTION);

@@ -39,7 +39,11 @@
         </button>
       }
     </ng-template>
-    <ng-template #account><app-account-control /></ng-template>
+    <ng-template #taskDefaults>
+      <button type="button" class="studio-button studio-button--ghost" data-testid="studio-titlebar-defaults"
+              (click)="headerMoreOpen.set(false); openWorkspaceSettingsSection('overview')"
+              cacTooltip="Edit default coding agent in Workspace settings">Task defaults</button>
+    </ng-template>
     <ng-template #elevation><app-elevation-control /></ng-template>
     <header class="studio-topbar" data-testid="studio-titlebar">
       <div class="studio-topbar__scope">
@@ -51,8 +55,9 @@
           <button #workspaceTrigger type="button" class="studio-topbar__workspace" data-testid="studio-workspace-picker-trigger"
                   [attr.aria-label]="'Workspace: ' + activeWorkspaceName()"
                   aria-haspopup="menu" [attr.aria-expanded]="workspacePickerOpen()"
+                  [cacTooltip]="activeWorkspaceName()"
                   (click)="toggleWorkspacePicker($event)">
-            <span data-testid="studio-titlebar-active-workspace">{{ activeWorkspaceName() }}</span>
+            <span class="studio-topbar__workspace-label" data-testid="studio-titlebar-active-workspace">{{ activeWorkspaceName() }}</span>
             <app-studio-icon name="chevronDown" [size]="12" />
           </button>
           <sui-menu [items]="workspacePickerItems()" [open]="workspacePickerOpen()" [anchorEl]="workspaceTrigger"
@@ -134,39 +139,51 @@
             <span class="studio-topbar__search-label">Search cards and records</span>
             <span class="studio-topbar__kbd">Ctrl K</span>
           </button>
-          @if (deployIdentityAvailable) { <app-update-version-badge /> }
-          @if (headerCockpit.shellAccess.operator()) {
-            @if (headerCockpit.liveDeploy(); as liveDeploy) {
-              <button type="button" class="studio-topbar__deploy" data-testid="studio-live-deploy"
+          @if (compactHeader()) {
+            @if (deployIdentityAvailable) { <app-update-version-badge /> }
+            @if (headerCockpit.shellAccess.operator()) {
+              @if (headerCockpit.liveDeploy(); as liveDeploy) {
+                <button type="button" class="studio-topbar__deploy" data-testid="studio-live-deploy"
+                        cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
+                  <app-status-indicator tone="success" [label]="liveDeploy" [compact]="true" />
+                </button>
+              }
+              <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
                       cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
-                <app-status-indicator tone="success" [label]="liveDeploy" [compact]="true" />
+                <app-develop-state-indicator [project]="activeProjectName()" />
               </button>
+              <ng-container *ngTemplateOutlet="taskDefaults" />
             }
-            <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
-                    cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
-              <app-develop-state-indicator [project]="activeProjectName()" />
+            <button type="button"
+                    class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__theme"
+                    data-testid="studio-titlebar-theme"
+                    [attr.aria-label]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+                    [cacTooltip]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+                    (click)="toggleTheme()">
+              <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="15"></app-studio-icon>
+              <span>{{ theme() === 'light' ? 'Dark theme' : 'Light theme' }}</span>
             </button>
-            @defer (on immediate) {
-              <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
-                                         (modelChange)="defaultModelChange.emit($event)" />
-            }
+            <button type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__phone"
+                    data-testid="studio-phone-view" (click)="headerMoreOpen.set(false); phoneViewRequested.emit()">
+              <span>Phone view</span>
+            </button>
+            <app-account-control />
+          } @else if (headerCockpit.shellAccess.operator()) {
+            <!-- AGT-5402: one live state button carries the running build and develop. -->
+            <app-live-state-control [build]="headerCockpit.build()" [project]="activeProjectName()"
+                                    (deliveryRequested)="onNavItem('delivery')" />
+          } @else if (deployIdentityAvailable) {
+            <app-update-version-badge />
           }
-          <button type="button"
-                  class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__theme"
-                  data-testid="studio-titlebar-theme"
-                  [attr.aria-label]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-                  [cacTooltip]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-                  (click)="toggleTheme()">
-            <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="15"></app-studio-icon>
-            @if (compactHeader()) { <span>{{ theme() === 'light' ? 'Dark theme' : 'Light theme' }}</span> }
-          </button>
-          @if (compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
         </div>
         @if (headerCockpit.shellAccess.operator()) {
           @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
                                                          (decisionsRequested)="openHeaderDecisions()" /> }
         }
-        @if (!compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
+        @if (!compactHeader()) {
+          @if (headerCockpit.shellAccess.operator()) { <ng-container *ngTemplateOutlet="taskDefaults" /> }
+          <app-account-control [menu]="true" [themePreference]="themePreference()" (themeChange)="setThemePreference($event)" />
+        }
       </div>
     </header>
     @if (!goalsViewActive()) { <app-offline-banner /> }
@@ -197,10 +214,12 @@
       @if (areaViews().length > 1) {
         <app-pane-tabs class="studio-viewbar__tabs"
                        variant="header"
+                       [class.studio-viewbar__tabs--settings]="settingsTopic()"
+                       [overflow]="settingsTopic() ? 'scroll' : 'menu'"
                        [tabs]="areaViews()"
-                       [activeTabId]="navLocation().view ?? ''"
+                       [activeTabId]="settingsTopic() ?? navLocation().view ?? ''"
                        panelId="studio-main"
-                       [ariaLabel]="activeNavItem().label + ' views'"
+                       [ariaLabel]="settingsTopic() ? 'Project settings topics' : activeNavItem().label + ' views'"
                        (tabChange)="onAreaView($event)" />
       }
       <div class="studio-viewbar__actions" data-testid="studio-tab-actions">
@@ -237,7 +256,7 @@
         }
         @if (tab.kind === 'team') {
           @if (teamComponent(); as component) {
-            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
+            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'people', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
         @if (tab.kind === 'goal') {
@@ -259,55 +278,6 @@
           @defer (on immediate) {
             <app-work-projects [workspaces]="registryWorkspaces()" (openProject)="openHub($event)" (openBoard)="openBoard(allProjectsBoardName)" />
           }
-          <section class="studio-projects" data-testid="studio-projects" aria-label="Workspaces and project destinations">
-            <h2 class="studio-projects__title">Workspaces and destinations</h2>
-            <div class="studio-projects__actions">
-              <button type="button" class="studio-viewbar__action" data-testid="studio-projects-add-workspace"
-                      (click)="onAddWorkspace()">
-                <app-studio-icon name="plus" [size]="13" /><span>Create workspace</span>
-              </button>
-              <button type="button" class="studio-viewbar__action" data-testid="studio-projects-refresh"
-                      aria-label="Refresh project list" cacTooltip="Refresh project list" (click)="onRefreshWorkspace()">
-                <app-studio-icon name="refresh" [size]="13" />
-              </button>
-              <button type="button" class="studio-viewbar__action" data-testid="studio-projects-collapse-all"
-                      aria-label="Collapse all projects" cacTooltip="Collapse all projects" (click)="onCollapseAllProjects()">
-                <app-studio-icon name="collapse" [size]="13" />
-              </button>
-            </div>
-            <app-explorer-workspace-tree
-              (workspaceMagazineRequest)="openWorkspaceMagazine($event.id, $event.label)"
-              [projectRows]="projectRows()"
-              [registryWorkspaces]="registryWorkspaces()"
-              [registryProjects]="registryProjects()"
-              [projectStorageByName]="projectStorageByName()"
-              [expandedProjects]="expandedProjects()"
-              [showAllActive]="false"
-              [activeProjectSurface]="null" [activeProjectName]="activeProjectName()"
-              [activeWorkbench]="null" [collapseAllVersion]="collapseAllVersion()"
-              [metricView]="uiPrefs.treeMetricView()"
-              [projectAutoPickupByName]="projectAutoPickupByName()"
-              (showAll)="pickProject(null)"
-              (toggleExpanded)="toggleProjectExpanded($event)"
-              (openBoardRequest)="openBoard($event)"
-              (openHubRequest)="openHub($event)"
-              (openDeployRequest)="openProjectArea($event, 'deploy')"
-              (openOperationsRequest)="openProjectArea($event, 'operations')"
-              (openUrlPreviewRequest)="openUrlPreview($event)"
-              (openWikiRequest)="openWiki($event)"
-              (openWorkbenchesRequest)="openWorkbenches($event)"
-              (openWorkbenchRequest)="openWorkbench($event)"
-              (openSettingsRequest)="openProjectSettings($event)"
-              (onboardProjectRequest)="onAddProjectToWorkspace($event)"
-              (onboardWorkspaceRequest)="onAddWorkspace()"
-              (renameWorkspace)="onTreeRenameWorkspace($event)"
-              (renameProject)="onTreeRenameProject($event)"
-              (deleteProject)="onTreeDeleteProject($event)"
-              (projectDrop)="onProjectWorkspaceDrop($event)" />
-            @if (moveErrorMessage(); as msg) {
-              <div class="studio-explorer__move-error" role="alert" data-testid="studio-explorer-move-error">{{ msg }}</div>
-            }
-          </section>
         }
         @if (styleSystemVisible()) {
           @defer (on immediate) {

@@ -385,6 +385,45 @@ intended action. The reader supplies the latest 20 journal entries, with
 excerpts for long texts when the occurrence input grows large. The report's
 UTC time supplies the computed state policy's last team-lead run.
 
+When a goal gets a new lead, the next sweep ends the waiting and admitted goal
+sessions of the former lead as `failed` with the reason `goal-lead-changed`.
+They do not count for the hourly debounce, so the new lead starts in the same
+sweep. A session that already runs is not stopped. While a goal has no
+resolved lead, nothing is ended.
+
+#### Goal session limits
+
+Goal occurrences (`goal.daily` and `goal.event`, AGT-5407) do not count
+against the team lead's weekly `sessionsPerWeek` and `tokensPerWeek`, so a
+weekly report and a daily goal session both run. Each goal has its own limits
+per calendar day in the workspace time zone (`UsageTimeZone`, UTC when unset),
+as constants in `backend/Features/TeamMembers/GoalOccurrence.cs`:
+
+| Limit | Value |
+|---|---|
+| `goal.daily` sessions per goal and day | 1 |
+| `goal.event` sessions per goal and day | 4 |
+| Tokens of all goal sessions per goal and day | 80,000 |
+
+A goal occurrence above a limit waits with the reason `goal-session-limit`
+and is admitted by the first sweep of the next day while the goal still
+produces its trigger. Goal sessions still count against the weekly team
+member pool of the workspace; when the pool is used up, a goal occurrence
+waits with `team-member-pool-exhausted`.
+
+A run that failed with 0 input and 0 output tokens (for example before the
+model was asked) counts neither as a session of the member nor as a session
+of the goal. A failed run that used tokens counts.
+
+`GET /api/workspaces/{id}/team-members/budget` returns the goal sessions of
+the week in `goals`, one entry per team lead and goal:
+`{ instanceId, teamMemberId, project, key, sessions, tokens }`. The
+top-level `usedTokens` includes goal tokens; `usedSessions` and the member
+figures in `teamMembers` and `instances` contain no goal sessions. The
+member details of the Team view show one line per goal below the weekly
+allowance, for example "Goal AGT-G9: 5 sessions, 71,000 tokens this week".
+The line appears when the member had goal occurrences this week.
+
 ### Writing a journal entry
 
 `POST /api/projects/{p}/goals/{key}/journal` (AGT-5285) takes
@@ -606,8 +645,8 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 ## Goals page
 
-Studio shows the goals of a project in the Team view under "Goals by
-project", at `#/workspace/team/goals:<project>`. The **Goals, decisions and
+Studio shows the goals of a project under **Goals** in the main navigation, at
+`#/workspace/team/goals:<project>`. The **Goals, decisions and
 cards** table shows each goal's owner, linked decisions and task cards, latest
 reported trend and status. Select a goal to read its threshold and linked
 work and reports. The table counts decisions that name the goal as a

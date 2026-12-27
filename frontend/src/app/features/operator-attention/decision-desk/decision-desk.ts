@@ -8,6 +8,7 @@ import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { ApprovalDecisionComponent, approvalIdFromOccurrence } from '../../access';
 import type { TeamDecisionEntry } from '../../decision-records/decision-record';
 import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
 import { ChangeDecisionListComponent } from './change-decision-list/change-decision-list';
@@ -16,11 +17,14 @@ import { OperatorAttentionService, attentionReadDenied } from '../services/opera
 import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { DevelopStopLiftComponent } from './develop-stop-lift/develop-stop-lift';
+import { PendingReleaseComponent } from './pending-release/pending-release';
+import { PendingReleaseNavigationService } from '../../../services/pending-release-navigation.service';
 import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
 import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionHistoryComponent } from './decision-history/decision-history';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
+import { DecisionListCountComponent } from '../decision-list-count/decision-list-count';
 import { decisionBatchCandidates, decisionQueue, hasStoredDecisionBatch, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
@@ -91,7 +95,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [ApprovalDecisionComponent, CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -113,6 +117,7 @@ export class DecisionDeskComponent {
   protected readonly openedReceipt = signal<string | null>(null);
   readonly receiptError = signal<string | null>(null);
   readonly receiptLoading = signal(false);
+  private readonly releaseNavigation = inject(PendingReleaseNavigationService);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly pageHeading = input<ElementRef<HTMLElement>>();
@@ -167,6 +172,11 @@ export class DecisionDeskComponent {
     const row = this.selected();
     return row ? JSON.stringify([row.item.id, this.point()]) : null;
   });
+  /** The default answer lists at most 50 entries per list; the reader can ask for all of them. */
+  protected readonly allEntries = linkedSignal(() => {
+    this.selection();
+    return false;
+  });
   private readonly result = signal<{ key: string; value: DetailRead } | null>(null);
   readonly current = computed(() => {
     const result = this.result();
@@ -175,6 +185,12 @@ export class DecisionDeskComponent {
   readonly detail = computed(() => {
     const current = this.current();
     return current?.state === 'ready' ? current.detail : null;
+  });
+  /** AGT-5467: the approval the Owner decides here; anybody else sees who can act. */
+  protected readonly approvalId = computed(() => {
+    const detail = this.detail();
+    const step = detail?.personStep;
+    return step?.kind === 'approval' && step.status === 'required' && step.canAct ? approvalIdFromOccurrence(detail!.occurrenceId) : null;
   });
   readonly options = computed(() => {
     const detail = this.detail();
@@ -261,13 +277,13 @@ export class DecisionDeskComponent {
       const row = this.selected();
       const key = this.selection();
       const retry = this.retry();
-      if (!row || row.item.enrollmentRequest || !key || this.view() !== 'open') return;
+      if (!row || row.item.enrollmentRequest || row.item.pendingRelease || !key || this.view() !== 'open') return;
       const index = row.item.dossierId ? this.dossier() : null;
       if (row.item.dossierId && (index?.row !== row || index.retry !== retry)) return;
       const dossier = index?.read;
       const point = this.points().find(point => point.id === this.point());
       if (!dossier && retry && untracked(() => this.current()?.state !== 'ready')) this.result.set(null);
-      const query = decisionDetailQuery(row.item, point);
+      const query = { ...decisionDetailQuery(row.item, point), ...(this.allEntries() ? { allEntries: true } : {}) };
       const read = dossier && !point ? of(dossier)
         : this.reads.read(query, dossier?.state === 'ready' ? dossier.detail.revision : undefined);
       const subscription = read.subscribe(value => {
@@ -301,6 +317,16 @@ export class DecisionDeskComponent {
         if (this.view() === 'open' && (!allowed || this.host.nativeElement.contains(active) || active === document.body)) {
           this.focusAfterRender();
         }
+      });
+    });
+    effect(() => {
+      const key = this.releaseNavigation.requested();
+      if (!key || !this.allowed() || this.view() !== 'open') return;
+      const row = this.queue().find(entry => entry.item.pendingRelease && entry.item.cardKey?.toLowerCase() === key.toLowerCase());
+      if (!row && !this.attention.loaded() && !this.attention.error()) return;
+      untracked(() => {
+        this.releaseNavigation.answer(!!row);
+        if (row) this.inspect(row.item.id);
       });
     });
     afterNextRender(() => this.focusSelection());

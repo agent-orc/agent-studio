@@ -1,5 +1,5 @@
 import type { CliType } from '../../../models/task.model';
-import type { RunnerProjectPreflight } from '../../../models/task.model';
+import type { HostCodingPause, RunnerProjectPreflight } from '../../../models/task.model';
 import type { HostReleaseDrift, HostReleaseIdentity } from './host-release-drift';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
@@ -42,6 +42,7 @@ export type HostActionKind =
   | 'pause-link'
   | 'resume-link'
   | 'drain'
+  | 'resume'
   | 'update-clis'
   | 'cancel-cli-update'
   | 'retire'
@@ -227,7 +228,7 @@ export interface RemoteHostCapabilityHealth {
   httpStatus?: number | null;
   request?: string | null;
   /** Typed provider condition. A ready transient state retains last-good admission. */
-  signal?: 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing' | 'sign-in-expired' | 'interactive-sign-in-unsupported'
+  signal?: 'busy' | 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing' | 'sign-in-expired' | 'interactive-sign-in-unsupported'
     | 'healthy' | 'indeterminate' | 'credential_invalid' | 'provider_incident' | 'quota_exhausted' | 'network_failure' | null;
   /** Negotiated credential-health-v2 fields. Older hosts omit them. */
   healthOutcome?: ProviderHealthOutcome | null;
@@ -507,6 +508,8 @@ export interface RemoteHost {
   lastReportAt?: string | null;
   activeTaskCount?: number;
   claimLoadGate?: ClaimLoadGate | null;
+  /** AGT-5478: no new coding work after failed environment preparations. */
+  codingPause?: HostCodingPause | null;
   oneShotClaimRoute?: OneShotClaimRouteCondition | null;
   availableSlots?: number;
   retireRequestedAt?: string | null;

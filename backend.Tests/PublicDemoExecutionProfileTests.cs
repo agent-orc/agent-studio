@@ -267,11 +267,13 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // stays unmarked like reading turn events.
         // AGT-5170 adds benchmark provisioning on Start.
         // AGT-5171 adds deployed release checks on Start.
+        // AGT-5130 adds the one-shot capacity update on Continue.
         // AGT-5164 adds fenced chat progress on Continue.
         // AGT-5167 adds the steer follow-up route for the three contexts on Chat.
+        // AGT-5420 adds the failure fingerprint report of a review runner on PostStep.
         // AGT-5103 adds the second-opinion preview, start and ask routes for the
         // three contexts on Chat; the owner override starts no turn and stays unmarked.
-        Assert.Equal(226, routes.Count);
+        Assert.Equal(228, routes.Count);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/runner/project-chat/progress"
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Continue);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
@@ -370,6 +372,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
+            ("/api/v1/one-shot-jobs/capacity", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
             ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
             ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
@@ -456,11 +459,11 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 51,
-                [ExecutionAdmissionPath.Continue] = 45,
+                [ExecutionAdmissionPath.Continue] = 46,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 42,
                 [ExecutionAdmissionPath.Preview] = 35,
-                [ExecutionAdmissionPath.PostStep] = 27,
+                [ExecutionAdmissionPath.PostStep] = 28,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path)
                 .ToDictionary(group => group.Key, group => group.Count()));

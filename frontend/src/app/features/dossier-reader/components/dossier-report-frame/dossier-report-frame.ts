@@ -11,9 +11,23 @@ import {
   WORKBENCH_DECISION_HYDRATE_MESSAGE, WORKBENCH_DECISION_READY_MESSAGE, WORKBENCH_DECISION_REVEAL_MESSAGE,
   buildIsolatedHtmlSrcdoc, openIsolatedHtmlExternalLink, resolveIsolatedHtmlNavigation,
 } from '../../../../services/sandboxed-html.util';
+import {
+  ISOLATED_HTML_READING_PROGRESS_MESSAGE, ISOLATED_HTML_READING_READY_MESSAGE, ISOLATED_HTML_READING_SET_MESSAGE,
+  READING_HEADINGS,
+} from '../../../../services/sandboxed-html-reading';
 import { resolveWikiImageSrc } from '../../../../services/wiki-image-resolver';
-import { containScrollKeys } from '../../state/contain-scroll-keys';
+import { containScrollKeys } from '../../../../utils/contain-scroll-keys';
 import { rootColorScheme } from '../../state/root-color-scheme';
+
+/** Reading mode of the phone reader (AGT-5396). */
+export interface ReportReading {
+  /** Text size as a CSS length, for example `17px`. */
+  readonly size: string;
+  /** Where the report opens, from 0 (start) to 1 (end); read once when the report has loaded. */
+  readonly position: number;
+  /** The heading the report opens at instead: its id and its place among the headings. */
+  readonly heading: { readonly id: string; readonly index: number } | null;
+}
 
 const TABBABLE = 'a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])';
 
@@ -43,10 +57,18 @@ export class DossierReportFrameComponent {
   readonly responses = input<readonly WorkbenchDecisionResponse[]>([]);
   /** True when the inline controls only show the state, for example outside Human review. */
   readonly readonly = input(false);
+  /** Set by the phone reader: one text size, a page margin, and the place to open at. Null on the desktop. */
+  readonly reading = input<ReportReading | null>(null);
+  /** How far the person has read in reading mode, from 0 to 1. */
+  readonly readingProgress = output<number>();
+  /** A link to another page of the repository in reading mode; the host opens it. Path below `docs/`, or null for any other place. */
+  readonly pageLink = output<string | null>();
   /** The raw answer set the report published after an inline change; the host validates it. */
   readonly choicesChange = output<unknown>();
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('reportFrame');
+  private readonly markdownRegion = viewChild<ElementRef<HTMLElement>>('markdownRegion');
+  private readonly readingMode = computed(() => this.reading() !== null);
   readonly colorScheme = rootColorScheme();
   readonly containScrollKeys = containScrollKeys;
   /** What the frame shows now, so its own change is not sent back while the owner types. */
@@ -66,6 +88,7 @@ export class DossierReportFrameComponent {
     workbenchDecisions: true,
     documentPattern: this.document().workbench.pattern === 'ui' ? 'ui' : 'concept',
     colorScheme: this.colorScheme(),
+    reading: this.readingMode(),
     resolveAssetSrc: this.assetResolver() ?? undefined,
   }));
 
@@ -84,6 +107,15 @@ export class DossierReportFrameComponent {
       if (this.shown === shownKey(this.responses(), this.readonly())) return;
       untracked(() => this.hydrate());
     });
+    // A new text size keeps the place; the place itself is sent when the report has loaded.
+    effect(() => {
+      const size = this.reading()?.size;
+      if (size) this.post({ type: ISOLATED_HTML_READING_SET_MESSAGE, size });
+    });
+    effect(onCleanup => {
+      const region = this.markdownRegion()?.nativeElement;
+      if (region && this.readingMode()) onCleanup(untracked(() => this.readMarkdown(region)));
+    });
   }
 
   /** Scrolls one inline question into view and marks it. */
@@ -100,9 +132,16 @@ export class DossierReportFrameComponent {
     const frame = this.frame()?.nativeElement;
     if (!frame?.contentWindow || event.source !== frame.contentWindow) return;
     const message = event.data as { type?: unknown; href?: unknown; button?: unknown; ctrlKey?: unknown;
-      metaKey?: unknown; responses?: unknown } | null;
+      metaKey?: unknown; responses?: unknown; progress?: unknown } | null;
     if (message?.type === WORKBENCH_DECISION_READY_MESSAGE) {
       this.hydrate();
+    } else if (message?.type === ISOLATED_HTML_READING_READY_MESSAGE) {
+      const reading = this.reading();
+      if (reading) this.post({ type: ISOLATED_HTML_READING_SET_MESSAGE, size: reading.size, position: reading.position,
+        anchor: reading.heading?.id ?? null });
+    } else if (message?.type === ISOLATED_HTML_READING_PROGRESS_MESSAGE) {
+      if (this.readingMode() && typeof message.progress === 'number' && message.progress >= 0 && message.progress <= 1)
+        this.readingProgress.emit(message.progress);
     } else if (message?.type === WORKBENCH_DECISION_CHANGE_MESSAGE) {
       if (this.readonly()) return;
       this.shown = shownKey(message.responses, false);
@@ -117,6 +156,14 @@ export class DossierReportFrameComponent {
   /** A link in a Markdown report crosses the same boundary as a link in the HTML frame. */
   onMarkdownLink(event: MouseEvent): void {
     const href = (event.target as Element | null)?.closest?.('a[href]')?.getAttribute('href');
+    if (this.readingMode() && href?.startsWith('#')) {
+      // The address names the open document; a link inside it must not replace that.
+      event.preventDefault();
+      const target = href.length > 1 ? this.markdownRegion()?.nativeElement.querySelector(`[id="${CSS.escape(href.slice(1))}"]`) : null;
+      if (target) target.scrollIntoView({ block: 'start' });
+      else if (href.startsWith('#/')) this.pageLink.emit(null);
+      return;
+    }
     if (!href || href.startsWith('#')) return;
     event.preventDefault();
     this.followLink(href, event.button === 1 || event.ctrlKey || event.metaKey);
@@ -129,9 +176,63 @@ export class DossierReportFrameComponent {
       return;
     }
     const page = navigation?.relPath.replace(/^docs\//i, '');
+    if (this.readingMode()) {
+      this.pageLink.emit(page || null);
+      return;
+    }
     if (navigation?.kind === 'wiki' && page) this.tabs.open({
       kind: 'hub', projectName: this.projectName(), section: 'wiki', wikiTarget: { kind: 'page', relPath: page },
     }, newTab ? 'new' : 'replace-current');
+  }
+
+  private post(message: unknown): void {
+    this.frame()?.nativeElement.contentWindow?.postMessage(message, '*');
+  }
+
+  /** The reading mode of a Markdown report: opens at the stored place and reports how far the person has read. */
+  private readMarkdown(region: HTMLElement): () => void {
+    const { position, heading } = this.reading()!;
+    const range = () => region.scrollHeight - region.clientHeight;
+    let moved = false;
+    let own = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const report = () => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        this.readingProgress.emit(range() <= 1 ? 1 : Math.max(0, Math.min(1, region.scrollTop / range())));
+      }, 120);
+    };
+    // Pictures arrive late and move the text; the place is kept until the person scrolls.
+    const place = () => {
+      if (!moved) {
+        const target = heading ? region.querySelectorAll<HTMLElement>(READING_HEADINGS)[heading.index] : null;
+        if (target) region.scrollTop += target.getBoundingClientRect().top - region.getBoundingClientRect().top;
+        else region.scrollTop = position * Math.max(0, range());
+        own = region.scrollTop;
+      }
+      report();
+    };
+    region.style.overflowAnchor = 'none';
+    const move = () => {
+      moved = true;
+      region.style.overflowAnchor = '';
+    };
+    const scrolled = () => {
+      // A screen reader scrolls without a touch, a wheel or a key.
+      if (!moved && Math.abs(region.scrollTop - own) > 2) move();
+      report();
+    };
+    const moves = ['touchstart', 'wheel', 'keydown', 'pointerdown'] as const;
+    for (const type of moves) region.addEventListener(type, move, { passive: true });
+    region.addEventListener('scroll', scrolled, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    for (const child of Array.from(region.children)) observer?.observe(child);
+    return () => {
+      clearTimeout(timer);
+      observer?.disconnect();
+      region.removeEventListener('scroll', scrolled);
+      for (const type of moves) region.removeEventListener(type, move);
+    };
   }
 
   private hydrate(): void {

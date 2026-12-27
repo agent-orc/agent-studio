@@ -76,6 +76,9 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         var completion = new TeamMemberLeaseCompletion("runner", project.WorkspaceId, claim.Key, claim.ClaimToken!,
             true, """{"assessment":"Review evidence.","intendedActions":[{"kind":"create-card","target":"AGT-12","reason":"Collect evidence"}]}""",
             100, 20, "model");
+        var wrong = completion with { Response = """{"assessment":"Review evidence.","intendedActions":[{"kind":"none","target":7,"reason":"None"}]}""" };
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(wrong, now, default));
+        Assert.Equal("$.intendedActions[0].target: text expected", occurrences.RetryDetail(wrong));
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
         var entry = Assert.Single(services.GetRequiredService<GoalJournalStore>().List(project.Id, key));
@@ -90,6 +93,14 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Empty(services.GetRequiredService<TeamMemberItemStore>().List(project.WorkspaceId));
         Assert.Empty(services.GetRequiredService<TeamMemberReportStore>().List(project.WorkspaceId));
         Assert.Equal(now, services.GetRequiredService<GoalStateService>().Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        // AGT-5407: the budget route lists goal sessions apart from the member's own weekly figures.
+        var budget = await current.GetFromJsonAsync<JsonElement>(teamUrl + "/budget");
+        var goal = Assert.Single(budget.GetProperty("goals").EnumerateArray());
+        Assert.Equal((lead.InstanceId, project.Id, key, 1, 120L), (goal.GetProperty("instanceId").GetString(),
+            goal.GetProperty("project").GetString(), goal.GetProperty("key").GetString(),
+            goal.GetProperty("sessions").GetInt32(), goal.GetProperty("tokens").GetInt64()));
+        Assert.Equal(120L, budget.GetProperty("usedTokens").GetInt64());
+        Assert.Equal(0L, budget.GetProperty("instances").GetProperty(lead.InstanceId!).GetProperty("usedTokens").GetInt64());
     }
 
     [Theory]
@@ -142,7 +153,9 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
             return new("runner", project.WorkspaceId, claim.Key, claim.ClaimToken!, true, response, 100, 20, "model");
         }
 
-        TeamMemberOccurrenceReceipt Admit(string trigger) => Assert.Single(scheduling.Sweep(project.WorkspaceId, now, null, [teamMember],
+        // The ordinary cadence is independent of the manual runs under test.
+        TeamMemberOccurrenceReceipt Admit(string trigger) => Assert.Single(scheduling.Sweep(project.WorkspaceId, now, null,
+            [teamMember with { ActivatedAt = now }],
             new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
             {
                 [teamMember.InstanceId!] = [new(now, TeamMemberSchedulingService.ManualRunTrigger, trigger)],
@@ -158,8 +171,11 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         };
         var spoofed = JsonSerializer.SerializeToNode(response, json)!;
         spoofed["goalDraft"]!["state"] = "healthy";
-        Assert.Equal((false, "response-schema-invalid"),
-            await occurrences.CompleteAsync(Completion(Admit("forged-state"), spoofed.ToJsonString()), now, default));
+        var forged = Completion(Admit("forged-state"), spoofed.ToJsonString());
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(forged, now, default));
+        Assert.Equal("$.goalDraft.state: unknown field", occurrences.RetryDetail(forged));
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(forged, now, default));
+        Assert.Null(occurrences.RetryDetail(forged));
         Assert.Single((await currentOwner.GetFromJsonAsync<GoalList>(goalsUrl))!.Items);
 
         now = now.AddMinutes(1);

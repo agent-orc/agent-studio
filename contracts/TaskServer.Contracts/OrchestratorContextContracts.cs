@@ -145,11 +145,29 @@ public sealed record OrchestratorContextAttachmentDto(
     string Alt,
     string RelativePath);
 
+/// <summary>
+/// A handover between team members (AGT-5102). On a member reply it is the
+/// offer the person can confirm; on the next user turn it is the confirmed
+/// handover. The handles and names keep the divider readable after a rename.
+/// </summary>
 public sealed record OrchestratorChatHandoverDto(
     string FromInstanceId,
     string ToInstanceId,
     string Reason,
-    string Summary);
+    string Summary)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FromHandle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FromName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ToHandle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ToName { get; init; }
+    /// <summary>The retired member the reply named when the offer went to its successor instead.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RetiredHandle { get; init; }
+}
 
 public sealed record OrchestratorChatDecisionDto(string Id, string Mode, string? LeadHandle, string? Question);
 

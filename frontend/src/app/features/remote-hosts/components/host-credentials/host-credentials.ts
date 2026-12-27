@@ -61,6 +61,14 @@ export class HostCredentialsComponent {
   readonly now = input(Date.now());
 
   readonly expanded = signal(false);
+  readonly codexEntries = computed(() => (this.host().capabilityHealth ?? [])
+    .filter(item => item.category === 'codex-sign-in' && item.isFresh)
+    .map(item => ({ id: Number(item.identity), signedIn: item.credentialHealth === 'valid', inUse: item.signal === 'busy' }))
+    .sort((left, right) => left.id - right.id));
+  readonly codexSignedIn = computed(() => this.codexEntries().filter(entry => entry.signedIn).length);
+  readonly codexInUse = computed(() => this.codexEntries().filter(entry => entry.inUse).length);
+  readonly canSignIn = computed(() => this.credentials.view()?.role === 'owner');
+
   readonly unavailable = computed(() => this.credentials.state() === 'unavailable');
   private readonly hostAliases = computed(() => credentialHostAliases(this.host()));
   readonly rows = computed(() => this.credentials.view()?.rows
@@ -125,6 +133,14 @@ export class HostCredentialsComponent {
     if (action.method === 'R3') this.codexSignIn.open(target);
     else if (action.method === 'R2') this.claudeSignIn.open({ ...target, mode: 'native' });
     else if (action.method === 'R1') this.claudeSignIn.open({ ...target, mode: 'environment' });
+  }
+
+  signInEntry(entryId: number): void {
+    const host = this.host();
+    const badge = providerAuthBadgesForHost(host, this.now()).find(item => item.provider === 'codex');
+    this.codexSignIn.open({ hostId: badge?.hostId || host.capacityHostId || host.id, runnerId: host.clientId || host.id,
+      hostName: host.name, aliases: [host.id, host.clientId, host.name], sshTarget: host.address,
+      baselineAdvertisedAt: badge?.advertisedAt ?? null, codexEntryId: entryId });
   }
 
   formatTime(value: string | null): string {

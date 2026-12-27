@@ -101,6 +101,52 @@ public sealed class WatcherSweepLifecycleTests : IDisposable
         Assert.Equal(WatcherCaseStates.Open, Assert.Single(stack.Cases.All(_root)).State);
     }
 
+    [Fact]
+    public async Task A_cache_finding_gets_one_draft_card_that_survives_an_api_restart()
+    {
+        var world = await ApiCacheEffectTests.World.WithFinding();
+        var stack = Build(proposalBudget: 10);
+        stack.Probe.Collector = (root, now) => new CacheWithoutEffectProbe(world.Monitor, stack.Cases).Collect(root, now);
+
+        var drafted = 0;
+        for (var sweep = 0; sweep < 4; sweep++) drafted += (await stack.Sweep()).ProposalsCreated;
+        Assert.Equal(1, drafted);
+        string[] Drafts() => Directory.GetFiles(_root, "prompt.md", SearchOption.AllDirectories);
+        var prompt = File.ReadAllText(Assert.Single(Drafts()));
+        foreach (var fact in new[] { "**budget**: 10 bytes", "**requests**: 2000", "**hitRatePercent**: 0",
+            "**evictionsPerHour**: 1990", "**onMiss**: the test source" })
+            Assert.Contains(fact, prompt);
+
+        // A restarted monitor knows nothing yet. The case keeps its draft for the
+        // first hour, and the same finding raised again adds no second card.
+        var restarted = new ApiCacheEffectTests.World(budgetEntries: 10);
+        world = restarted;
+        await restarted.Observe();
+        await stack.Sweep();
+        Assert.Equal(WatcherCaseStates.DecisionRequired, Assert.Single(stack.Cases.All(_root)).State);
+        for (var check = 0; check < 2; check++)
+        {
+            restarted.ReadInOrder(requests: 1_000);
+            await restarted.NextCheck();
+        }
+        Assert.Single(restarted.Monitor.CacheFindings());
+        var again = await stack.Sweep();
+        Assert.Equal((0, 0), (again.ProposalsCreated, again.CommentsAppended));
+        Assert.Single(Drafts());
+
+        // After a restart with a repaired cache, the case closes once an hour was watched.
+        world = new ApiCacheEffectTests.World(budgetEntries: 30);
+        await stack.Sweep();
+        Assert.Equal(WatcherCaseStates.DecisionRequired, Assert.Single(stack.Cases.All(_root)).State);
+        for (var check = 0; check < 12; check++)
+        {
+            world.ReadInOrder(requests: 1_000);
+            await world.NextCheck();
+        }
+        await stack.Sweep();
+        Assert.Equal(WatcherCaseStates.Resolved, Assert.Single(stack.Cases.All(_root)).State);
+    }
+
     private static WatcherSignalObservation Contradiction() => new()
     {
         DetectorClass = WatcherDetectorClasses.Contradiction,
@@ -176,10 +222,12 @@ public sealed class WatcherSweepLifecycleTests : IDisposable
     {
         public IReadOnlyList<WatcherSignalObservation> Current { get; set; } = [];
         public bool Fail { get; set; }
+        public Func<string, DateTime, IReadOnlyList<WatcherSignalObservation>>? Collector { get; set; }
         public string Name => "fixture-mutable";
 
         public IReadOnlyList<WatcherSignalObservation> Collect(string workspaceRoot, DateTime nowUtc)
             => Fail ? throw new InvalidOperationException("probe failed")
+                : Collector is not null ? Collector(workspaceRoot, nowUtc)
                 : Current.Select(observation => observation with { ObservedAtUtc = nowUtc }).ToArray();
     }
 }

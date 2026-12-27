@@ -98,9 +98,13 @@
           @if (row.item.decisionId; as decisionId) { <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a> }
           @if (row.item.enrollmentRequest; as request) {
             <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
+          } @else if (row.item.pendingRelease; as release) {
+            <app-pending-release [item]="row.item" [release]="release" (released)="refresh()" />
           } @else if (data) {
-            <p class="question-context">{{ data.whyNow }}</p>
-            @if (data.personStep; as step) {
+            @if (!approvalId()) { <p class="question-context">{{ data.whyNow }}</p> }
+            @if (approvalId(); as approval) {
+              <app-approval-decision [approvalId]="approval" [headline]="false" (decided)="refresh()" />
+            } @else if (data.personStep; as step) {
               <app-person-required-step [step]="step" (recheck)="refresh()" />
             } @else {
               <section class="desk-recommendation" aria-labelledby="desk-recommendation">
@@ -149,7 +153,8 @@
                 @defer (on immediate) {
                   @for (key of [actionKey()]; track key) {
                     <app-decision-action #decisionAction [detail]="data" [linkTemplate]="evidenceLink"
-                      (finished)="actionFinished($event)" (refreshRequested)="refresh()" />
+                      (finished)="actionFinished($event)" (refreshRequested)="refresh()"
+                      [loadingAll]="allEntries()" (allRequested)="allEntries.set(true)" />
                     @if (!decisionAction.mode()) {
                       <h3 id="desk-choices">Available choices</h3>
                       <ul class="choice-list" data-testid="decision-options">
@@ -182,7 +187,8 @@
               </section>
             }
             @if (data.delivery; as delivery) {
-              <app-decision-detail [delivery]="delivery" [linkTemplate]="evidenceLink" />
+              <app-decision-detail [delivery]="delivery" [linkTemplate]="evidenceLink" [loadingAll]="allEntries()"
+                (allRequested)="allEntries.set(true)" />
             }
             <section class="sheet-section evidence-section">
               <button type="button" class="disclosure" [attr.aria-expanded]="evidenceOpen()" aria-controls="desk-evidence"
@@ -197,6 +203,8 @@
                     <li><ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: advice.provenance, label: 'Recommendation source' }" /></li>
                   }
                 </ul>
+                <app-decision-list-count [shown]="data.evidence.length" [total]="data.delivery?.totals?.evidence" noun="source documents"
+                  [loading]="allEntries()" (allRequested)="allEntries.set(true)" />
               </div>
             </section>
           } @else if (current()?.state === 'denied') {

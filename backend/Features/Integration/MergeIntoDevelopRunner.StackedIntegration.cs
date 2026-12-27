@@ -186,7 +186,8 @@ public sealed partial class MergeIntoDevelopRunner
         var guard = fast && IntegrationBackendGuardCheck.IsEnabled(_configuration)
             && (changed is null || IntegrationBackendGuardCheck.AppliesTo(worktree, changed))
                 ? _git.GetCommitTree(worktree, sha) ?? string.Empty : null;
-        if (changed is null || guard is null && !PreDevelopBuildGate.AppliesTo(profile, changed, worktree))
+        if (changed is null || guard is null && (!PreDevelopBuildGate.AppliesTo(profile, changed, worktree)
+                || DocumentsOnlySkipReason(request.Project, "develop", worktree, sha, changed) is not null))
             return null;
 
         var reuse = DecideGateReuse(request.Project, worktree, "develop", request.JobFolderPath, sha, parent,
@@ -322,7 +323,8 @@ public sealed partial class MergeIntoDevelopRunner
             return (InvalidateStackedCandidate(), null);
 
         IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep, gate, _timeline,
-            mergeLockWaitMs: _mergeLockWaitMs.Value, deliverySha: delivery.ExpectedResultSha);
+            mergeLockWaitMs: _mergeLockWaitMs.Value, deliverySha: delivery.ExpectedResultSha,
+            fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
         IntegrationLaneEvents.Append(folder, project, jobId, "gate-finished",
             level: candidate.PostMergeLevel, durationMs: gate.DurationMs, queueWaitMs: gate.GateQueueWaitMs,
             outcome: gate.Verdict.ToString(), reason: gate.Reason, receipt: sha,

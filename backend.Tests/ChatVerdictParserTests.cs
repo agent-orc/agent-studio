@@ -25,6 +25,14 @@ public sealed class ChatVerdictParserTests
     }
 
     [Fact]
+    public void Streamed_text_hides_the_verdict_and_the_handover_block_of_one_reply()
+    {
+        const string reply = "Text.\n\n```studio-handover\n{\"to\":\"@dana\",\"reason\":\"Docs\"}\n```\n\n```studio-verdict\n{\"position\":\"x\",\"stance\":\"yes\"}\n```";
+        Assert.Equal("Text.", ChatActionParser.StripForDisplay(reply, true));
+        Assert.Equal("@dana", ChatHandoverParser.Parse(ChatVerdictParser.Parse(reply, true).Text, true).Handover!.To);
+    }
+
+    [Fact]
     public void Studio_chat_replies_keep_their_text()
     {
         const string reply = "```studio-verdict\n{}\n```";

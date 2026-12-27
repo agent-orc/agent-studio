@@ -38,6 +38,16 @@ internal static class OperatorRegistration
         registrations.AddSingleton<CodingCapacityService>();
         registrations.AddSingleton<CodingCapacityWaitReader>();
         registrationOrder.Add(1230, () => registrations.AddSingleton<IOperatorDecisionFactSource>(sp => sp.GetRequiredService<CodingCapacityService>()));
+        registrationOrder.Add(1235, () =>
+        {
+            registrations.AddSingleton<IOperatorDecisionFactSource>(sp => new PendingReleaseFactSource(
+                () => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard(),
+                targets => sp.GetRequiredService<TaskListGitProjectionCache>().ReadDependencyIntegration(targets),
+                project => sp.GetRequiredService<ProjectSettingsService>().Get(project).IntegrationBranch,
+                card => sp.GetRequiredService<TimelineLog>().ReadAll(card.FolderPath)
+                    .LastOrDefault(row => row.Kind == TimelineEventKinds.LaneChanged
+                        && row.Details?.GetValueOrDefault("to") == TaskStates.Completed)?.Ts));
+        });
         registrationOrder.Add(1240, () =>
         {
             registrations.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorOverlapFactSource(
@@ -100,9 +110,11 @@ internal static class OperatorRegistration
         });
         registrationOrder.Add(1330, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>());
         registrationOrder.Add(1340, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>());
+        registrationOrder.Add(1345, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorProviderSignInFactSource>());
         registrationOrder.Add(1350, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>());
         registrationOrder.Add(1355, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorServerCheckoutFactSource>());
         registrations.AddSingleton<OperatorPressureReader>();
+        registrations.AddSingleton<OperatorNowReader>();
         // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
         registrationOrder.Add(1370, () =>
         {
@@ -142,6 +154,7 @@ internal static class OperatorRegistration
         registrations.AddSingleton<OperatorAttentionDismissals>();
         registrations.AddSingleton<OperatorAttentionReadModel>();
         registrations.AddSingleton<DecisionDeskReadModel>();
+        registrations.AddSingleton<DecisionBriefList>();
         registrations.AddSingleton<DecisionDeskPersonSteps>();
         registrations.AddSingleton<DecisionDeskGapTransfer>();
         registrations.AddSingleton<DecisionDeskReceiptStore>();

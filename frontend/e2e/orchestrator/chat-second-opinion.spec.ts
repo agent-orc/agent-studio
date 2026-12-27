@@ -139,6 +139,8 @@ for (const theme of ['light', 'dark'] as const) {
         }).toPass();
         await expect.poll(async () => Math.round((await sheet.boundingBox())!.width)).toBe(360);
         await footerFits();
+        // The decision id stays on one line.
+        expect(await exchange.getByRole('link').evaluate(link => link.getClientRects().length)).toBe(1);
         await capture('narrow-sheet');
       }
       expect(errors).toEqual([]);

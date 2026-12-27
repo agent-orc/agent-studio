@@ -12,7 +12,8 @@ public sealed record IntegrationLaneEvent(
     string? Outcome = null, string? ReuseToken = null, string? Reason = null,
     string? Receipt = null, string? HoldingProject = null, bool? CollisionDetected = null, IReadOnlyDictionary<string, long>? StageDurationsMs = null, DateTimeOffset? ReviewPassedAtUtc = null,
     int? GateAttempts = null, IReadOnlyList<string>? GateRetryReasons = null, bool StageTimingsIncomplete = false,
-    string? DeliverySha = null, DateTimeOffset? GateStartedAtUtc = null, DateTimeOffset? GateCompletedAtUtc = null);
+    string? DeliverySha = null, DateTimeOffset? GateStartedAtUtc = null, DateTimeOffset? GateCompletedAtUtc = null,
+    string? WaitReason = null, string? BlockingJobId = null, string? QuarantineTest = null, string? RepairCardId = null);
 
 public static class IntegrationLaneEvents
 {
@@ -50,7 +51,8 @@ public static class IntegrationLaneEvents
         bool? collisionDetected = null, DateTimeOffset? atUtc = null,
         IReadOnlyDictionary<string, long>? stageDurationsMs = null, DateTimeOffset? reviewPassedAtUtc = null,
         int? gateAttempts = null, IReadOnlyList<string>? gateRetryReasons = null, bool stageTimingsIncomplete = false,
-        string? deliverySha = null, DateTimeOffset? gateStartedAtUtc = null, DateTimeOffset? gateCompletedAtUtc = null)
+        string? deliverySha = null, DateTimeOffset? gateStartedAtUtc = null, DateTimeOffset? gateCompletedAtUtc = null,
+        IntegrationLaneWait? wait = null)
     {
         var currentSequence = sequence ?? Ambient.Value;
         if (currentSequence is null || !Directory.Exists(folder)) return;
@@ -63,7 +65,8 @@ public static class IntegrationLaneEvents
                     atUtc ?? DateTimeOffset.UtcNow, kind, deliveredAtUtc, mergeLockWaitMs,
                     queueWaitMs, durationMs, publicationLockWaitMs, level, outcome, reuseToken, reason,
                     receipt, holdingProject, collisionDetected, stageDurationsMs, reviewPassedAtUtc, gateAttempts, gateRetryReasons, stageTimingsIncomplete,
-                    deliverySha, gateStartedAtUtc, gateCompletedAtUtc);
+                    deliverySha, gateStartedAtUtc, gateCompletedAtUtc,
+                    wait?.Reason, wait?.BlockingJobId, wait?.QuarantineTest, wait?.RepairCardId);
                 File.AppendAllText(path, JsonSerializer.Serialize(row) + "\n");
             }
         }

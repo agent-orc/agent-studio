@@ -1407,6 +1407,29 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
     }
 
+    /// <summary>AGT-5478: the run id and the checkout path differ on every attempt; the defect is the same.</summary>
+    [Fact]
+    public async Task Failures_that_differ_only_in_card_run_and_path_spend_one_budget()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var detail = "";
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+            detail = $"fatal: Unable to create '/srv/worktrees/AGT-{attempt}/index.lock' for run_{attempt}a2b3c4d5e6f7081";
+            await store.ReleaseLeaseAsync(claim.Run!.RunId, new LeaseReleaseRequest("runner-a", "instance-a",
+                claim.Lease!.LeaseId, claim.Lease.Fence, "runner-environment-preparation-failed", Detail: detail), "runner-a", default);
+        }
+
+        Assert.Equal("5e-escalated", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        var failure = Assert.Single(await store.ListRunnerInfrastructureFailuresAsync(default));
+        Assert.Equal((3, detail), (failure.Attempts, failure.LastError));
+    }
+
     [Fact]
     public async Task Incompatible_project_definition_parks_on_first_release_and_replays_without_host_failure()
     {

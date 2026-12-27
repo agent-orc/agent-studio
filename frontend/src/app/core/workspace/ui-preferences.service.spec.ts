@@ -110,12 +110,15 @@ describe('UiPreferencesService', () => {
     expect(localStorage.getItem('compactCards')).toBeNull();
   });
 
-  it('defaults tree metrics to numbers and persists the experimental dot view', () => {
-    const svc = TestBed.inject(UiPreferencesService);
-    expect(svc.treeMetricView()).toBe('numbers');
-    svc.setTreeMetricView('dots');
-    expect(svc.treeMetricView()).toBe('dots');
-    expect(localStorage.getItem('atp.studio.explorer.metrics')).toBe('dots');
+  it('AGT-5388 migration: clears the removed workspace tree preferences on construction', () => {
+    const keys = ['atp.studio.explorer.metrics', 'atp.studio.explorer.expanded',
+      'atp.studio.explorerSections', 'atp.studio.explorer.workbenches.state.v2'];
+    localStorage.setItem('atp.studio.explorer.metrics', 'dots');
+    localStorage.setItem('atp.studio.explorer.expanded', '["Alpha"]');
+    localStorage.setItem('atp.studio.explorerSections', '{not json');
+    localStorage.setItem('atp.studio.explorer.workbenches.state.v2', '{}');
+    expect(() => TestBed.inject(UiPreferencesService)).not.toThrow();
+    for (const key of keys) expect(localStorage.getItem(key)).toBeNull();
   });
 
   it('opens Project Chat on project entry by default and persists an opt-out', () => {
@@ -143,29 +146,6 @@ describe('UiPreferencesService', () => {
     expect(svc.openProjectChatOnEntry()).toBe(true);
   });
 
-  it('mirrors a sibling tab tree metric write via the storage event', () => {
-    const svc = TestBed.inject(UiPreferencesService);
-    expect(svc.treeMetricView()).toBe('numbers');
-
-    window.dispatchEvent(
-      new StorageEvent('storage', {
-        key: 'atp.studio.explorer.metrics',
-        newValue: 'dots',
-        storageArea: localStorage,
-      }),
-    );
-    expect(svc.treeMetricView()).toBe('dots');
-
-    window.dispatchEvent(
-      new StorageEvent('storage', {
-        key: 'atp.studio.explorer.metrics',
-        newValue: 'numbers',
-        storageArea: localStorage,
-      }),
-    );
-    expect(svc.treeMetricView()).toBe('numbers');
-  });
-
   it('mirrors a sibling tab sidebar rail write via the storage event (AGT-5019)', () => {
     const svc = TestBed.inject(UiPreferencesService);
     svc.setSidebarCollapsed(false);
@@ -186,7 +166,7 @@ describe('UiPreferencesService', () => {
     const svc = TestBed.inject(UiPreferencesService);
     const before = {
       sidebar: svc.sidebarCollapsed(),
-      metrics: svc.treeMetricView(),
+      density: svc.surfaceDensity(),
     };
     window.dispatchEvent(
       new StorageEvent('storage', {
@@ -196,6 +176,6 @@ describe('UiPreferencesService', () => {
       }),
     );
     expect(svc.sidebarCollapsed()).toBe(before.sidebar);
-    expect(svc.treeMetricView()).toBe(before.metrics);
+    expect(svc.surfaceDensity()).toBe(before.density);
   });
 });

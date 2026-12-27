@@ -461,18 +461,10 @@ public abstract partial class RemoteReviewWorkspaceTests : IDisposable
         {
             var path = Path.Combine(seed, relativePath.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, content);
-            if (!OperatingSystem.IsWindows()
-                && (relativePath.Equals("frontend/fixture-cli/index.js", StringComparison.Ordinal)
-                    || relativePath.Equals("scripts/test.sh", StringComparison.Ordinal)
-                    || relativePath.Equals(".agent-studio/prepare", StringComparison.Ordinal)))
-            {
-                File.SetUnixFileMode(
-                    path,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-            }
+            if (relativePath is "frontend/fixture-cli/index.js" or "scripts/test.sh" or ".agent-studio/prepare")
+                ExecutableScript.Write(path, content);
+            else
+                await File.WriteAllTextAsync(path, content);
         }
         await File.WriteAllTextAsync(Path.Combine(seed, "product.txt"), "immutable product");
         await GitAsync(seed, "add", "--all");

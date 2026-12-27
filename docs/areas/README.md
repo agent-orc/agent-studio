@@ -37,7 +37,7 @@ The product area `security` has no Guide yet.
   glossary, are not Guides. The rule `areas/<area-id>` names the area team
   member as owner of every page of the area. Each `guide.md.meta.json` sidecar
   repeats kind and owner and lists contributors. The Wiki's kind filter lists
-  the Guides under Guide.
+  the Guides under Guide. Editing a Guide does not require updating its sidecar.
 - **Product state.** The Wiki shows the product state of each Guide with the
   shared badge. A Guide carries no hand-written version numbers.
 - **Truth.** A Guide describes only what exists on the integration branch. A

@@ -599,10 +599,27 @@ Each member's decision is stored beside the card in `post-merge-train.json`
 (train id, position, members, base, planned merged tree, the compiled tip,
 reason). Every card still integrates through its own merge, merge commit,
 receipts and push. Its gate reuses the train compile (`gate-finished`
-level `post-merge-train`, verdict source `CacheHit`) only when its merge
-commit has exactly the planned tree and merges the planned delivery. Otherwise,
-for example after develop moved or a card in front was ejected, the card runs
-its own compile-only gate. A card that turned the train red also runs its own
+level `post-merge-train`, verdict source `CacheHit`) when its merge commit has
+the planned tree, whatever its parents are, because a compile result belongs to
+a tree. It also reuses the compile when the two trees differ only in added or
+modified documents (`DocsOnlyDeliveryPolicy.IsDocsPath`); the gate reason then
+ends with `since then only documents changed (<n> files)`. A deleted document
+counts as code, because some documents are embedded in assemblies. A tree Git
+cannot read proves nothing. In every other case the card runs its own
+compile-only gate.
+
+Before each head merges, the planning lays its merge out on the current tip and
+asks the same question. While the train still proves the head, nothing is
+planned. When it no longer does, for example after another delivery landed or a
+card in front was ejected, all waiting cards get one new train, and the log has
+`post-merge-train replanned project=… train=<old id> reason=…`. A single waiting
+card gets no train.
+
+A train whose combined diff has only added or modified documents runs no build.
+Its members are `covered` with the reason `no build ran: the train changes only
+documents (<n> files)` and compile count 0.
+
+A card that turned the train red also runs its own
 compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
@@ -1083,8 +1100,10 @@ so receipts of older runners stay valid, and the run route bounds them:
   outside test projects reach that file's folder; types defined in more than
   two folders and the hub types of the Dossier's evidence script are ignored.
   No folder, or more than 12, sets the fallback (`HoldScopePolicy.UsesSuiteAreaFallback`).
-  Vitest tests always fall back to their area. This is a static name match, not
-  runtime coverage.
+  Vitest tests always fall back. This is a static name match, not
+  runtime coverage. Since AGT-5392 a fallback hold covers only the test file,
+  the folder of the test file without its subfolders and the confirmed suspect
+  paths (see [scoped integration holds](#scoped-integration-holds-and-shared-readers-rt-5)).
 - `focusedRuns[]`: every repeat, control and bisect run and every partial build
   with phase, SHA, test count, exit code and duration, and `durationMs` on each
   command verdict. The [measurement note](#focused-run-cost-measurement)
@@ -1203,8 +1222,9 @@ explicit double-run bisect points and their parents, project quarantine entries,
 repair lanes, ages and lift runs. Environment evidence marks a run inconclusive;
 a regression requires two passing controls and a failing point with a passing
 parent. Mixed points stop attribution as flaky. Covering-folder holds match
-exact directories, with recursive suite-area fallback for zero or more than
-12 distinct folders, and include the test file and confirmed suspect paths.
+exact directories and include the test file and confirmed suspect paths. Zero
+or more than 12 distinct folders hold only the test file's own folder instead
+(AGT-5392).
 Repair, attributed-revert and owner-exempt cards pass their own hold. Later
 first-parent merges are coupled only by exact file overlap.
 
@@ -1317,16 +1337,24 @@ local merge path evaluate `HoldScopePolicy.MayIntegrate` through its named
 block result on the delivery's merge-base diff, for every active held quarantine,
 regardless of the latest T3 verdict or develop color. Covering folders match
 immediate directories. The test file and confirmed suspect paths match exact
-files; zero or more than twelve covering folders use the generated test-project
-reference graph's recursive suite areas, collected and persisted when the
-quarantine is written so state GET routes remain free of Git. Missing graph
-evidence uses a visible repository fallback. The repair, attributed revert and explicitly owner-exempt
+files. RT-3 fallback (AGT-5392): a test file that names no repository type, or
+types in more than twelve covering folders, holds only the test file, the folder
+of the test file without its subfolders and the confirmed suspect paths; an
+unknown test file holds only the suspects. The area of the whole test project
+no longer holds anything. The scope is derived again at every evaluation, so a
+quarantine stored with suite areas gets the narrow scope without a lift. The
+suite areas collected when the quarantine is written stay on the entry for
+reference, and hold facts keep an empty `suiteAreas` field with `fallbackScope`
+set. The post-merge run still covers every change and tolerates quarantined
+tests. A delivery that passes while a fallback quarantine is active records
+`fallbackQuarantineUnproven=<test>@<quarantine>, ...` in its integration gate
+log, next to the tolerated `testQuarantined` failures. The repair, attributed revert and explicitly owner-exempt
 cards pass their own hold. Other held quarantines still apply. An owner can
 repeat `start` for the same test and fingerprint with `ownerExemptCardIds` and
 `attributedRevertCardId` to update exemptions on an existing hold; this is audited
 and never extends its expiry.
 
-A refusal names the quarantine id, test, folder and repair. Remote publication
+A refusal names the quarantine id, test, held folder or file and repair. Remote publication
 keeps `blocked-failing-area` and its existing retry-budget exemption. The local
 delivery coordinator checks the same hold scope before dequeue,
 train planning and speculative integration. Held deliveries remain pending outside
@@ -1521,6 +1549,8 @@ attempt checkout, so cache eviction cannot change an active review. A frozen
 gate plan can provide project `SourcePaths` for a cone sparse checkout; without
 an explicit safe path set the full tree is materialized. Per-run receipts log
 source bytes and checkout-ready seconds for the gate economics baseline.
+[Host source cache maintenance](review.md#host-source-cache-maintenance)
+describes the background repack, the leases and the `host_source_cache_*` log lines.
 - **Board read** is a response-level list for the board, card list and board
   status handlers. It covers all projects over the git telemetry window and
   reads `GitProcessTelemetry`, the source of `/api/admin/git-telemetry`.
@@ -2722,10 +2752,52 @@ deadline plus two minutes, so it never races the worker's own end. If the
 outer limit or SSH still ends the worker after it wrote `response.json`, the
 transport reads that result (`remote_gate_worker_exit_after_result`).
 
-## Full gate parallel phases (AGT-5192)
+## Host capacity: memory for run starts (AGT-5431)
+
+The server paces run starts on one machine by memory. A run needs its memory
+only minutes after it was handed out, when its first build starts, so the
+measured free memory alone admits too many runs at once. On 27 December 2026
+`kori-docker` received 14 runs in two minutes and had no free memory left ten
+minutes later.
+
+`HostStartMemoryPolicy` decides before a coding claim (`POST /api/runner/claim`)
+and before a review claim (`POST /api/v1/runners/{runnerId}/review-claims`)
+selects work. Every coding run and review the machine received in the last ten
+minutes reserves 6 GiB:
+
+- `remaining = available - reservation * recent starts`
+- The next run is admitted when `remaining - reservation` is at least 15% of
+  the total memory.
+- A machine without an active run is always admitted.
+- Without a memory reading, or with one older than three minutes, the run is
+  admitted with the detail `no fresh memory reading`.
+
+A machine is every runner identity that registered with the same `HostId`.
+Recent starts come from the active leases, counted from lease acquisition, so
+a run that ended reserves nothing and a server restart does not change the
+answer. The last check and the lease acquire run under one lock, so a coding
+claim and a review claim cannot spend the same memory. A repeated claim that
+returns an existing lease is not checked again. Slots, load limits, ramp
+strategies and running work are unchanged. Integration checks, team member
+sessions and project chat are not counted.
+
+A refusal is an empty claim answer whose message names the figures. A coding
+answer carries `admissionReason: host-start-memory`, a review answer
+`reason: host-start-memory`. `studio-op why` shows the same text for a waiting
+card. A host that this rule refuses does not count as an idle alternative in
+[review host placement](review.md#review-host-placement-d19-a-agt-3069).
+
+`HostStarts:ReservedMemoryMiB` (default 6144, `0` switches the rule off) and
+`HostStarts:SettleMinutes` (default 10) set the reservation; see the
+[configuration inventory](../../operations/production-configuration.md).
+
+## Gate parallel phases (AGT-5192, AGT-5442)
 
 An explicitly declared `parallelGroup` allows adjacent independent commands
-of the same kind to execute together in a single-host full gate. The gate
+of the same kind to execute together on a single gate host. A full gate uses
+the groups for builds, lint and tests. The levels `compile-only` and
+`build-only` use them for builds only; their lint and test commands run one
+after another. The gate
 leases free eligible slots for each phase, shares the host processor
 partition with other admitted gates and retains the stage-memory admission
 and the configured run deadline. It allocates a baseline slot share to each
@@ -2735,9 +2807,10 @@ Projects that declare parallel groups can run independent full suites beside
 each other. Grouped full test commands include their architecture and guard
 tests under the original test filters. Projects without `parallelGroup`
 retain their existing command order, guard-first steps and shard plans.
-Studio's declaration groups the solution and frontend builds, the lint commands,
-and the full test suites. The release build check follows both builds as a
-barrier, and the backend routine suite runs as a single process.
+Studio's declaration groups the solution, frontend and release builds, the lint
+commands, and the full test suites. The backend routine suite runs as a single
+process. The result keeps the build durations apart (`build`, `frontendBuild`,
+`releaseBuildCheck`); the phase takes the wall time, not their sum.
 
 ## Sharded test suites in the gate (AGT-3232)
 
@@ -3287,12 +3360,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   subject, card attribution, or local task branch, including local deliveries
   with no review subject. A contained delivery stays Completed and a lane-scoped
   operator feed warning replaces the per-card fallback.
-  Before integration, Studio checks Git object connectivity in the server
-  checkout, including unpublished refs. A damaged object store raises the
+  Before integration, Studio searches the server checkout for empty loose
+  objects and checks Git object connectivity, including unpublished refs, when
+  [a full check is due](../../operations/operator-api.md).
+  A damaged object store raises the
   project-scoped `server-checkout-damaged` alarm. Empty loose objects are
   quarantined under the Git common directory's `studio-damaged-objects/` folder.
-  Studio fetches the advertised origin refs without moving local refs and resumes
-  integration only after `git fsck --connectivity-only` succeeds. Unrecoverable
+  Studio fetches the advertised origin refs without moving local refs. After
+  damage it resumes integration only after `git fsck --connectivity-only`
+  succeeds. Unrecoverable
   damage leaves accepted cards in Completed. The acceptance backstop checks
   registered checkouts at startup and on its periodic sweep, including after an
   unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
@@ -3672,14 +3748,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   report-validating `node scripts/run-unit-tests.mjs` wrapper. This preserves
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
-  process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
-  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
-  V8 default of a quarter of the limit is too small for the type-check worker
-  of the whole application. It defaults the child environment to
+  process cgroup and its parents. For any finite limit it sets
+  `--max-old-space-size` to 40% of that limit, rounded down to whole MiB and
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size.
+  Node uses the smaller of `memory.max` and `memory.high`, which can leave
+  too little heap for Angular's type-check worker even at a 16 GiB limit.
+  Only below 12 GiB does the wrapper add `--optimize-for-size` and default
+  the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
-  At 12 GiB or above, or when no limit is detected, it uses the standard
-  Angular invocation and inherited environment. The startup line records the
+  With no detected limit it leaves heap sizing to Node. The startup line records the
   detected limit and mode. The merge gate reserves 12 GiB initially for
   `frontend-tests`, then uses the measured `frontend-unit` peak with a
   4 GiB floor and 25% margin.
@@ -6031,8 +6108,13 @@ An optional repository `integrationBuild` map selects build-command indices
 and preparation shell commands for compile-only integration checks. This does
 not change review plans or post-merge checks. Each row has inline `paths`,
 `build` (zero-based indices of `commands.build`) and `prepare` lists. Every
-changed path must match; unmatched paths, malformed maps, profile overrides
-and missing path evidence retain the full declared build and preparation.
+changed path must match a row or be an added or modified document
+(`DocsOnlyDeliveryPolicy.IsDocsPath`), which selects no build. A row that
+declares `docs/` keeps its own rule. Other unmatched paths, a deleted document,
+malformed maps, profile overrides and missing path evidence retain the full
+declared build and preparation. A deleted document counts as code because some
+documents are embedded in assemblies. A diff that selects no row also retains
+the full build.
 Agent Studio declares frontend and .NET scopes. Backend changes build the
 solution and the Release backend/runner/task-server checks incrementally;
 frontend changes run its declared Angular build. Package installation is
@@ -6070,6 +6152,17 @@ no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
 backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
 other fields under `integration` are reported as `unknown-field`. Agent
 Studio's own definition omits the field because the defaults cover it.
+
+In strategy `fast` with the post-merge run, a merge whose changed paths are all
+documents, none of them deleted, has no build gate. The card records `no gate
+ran: the delivery changes only documents (<n> files); the post-merge run checks
+the repository rules`. The speculative integration gate and a later verification
+of the contained delivery apply the same rule; the verification writes it as a
+`NotApplicable` receipt. An unknown diff keeps the gate, and so do the paths that
+scope recovery adds. A delivery that settles a recorded merge conflict keeps its
+gate, because its publication needs a gate pass. A card that a post-merge train
+covers keeps the train as its evidence. Other strategies and release branches
+keep their gates.
 
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
@@ -6119,6 +6212,18 @@ the record marks `hasIncompleteGateTimings` and the phase totals remain unknown
 in the percentile input, rather than presenting the final attempt as the whole
 integration. Initial admission and held re-entry waits are summed. The standard
 median averages the two middle values for an even sample count.
+
+## Integration lane wait reasons (AGT-5393)
+
+The delivery integration coordinator appends a `wait-reason` row to the
+card's `integration-lane-events.jsonl` whenever the reason a queued delivery
+waits changes: `otherDelivery` (with `blockingJobId`), `quarantine` (with
+`quarantineTest` and `repairCardId`), `environmentRetry`, `otherHold`, or
+`notRecorded` once the bound of 32 rows per delivery is reached. The rows are
+appended outside the queue lock, a failed admission read stores none, and the
+lane's order, checks, retries and limits are unchanged. The cycle-time page
+reads them; the contract and the page section are in
+[cycle-time stage model](../../concepts/cycle-time-stage-model.md#integration-lane-agt-5393).
 
 ## Hourly integration-lane report (AGT-4658)
 

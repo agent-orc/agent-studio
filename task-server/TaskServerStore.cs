@@ -2164,7 +2164,7 @@ public sealed partial class TaskServerStore
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                $"{request.Outcome}:{diagnostic}".ToLowerInvariant())))[..16].ToLowerInvariant();
+                $"{request.Outcome}:{PreparationFailureText.Normalize(diagnostic)}".ToLowerInvariant())))[..16].ToLowerInvariant();
             var host = (string?)await ScalarAsync(connection,
                 """
                 SELECT COALESCE(coding_host_id, (SELECT host_id FROM runners WHERE id = $runner))
@@ -6156,9 +6156,12 @@ public sealed partial class TaskServerStore
 
 internal sealed class TaskSummaryValidationException() : ArgumentException(TaskSummaryText.TooLongMessage);
 
-public sealed class TaskServerConflictException(string code, string message) : Exception(message)
+public sealed class TaskServerConflictException(string code, string message, object? detail = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    /// <summary>Optional structured reason, sent as the <c>detail</c> of the error answer.</summary>
+    public object? Detail { get; } = detail;
 }
 
 public sealed class TaskServerProtocolException(int version)

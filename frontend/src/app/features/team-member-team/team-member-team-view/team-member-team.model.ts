@@ -20,6 +20,7 @@ export interface TeamMemberInstance {
   /** The Owner's overrides; a model category set here replaces the Agent role's. */
   settings?: { attributes?: { modelCategory?: string | null } | null } | null;
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
+  activatedAt?: string;
 }
 
 interface TeamMemberNameEvent {
@@ -54,7 +55,10 @@ export interface TeamMemberStatsWindow { window: string; activationRevision: num
   calibration: number | null; misses: number; tooFewDecisions: boolean }
 export interface TeamMemberSheet { experience: number; rank: string; eligibility: string;
   windows: TeamMemberStatsWindow[]; revisions: TeamMemberStatsWindow[]; value: TeamMemberValue | null;
-  nextWake?: TeamMemberWake | null }
+  nextWake?: TeamMemberWake | null; sessions?: TeamMemberSheetSession[] }
+export interface TeamMemberSheetSession { key: string; wakeCause: string | null; state: string; reason: string | null;
+  createdAtUtc: string; lastNoCallAtUtc: string | null; noCalls: { atUtc: string; reason: string }[];
+  refusedAnswers?: { id: string; atUtc: string; detail: string; url: string | null }[] }
 export const teamMemberWakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' } as const;
 export interface TeamMemberWake { atUtc: string; cause: keyof typeof teamMemberWakeLabels }
 export type DepartmentStatus = 'good' | 'watch' | 'bad';
@@ -110,11 +114,14 @@ export interface SteeringActivationPreview {
   }[];
 }
 
+/** Goal sessions of this week; they stay outside the member's own weekly figures. */
+export interface TeamMemberBudgetGoal { instanceId: string; teamMemberId: string; project: string; key: string;
+  sessions: number; tokens: number }
 export interface TeamMemberBudget { poolTokens: number; usedTokens: number; startUtc: string; endUtc: string;
   teamMembers: Record<string, { allowanceTokens: number; usedTokens: number }>;
-  instances?: Record<string, { allowanceTokens: number; usedTokens: number }> }
+  instances?: Record<string, { allowanceTokens: number; usedTokens: number }>; goals?: TeamMemberBudgetGoal[] }
 export interface TeamMemberCard { entry: TeamMemberEntry; used: number; allowance: number; report: TeamMemberReport | null;
-  highest: number | null; overdue: boolean }
+  highest: number | null; overdue: boolean; goals: TeamMemberBudgetGoal[] }
 export const teamMemberItemStateTone = (item: TeamMemberItem): 'warning' | 'neutral' =>
   item.kind === 'decision-request' && item.state === 'open' ? 'warning' : 'neutral';
 
@@ -140,12 +147,18 @@ export function teamMemberCards(entries: TeamMemberEntry[], budget: TeamMemberBu
       ?? budget?.teamMembers[active.teamMemberId];
     const allowance = balance?.allowanceTokens ?? active.allowance.tokensPerWeek;
     const used = balance?.usedTokens ?? 0;
+    const goals = (budget?.goals ?? []).filter(goal => belongsToTeamMember(entry, goal));
     const period = Number(entry.descriptor.cadence.report.match(/^P(\d+)D$/)?.[1] ?? 7);
+    // Without a report the first period starts with the activation; an unknown start is never overdue.
+    const start = Date.parse(report?.publishedAtUtc ?? active.activatedAt ?? '');
     const overdue = active.state !== 'inactive' && active.state !== 'paused' && active.state !== 'retired'
-      && (!report || now.getTime() - Date.parse(report.publishedAtUtc) > period * 86_400_000);
-    return { entry, report, highest, allowance, used, overdue };
+      && now.getTime() - start > period * 86_400_000;
+    return { entry, report, highest, allowance, used, overdue, goals };
   });
 }
+export const goalBudgetLine = (goal: TeamMemberBudgetGoal): string =>
+  `Goal ${goal.key}: ${goal.sessions.toLocaleString('en-US')} ${goal.sessions === 1 ? 'session' : 'sessions'}, `
+  + `${goal.tokens.toLocaleString('en-US')} tokens this week`;
 export function poolTotals(cards: TeamMemberCard[], pool: number) {
   const allocated = cards.reduce((sum, card) => sum + card.allowance, 0);
   const used = cards.reduce((sum, card) => sum + card.used, 0);

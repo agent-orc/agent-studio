@@ -1,8 +1,9 @@
-import { test, expect, request, type APIRequestContext } from '@playwright/test';
+import { test, expect, request, type APIRequestContext, type Page } from '@playwright/test';
 import { createHmac, generateKeyPairSync, createHash, sign, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { addCheckoutOrigin } from '../helpers/checkout-origin';
 import { setTheme } from '../helpers/theme';
 
 function totp(secret: string): string {
@@ -19,6 +20,13 @@ async function ok(response: Awaited<ReturnType<APIRequestContext['post']>>) {
   expect(response.ok(), `${response.status()}: ${await response.text()}`).toBeTruthy();
   const body = await response.text();
   return body ? JSON.parse(body) : null;
+}
+
+/** The grouped operator list opens from the Decisions page, not from the header. */
+async function openShortcuts(page: Page): Promise<void> {
+  await page.getByTestId('studio-attention-trigger').click({ timeout: 45000 });
+  await page.getByRole('button', { name: 'Attention shortcuts', exact: true }).click();
+  await expect(page.getByTestId('studio-attention-list')).toBeVisible();
 }
 
 test.describe.configure({ retries: 0 });
@@ -69,10 +77,11 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   const paths = await (await owner.get('/api/watch-paths')).json();
   const wp = paths[0];
   const checkout = process.env.PW_E2E_CHECKOUT!;
+  addCheckoutOrigin(workspace, checkout);
   const sha = execFileSync('git', ['-C', checkout, 'log', '--no-merges', '-1', '--format=%H', 'refs/remotes/origin/HEAD', '--', 'README.md'], { encoding: 'utf8' }).trim();
   const files = execFileSync('git', ['-C', checkout, 'diff-tree', '--root', '--no-commit-id', '--name-only', '-r', sha], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
   expect(files.length).toBeGreaterThan(0);
-  // Attribute a known published commit without changing any shared Git ref.
+  // Attribute a known published commit of the disposable origin.
   const items = [];
   for (let i = 1; i <= 9; i++) {
     // A code-free review fixture gains its real code-delivery evidence below.
@@ -100,18 +109,31 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
     }).toBe(files.length);
     items.push({ card: created.id, project: wp.name, targetLane: '6-completed', reason: 'Owner accepts the reviewed naming tradeoff', reservation: 'Small naming reservation' });
   }
+  // The batch reads the card index, which follows the files written above with a delay.
+  await expect.poll(async () => {
+    const response = await owner.get(`/api/tasks?includeFixtures=true&project=${encodeURIComponent(wp.name)}`);
+    if (!response.ok()) return `status ${response.status()}`;
+    const cards = await response.json() as { id: string; integration?: { status?: string } | null }[];
+    return items.filter(item => cards.find(card => card.id === item.card)?.integration?.status === 'integrated').length;
+  }, { timeout: 60_000 }).toBe(items.length);
   const batchPath = '/api/auth/operator-session/batches';
   const dpop = proofFor(issued.token, batchPath);
   const submitted = await ok(await anonymous.post(batchPath, { headers: { Authorization: `Bearer ${issued.token}`, DPoP: dpop },
     data: { class: 'cards.accept-override', items, instructionSource: 'owner-chat' } }));
   expect(submitted.items.map((item: { refusal: string | null }) => item.refusal)).toEqual(Array(9).fill(null));
+  const pendingApprovals = async () => {
+    const attention = await ok(await owner.get('/api/operator/attention'));
+    return attention.items.filter((item: { type: string }) => item.type === 'operator-approval.pending').length;
+  };
+  // The attention snapshot follows a submitted or confirmed batch at its next sweep.
+  await expect.poll(pendingApprovals, { timeout: 90_000 }).toBe(1);
   await page.context().addCookies([
     { name: '__Host-agentstudio-session', value: session, url: baseURL, secure: true, httpOnly: true, sameSite: 'Strict' },
     { name: '__Host-agentstudio-csrf', value: bootstrap.csrfToken, url: baseURL, secure: true, httpOnly: false, sameSite: 'Strict' },
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(baseURL);
-  await page.getByTestId('studio-attention-trigger').click({ timeout: 45000 });
+  await openShortcuts(page);
   await expect(page.getByTestId('attention-group-approval').getByTestId('attention-count-in-group')).toHaveText('1');
   await page.getByTestId('attention-group-approval').getByRole('button', { name: 'Review approval', exact: true }).click();
   const sheet = page.getByTestId('operator-batch-sheet');
@@ -180,15 +202,14 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
     await setTheme(page, theme);
     await page.screenshot({ path: join(results, `${process.env.BATCH_CAPTURE_ROUND ?? 'round2'}-390-${theme}-confirmed--real.png`), animations: 'disabled' });
   }
-  const attention = await (await owner.get('/api/operator/attention')).json();
-  expect(attention.items.filter((item: { type: string }) => item.type === 'operator-approval.pending')).toHaveLength(0);
+  await expect.poll(pendingApprovals, { timeout: 90_000 }).toBe(0);
   await page.getByTestId('operator-batch-sheet-close').click();
-  await page.getByTestId('studio-attention-trigger').click();
+  await openShortcuts(page);
   await expect(page.getByTestId('attention-group-approval')).toHaveCount(0, { timeout: 30000 });
-  const renderedAttentionRows = await page.getByRole('region', { name: 'Decisions', exact: true }).getByTestId('attention-row').count();
-  await expect(page.getByTestId('studio-attention-count')).toHaveText(String(renderedAttentionRows));
+  // The header counts cards in Escalated and Human review; the batch completed all nine.
+  await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
   writeFileSync(join(results, `${process.env.BATCH_CAPTURE_ROUND ?? 'round1'}-browser-checks.json`), JSON.stringify({ browserErrors, failedRequests, viewportChecks, stepUps: steps, completedCards: items.length,
-    approvalCountBefore: 1, approvalCountAfter: 0, aggregateCountAfter: renderedAttentionRows }, null, 2));
+    approvalCountBefore: 1, approvalCountAfter: 0, decisionCountAfter: 0 }, null, 2));
   expect(browserErrors).toEqual([]);
   expect(failedRequests.filter(request => request.error !== 'net::ERR_ABORTED')).toEqual([]);
   await owner.dispose();

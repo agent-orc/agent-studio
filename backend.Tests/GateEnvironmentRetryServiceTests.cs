@@ -1346,6 +1346,123 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.False(IsAncestor(delivery, "develop"));
     }
 
+    /// <summary>
+    /// AGT-5438: the gate host answers again, but the replay of the waiting card
+    /// is refused for good. The wait ends once instead of holding the card.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "The current delivery has no settled passed review to reuse.")]
+    [InlineData(false, "Gate-environment integration retries are disabled for this server.")]
+    public async Task Final_refusal_ends_the_gate_host_wait_once(bool retriesEnabled, string refusal)
+    {
+        const string id = "host-wait-final";
+        var clock = new FakeTimeProvider();
+        var hostHealth = new GateHostOutageMonitor(clock);
+        var stack = Build(hostHealth: hostHealth, retriesEnabled: retriesEnabled);
+        // The disabled server refuses even a delivery whose review passed.
+        var delivery = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 6, state: TaskStates.AutoReview,
+            passedReview: !retriesEnabled);
+        var path = await WaitForGateHostAsync(stack, hostHealth, clock, id, delivery);
+
+        await stack.Retries.RunOnceAsync();
+
+        var receipt = GateFailureRouter.ReadReceipt(stack.Scanner.FindJob(id, _watchPath)!.FolderPath)!;
+        Assert.Equal(GateFailureRouteAction.ParkExhausted, receipt.Route!.Action);
+        Assert.Equal("transport-gate-retry-spent", receipt.Route.Reason);
+        Assert.EndsWith("The integration check cannot be repeated: " + refusal, receipt.ParkReason);
+        var written = File.ReadAllText(path);
+        var writtenAt = File.GetLastWriteTimeUtc(path);
+
+        await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(written, File.ReadAllText(path));
+        Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(0, stack.Gate.Invocations);
+    }
+
+    /// <summary>The hosted loop must reach the waits too when the retries are disabled.</summary>
+    [Fact]
+    public async Task Disabled_retries_end_the_gate_host_wait_through_the_hosted_service()
+    {
+        const string id = "host-wait-hosted";
+        var clock = new FakeTimeProvider();
+        var hostHealth = new GateHostOutageMonitor(clock);
+        var stack = Build(hostHealth: hostHealth, retriesEnabled: false);
+        var delivery = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 6, state: TaskStates.AutoReview);
+        await WaitForGateHostAsync(stack, hostHealth, clock, id, delivery);
+        var folder = stack.Scanner.FindJob(id, _watchPath)!.FolderPath;
+        using var hosted = new GateEnvironmentRetryHostedService(stack.Scanner, stack.Retries,
+            NullLogger<GateEnvironmentRetryHostedService>.Instance, hostHealth);
+
+        await hosted.StartAsync(CancellationToken.None);
+        try
+        {
+            for (var i = 0; i < 300 && GateFailureRouter.ReadReceipt(folder)?.Route?.Action
+                     != GateFailureRouteAction.ParkExhausted; i++)
+                await Task.Delay(100);
+        }
+        finally { await hosted.StopAsync(CancellationToken.None); }
+
+        Assert.Equal(GateFailureRouteAction.ParkExhausted, GateFailureRouter.ReadReceipt(folder)!.Route!.Action);
+    }
+
+    [Fact]
+    public async Task Changeable_refusal_keeps_the_gate_host_wait_and_names_the_refusal()
+    {
+        const string id = "host-wait-pending";
+        var clock = new FakeTimeProvider();
+        var hostHealth = new GateHostOutageMonitor(clock);
+        var stack = Build(hostHealth: hostHealth);
+        var (delivery, _) = await SeedRoutedFindingAsync(stack, id, "pending", TaskStates.AutoReview);
+        var path = await WaitForGateHostAsync(stack, hostHealth, clock, id, delivery);
+        var card = stack.Scanner.FindJob(id, _watchPath)!;
+        var routedAt = GateFailureRouter.ReadReceipt(card.FolderPath)!.RoutedAt;
+
+        await stack.Retries.RunOnceAsync();
+
+        const string detail = "Waiting for the gate host to answer. Last retry refused: "
+            + "The review or integration admission decision is still pending.";
+        var receipt = GateFailureRouter.ReadReceipt(card.FolderPath)!;
+        Assert.Equal(GateFailureRouteAction.WaitForGateHost, receipt.Route!.Action);
+        Assert.Equal(detail, receipt.ParkReason);
+        Assert.Equal(routedAt, receipt.RoutedAt);
+        Assert.StartsWith(detail, stack.Integration.BuildLookup([card])[card.TaskKey].Detail);
+        var writtenAt = File.GetLastWriteTimeUtc(path);
+
+        await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(0, stack.Gate.Invocations);
+    }
+
+    /// <summary>
+    /// Routes the card's transport failure during an open outage, then lets the
+    /// host answer. Returns the path of the triage receipt.
+    /// </summary>
+    private async Task<string> WaitForGateHostAsync(Stack stack, GateHostOutageMonitor hostHealth,
+        FakeTimeProvider clock, string id, string deliverySha)
+    {
+        var card = stack.Scanner.FindJob(id, _watchPath)!;
+        var postSteps = Path.Combine(card.FolderPath, "post-steps");
+        Directory.CreateDirectory(postSteps);
+        File.WriteAllText(Path.Combine(postSteps, "pre-develop-build-gate-1.log"), GateFailureRouterTests.BindDelivery(
+            GateFailureTriagePolicyTests.Fixture("environment-transport.derived.log"), deliverySha));
+        stack.Pipeline.RecordStep(card.FolderPath, stack.Integration.ReadLatestMergeStep(card)! with
+        {
+            Reason = "Remote gate transport failure: ssh exited 255: Connection refused",
+        });
+        for (var attempt = 0; attempt < 3; attempt++)
+            hostHealth.TransportFailed("ssh: connect to host gate port 22: Connection refused");
+        var router = new GateFailureRouter(stack.Integration, stack.Pipeline, stack.Settings, stack.Timeline,
+            stack.Configuration, NullLogger<GateFailureRouter>.Instance, time: clock, retries: stack.Retries,
+            hostHealth: hostHealth);
+        var routing = await router.RouteAsync(card, stack.Integration.BuildLookup([card])[card.TaskKey]);
+        Assert.Equal(GateFailureRouteAction.WaitForGateHost, routing.Route.Action);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        hostHealth.Reachable();
+        return Path.Combine(postSteps, GateFailureTriageReceipt.FileName);
+    }
+
     [Fact]
     public async Task RetryNow_CannotReplenishAQuarantinedHostBudget()
     {
@@ -1794,9 +1911,9 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     private async Task<(string Delivery, string DecisionId)> SeedRoutedFindingAsync(
-        Stack stack, string id, string scenario = "admitted")
+        Stack stack, string id, string scenario = "admitted", string state = TaskStates.HumanReview)
     {
-        var delivery = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 600, passedReview: false);
+        var delivery = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 600, passedReview: false, state: state);
         var job = stack.Scanner.FindJob(id, _watchPath)!;
         var origin = Path.Combine(_root, "origin.git");
         Git(_root, "init", "-q", "--bare", "-b", "develop", origin);
@@ -2030,7 +2147,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         ILogger<GateEnvironmentRetryService>? logger = null,
         string? alternateHost = null,
         string? secondAlternateHost = null, bool catalogReplay = false, string? gateHost = null, TimeProvider? time = null,
-        string? environmentReason = null)
+        string? environmentReason = null, GateHostOutageMonitor? hostHealth = null, bool retriesEnabled = true)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -2039,6 +2156,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             ["WatchPaths:0:RootPath"] = _repo,
             ["WatchPaths:0:RepositoryPath"] = _repo,
             ["TaskRepository"] = _root,
+            ["GateEnvironmentRetry:Enabled"] = retriesEnabled ? "true" : "false",
             ["RemoteGate:SshHost"] = gateHost,
             ["RemoteGate:ShardHosts:0:SshHost"] = alternateHost,
             ["RemoteGate:ShardHosts:1:SshHost"] = secondAlternateHost,
@@ -2101,8 +2219,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             new TaskProvenanceService(git, settings, mutations, NullLogger<TaskProvenanceService>.Instance),
             configuration,
             logger ?? NullLogger<GateEnvironmentRetryService>.Instance,
-            time: time, mutations: mutations, transitions: transitions, services: services);
-        return new Stack(scanner, timeline, pipeline, integration, authority, gate, retries, orchestration, _watchPath);
+            time: time, mutations: mutations, transitions: transitions, services: services,
+            hostHealth: hostHealth);
+        return new Stack(scanner, timeline, pipeline, integration, authority, gate, retries, orchestration, _watchPath,
+            settings, configuration);
     }
 
     private bool IsAncestor(string sha, string branch)
@@ -2165,7 +2285,9 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         ScriptedBuildTestGateRunner Gate,
         GateEnvironmentRetryService Retries,
         MonolithOrchestrationStore Orchestration,
-        string WatchPath)
+        string WatchPath,
+        ProjectSettingsService Settings,
+        IConfiguration Configuration)
     {
         public string TaskKey(string id)
         {

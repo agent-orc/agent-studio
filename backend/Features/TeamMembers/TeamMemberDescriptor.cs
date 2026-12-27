@@ -232,7 +232,6 @@ public static partial class TeamMemberDescriptorValidator
     private static readonly string[] Autonomies = [TeamMemberAutonomy.Observe, TeamMemberAutonomy.Propose, TeamMemberAutonomy.Decide];
     private static readonly string[] RiskAppetites = ["low", "medium", "high"];
     private static readonly string[] ThinkingLevels = ["low", "medium", "high", "xhigh"];
-    private static readonly string[] Weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
     [GeneratedRegex("^[0-9]{4}\\.(1[0-2]|[1-9])\\.[1-9][0-9]*$")] public static partial Regex RevisionPattern();
     [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)+$")] private static partial Regex DottedName();
@@ -366,8 +365,10 @@ public static partial class TeamMemberDescriptorValidator
         if (c is null) { errors.Add("cadence is required."); return; }
         if (c.Report is null || !Days().IsMatch(c.Report)) errors.Add("cadence.report must be a day duration such as P1D.");
         if (c.Window is null || !Days().IsMatch(c.Window)) errors.Add("cadence.window must be a day duration such as P7D.");
-        if (c.Days is not null && (c.Days.Count == 0 || c.Days.Distinct().Count() != c.Days.Count || !c.Days.All(Weekdays.Contains)))
+        if (c.Days is not null && (c.Days.Count == 0 || c.Days.Distinct().Count() != c.Days.Count))
             errors.Add("cadence.days must name distinct weekdays.");
+        if (c.Report is not null && Days().IsMatch(c.Report) && TeamMemberReportRhythm.UnreachableDays(c) is { Count: > 0 } unreachable)
+            errors.Add($"cadence.days must name lowercase weekdays that cadence.report {c.Report} reaches; never reached: {string.Join(", ", unreachable)}.");
         if (c.DueAtLocal is not null && !LocalTime().IsMatch(c.DueAtLocal)) errors.Add("cadence.dueAtLocal must be HH:mm.");
         if (c.Investigation is not null && !Days().IsMatch(c.Investigation)) errors.Add("cadence.investigation must be a day duration.");
         if (c.MinGap is not null && !Gap().IsMatch(c.MinGap)) errors.Add("cadence.minGap must be a positive ISO 8601 time duration such as PT30M.");

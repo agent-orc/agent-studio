@@ -51,6 +51,9 @@ export interface OrchestratorLogEntry {
   startedAt?: string | null;
   finishedAt?: string | null;
   userOverride?: { at: string; newDirection: string } | null;
+  /** AGT-5413: the list shortened `summary` or `reasoning`; `textId` names the full text. */
+  truncated?: boolean;
+  textId?: string;
   /** ED-11: present on a Magazine owner-attention row. */
   magazine?: MagazineOwnerAttention | null;
 }
@@ -241,6 +244,11 @@ export interface OrchestratorChatTurn {
   verdict?: ChatVerdict | null;
   /** The second-opinion exchange this turn answers for (AGT-5103). */
   opinion?: ChatOpinionLink | null;
+  /**
+   * AGT-5102: on a member reply, the handover it offers; on a user turn, the
+   * handover the person confirmed with that message.
+   */
+  handover?: ChatHandover | null;
 }
 
 /** Verdict of a member's answer, from its fenced `studio-verdict` block (backend `ChatVerdict`). */
@@ -313,6 +321,20 @@ export interface ChatOpinionGroup {
   notice?: string | null;
   /** `replaces` is null when the members had left the decision to the owner. */
   overridden?: { choice: string; reason: string; at: string; lessonRecorded: boolean; replaces?: string | null } | null;
+}
+
+/** A handover between team members (backend `OrchestratorChatHandoverDto`). Handles keep their leading `@`. */
+export interface ChatHandover {
+  fromInstanceId: string;
+  toInstanceId: string;
+  reason: string;
+  summary: string;
+  fromHandle?: string | null;
+  fromName?: string | null;
+  toHandle?: string | null;
+  toName?: string | null;
+  /** The retired member the reply named when the offer went to its successor. */
+  retiredHandle?: string | null;
 }
 
 /** A team member in the recipient preview (backend `ChatRecipient`). `handle` keeps its leading `@`. */

@@ -1,0 +1,53 @@
+import { ChangeDetectionStrategy, Component, computed, inject, model, viewChild } from '@angular/core';
+import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { AuthService } from '../../../../services/auth.service';
+import { MOBILE_THEME } from '../../models/mobile-theme';
+import { MobileSheetComponent } from '../../kit/mobile-sheet/mobile-sheet';
+import { MobileRouteService } from '../../services/mobile-route.service';
+
+type ThemeChoice = 'light' | 'dark' | 'system';
+
+const THEME_OPTIONS: readonly SegmentedOption<ThemeChoice>[] = [
+  { value: 'light', label: 'Light', testid: 'mobile-theme-light' },
+  { value: 'dark', label: 'Dark', testid: 'mobile-theme-dark' },
+  { value: 'system', label: 'System', testid: 'mobile-theme-system' },
+];
+
+/** The phone view's menu: open the full Studio, the theme choice and sign out. */
+@Component({
+  selector: 'app-mobile-menu',
+  imports: [MobileSheetComponent, SegmentedControlComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './mobile-menu.html',
+  styleUrl: './mobile-menu.scss',
+})
+export class MobileMenuComponent {
+  readonly open = model(false);
+
+  private readonly route = inject(MobileRouteService);
+  private readonly theme = inject(MOBILE_THEME);
+  private readonly auth = inject(AuthService);
+  private readonly sheet = viewChild.required(MobileSheetComponent);
+
+  protected readonly themeOptions = THEME_OPTIONS;
+  protected readonly themePreference = this.theme.preference;
+  /** Sign out exists for a networked session, as in the desktop account menu. */
+  protected readonly signedIn = this.auth.networkedAuthenticated;
+  protected readonly account = computed(() => {
+    const user = this.auth.status()?.user;
+    return user?.displayName || user?.username || null;
+  });
+
+  setTheme(choice: ThemeChoice): void {
+    this.theme.set(choice);
+  }
+
+  openFullStudio(): void {
+    this.route.leave(this.sheet().release());
+  }
+
+  signOut(): void {
+    this.sheet().close();
+    this.auth.logout().subscribe();
+  }
+}

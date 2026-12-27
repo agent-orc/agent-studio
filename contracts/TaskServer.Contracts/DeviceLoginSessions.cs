@@ -34,10 +34,12 @@ public sealed class DeviceLoginSessions
     /// non-empty <paramref name="targetRunnerId"/> is an active runner of the host.
     /// </summary>
     public DeviceLoginSessionDto Start(string hostId, string provider, string actor,
-        string? targetRunnerId = null)
+        string? targetRunnerId = null, int? codexEntryId = null)
     {
         if (string.IsNullOrWhiteSpace(hostId) || provider is not ("codex" or "claude"))
             throw new ArgumentException("A host and supported provider are required.");
+        if (codexEntryId is not null && (provider != "codex" || codexEntryId < 0))
+            throw new ArgumentException("Invalid Codex sign-in entry.");
         lock (_gate)
         {
             ExpireLocked();
@@ -48,7 +50,7 @@ public sealed class DeviceLoginSessions
                 "dlogin_" + Guid.NewGuid().ToString("N"),
                 Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), hostId, provider,
                 actor, clock.GetUtcNow().UtcDateTime.Add(Lifetime),
-                string.IsNullOrWhiteSpace(targetRunnerId) ? null : targetRunnerId);
+                string.IsNullOrWhiteSpace(targetRunnerId) ? null : targetRunnerId, codexEntryId);
             _sessions.Add(session.Handle, session);
             return View(session, includeCode: false) with { SessionKey = session.SessionKey };
         }
@@ -75,7 +77,7 @@ public sealed class DeviceLoginSessions
             if (session is null) return null;
             session.State = "running";
             session.RunnerId = runnerId;
-            return new(session.Handle, session.Provider, session.ExpiresAt);
+            return new(session.Handle, session.Provider, session.ExpiresAt, session.CodexEntryId);
         }
     }
 
@@ -308,7 +310,7 @@ public sealed class DeviceLoginSessions
             CodeState: includeCode ? session.CodeState : null);
 
     private sealed class Session(string handle, string sessionKey, string hostId,
-        string provider, string actor, DateTime expiresAt, string? targetRunnerId)
+        string provider, string actor, DateTime expiresAt, string? targetRunnerId, int? codexEntryId)
     {
         public string Handle { get; } = handle;
         public string SessionKey { get; } = sessionKey;
@@ -317,6 +319,7 @@ public sealed class DeviceLoginSessions
         public string Actor { get; } = actor;
         public DateTime ExpiresAt { get; } = expiresAt;
         public string? TargetRunnerId { get; } = targetRunnerId;
+        public int? CodexEntryId { get; } = codexEntryId;
         public string State { get; set; } = "queued";
         public string? RunnerId { get; set; }
         public string? VerificationUrl { get; set; }

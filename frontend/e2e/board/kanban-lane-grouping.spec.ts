@@ -1,5 +1,4 @@
 import { test, expect, Page } from '@playwright/test';
-import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -199,13 +198,15 @@ async function installBoardMocks(page: Page): Promise<void> {
 }
 
 /**
- * The workspace refresh lives on the Projects page (the former Explorer
- * header); refresh there and return to the board.
+ * Reconcile the board with the server snapshot through the 30 s board
+ * heartbeat (the fallback path behind push). The Projects page refresh button
+ * went with the workspace tree (AGT-5388), so the spec installs a fake clock
+ * and fast-forwards to the next heartbeat, then waits for its board read.
  */
 async function refreshWorkspace(page: Page): Promise<void> {
-  const directory = await openProjectDirectory(page);
-  await directory.getByTestId('studio-projects-refresh').click();
-  await openSidebarItem(page, 'taskboard');
+  const boardRead = page.waitForResponse(response => response.url().includes('/api/v1/studio/board'));
+  await page.clock.fastForward(31_000);
+  await boardRead;
   await expect(boardSurface(page)).toBeVisible();
 }
 
@@ -290,6 +291,7 @@ test.describe('Kanban lane grouping and collapse', () => {
       });
     });
 
+    await page.clock.install();
     await page.goto('/');
     await expect(boardSurface(page)).toBeVisible({ timeout: 10_000 });
     const escalatedLane = page.locator(

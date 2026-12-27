@@ -1,11 +1,10 @@
-import { TASK_SUMMARY_MAX_LENGTH } from '../../../../models/task.model';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { FormsModule } from '@angular/forms';
-import { TaskState, type CliType, type ComponentRoutingResolution, type TagRegistryEntry, type TaskMode, type WatchPathEntry } from '../../../../models/task.model';
+import { TASK_SUMMARY_MAX_LENGTH, TaskState, type CliType, type ComponentRoutingResolution, type TagRegistryEntry, type TaskMode, type WatchPathEntry } from '../../../../models/task.model';
 import type { CliModelInfo } from '../../../../features/cli';
 import { TaskService } from '../../../../services/task.service';
 import { AuthSessionState } from '../../../../services/auth.service';
@@ -22,6 +21,7 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pen
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
 import { ModalFocusDirective } from '@studio/ui/directives/modal-focus.directive';
 import { CARD_WRITING_GUIDE_IMPORTS } from '../card-writing-guide-help/card-writing-guide-help.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 export interface PendingAttachment {
   id: string;
   file: File;
@@ -50,7 +50,7 @@ const PENDING_PREFIX = 'pending-attachment-';
   selector: 'app-create-job-dialog',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, FormsModule, TooltipDirective, CliModelSelectorComponent, CreateModePickerComponent, RoutingPreviewComponent, ModelRoutingSuggestionComponent, StatusIndicatorComponent, PendingButtonDirective, RovingFocusDirective, ModalFocusDirective, CARD_WRITING_GUIDE_IMPORTS],
+  imports: [IconComponent, SegmentedControlComponent, FormsModule, TooltipDirective, CliModelSelectorComponent, CreateModePickerComponent, RoutingPreviewComponent, ModelRoutingSuggestionComponent, StatusIndicatorComponent, PendingButtonDirective, RovingFocusDirective, ModalFocusDirective, CARD_WRITING_GUIDE_IMPORTS],
   templateUrl: './create-task-dialog.component.html',
   styleUrl: './create-task-dialog.component.scss'
 })
@@ -68,12 +68,12 @@ export class CreateTaskDialogComponent implements AfterViewInit {
   readonly newWatchPath = model<string>('');
   readonly newModel = model<string>('');
   readonly newThinkingLevel = model<string | null>(null);
+  readonly newShortVersion = model('');
   readonly newSummary = model('');
   readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
   readonly guideOpen = signal(false); readonly guideProject = computed(() => this.watchPaths().find(entry => entry.path === this.newWatchPath())?.name ?? null);
   readonly newPrompt = model<string>('');
   readonly attachments = model<PendingAttachment[]>([]);
-  /** Backlog-lane spec: structural classification picker. */
   readonly newTaskType = model<string>('chore');
   /** Backlog-lane spec: tag ids attached on create. */
   readonly newTags = model<string[]>([]);

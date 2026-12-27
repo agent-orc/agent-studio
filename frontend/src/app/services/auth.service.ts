@@ -104,10 +104,15 @@ function normalizeSession(response: AuthStatus | StandaloneAuthSession): AuthSta
 /** AGT-3668: the one sentence a Product session sees when it has no project. */
 export const PRODUCT_NO_PROJECT_MESSAGE = 'You have no project yet; ask a workspace owner to add you to one.';
 
+/** What the phone reader remembers per document on this device (AGT-5396). Signing out deletes it. */
+export const MOBILE_READING_STORAGE_KEY = 'atp.studio.mobile.reading.v1';
+
 /** Credential-free browser auth state shared with the 401 response interceptor. */
 @Injectable({ providedIn: 'root' })
 export class AuthSessionState {
   readonly stepUpRequired = new Subject<void>();
+  /** The person signed out; an expired session does not count. */
+  readonly signedOut = new Subject<void>();
   readonly status = signal<AuthStatus | null>(null);
   readonly loading = signal(true);
   /** One-time owner recovery code; memory only until the owner acknowledges custody. */
@@ -315,6 +320,11 @@ export class AuthService {
 
   logout(): Observable<void> {
     return this.http.post<void>(`${this.authRoot}/logout`, {})
-      .pipe(tap(() => this.session.expireNetworkedSession()));
+      .pipe(tap(() => {
+        // Here and not in the phone view, so a sign-out on the desktop deletes it too.
+        try { localStorage.removeItem(MOBILE_READING_STORAGE_KEY); } catch { /* Storage blocked: nothing was kept. */ }
+        this.session.signedOut.next();
+        this.session.expireNetworkedSession();
+      }));
   }
 }

@@ -188,6 +188,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
 
     [Theory]
     [InlineData("GET", "/api/tasks/{jobId}", IamPermissions.ProjectRead)]
+    [InlineData("PUT", "/api/tasks/{jobId}/short-version", IamPermissions.ProjectCardsWrite)]
     [InlineData("PUT", "/api/tasks/{jobId}/title", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/move", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/preview-comments", IamPermissions.ProjectCardsWrite)]
@@ -306,6 +307,8 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/workspaces/{workspaceId}/projects/{projectId}/quota", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/auto-review/status", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/system/execution-infrastructure", IamPermissions.WorkspaceOperate)]
+    [InlineData("GET", "/api/cli/quota/claude-parallel-limit", IamPermissions.WorkspaceRead)]
+    [InlineData("PUT", "/api/cli/quota/claude-parallel-limit", IamPermissions.WorkspaceSettingsWrite)]
     [InlineData("GET", "/api/system/gate-capacity", IamPermissions.WorkspaceOperate)]
     [InlineData("PUT", "/api/system/gate-capacity", IamPermissions.WorkspaceAdminister)]
     [InlineData("GET", "/api/agent-rules", IamPermissions.WorkspaceOperate)]

@@ -464,9 +464,62 @@ runner sends the error message plus `worktree=<path>` and `host=<runner host>`
 where known. The server replaces line breaks with spaces, trims it, and keeps
 the first 1000 characters. That text is the stored `lastError`, and the failure
 fingerprint is the first 16 hex characters of the SHA-256 of
-`<outcome>:<detail>` in lower case. Without `Detail`, the server uses `Outcome`
-(durable Task Server) or a fixed "failed without a diagnostic" text (legacy
-API) instead. Two failures count as identical only when both values match.
+`<outcome>:<detail>` in lower case, after card keys, run, attempt and lease
+ids, commit SHAs and absolute paths in the detail are replaced by placeholders
+(`PreparationFailureText`, AGT-5478). The same defect therefore has the same
+fingerprint on every card and in every checkout. Without `Detail`, the server
+uses `Outcome` (durable Task Server) or a fixed "failed without a diagnostic"
+text (legacy API) instead. Two failures count as identical only when both
+values match. A count the legacy API stored before this rule continues, because
+its stored reason gives the new fingerprint; on the durable Task Server a card
+with an older fingerprint starts its count again once.
+
+### Pause of a host after failed preparations
+
+When several different cards fail on one host before an agent starts, the host
+is the likely cause. The Studio API then pauses that host for new coding claims
+(AGT-5478). The standalone Task Server has no such pause.
+
+- **Start.** Three different cards failed on the host in the last 30 minutes
+  and no preparation succeeded there in between. The three release codes above
+  and an `EnvironmentFailure` completion count. Failures of one card alone never
+  pause a host; they spend the card's budget as described above. A preparation
+  counts as successful when the runner reports the base commit of the run, just
+  before it starts the agent. If the agent process then does not start, the
+  failure replaces the success.
+- **Pause.** For 10 minutes a coding claim of the host answers `Empty` with
+  `admissionReason: host-preparation-pause` and the reason. Running work and
+  review claims continue, and a drain set by a person stays as it is.
+- **Cards.** A failure that belongs to a pause spends no budget. The card
+  returns to Ready in its old place and another host can take it at once. When a
+  pause starts, the cards that failed since the last success get those attempts
+  back, and a card that was escalated only because of them returns to Ready.
+  A card that a person moved in the meantime stays where it is.
+- **After the pause.** The host gets one card, preferably one that has not
+  failed there. If its preparation succeeds, the pause ends. If it fails, the
+  next pause is twice as long, at most 60 minutes. A card whose run is stopped
+  or lost before a result gives the host another card.
+- **End it early.** Use Resume on Execution Hosts,
+  `studio-op host resume <runner>` or `POST /api/clients/{id}/resume`. This is
+  the action that also lifts a drain. The next pause needs three new failed
+  cards and lasts 10 minutes again.
+- **Where it shows.** Execution Hosts shows the reason, the end and the failed
+  cards. `GET /api/operator/hosts`, `GET /api/clients` and
+  `GET /api/clients/{id}/drain-status` carry the same facts as
+  [`codingPause`](operator-api.md#runner-hosts). The activity log of the project
+  gets one entry when a pause begins (`host-pause-began`, also for a longer
+  repeat) and one when it ends (`host-pause-ended`).
+
+A host is the hostname its runner claims with. The state is in
+`<TaskRepository>/.metadata/host-preparation-pauses.json` and survives a
+restart. The settings are read on every use:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Runner:HostPreparationPause:FailedCards` | 3 | Different failed cards that start a pause |
+| `Runner:HostPreparationPause:WindowMinutes` | 30 | How far back failures count |
+| `Runner:HostPreparationPause:PauseMinutes` | 10 | Length of the first pause |
+| `Runner:HostPreparationPause:MaxPauseMinutes` | 60 | Longest pause |
 
 Execution Hosts reads `GET /api/v1/management/runner-infrastructure-failures`.
 The response is a JSON array of parked infrastructure failures. Each entry has

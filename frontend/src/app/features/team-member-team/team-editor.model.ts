@@ -44,6 +44,10 @@ export interface TeamRight {
   right: RightMode;
   holder: string;
   team: TeamScope;
+  /** Only `card.acceptance`: absent means `shadow`, the members advise. */
+  mode?: 'shadow' | 'act' | null;
+  /** Only `card.acceptance`: cards of these kinds, modes or types always stay with the Owner. */
+  ownerKeptCardKinds?: string[] | null;
 }
 
 export interface TeamDefinition {

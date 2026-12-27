@@ -165,6 +165,8 @@ import { CodexSignInDialogService, ClaudeSignInDialogService } from './features/
 import { CodexSignInDialogComponent, ClaudeSignInDialogComponent, RemoteHostsPanelComponent } from './features/remote-hosts/lazy';
 import { ScrollMemoryDirective } from './directives/scroll-memory.directive';
 import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
+import { MOBILE_THEME, MobileRouteService } from './features/mobile';
+import { MobileRootComponent } from './features/mobile/lazy';
 @Component({
   selector: 'app-root',
   imports: [
@@ -214,6 +216,7 @@ import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
     AuthGateComponent,
     CodexSignInDialogComponent,
     ClaudeSignInDialogComponent,
+    MobileRootComponent,
   ],
   // Cycle 7b: OnPush. The shell mounts kanban + detail panel + many
   // sheets; default (Default) change detection re-checked the whole
@@ -223,6 +226,8 @@ import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
   // The board sub-tree was already covered indirectly by TaskCard's
   // OnPush; promoting the shell ensures the sibling sheets and the
   // header don't trigger whole-app passes during a 2 s grouped poll.
+  // AGT-5394: the phone menu sets the Studio theme through this token.
+  providers: [{ provide: MOBILE_THEME, useExisting: ThemeService }],
   changeDetection: ChangeDetectionStrategy.OnPush,
   // Keep styles global to this subtree — the App shell still owns the
   // .filter-chip*, .overlay*, .create-dialog*, .error-dialog* class rules
@@ -232,6 +237,11 @@ import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
   styleUrl: './app.scss',
 })
 export class App implements OnInit, OnDestroy {
+  /**
+   * AGT-5394: the phone view (`#/m/...`). Injected first, so its entry rule
+   * can send a phone to `#/m/decide` before any desktop service reads the hash.
+   */
+  readonly mobileRoute = inject(MobileRouteService);
   readonly shellAccess = inject(ShellAccessService);
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly firstRunLaunch = inject(FirstRunLaunchService);
@@ -538,9 +548,9 @@ export class App implements OnInit, OnDestroy {
 
   /** Static option list for the type filter dropdown. */
   readonly typeFilterOptions: readonly TypeFilterOption[] = [
-    { value: 'bug', label: 'Bugs', icon: '🐞', kind: 'bug' },
-    { value: 'feature', label: 'Features', icon: '✨', kind: 'feature' },
-    { value: 'chore', label: 'Chores', icon: '·', kind: 'chore' },
+    { value: 'bug', label: 'Bugs', icon: 'bug', kind: 'bug' },
+    { value: 'feature', label: 'Features', icon: 'sparkles', kind: 'feature' },
+    { value: 'chore', label: 'Chores', icon: 'circle', kind: 'chore' },
   ];
 
   setClientFilter(id: string | null): void {
@@ -831,12 +841,16 @@ export class App implements OnInit, OnDestroy {
     effect(() => {
       const allowed = this.auth.studioAllowed();
       const statusKnown = this.auth.status() !== null;
-      if (allowed && !this.studioInitialized) untracked(() => this.initializeStudio());
-      else if (statusKnown && !allowed && this.studioInitialized) untracked(() => this.teardownStudio());
+      // AGT-5394: the phone view loads no board, task list or live board
+      // connection; leaving it for the full Studio starts the desktop.
+      const phone = this.mobileRoute.active();
+      if (allowed && !phone && !this.studioInitialized) untracked(() => this.initializeStudio());
+      else if (this.studioInitialized && (phone || (statusKnown && !allowed))) untracked(() => this.teardownStudio());
     });
     effect(() => {
-      if (!this.auth.studioAllowed() || !this.shellAccess.operator()) return;
-      const needsFeed = this.studioTabState.activeTab()?.kind !== 'board' || this.projectOverlays.orchFeedProject() !== null;
+      if (!this.auth.studioAllowed() || !this.shellAccess.operator() || this.mobileRoute.active()) return;
+      // Only the Activity view and the project overlay show feed entries (AGT-5413).
+      const needsFeed = this.studioTabState.activeTab()?.kind === 'feed' || this.projectOverlays.orchFeedProject() !== null;
       untracked(() => this.orchestratorFeedStore.start(needsFeed));
     });
     effect(() => {
@@ -1024,7 +1038,7 @@ export class App implements OnInit, OnDestroy {
       // opened its target tab, the persisted/default active tab is stale
       // hydration input and must not clear the selection that just resolved.
       // The route-in mirror below opens the task tab and releases this gate.
-      if (!this.studioRouteReady()) return;
+      if (!this.studioRouteReady() || this.mobileRoute.active()) return;
       const tab = this.studioTabState.activeTab();
       untracked(() => {
         const selected = this.selectedJob();
@@ -1043,7 +1057,8 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
-      if (!this.studioRouteReady()) return;
+      // The phone view owns the address while it is open (AGT-5394).
+      if (!this.studioRouteReady() || this.mobileRoute.active()) return;
       const tab = this.studioTabState.activeTab();
       if (!tab) return;
       // Project Hub routes are owned by ProjectHubUrlService because their
@@ -1074,7 +1089,7 @@ export class App implements OnInit, OnDestroy {
     // WorkspaceOverlaysService as the section/hash state holder, but close
     // that state when the settings tab is no longer the active surface.
     effect(() => {
-      if (!this.studioRouteReady()) return;
+      if (!this.studioRouteReady() || this.mobileRoute.active()) return;
       const tab = this.studioTabState.activeTab();
       const open = this.workspaceOverlays.settingsOpen();
       untracked(() => {
@@ -1174,6 +1189,7 @@ export class App implements OnInit, OnDestroy {
 
     // Reconcile settings deep links with editor tabs.
     const applyHash = (event?: Event) => {
+      if (this.mobileRoute.active()) return;
       const fromHistory = event?.type === 'popstate' || event?.type === 'hashchange';
       this.workspaceOverlays.syncFromHash();
       if (this.workspaceOverlays.settingsOpen()) {

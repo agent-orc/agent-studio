@@ -166,7 +166,10 @@ continue to omit these optional fields.
 - `runId` identifies the turn's run. The version store keeps the version set
   under that id.
 - `handover` is an optional object with `fromInstanceId`, `toInstanceId`,
-  `reason`, and `summary`.
+  `reason`, and `summary`, plus the optional `fromHandle`, `fromName`,
+  `toHandle`, `toName` and `retiredHandle`. On a member reply it is the
+  handover the member offers; on a user turn it is the handover the person
+  confirmed with that message (AGT-5102, see below).
 
 ### Team member recipient preview (AGT-5098)
 
@@ -1155,6 +1158,56 @@ chat shows those IDs below the answer and opens that member's Memory tab at
 `#/workspace/team/<instanceId>?workspace=<workspaceId>&section=notes`.
 Existing replies without a receipt render as before. Note submissions use
 the current turn, so idle closure requires no further model call.
+
+### Handover between team members (AGT-5102)
+
+Option A of decision TM-D2 (15 December 2026): a member proposes a handover,
+the person continues with one click, and an `@handle` typed by the person
+switches at once without a handover. Nothing hands over without the person.
+
+A member turn's prompt lists the members it may hand over to: Active in the
+project, covering the context, not the member itself. Members the answering
+member points to with a `hands-off-to` relation of the published team file
+come first and are marked; no relation is required. The member proposes a
+handover with one fenced block in its final message:
+
+```studio-handover
+{"to": "@handle", "reason": "one sentence", "summary": "what the next member needs"}
+```
+
+Studio removes every `studio-handover` block from the displayed text,
+including streamed, stopped and unclosed text, and reads only the first one.
+Replies of the Studio chat keep their text. The target is checked through the
+recipient resolver: an unknown handle, a member that is not Active in the
+project (`paused`, `inactive`, `out-of-scope`), one that does not cover the
+card, Dossier or project, or the answering member itself is refused. A
+retired handle is refused, and its single Active successor (same role and
+place) is offered instead when it passes the same checks; the offer then
+carries `retiredHandle`. A refused or malformed block adds one line
+`No handover offered: <why>` to the reply. A valid block is stored as the
+reply's `handover` with both handles and names.
+
+A send body (`POST .../turns`, the synchronous send and the follow-up queue)
+may carry `handover: { "turnId": "<reply turn id>" }`. It confirms the offer
+of that reply, which must be the conversation's latest answer; otherwise the
+send fails before transcript writes with code `chat-handover-unavailable`
+(HTTP 400 for synchronous sends, or `turn.failed` after streamed acceptance).
+A blank `turnId` or one longer than 80 characters is refused with
+`chat-handover-invalid`. The target is checked again against the current team. The confirmed handover
+wins over `recipient` and handles in the text, is stored as the user turn's
+`handover`, and the reply carries `recipientReason` `handover`. The receiving
+member's first turn reads a `HANDOVER` block in its grounds: who handed over,
+the reason, the summary and the last 8 turns of the conversation. Later turns
+go to that member through the existing `conversation` rule. A queued
+follow-up keeps the field; a combined follow-up uses the latest confirmation.
+
+The side sheet renders the offer as a `question.options` block below the
+reply with one option, `Continue with @handle`, and the reason. A click sends
+`Continue with @handle.` with the `handover` field. A confirmed offer shows
+the choice read-only; an offer followed by a later answer is no longer shown.
+The confirming user turn is followed by the library `conversation.handover`
+divider (`@from handed over to @to: reason`, summary collapsible), read from
+the stored turn, so it remains after a reload (`chat-handover.ts`).
 
 ### Team-member proposal decisions (AGT-5100)
 

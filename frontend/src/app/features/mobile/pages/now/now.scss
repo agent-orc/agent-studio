@@ -1,0 +1,62 @@
+// The page fills the scroll area of the phone root.
+:host {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.now-problem {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--studio-mobile-tap);
+  color: var(--studio-fg-strong);
+  text-decoration: none;
+
+  app-status-indicator { font-size: var(--studio-mobile-body); }
+  svg { color: var(--studio-fg-muted); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+// The whole column is the touch target; the bar inside carries the value.
+.now-day {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+
+  i { min-height: 2px; }
+  &[aria-pressed='true'] { box-shadow: inset 0 0 0 1px var(--studio-fg-muted); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.now-row {
+  position: relative;
+
+  .m-steps { margin: var(--studio-spacing-2) 0; }
+  &:active { background: var(--studio-bg-elevated); }
+}
+
+// The name below the chosen bar, so the choice also shows under a full column.
+.now-dayname--shown { color: var(--studio-fg-strong); font-weight: 600; }
+
+// The title is the button and its hit area covers the row.
+.now-row__open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &::after { content: ''; position: absolute; inset: 0; }
+  &:focus-visible { outline: none; }
+  &:focus-visible::after { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}

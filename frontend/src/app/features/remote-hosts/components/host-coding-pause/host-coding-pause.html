@@ -1,0 +1,21 @@
+<section class="pause" data-testid="remote-host-coding-pause" aria-label="Pause for new coding work">
+  <div class="pause__head">
+    <app-status-indicator tone="warning" [label]="label()" [wrap]="true" testId="remote-host-coding-pause-state" />
+    <button type="button" class="btn" data-testid="remote-host-action-resume"
+      title="End the pause now, and a drain if there is one. The host takes new coding work again."
+      (click)="resumed.emit()" [disabled]="!!busy()">{{ busy() === 'resume' ? 'Resuming…' : 'Resume' }}</button>
+  </div>
+  <p>{{ pause().reason }}</p>
+  <p>{{ over() ? 'Ended' : 'Ends' }}
+    <time [attr.datetime]="pause().endsAt" data-testid="remote-host-coding-pause-end">{{ pause().endsAt | date:'short' }}</time>
+    after {{ pause().durationMinutes }} min. Running work and reviews continue.</p>
+  <ul aria-label="Cards that failed">
+    @for (card of pause().cards; track card.taskKey) {
+      <li data-testid="remote-host-coding-pause-card">
+        <a [attr.href]="'#/tasks/' + card.taskKey">{{ card.taskKey }}</a>
+        <time [attr.datetime]="card.failedAt">{{ card.failedAt | date:'shortTime' }}</time>
+        <span>{{ card.reason }}</span>
+      </li>
+    }
+  </ul>
+</section>

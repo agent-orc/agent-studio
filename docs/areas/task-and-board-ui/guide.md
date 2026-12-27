@@ -17,6 +17,7 @@ This area covers the surfaces an operator works in every day: the board with its
 | Escalations | Escalated lane grouped by cause burst; escalation summary panel in the task detail |
 | Decisions | Decision Desk tab with Open and Answered views, opened from the header bell |
 | Scripting | `studio-op` board working set and single-card commands; Task API skill for bulk work |
+| Phone view | `#/m` shows the pages Decide, Read, Team and Now with a navigation bar at the bottom; it loads no board |
 
 ## What it does
 
@@ -54,6 +55,28 @@ This area covers the surfaces an operator works in every day: the board with its
 | Escalation summary | Escalation reason, review verdict, delivery context and the gate's recommendation, aggregated from existing artifacts |
 | Decision Desk | Open and Answered queues from `GET /api/operator/attention`, detail via `POST /api/operator/attention/detail`, dismiss and run-anyway actions |
 
+### Phone view
+
+On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide and Read are ready; Team and Now are being built (AGT-5397, AGT-5398). The design is in the [phone Dossier](../../mobile-app/index.html).
+
+| Element | Behaviour |
+|---|---|
+| Address | `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now`, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Decide. Browser Back moves between pages and sub-pages |
+| Opening on a phone | A touch device narrower than 768 px that opens the Studio without an address lands on Decide, unless "Open the full Studio" was chosen on this device |
+| Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page hides it and shows a back button. Each page keeps its scroll position |
+| Menu | "More" in the page header opens a panel from the bottom edge: "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
+| Decide, list | Everything that waits for the person, longest wait first, in the segments Questions, Accept and Stuck. The count on the tab is questions plus stuck cards. "Start" goes through the open segment one by one |
+| Decide, one question | The question, its short text, how long it waits and what it holds, and the choices with the recommended one first and selected. "More details" and "Proof" open as panels. "Later" goes to the next item |
+| Answering | The answer waits five seconds behind "Undo", is then sent, and the next question follows. Leaving the page sends it at once; if the server refuses it, the list says so. A changed question loads again and is not answered. An answer that needs the second factor asks for it in a panel |
+| Accepting on the phone | Finished work shows review, tests and result pictures. "Accept" is active only when the server permits it; otherwise one sentence says what is missing. "Send back" and a stuck card ask for one instruction |
+| Read, list | Search over titles and first sentences, "Continue reading" with the progress, documents with questions for you, new documents of the last seven days with release pages and reports of team members, then the rest by kind. Older documents appear only in the search |
+| Read, document | "Short" shows the summary and the open questions, "Full" the whole document in one column, "Contents" the headings. Text size in three steps, a progress line and the minutes left. Wide tables and pictures scroll inside themselves |
+| Read, questions | Choose an option and tap "Send 1 answer"; the answer is recorded in the document like on the desktop. A recommendation is only sent when you choose it. A question without options is answered in the full Studio |
+| Read, memory | Place, text size and read marks stay on this device per document; signing out deletes them. An answer that is not sent yet stays on the device too |
+| Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
+| Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
+| Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
+
 ## How it fits together
 
 ```text
@@ -86,6 +109,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 | Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the panes `brief`, `concept`, `runs`, `review`, `changes`, `relations`, `result`; an old `?view=<tab>:<inspector>` opens its pane (AGT-5021) | Increment 3 header, deck, summary tiles, one pane at a time |
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
+| Phone view | `#/m/<page>`, the entry rule on a touch phone, "Phone view" in the narrow header's More menu | Decide, Read, Team and Now behind a bottom navigation bar |
 
 Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation/studio-route.ts).
 
@@ -107,6 +131,7 @@ Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation
 | `GET /api/tasks/{id}/timeline` | Task timeline events |
 | `POST /api/tasks/{id}/move`, `POST /api/tasks/reorder`, `POST /api/tasks/{id}/move-to-top`, `POST /api/tasks/batch-move` | Lane moves and ordering |
 | `GET /api/tasks/ready-queue` | Ready in dispatch order |
+| `GET /api/workbenches?view=brief` | The small document list of the phone's Read page |
 
 No `scripts/*.sh` targets this area directly; frontend checks run through `scripts/agent-check.sh`.
 

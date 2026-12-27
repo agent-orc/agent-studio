@@ -224,8 +224,20 @@ Failed build/test or batch gates, missing integration of a code delivery,
 and owner-kept kinds exclude the card. The same conditions are checked
 again before an effect, together with the delivery revision and current
 published delegation. Both verdicts are required, even if a member rates
-the decision as routine. A split or unavailable verdict stays with the
-Owner, irrespective of the team's ordinary dispute relations.
+the decision as routine. A split stays with the Owner, irrespective of the
+team's ordinary dispute relations, and nobody is asked again.
+
+A missing verdict keeps the decision open. The next pass of the acceptance
+rail asks only for the missing verdict. A verdict already given stays and
+is not shown to the other member. A refusal for capacity or quota does not
+count as an attempt. A failed call, a timeout or an invalid answer counts.
+After three of them for one member the decision goes to the Owner with the
+last reason. The card timeline and the decision record name the member,
+the reason and the time, for example "Jordan: no verdict yet, no Claude
+account with a current usage reading". Passes with the same reason update
+the time on the record entry and add no card timeline row. A new delivery
+revision closes the open decision and starts a new one. Decisions already
+closed for a missing verdict before this rule stay with the Owner.
 
 In Act, agreement on accept applies the existing completion admission with
 a written reason and actor `team-member:<instanceId>`. Agreement on reject
@@ -235,6 +247,20 @@ advisory and a later human acceptance or follow-up is compared against
 both verdicts. The card's decision record and timeline expose the reasons.
 One record is keyed to the Human Review delivery revision. Changing the mode
 takes effect for new decision revisions. No project configuration is added.
+
+The Owner sets both fields in the team editor. For the `card.acceptance`
+decision kind with the `with-second-opinion` right it offers **Advise only**
+(`shadow`, also shown when `mode` is absent) and **Accept or send back when
+both agree** (`act`). **Always leave to me** writes `ownerKeptCardKinds` from
+the execution modes `coding`, `planning`, `research` and `concept`, the card
+kind `decision` and the types `bug`, `feature` and `chore`. Other names in the
+file are shown as well and stay until the Owner clears them. The last cleared
+name removes the field. Choosing another decision right removes both fields.
+The editor states the effect with both member names. It says when a missing
+second opinion, a second holder, an unavailable member or a workspace team
+leaves every card with the Owner, and can add the missing
+`second-opinion-for` relation. Publishing a draft that newly sets `act`
+names the change of authority above the consequences.
 
 ## Design decision rights
 
@@ -367,7 +393,8 @@ defines the routes and what each member sees.
 
 ## Team editor API
 
-In **Team**, the Owner can open the workspace team or a project team. Desktop
+In **Team**, the Owner opens **Manage** and selects **Edit** beside the
+workspace team, or chooses a project and selects **Edit** there. Desktop
 shows the hierarchy, communication and decision layers and a member panel.
 Below 600 px the indented outline takes the place of the canvas. Adding an
 existing team member changes the draft. Activating a new team member uses
@@ -376,10 +403,13 @@ second-factor check. Activation creates the instance before a team version
 is published. Removing a member from the draft clears their local relations
 and rights. The underlying instance retains its activation state.
 
-To grant Design ownership, open **Team**, edit the workspace or project team,
-and select **Check**. The check returns a `design-rights-missing` warning
+To grant Design ownership, open **Team**, then **Manage**, edit the workspace
+or project team, and select **Check**. The check returns a `design-rights-missing` warning
 with the Design lead's instance ID in `memberIds` when the team has a
 `design-lead` member and neither design decision kind appears in its rights.
+Issue messages name members ("Alex (design lead) has no rights for design
+decisions yet."); instance IDs appear in `memberIds`, and in a message only for
+an ID that matches no member of the workspace.
 Select **Add design rights** on the warning to add both rights as `alone`
 for that member in the draft. The action requires the member's adopted role
 revision to include both operations and their autonomy to be A1 or higher.
@@ -416,7 +446,7 @@ push queue.
 
 ## Team catalog
 
-The Team view opens a catalog for the selected workspace. Template versions are
+**Templates** in the Manage tab of the Team page opens a catalog for the selected workspace. Template versions are
 installation-wide. Each row shows its Agent roles and the active teams in that
 workspace associated with the version. An archived project is omitted. Changes
 made in the team editor keep the team's association until a different template

@@ -29,7 +29,7 @@ public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReview
             environment: new Dictionary<string, string?> { ["PATH"] = path, ["HOME"] = _root }, clearEnvironment: true);
         if (!login.StdOut.StartsWith(bin + ":", StringComparison.Ordinal)) return;
         var tool = Path.Combine(bin, "dotnet");
-        await File.WriteAllTextAsync(tool, $$"""
+        ExecutableScript.Write(tool, $$"""
             #!/bin/sh
             [ "$1" = test ] || exit 0
             results=''
@@ -54,7 +54,6 @@ public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReview
             fi
             printf '  Passed %s [4 ms]\n\nPassed!  - Failed: 0, Passed: 1\n' '{{testName}}'
             """);
-        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         await SeedOriginWithFilesAsync(new Dictionary<string, string>
         {
             [".agent-studio/project.yml"] = $"""

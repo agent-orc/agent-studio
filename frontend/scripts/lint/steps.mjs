@@ -22,6 +22,7 @@ export function lintSteps(scope = 'all') {
     { name: 'status-chips', groups: ['structure'], args: ['scripts/check-status-chips.mjs'] },
     { name: 'component-folders', groups: ['structure'], args: ['scripts/check-component-folders.mjs'] },
     { name: 'lane-strings', groups: ['structure'], args: ['scripts/check-lane-strings.mjs'] },
+    { name: 'emoji', groups: ['structure'], args: ['scripts/check-emoji.mjs'] },
     { name: 'disclosure-markers', groups: ['structure'], args: ['scripts/check-disclosure-markers.mjs'] },
     { name: 'segmented-controls', groups: ['structure'], args: ['scripts/check-segmented-controls.mjs'] },
     { name: 'import-graph', groups: ['structure'], args: ['scripts/check-import-graph.mjs'] },
@@ -31,6 +32,7 @@ export function lintSteps(scope = 'all') {
       args: [
         '--test',
         'scripts/check-status-chips.test.mjs',
+        'scripts/check-emoji.test.mjs',
         'scripts/check-explicit-locales.test.mjs',
         'scripts/check-disclosure-markers.test.mjs',
         'scripts/check-segmented-controls.test.mjs',

@@ -46,6 +46,13 @@ export class ClientDefaultsService {
     );
   }
 
+  /** Save a coherent agent selection and only confirm after the backend accepts it. */
+  setDefaults(cliType: CliType, model: string, thinkingLevel: string | null): Observable<ClientDefaultsResponse> {
+    return this.http.put<ClientDefaultsResponse>(`/api/clients/${encodeURIComponent(CLIENT_ID)}/defaults`, {
+      defaultCliType: cliType, defaultModel: model, defaultThinkingLevel: thinkingLevel ?? '',
+    });
+  }
+
   /** Pull current defaults from the backend and seed localStorage. */
   async hydrate(): Promise<void> {
     try {

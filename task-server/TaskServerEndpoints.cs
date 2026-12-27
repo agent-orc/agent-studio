@@ -42,6 +42,13 @@ public static class TaskServerEndpoints
                 context.TaskServerPrincipal()?.PrincipalId ?? "local"));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.ReviewsClaim);
+        api.MapPost("/one-shot-jobs/capacity", async (HttpContext context, OneShotJobCapacityUpdate request,
+            TaskServerStore store, CancellationToken ct) =>
+        {
+            if (RunnerIdentityMismatch(context, request.RunnerId) is { } mismatch) return mismatch;
+            return await InvokeAsync(() => store.UpdateOneShotJobCapacityAsync(request, ct));
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsWrite, TaskServerScopes.ReviewsWrite);
         api.MapPost("/one-shot-jobs/complete", async (HttpContext context, OneShotJobCompletion request,
             TaskServerStore store, CancellationToken ct) =>
         {
@@ -1772,7 +1779,7 @@ public static class TaskServerEndpoints
             statusCode: StatusCodes.Status426UpgradeRequired),
         TaskServerProtocolException protocol => Results.Json(
             new ApiError("protocol-unsupported", protocol.Message), statusCode: StatusCodes.Status426UpgradeRequired),
-        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
+        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message, conflict.Detail)),
         ReviewPackageConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
         KeyNotFoundException => Results.NotFound(new ApiError("not-found", exception.Message)),
         TaskSummaryValidationException => Results.BadRequest(new ApiError(TaskSummaryText.TooLongCode,

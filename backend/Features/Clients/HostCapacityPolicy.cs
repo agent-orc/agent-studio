@@ -181,6 +181,8 @@ public static class HostAdmissionReasons
     public const string CeilingReached = "host-ceiling-reached";
     public const string TargetLoadExceeded = "host-target-load-exceeded";
     public const string RampLimited = "host-ramp-limited";
+    /// <summary>AGT-5431: runs the machine just received reserve the memory the next run needs.</summary>
+    public const string HostStartMemory = "host-start-memory";
 }
 
 /// <summary>One admission decision with a reason code and an operator-readable detail.</summary>

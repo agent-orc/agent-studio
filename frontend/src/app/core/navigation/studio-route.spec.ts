@@ -16,6 +16,16 @@ describe('team member team routes', () => {
     expect(parseStudioRoute('#/workspace/team')).toEqual({ kind: 'team', teamMemberId: null });
     expect(parseStudioRoute('#/workspace/team/prs_one')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
     expect(studioRouteForTab({ kind: 'team', teamMemberId: 'prs_one' })).toBe('/workspace/team/prs_one');
+    expect(parseStudioRoute('#/workspace/team/roles')).toEqual({ kind: 'team', teamMemberId: 'roles' });
+  });
+
+  it('keeps the Manage tab of the Team page in the address', () => {
+    const tab = { kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws-one' } as const;
+    expect(teamHref(tab)).toBe('#/workspace/team?tab=manage&workspace=ws-one');
+    expect(parseStudioRoute(teamHref(tab))).toEqual(tab);
+    expect(parseStudioRoute('#/workspace/team?tab=manage')).toEqual({ kind: 'team', teamMemberId: null, tab: 'manage' });
+    expect(parseStudioRoute('#/workspace/team?tab=people')).toEqual({ kind: 'team', teamMemberId: null });
+    expect(parseStudioRoute('#/workspace/team/prs_one?tab=manage')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
   });
 
   it('round-trips a member Memory link', () => {

@@ -195,6 +195,6 @@
       </div>
       <a class="work-link" href="#/projects">Projects →</a>
     </header>
-    <app-work-project-table [table]="table()" mode="groups" (openProject)="openProject.emit($event)" />
+    <app-work-project-table [table]="table()" (openProject)="openProject.emit($event)" />
   </section>
 </section>
