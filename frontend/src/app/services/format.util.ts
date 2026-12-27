@@ -1,5 +1,6 @@
 import { CliType, TaskMode } from '../models/task.model';
 import { laneName } from '../models/lane-presentation';
+import type { IconName } from '../models/icon-name';
 
 /**
  * Pure formatting helpers used by both the board and detail views.
@@ -113,25 +114,24 @@ export function cliTypeLabel(t: CliType): string {
   }
 }
 
-// Distinct glyph per CLI so the cost overview, job preview cards, and
-// command-deck picker can be told apart at a glance. Choices echo each
-// vendor's mark: Anthropic burst (Claude), OpenAI knot (Codex),
-// Gemini zodiac (Gemini).
-export function cliTypeIcon(t: CliType): string {
+// Distinct icon per CLI so the cost overview and the CLI pickers can be told
+// apart at a glance: the Anthropic burst (Claude), code brackets (Codex) and
+// the Gemini sparkle. The name comes from `cliTypeLabel`.
+export function cliTypeIcon(t: CliType): IconName {
   switch (t) {
-    case 'claude':  return '✴️';
-    case 'codex':   return '🌀';
-    case 'gemini':  return '♊';
+    case 'claude':  return 'asterisk';
+    case 'codex':   return 'code';
+    case 'gemini':  return 'sparkles';
   }
 }
 
-// Per-mode glyphs for the task detail. Board cards draw their mode with `app-icon`.
-export function taskModeIcon(mode: TaskMode): string {
+// One icon per mode for board cards and the task detail. The name comes from `taskModeLabel`.
+export function taskModeIcon(mode: TaskMode): IconName {
   switch (mode) {
-    case 'planning': return '🗺️';
-    case 'research': return '🔍';
-    case 'concept':  return '◈';
-    case 'coding':   return '💻';
+    case 'planning': return 'clipboard-list';
+    case 'research': return 'search';
+    case 'concept':  return 'file-text';
+    case 'coding':   return 'code';
   }
 }
 

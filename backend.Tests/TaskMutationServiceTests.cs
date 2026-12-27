@@ -326,11 +326,11 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         edited.EnsureSuccessStatusCode();
         Assert.Equal("A person wrote this.", Read().ShortVersion);
         var calls = 0;
-        Task<string?> Model(TaskInfo card, string prompt, CancellationToken ct)
+        Task<ShortVersionAnswer> Model(TaskInfo card, string prompt, CancellationToken ct)
         {
             calls++;
             Assert.Contains("French", prompt);
-            return Task.FromResult<string?>("Le texte est plus facile à lire.");
+            return Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Generated, "Le texte est plus facile à lire."));
         }
         Task Refresh(TaskInfo card) => CardShortVersionWorker.RefreshAsync(card, "French", Model,
             host.Mutations.PublishShortVersion, CancellationToken.None);
@@ -339,7 +339,7 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         using var clear = await client.PutAsJsonAsync(url, new { shortVersion = "" });
         clear.EnsureSuccessStatusCode();
         var empty = Read();
-        await CardShortVersionWorker.RefreshAsync(empty, "French", (_, _, _) => Task.FromResult<string?>(null),
+        await CardShortVersionWorker.RefreshAsync(empty, "French", (_, _, _) => Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Failed)),
             host.Mutations.PublishShortVersion, CancellationToken.None);
         Assert.Null(Read().ShortVersion);
         await Refresh(Read());
@@ -351,7 +351,7 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         Assert.Equal(2, calls);
         var resultPath = Path.Combine(empty.FolderPath, "status.md");
         File.WriteAllText(resultPath, "Build receipts are easy to find.");
-        await CardShortVersionWorker.RefreshAsync(Read(), "French", (_, _, _) => Task.FromResult<string?>(null),
+        await CardShortVersionWorker.RefreshAsync(Read(), "French", (_, _, _) => Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Failed)),
             host.Mutations.PublishShortVersion, CancellationToken.None);
         Assert.Null(Read().ShortVersion);
         Assert.Equal("First. Second.", Read().Summary);
@@ -391,7 +391,7 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         Task Refresh(string result) => CardShortVersionWorker.RefreshAsync(Read(), "English", (_, _, _) =>
         {
             calls++;
-            return Task.FromResult<string?>(result);
+            return Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Generated, result));
         }, host.Mutations.PublishShortVersion, CancellationToken.None);
 
         await Refresh(answer);

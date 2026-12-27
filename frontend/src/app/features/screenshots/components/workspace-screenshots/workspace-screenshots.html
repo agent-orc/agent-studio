@@ -32,9 +32,11 @@
       <button type="button"
               class="wss__refresh"
               data-testid="wss-refresh"
+              aria-label="Refresh"
+              cacTooltip="Refresh"
               [disabled]="loading()"
               (click)="refresh()">
-        {{ loading() ? '⏳' : '↻' }}
+        @if (loading()) { <app-icon name="hourglass" /> } @else { <span aria-hidden="true">↻</span> }
       </button>
     </div>
   </header>

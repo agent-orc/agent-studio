@@ -237,6 +237,21 @@ public sealed class RunLeaseService
     }
 
     /// <summary>
+    /// AGT-5439: the live lease of a card and the key it was found under.
+    /// Remote claims file the run under the authority key (the visible card
+    /// key); older callers can still hold a lease under the storage key.
+    /// Without a live lease the key is the authority key.
+    /// </summary>
+    internal CardRunLease FindLive(TaskInfo card)
+    {
+        var authorityKey = TaskIdentity.AuthorityKey(card);
+        if (Peek(authorityKey).Lease is { } lease) return new(authorityKey, lease);
+        return authorityKey != card.TaskKey && Peek(card.TaskKey).Lease is { } stored
+            ? new(card.TaskKey, stored)
+            : new(authorityKey, null);
+    }
+
+    /// <summary>
     /// AGT-5332: a recovery sweep may move a progress card only after its run
     /// has let go of it. A live lease or a completion the current attempt still
     /// owns under any of the keys keeps the card with its host.
@@ -381,3 +396,6 @@ public sealed record RunLeaseInspection(string State, RunLeaseInfoDto? Lease);
 
 /// <summary>AGT-4774: a run attempt whose completion the server has not yet acknowledged.</summary>
 internal sealed record PendingRunCompletion(string AttemptId, DateTime Since);
+
+/// <summary>A card's live run lease, or null, with the key that holds it (AGT-5439).</summary>
+internal sealed record CardRunLease(string Key, RunLeaseInfoDto? Lease);

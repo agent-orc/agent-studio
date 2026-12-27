@@ -7,8 +7,8 @@
  * and fixtures, and fails on a character from EMOJI. It also finds a character
  * written as an escape, such as `\u{1F916}` or `&#x1F916;`.
  *
- * Files that still hold emoji stand in `emoji-allowlist.json` with their number.
- * The number may only become smaller, and board files may not be listed. Use
+ * `emoji-allowlist.json` is empty since AGT-5427 and stays empty: a new emoji
+ * fails the lint step. A listed number may only become smaller. Use
  * `<app-icon name="...">` from `src/app/components/icon/` instead.
  *
  * Run via `npm run lint:structure`.
@@ -19,7 +19,9 @@ import { join } from 'node:path';
 const ROOT = 'src/app';
 const BOARD = 'src/app/features/board/';
 const ALLOWLIST = 'scripts/emoji-allowlist.json';
-const EMOJI = /[\u{1F300}-\u{1FAFF}\u{23F0}-\u{23F3}\u{2753}\u{2755}\u{26A0}\u{26A1}\u{2B50}]/gu;
+// Every character a system draws in colour by default, the pictograph blocks,
+// and any character a variation selector (U+FE0F) turns into an emoji.
+const EMOJI = /[\p{Emoji_Presentation}\u{1F300}-\u{1FAFF}\u{23F0}-\u{23F3}\u{26A0}]\u{FE0F}?|.\u{FE0F}/gu;
 const ESCAPE = /(?:\\u\{[0-9a-f]+\}|(?:\\u[0-9a-f]{4})+|&#x[0-9a-f]+;|&#[0-9]+;)/gi;
 
 function decodeEscape(text) {

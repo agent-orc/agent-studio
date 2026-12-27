@@ -26,7 +26,7 @@
                   class="sv__copy"
                   data-testid="source-viewer-copy"
                   [disabled]="state() !== 'loaded'"
-                  (click)="copyContent()">{{ copyLabel() }}</button>
+                  (click)="copyContent()">@if (copyLabel().icon; as icon) { <app-icon [name]="icon" /> } {{ copyLabel().text }}</button>
           <button type="button"
                   class="sv__close"
                   data-testid="source-viewer-close"

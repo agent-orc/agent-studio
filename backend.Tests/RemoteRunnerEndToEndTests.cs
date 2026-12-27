@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -146,7 +147,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         IBuildTestGateRunner? gateRunner = null,
         Func<DateTime>? leaseNow = null,
         AgentStudio.Security.RunnerPrincipal? claimingRunner = null,
-        LeaseRace? leaseRace = null) =>
+        LeaseRace? leaseRace = null,
+        TimeProvider? shortVersionClock = null) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(b =>
             {
@@ -186,55 +188,58 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                     }
                     cfg.AddInMemoryCollection(values);
                 });
-                if (writer is not null || summaryOneShot is not null || authorityNow is not null || leaseNow is not null
-                    || causeWaitReleaseFactory is not null || causeWaitMarkers is not null
-                    || clock is not null || gateRunner is not null || leaseRace is not null)
+                b.ConfigureTestServices(services =>
                 {
-                    b.ConfigureTestServices(services =>
+                    // These tests count model calls. A test that wants the short
+                    // version worker passes the clock that paces it.
+                    services.Remove(services.Single(service => service.ServiceType == typeof(IHostedService)
+                        && service.ImplementationType == typeof(AgentStudio.Tasks.CardShortVersionWorker)));
+                    if (shortVersionClock is not null)
+                        services.AddSingleton<IHostedService>(sp => ActivatorUtilities
+                            .CreateInstance<AgentStudio.Tasks.CardShortVersionWorker>(sp, shortVersionClock));
+                    if (leaseRace is not null)
+                        services.AddSingleton<AgentStudio.Cli.IModelSelectionService>(sp => new LeaseRaceSelection(
+                            sp.GetRequiredService<AgentStudio.Cli.ModelSelectionService>(),
+                            sp.GetRequiredService<RunLeaseService>, leaseRace));
+                    if (gateRunner is not null)
                     {
-                        if (leaseRace is not null)
-                            services.AddSingleton<AgentStudio.Cli.IModelSelectionService>(sp => new LeaseRaceSelection(
-                                sp.GetRequiredService<AgentStudio.Cli.ModelSelectionService>(),
-                                sp.GetRequiredService<RunLeaseService>, leaseRace));
-                        if (gateRunner is not null)
-                        {
-                            services.RemoveAll<IBuildTestGateRunner>();
-                            services.AddSingleton(gateRunner);
-                        }
-                        if (writer is not null)
-                            services.AddSingleton<IAtomicJsonFileWriter>(writer);
-                        if (causeWaitReleaseFactory is not null)
-                            services.AddSingleton(causeWaitReleaseFactory);
-                        if (causeWaitMarkers is not null)
-                            services.AddSingleton(causeWaitMarkers);
-                        if (clock is not null)
-                            services.AddSingleton(clock);
-                        if (summaryOneShot is not null)
-                        {
-                            services.AddSingleton(
-                                new CliOneShotRegistry([summaryOneShot]));
-                        }
-                        if (authorityNow is not null)
-                        {
-                            services.RemoveAll<AttemptAuthorityService>();
-                            services.AddSingleton(sp => new AttemptAuthorityService(
-                                sp.GetRequiredService<IConfiguration>(),
-                                sp.GetRequiredService<ILogger<AttemptAuthorityService>>(),
-                                authorityNow,
-                                sp.GetRequiredService<IAtomicJsonFileWriter>()));
-                        }
-                        if (leaseNow is not null)
-                        {
-                            services.RemoveAll<RunLeaseService>();
-                            services.AddSingleton(sp => new RunLeaseService(
-                                sp.GetRequiredService<ILogger<RunLeaseService>>(),
-                                sp.GetRequiredService<AttemptAuthorityService>(), leaseNow));
-                            services.RemoveAll<AgentStudio.Runner.RemoteRunStopRequestStore>();
-                            services.AddSingleton(new AgentStudio.Runner.RemoteRunStopRequestStore(
-                                _workspace, leaseNow));
-                        }
-                    });
-                }
+                        services.RemoveAll<IBuildTestGateRunner>();
+                        services.AddSingleton(gateRunner);
+                    }
+                    if (writer is not null)
+                        services.AddSingleton<IAtomicJsonFileWriter>(writer);
+                    if (causeWaitReleaseFactory is not null)
+                        services.AddSingleton(causeWaitReleaseFactory);
+                    if (causeWaitMarkers is not null)
+                        services.AddSingleton(causeWaitMarkers);
+                    if (clock is not null)
+                        services.AddSingleton(clock);
+                    if (summaryOneShot is not null)
+                    {
+                        services.AddSingleton(sp => new CliOneShotRegistry([summaryOneShot],
+                            modelSelection: shortVersionClock is null
+                                ? null : sp.GetRequiredService<AgentStudio.Cli.IModelSelectionService>()));
+                    }
+                    if (authorityNow is not null)
+                    {
+                        services.RemoveAll<AttemptAuthorityService>();
+                        services.AddSingleton(sp => new AttemptAuthorityService(
+                            sp.GetRequiredService<IConfiguration>(),
+                            sp.GetRequiredService<ILogger<AttemptAuthorityService>>(),
+                            authorityNow,
+                            sp.GetRequiredService<IAtomicJsonFileWriter>()));
+                    }
+                    if (leaseNow is not null)
+                    {
+                        services.RemoveAll<RunLeaseService>();
+                        services.AddSingleton(sp => new RunLeaseService(
+                            sp.GetRequiredService<ILogger<RunLeaseService>>(),
+                            sp.GetRequiredService<AttemptAuthorityService>(), leaseNow));
+                        services.RemoveAll<AgentStudio.Runner.RemoteRunStopRequestStore>();
+                        services.AddSingleton(new AgentStudio.Runner.RemoteRunStopRequestStore(
+                            _workspace, leaseNow));
+                    }
+                });
             });
 
     /// <summary>

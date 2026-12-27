@@ -1329,7 +1329,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     };
     TestBed.inject(TaskPipelinePollService).pipeline.set(pipe);
     fixture.componentRef.setInput('runOutcome', {
-      kind: 'task-state', status: 'succeeded', emoji: '🟢', label: 'Pipeline completed',
+      kind: 'task-state', status: 'succeeded', label: 'Pipeline completed',
       detail: 'The task is delivered.', duration: null, signals: [],
     });
     try { fixture.detectChanges(); } catch { /* ignore */ }
@@ -1751,7 +1751,7 @@ describe('OverviewPaneComponent (smoke)', () => {
 
   it('pipeline block: a failed CORE step that still claims a success verdict drops the contradictory badge (ASS-2)', async () => {
     // Bug ASS-2: a legacy on-disk record persisted the CORE step with
-    // status='failed' (red ❌ icon) AND verdict='success' (green SUCCESS badge)
+    // status='failed' (red failed icon) AND verdict='success' (green SUCCESS badge)
     // at once. The status is authoritative, so the success badge is suppressed
     // and the row tells one story.
     const fixture = await build(baseJob({ state: '3-progress' }));
@@ -1780,7 +1780,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     const core = c.pipelineRows().find(r => r.id === 'core-agent-run')!;
     // Icon stays Failed; the contradictory success verdict is reconciled away.
     expect(core.status).toBe('failed');
-    expect(c.stepStatusIcon(core.status)).toBe('❌');
+    expect(c.stepStatusIcon(core.status)).toBe('alert-triangle');
     expect(core.verdict).toBeNull();
 
     // And the DOM carries no SUCCESS badge on the core row.
@@ -1873,7 +1873,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     };
     TestBed.inject(TaskPipelinePollService).pipeline.set(pipe);
     fixture.componentRef.setInput('runOutcome', {
-      kind: 'problem', status: 'failed', emoji: '🔴', label: 'Watchdog timeout',
+      kind: 'problem', status: 'failed', label: 'Watchdog timeout',
       detail: 'The run will finalize as failed.', duration: null,
       signals: [],
     });

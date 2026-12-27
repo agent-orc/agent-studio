@@ -28,7 +28,7 @@
         </div>
         @if (s.totalCacheReadTokens > 0) {
           <div class="tok-sum__metric" [cacTooltip]="'Tokens read from prompt cache (10% of input rate)'">
-            <span class="tok-sum__metric-num">⚡ {{ formatTokens(s.totalCacheReadTokens) }}</span>
+            <span class="tok-sum__metric-num"><app-icon name="archive" /> {{ formatTokens(s.totalCacheReadTokens) }}</span>
             <span class="tok-sum__metric-label">cache read</span>
           </div>
         }

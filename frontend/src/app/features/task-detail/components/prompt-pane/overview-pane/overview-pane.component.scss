@@ -609,6 +609,11 @@
     text-align: center;
   }
 
+  // Line icons take the text colour, so the result keeps its own tone here.
+  &[data-status='passed'] &__status app-icon { color: var(--severity-pass); }
+  &[data-status='failed'] &__status app-icon { color: var(--severity-high); }
+  &[data-status='needsDecision'] &__status app-icon { color: var(--severity-warn); }
+
   &__kind {
     justify-self: center;
     width: 22px;
