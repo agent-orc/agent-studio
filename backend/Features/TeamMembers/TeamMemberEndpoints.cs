@@ -37,6 +37,7 @@ public static class TeamMemberEndpoints
         MapInstances(app.MapGroup("/api/team-members/installation/instances"), installation: true);
         TeamMemberManagerEndpoints.Map(teamMembers);
         OperatorBriefEndpoints.Map(teamMembers);
+        TeamBriefEndpoints.Map(teamMembers);
         TeamMemberOperatorEndpoints.Map(teamMembers);
 
         teamMembers.MapGet("/items", (string id, TeamMemberItemStore items) => Results.Ok(items.List(id)))

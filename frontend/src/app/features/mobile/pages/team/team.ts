@@ -1,21 +1,25 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { MobilePageComponent } from '../../kit/mobile-page/mobile-page';
 import { MobileRouteService } from '../../services/mobile-route.service';
+import { TeamGoalComponent } from './team-goal/team-goal';
+import { TeamListComponent } from './team-list/team-list';
+import { TeamMemberComponent } from './team-member/team-member';
 
-/** The Team page of the phone view. Placeholder until its card fills it. */
+/** The Team page: the team (`#/m/team`), one goal (`…/goal/<project>/<key>`) and one member (`…/member/<instance>`). */
 @Component({
   selector: 'app-mobile-team-page',
-  imports: [MobilePageComponent],
+  imports: [TeamListComponent, TeamGoalComponent, TeamMemberComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './team.html',
   styleUrl: './team.scss',
 })
 export class MobileTeamPageComponent {
   private readonly route = inject(MobileRouteService);
-  /** A sub-path such as `#/m/team/<item>` shows the back button. */
-  protected readonly subPage = computed(() => this.route.subPath().length > 0);
-
-  protected up(): void {
-    this.route.up();
-  }
+  protected readonly goal = computed(() => {
+    const [kind, project, key] = this.route.subPath();
+    return kind === 'goal' && project && key ? { project, key } : null;
+  });
+  protected readonly member = computed(() => {
+    const [kind, id] = this.route.subPath();
+    return kind === 'member' && id ? id : null;
+  });
 }
