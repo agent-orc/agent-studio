@@ -384,6 +384,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/quota-distribution/moves", OperatorOperationIds.DistributionApply),
         new("POST", "/api/quota-distribution/moves/{}/undo", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/step-moves/{}/undo", OperatorOperationIds.DistributionApply),
         new("POST", "/api/quota-distribution/rounds/{}/undo", OperatorOperationIds.DistributionApply),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),

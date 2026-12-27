@@ -457,7 +457,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/quota-distribution");
         Add("W", IamPermissions.WorkspaceOperate, "/api/model-selection/policy/provider-preference");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo",
-            "/api/quota-distribution/rounds/{}/undo");
+            "/api/quota-distribution/step-moves/{}/undo", "/api/quota-distribution/rounds/{}/undo");
         Add("R", IamPermissions.WorkspaceOperate, "/api/quota-distribution/active",
             "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds",
             "/api/quota-distribution/fit-outcomes");
