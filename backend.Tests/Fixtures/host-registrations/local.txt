@@ -1228,6 +1228,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorDecisionPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRunNowWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.PeoplePartnerWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.StudioData.StudioProjectDataWorker

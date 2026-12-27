@@ -1,0 +1,6 @@
+@use '../team-controls' as team;
+
+:host { display: grid; gap: var(--studio-spacing-2); min-width: 0; }
+.member-actions { @include team.actions; }
+.member-actions button { @include team.control; }
+.member-actions button:disabled { cursor: default; opacity: .5; }

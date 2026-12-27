@@ -2824,7 +2824,8 @@ records the Owner's decisions for PT-14.
   notes, goals and relations ([retirement with handover](../contracts/people-partner-review.md#retirement-with-handover)). `POST {collection}/{instanceId}/activate` reactivates an inactive
   Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
-  sheet, attributes, adopt and run-now routes also accept an instance ID.
+  sheet, attributes, adopt, run-now and latest-run routes also accept an instance ID
+  ([Run now contract](../../persona-team/index.html#api-contract)).
 - **Migration and compatibility.** The workspace list still returns
   `teamMembers` (Agent roles and their compatibility activation) and adds an
   `instances` array. Existing role IDs resolve to the workspace Team member, or
@@ -2948,7 +2949,7 @@ records the Owner's decisions for PT-14.
   Steering's attribute and adopt routes return `409 steering-reactivation-required`.
   Change the mandate by deactivating it and confirming a fresh preview.
   Steering cannot be forked or commissioned as a one-off research card.
-  `run-now` returns `409 team-member-not-running` for this case-driven role.
+  `run-now` returns `409` with the reason `member-not-running` for this case-driven role.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
