@@ -65,6 +65,7 @@ AgentStudio.Cli.QuotaCacheStore | Singleton | AgentStudio.Cli.QuotaCacheStore
 AgentStudio.Cli.QuotaHistoryStore | Singleton | AgentStudio.Cli.QuotaHistoryStore
 AgentStudio.Cli.QuotaService | Singleton | AgentStudio.Cli.QuotaService
 AgentStudio.Cli.ResetTailAllowanceService | Singleton | AgentStudio.Cli.ResetTailAllowanceService
+AgentStudio.Cli.RunnerSignInRegistry | Singleton | AgentStudio.Cli.RunnerSignInRegistry
 AgentStudio.Cli.SessionRegistry | Singleton | AgentStudio.Cli.SessionRegistry
 AgentStudio.Cli.SessionToTaskIndex | Singleton | AgentStudio.Cli.SessionToTaskIndex
 AgentStudio.Cli.StepMoveService | Singleton | AgentStudio.Cli.StepMoveService
@@ -392,6 +393,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentS
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorReviewHostDriftFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorProviderSignInFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorServerCheckoutFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Tasks.ArchiveRequestFactSource
@@ -980,6 +982,7 @@ AgentStudio.Watcher.IBatchGateControl | Singleton | AgentStudio.Watcher.BatchGat
 AgentStudio.Watcher.IContinuationControl | Singleton | AgentStudio.Watcher.DeliveryContinuationControl
 AgentStudio.Watcher.IHostAdmissionControl | Singleton | AgentStudio.Watcher.ClientIdentityAdmissionControl
 AgentStudio.Watcher.IProviderRouteControl | Singleton | AgentStudio.Watcher.ReviewProviderRouteControl
+AgentStudio.Watcher.IProviderSignIns | Singleton | AgentStudio.Watcher.ProviderSignInReader
 AgentStudio.Watcher.IServiceRestartControl | Singleton | AgentStudio.Watcher.OperationsServerRestartControl
 AgentStudio.Watcher.IServiceWorkload | Singleton | AgentStudio.Watcher.ServiceWorkloadReader
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.HygieneDescriptorProbe

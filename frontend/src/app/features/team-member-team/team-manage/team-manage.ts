@@ -4,6 +4,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LO
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
+import { teamHref } from '../../../core/navigation/studio-route';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { versionHistoryUrl, type VersionHistory } from '../../../models/version-history';
 import { TeamTemplateApi } from '../../../services/team-template-api';
@@ -15,6 +16,13 @@ import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-
 
 export type TeamManageAction = 'renew' | 'stop' | 'duration';
 export interface TeamManageTarget { page: string; issueId?: string }
+/** The answer of a team renewal and the workspace it belongs to. */
+export interface TeamGrantRenewal {
+  workspaceId: string;
+  /** With `untilEnded`, `expiresAt` is the day the grant pauses without a completed run, not its end. */
+  grants: { principalId: string; expiresAt: string; untilEnded?: boolean }[];
+  skipped: { instanceId: string; displayName: string; roleTitle: string; reason: string }[];
+}
 interface TeamManageTotals { used: number; allocated: number; pool: number }
 interface IssueLine { id: string; kind: string; masthead: string; publishedAtUtc?: string | null; periodStart: string }
 
@@ -48,6 +56,7 @@ export class TeamManageComponent {
   readonly pending = input<TeamManageAction | null>(null);
   /** The action the server refused until the owner proves a second factor. */
   readonly verifying = input<TeamManageAction | null>(null);
+  readonly renewal = input<TeamGrantRenewal | null>(null);
   readonly refresh = input(0);
   readonly openView = output<TeamManageTarget>();
   /** Runs the action; emitted again once the second factor it asked for is verified. */
@@ -72,6 +81,17 @@ export class TeamManageComponent {
   protected readonly pausedNames = computed(() => memberNames(this.rights().paused));
   protected readonly renewLabel = computed(() => this.rights().paused.length ? 'Continue'
     : TEAM_RIGHTS_DURATIONS.find(option => option.value === this.rights().duration)?.renew ?? 'Renew now');
+  protected readonly renewed = computed(() => {
+    const result = this.renewal();
+    if (result?.workspaceId !== this.workspace().id) return null;
+    return {
+      members: count(new Set(result.grants.map(grant => grant.principalId)).size, 'member'),
+      until: result.grants.filter(grant => !grant.untilEnded).map(grant => grant.expiresAt).sort()[0] ?? null,
+      skipped: result.skipped.map(member => ({
+        ...member, href: teamHref({ kind: 'team', teamMemberId: member.instanceId, workspaceId: result.workspaceId }),
+      })),
+    };
+  });
   private readonly teamChangedAt = signal<string | null>(null);
   protected readonly membersSummary = computed(() => {
     const changed = this.teamChangedAt();

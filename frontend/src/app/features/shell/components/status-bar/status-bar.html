@@ -90,7 +90,7 @@
             @if (hostProblem(cli.cliId); as problem) {
               <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"
                       [title]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
-                      (click)="navigateToExecutionHosts()">{{ v.name }}: Sign-in needed</button>
+                      (click)="navigateToExecutionHosts()">{{ v.name }}: {{ problem }}</button>
             }
           }
           @if (usage.snapshot()?.cost; as cost) {

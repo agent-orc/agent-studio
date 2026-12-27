@@ -14,6 +14,7 @@ public sealed class AcceptanceTeamDecisions
     internal const string Kind = OperatorOperationIds.CardAcceptance;
     internal const string Accept = "accept";
     internal const string Reject = "reject";
+    internal const string MissingVerdictAction = "team-verdict-missing";
     private static readonly string[] Outcomes = [Accept, Reject];
     private readonly TaskScannerService scanner;
     private readonly TaskIntegrationStatusService integration;
@@ -129,11 +130,15 @@ public sealed class AcceptanceTeamDecisions
         if (Settled(record)) return;
         var saved = record.Timeline[0].AcceptanceGrounds!;
         var request = new TeamDecisionRequest(id, new(project.WorkspaceId, project.Id), saved.Plan.MemberId,
-            Kind, card.Key ?? card.Id, saved.Revision, saved.Plan.Outcomes, saved, saved.Shadow);
+            Kind, card.Key ?? card.Id, saved.Revision, saved.Plan.Outcomes, saved, saved.Shadow)
+        {
+            Retry = new(MemberNames(project, saved.Plan)),
+        };
         await coordinator.DecideAsync(request, () => (saved.Plan, saved.TeamVersion), runner,
             () => Refresh(card.Id, card.WatchPath) is { } live ? Revision(live) : null,
             effect: null, ct).ConfigureAwait(false);
         record = records.Read(id)!;
+        RecordMissingVerdicts(record);
         await ApplyAsync(record, project, resolution.Right, ct).ConfigureAwait(false);
     }
 
@@ -319,13 +324,41 @@ public sealed class AcceptanceTeamDecisions
         return timeline.Append(card.FolderPath, new TimelineEvent
         {
             Ts = Now(), Kind = TimelineEventKinds.AcceptanceRailActed, Actor = TimelineActors.System,
-            Summary = VerdictReasons(record) + "\n" + record.Timeline.Last(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome).Reasons,
+            Summary = (VerdictReasons(record) + "\n" + record.Timeline.Last(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome).Reasons).Trim(),
             Details = new() { ["action"] = "team-verdicts", ["decisionId"] = record.Id,
                 ["mode"] = record.Timeline[0].AcceptanceGrounds!.Shadow ? "shadow" : "act" },
         }, row => row.Kind == TimelineEventKinds.AcceptanceRailActed
             && row.Details?.GetValueOrDefault("decisionId") == record.Id
             && row.Details?.GetValueOrDefault("action") == "team-verdicts");
     }
+
+    // One row names every missing verdict. A later pass adds a row only for a member or reason not named before;
+    // the time of the latest question is kept on the decision record.
+    private void RecordMissingVerdicts(StudioDecisionRecord record)
+    {
+        if (Settled(record) || record.Timeline.Any(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome)) return;
+        var given = Verdicts(record).Select(step => step.TeamDecision!.Role).ToArray();
+        var missing = record.Timeline.Where(step => step.TeamDecision is { Missing: not null } team
+            && !given.Contains(team.UnavailableRole)).ToArray();
+        if (missing.Length == 0) return;
+        var grounds = record.Timeline[0].AcceptanceGrounds!;
+        if (Refresh(grounds.TaskId, grounds.WatchPath) is not { } card || Revision(card) != grounds.Revision) return;
+        var keys = missing.Select(step => $"{step.TeamDecision!.MemberId}@{step.TeamDecision.Missing!.SinceUtc:O}").ToArray();
+        timeline.Append(card.FolderPath, new TimelineEvent
+        {
+            Ts = Now(), Kind = TimelineEventKinds.AcceptanceRailActed, Actor = TimelineActors.System,
+            Summary = string.Join("\n", missing.Select(step => step.Reasons)),
+            Details = new() { ["action"] = MissingVerdictAction, ["decisionId"] = record.Id, ["missing"] = string.Join(';', keys) },
+        }, row => row.Kind == TimelineEventKinds.AcceptanceRailActed
+            && row.Details?.GetValueOrDefault("decisionId") == record.Id
+            && row.Details?.GetValueOrDefault("action") == MissingVerdictAction
+            && keys.All((row.Details?.GetValueOrDefault("missing") ?? "").Split(';').Contains));
+    }
+
+    private Dictionary<string, string> MemberNames(ProjectRecord project, StudioTeamDecisionPlan plan) =>
+        new[] { plan.MemberId, plan.SecondOpinionGiver }.OfType<string>().Distinct(StringComparer.Ordinal)
+            .ToDictionary(id => id, id => activations.FindInstance(project.WorkspaceId, id) is { } member
+                ? member.Name ?? member.DisplayName ?? id : id, StringComparer.Ordinal);
 
     private static bool Settled(StudioDecisionRecord record) =>
         record.Timeline.Any(step => step.Kind is "acceptance-applied" or "acceptance-human-outcome" or "acceptance-superseded");

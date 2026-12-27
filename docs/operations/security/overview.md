@@ -1240,12 +1240,24 @@ their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
 `team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
 Owner step-up and renews the live grants of every active team member for the
-team duration; an expired grant is replaced and a paused grant continues. The SM-2 End all operator access action
-also disables team member principals and revokes their sessions and grants.
+team duration; an expired grant is replaced and a paused grant continues. The
+answer has `grants` and `skipped`. A
+member without an enabled access identity does not stop the others: `skipped`
+lists it as `{ instanceId, displayName, roleTitle, reason }` with the reason
+`team-member-principal-not-found`, and the list is empty when every member has
+one. Renewal neither creates nor enables an identity; deactivate and activate
+the member to get one. When no member has an identity, the route answers `404
+team-member-principal-not-found` and the step-up stays unused. An account from
+before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
+team member records; an account that already has an id keeps it. The SM-2 End
+all operator access action also disables team member principals and revokes
+their sessions and grants.
 
 The Owner sets the team duration with one fresh step-up:
 `PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,
-and renews every active team member in the same save (AGT-5466). The 30-day
+and renews every active team member in the same save (AGT-5466). Its answer has
+the same `grants` and `skipped`, and it saves the choice even when no member has
+an access identity. The 30-day
 maximum of operator agent grants does not change. A grant with `until-ended`
 has the state `paused` once its member completed no run for 30 days. The
 deadline is in the grant's `expiresAt`, so admission stops there even while no

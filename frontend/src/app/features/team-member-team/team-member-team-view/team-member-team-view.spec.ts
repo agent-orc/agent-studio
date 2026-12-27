@@ -79,18 +79,26 @@ describe('TeamMemberTeamViewComponent', () => {
     view.workspaceId.set('team');
     const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
 
-    const refused = view.management.run('renew');
-    expect([view.management.pending(), view.management.verifying()]).toEqual(['renew', null]);
+    const refused = view.manage.run('renew');
+    expect([view.manage.pending(), view.manage.verifying()]).toEqual(['renew', null]);
     http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
     await refused;
-    expect([view.management.pending(), view.management.verifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect([view.manage.pending(), view.manage.verifying(), view.error()]).toEqual([null, 'renew', '']);
+    expect(view.manage.renewal()).toBeNull();
     expect(load).not.toHaveBeenCalled();
 
-    const renewed = view.management.run('renew');
-    http.expectOne(url).flush({});
+    const renewed = view.manage.run('renew');
+    const answer = { grants: [{ principalId: 'a', expiresAt: '2027-01-03T10:40:00Z' }], skipped: [] };
+    http.expectOne(url).flush(answer);
     await renewed;
-    expect(view.management.verifying()).toBeNull();
+    expect(view.manage.renewal()).toEqual({ ...answer, workspaceId: 'team' });
+    expect(view.manage.verifying()).toBeNull();
     expect(load).toHaveBeenCalledOnce();
+
+    const stopped = view.manage.run('stop');
+    expect(view.manage.renewal()).toBeNull();
+    http.expectOne('/api/workspaces/team/team-members/stop-all').flush({});
+    await stopped;
     http.verify();
   });
 
@@ -106,17 +114,19 @@ describe('TeamMemberTeamViewComponent', () => {
     view.workspaceId.set('team');
     const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
 
-    const refused = view.management.saveDuration('until-ended');
+    const refused = view.manage.saveDuration('until-ended');
     http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
     await refused;
-    expect([view.management.pending(), view.management.verifying(), view.management.chosenDuration(), view.error()]).toEqual([null, 'duration', 'until-ended', '']);
+    expect([view.manage.pending(), view.manage.verifying(), view.manage.chosenDuration(), view.error()]).toEqual([null, 'duration', 'until-ended', '']);
 
-    const saved = view.management.saveDuration('until-ended');
+    const saved = view.manage.saveDuration('until-ended');
     const request = http.expectOne(url);
     expect([request.request.method, request.request.body]).toEqual(['PUT', { duration: 'until-ended' }]);
-    request.flush({});
+    const grants = [{ principalId: 'a', expiresAt: '2027-01-26T10:40:00Z', untilEnded: true }];
+    request.flush({ duration: 'until-ended', grants, skipped: [] });
     await saved;
-    expect([view.management.verifying(), view.management.chosenDuration()]).toEqual([null, null]);
+    expect([view.manage.verifying(), view.manage.chosenDuration()]).toEqual([null, null]);
+    expect(view.manage.renewal()).toEqual({ workspaceId: 'team', grants, skipped: [] });
     expect(load).toHaveBeenCalledOnce();
     http.verify();
   });

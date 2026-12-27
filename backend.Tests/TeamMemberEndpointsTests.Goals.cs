@@ -76,6 +76,9 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         var completion = new TeamMemberLeaseCompletion("runner", project.WorkspaceId, claim.Key, claim.ClaimToken!,
             true, """{"assessment":"Review evidence.","intendedActions":[{"kind":"create-card","target":"AGT-12","reason":"Collect evidence"}]}""",
             100, 20, "model");
+        var wrong = completion with { Response = """{"assessment":"Review evidence.","intendedActions":[{"kind":"none","target":7,"reason":"None"}]}""" };
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(wrong, now, default));
+        Assert.Equal("$.intendedActions[0].target: text expected", occurrences.RetryDetail(wrong));
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
         var entry = Assert.Single(services.GetRequiredService<GoalJournalStore>().List(project.Id, key));
@@ -150,7 +153,9 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
             return new("runner", project.WorkspaceId, claim.Key, claim.ClaimToken!, true, response, 100, 20, "model");
         }
 
-        TeamMemberOccurrenceReceipt Admit(string trigger) => Assert.Single(scheduling.Sweep(project.WorkspaceId, now, null, [teamMember],
+        // The ordinary cadence is independent of the manual runs under test.
+        TeamMemberOccurrenceReceipt Admit(string trigger) => Assert.Single(scheduling.Sweep(project.WorkspaceId, now, null,
+            [teamMember with { ActivatedAt = now }],
             new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
             {
                 [teamMember.InstanceId!] = [new(now, TeamMemberSchedulingService.ManualRunTrigger, trigger)],
@@ -166,8 +171,11 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         };
         var spoofed = JsonSerializer.SerializeToNode(response, json)!;
         spoofed["goalDraft"]!["state"] = "healthy";
-        Assert.Equal((false, "response-schema-invalid"),
-            await occurrences.CompleteAsync(Completion(Admit("forged-state"), spoofed.ToJsonString()), now, default));
+        var forged = Completion(Admit("forged-state"), spoofed.ToJsonString());
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(forged, now, default));
+        Assert.Equal("$.goalDraft.state: unknown field", occurrences.RetryDetail(forged));
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(forged, now, default));
+        Assert.Null(occurrences.RetryDetail(forged));
         Assert.Single((await currentOwner.GetFromJsonAsync<GoalList>(goalsUrl))!.Items);
 
         now = now.AddMinutes(1);

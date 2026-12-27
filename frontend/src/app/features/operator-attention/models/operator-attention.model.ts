@@ -53,7 +53,8 @@ export interface OperatorAttentionResponse {
 export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
-    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending', 'team-rights.ending',
+    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending',
+    'provider.sign-in-required', 'team-rights.ending',
   ].includes(item.type));
 }
 
@@ -63,7 +64,7 @@ export type AttentionClass =
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
   | 'release' | 'chain-head' | 'capacity' | 'quota'
-  | 'team-rights' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
+  | 'sign-in' | 'team-rights' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
 
 /** Where a row's primary action leads. */
 export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release' | 'team';
@@ -78,6 +79,8 @@ export interface AttentionClassSpec {
 const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'host-enrollment', label: 'Host enrollment', action: 'Review enrollment', target: 'access' },
   { key: 'approval', label: 'Operator approvals', action: 'Review approval', target: 'access' },
+  // AGT-5480: only the Owner can sign in to a provider again; the row opens the first machine it names.
+  { key: 'sign-in', label: 'Provider sign-in', action: 'Open host', target: 'hosts' },
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
   // AGT-5466: the dated rights of a team end within three days.
   { key: 'team-rights', label: 'Team rights', action: 'Open team page', target: 'team' },
@@ -147,6 +150,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'progress.idle-with-ready': 'host',
   'host.disk-pressure': 'disk',
   'review-host.drift': 'review-host',
+  'provider.sign-in-required': 'sign-in',
 };
 
 /** The class of an event type; a type this build does not know yet lands in `other`. */

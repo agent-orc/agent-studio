@@ -60,6 +60,15 @@ describe('Decide questions', () => {
     expect(question.blocked).toBe('You do not have the right to answer this.');
   });
 
+  it('opens the page of the first machine for a lost sign-in', () => {
+    const signIn: DecideItem = { ...item, occurrenceId: 'provider.sign-in-required|si-1', subjectKind: 'attention', subjectKey: 'provider.sign-in-required|si-1' };
+    const host = (id: string) => ({ label: `Open ${id}`, href: `/workspace/settings/environment?host=${id}` });
+    const question = detailQuestion(signIn, detail({ options: [], permittedActions: [], evidence: [host('agent-runner-01'), host('kori-1')] }));
+    expect(question.kind).toBe('elsewhere');
+    expect(question.blocked).toContain('Sign in on the machine itself.');
+    expect(question.page).toEqual({ name: 'Open agent-runner-01', href: '#/workspace/settings/environment?host=agent-runner-01' });
+  });
+
   it('names what is missing before a delivery can be accepted', () => {
     const accept: DecideItem = { ...item, group: 'accept' };
     const actions = (...ids: string[]) => ({ permittedActions: ids.map(id => ({ id, owner: { label: '', href: '' }, requiresReason: false })) });

@@ -181,9 +181,70 @@ public sealed class TeamMemberLeaseRunnerTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData(24_000, true)]
+    [InlineData(1_500, false)]
+    public async Task Refused_format_gets_one_corrected_turn_inside_the_size_limit(int inputLimit, bool corrects)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        const string detail = "$.figures[0].value: number expected";
+        const string wrong = """{"items":[],"figures":[{"name":"Cost","value":"12 %","unit":"percent","source":"s"}]}""";
+        const string right = """{"items":[],"figures":[{"name":"Cost","value":12,"unit":"percent","source":"s"}]}""";
+        var directory = Directory.CreateTempSubdirectory("team-member-retry-fixture-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "wrong"), Reply(wrong));
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "right"), Reply(right));
+            var binary = Path.Combine(directory.FullName, "codex-fixture");
+            await File.WriteAllTextAsync(binary, $$$"""
+                #!/bin/sh
+                cd '{{{directory.FullName}}}' || exit 2
+                if [ -f prompt-1 ]; then cat > prompt-2; cat right; else cat > prompt-1; cat wrong; fi
+                printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
+                """);
+            File.SetUnixFileMode(binary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var handler = new CompletionHandler { FirstRefusal = new(false, "response-schema-invalid", true, detail) };
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+            using var client = new TaskServerClient(http, "team-member-runner");
+            var options = new RunnerOptions
+            {
+                ServerUrl = "http://task-server", RunnerId = "team-member-runner", RunnerName = "Team member runner",
+                Hostname = "host", BackendName = "test", WorkDir = directory.FullName,
+                StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
+            };
+            // The first prompt is estimated at 1,456 tokens, so the smaller limit admits it but not the second one.
+            var prompt = new string('a', 2_400);
+            await new TeamMemberLeaseRunner(options, client, _ => { }).RunAsync(new("role-key", Guid.NewGuid().ToString("N"),
+                "workspace", "team-member", "role", prompt, "gpt-6-sol", "low", 30, inputLimit, 2_500,
+                Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: true, CliType: "codex"),
+                CancellationToken.None);
+
+            Assert.Equal(2, handler.Completions.Count);
+            Assert.Equal((true, wrong), (handler.Completions[0].Success, handler.Completions[0].Response));
+            var last = handler.Completions[1];
+            Assert.Equal(corrects, File.Exists(Path.Combine(directory.FullName, "prompt-2")));
+            Assert.Equal(corrects ? (true, right, null) : (false, null, "response-schema-invalid"),
+                (last.Success, last.Response, last.Error));
+            Assert.Equal(corrects ? (12L, 6L, 8L, true) : (6L, 3L, 4L, true),
+                (last.InputTokens, last.OutputTokens, last.CacheReadTokens, last.UsageMetered == true));
+            if (!corrects) return;
+            var second = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "prompt-2"));
+            Assert.Contains(prompt, second);
+            Assert.Contains(wrong, second);
+            Assert.Contains(detail, second);
+            Assert.EndsWith("Return only the corrected JSON object.", second.TrimEnd());
+        }
+        finally { directory.Delete(recursive: true); }
+
+        static string Reply(string text) => JsonSerializer.Serialize(
+            new { type = "item.completed", item = new { type = "agent_message", text } }) + "\n";
+    }
+
     private sealed class CompletionHandler : HttpMessageHandler
     {
-        public TeamMemberLeaseCompletionWire? Completion { get; private set; }
+        public TeamMemberLeaseCompletionWire? Completion => Completions.LastOrDefault();
+        public List<TeamMemberLeaseCompletionWire> Completions { get; } = [];
+        public TeamMemberLeaseRefusal? FirstRefusal { get; init; }
         public AgentStudio.TaskServer.Contracts.TeamMemberLeaseHistoryRequest? History { get; private set; }
         public int HistoryReads { get; private set; }
 
@@ -196,8 +257,10 @@ public sealed class TeamMemberLeaseRunnerTests
                 return new(HttpStatusCode.OK) { Content = new StringContent("{\"points\":[],\"truncated\":false}") };
             }
             Assert.Equal("/api/runner/team-members/complete", request.RequestUri?.AbsolutePath);
-            Completion = JsonSerializer.Deserialize<TeamMemberLeaseCompletionWire>(
-                await request.Content!.ReadAsStringAsync(ct), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Completions.Add(JsonSerializer.Deserialize<TeamMemberLeaseCompletionWire>(
+                await request.Content!.ReadAsStringAsync(ct), new JsonSerializerOptions(JsonSerializerDefaults.Web))!);
+            if (FirstRefusal is { } refusal && Completions.Count == 1)
+                return new(HttpStatusCode.UnprocessableEntity) { Content = JsonContent.Create(refusal) };
             return new(HttpStatusCode.OK) { Content = new StringContent("{\"accepted\":true}") };
         }
     }

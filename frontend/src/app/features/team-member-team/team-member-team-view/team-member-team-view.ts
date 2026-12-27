@@ -115,12 +115,8 @@ export class TeamMemberTeamViewComponent {
   readonly steering = steeringActivation({ http: this.http, workspaceId: this.workspaceId, owner: this.installationOwner,
     busy: this.busy, error: this.error, failed: (failure, fallback) => this.actionFailed(failure, fallback),
     activated: () => { this.showVerification.set(true); this.load(); } });
-  readonly management = manageActions({
-    stop: stepUp => this.stopAll(stepUp),
-    renew: stepUp => this.action('renew-grants', 'Renew team permission', undefined, undefined, {}, stepUp),
-    saveDuration: (duration, stepUp) =>
-      this.action('grant-duration', 'Save the duration', undefined, undefined, { duration }, stepUp, 'PUT'),
-  });
+  readonly manage = manageActions({ workspaceId: this.workspaceId, entries: this.entries,
+    action: (path, key, rollback, stepUp, body, method) => this.action(path, key, rollback, undefined, body, stepUp, method) });
   readonly reportRatings = signal<TeamMemberReportRating[]>([]);
   readonly budget = signal<TeamMemberBudget | null>(null);
   readonly sheet = signal<TeamMemberSheet | null>(null);
@@ -219,7 +215,7 @@ export class TeamMemberTeamViewComponent {
 
   changeWorkspace(id: string): void {
     this.steering.clear();
-    this.management.reset();
+    this.manage.clear();
     this.showPage(this.pageTab(), id);
   }
 
@@ -367,22 +363,25 @@ export class TeamMemberTeamViewComponent {
     }
   }
   open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
-  async action(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {},
-    stepUp?: () => void, method: 'POST' | 'PUT' = 'POST'): Promise<void> {
+  /** Returns the answer of the server, or null when the action failed or the workspace changed meanwhile. */
+  async action<T = unknown>(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {},
+    stepUp?: () => void, method: 'POST' | 'PUT' = 'POST'): Promise<T | null> {
     const workspace = this.workspaceId();
-    if (!workspace) return;
+    if (!workspace) return null;
     this.busy.set(key); this.error.set('');
     try {
-      await firstValueFrom(this.http.request(method, `/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`,
+      const answer = await firstValueFrom(this.http.request<T>(method, `/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`,
         { body, headers: changePreviewHeaders(previewId) }));
-      if (workspace !== this.workspaceId()) return;
+      if (workspace !== this.workspaceId()) return null;
       this.pendingChange.set(null); this.pendingRetire.set(null);
       this.refreshOverview();
+      return answer;
     } catch (failure) {
-      if (workspace !== this.workspaceId()) return;
+      if (workspace !== this.workspaceId()) return null;
       rollback?.();
-      if (stepUp && stepUpErrorCode(failure) === 'step-up-required') { stepUp(); return; }
+      if (stepUp && stepUpErrorCode(failure) === 'step-up-required') { stepUp(); return null; }
       this.actionFailed(failure, rollback ? `${key} failed. The previous state has been restored.` : `${key} failed. Try again.`);
+      return null;
     } finally { this.busy.set(''); }
   }
   actionFailed(failure: unknown, fallback: string): void {
@@ -407,14 +406,7 @@ export class TeamMemberTeamViewComponent {
   /** The header's way to the renewal row of Manage, which continues paused rights. */
   continueRights(): Promise<void> {
     this.showPage('manage');
-    return this.management.run('renew');
-  }
-  private stopAll(stepUp: () => void): Promise<void> {
-    const before = this.entries();
-    this.entries.set(before.map(entry => entry.activation && entry.activation.state !== 'inactive'
-      && entry.activation.state !== 'retired'
-      ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry));
-    return this.action('stop-all', 'Stop all team members', () => this.entries.set(before), undefined, {}, stepUp);
+    return this.manage.run('renew');
   }
   change(entry: TeamMemberEntry, verb: string, previewId?: string): void {
     const instance = entry.activation;

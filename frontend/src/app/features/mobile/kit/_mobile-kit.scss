@@ -415,7 +415,7 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     border-top: 1px solid var(--studio-border);
     background: var(--studio-bg-surface);
 
-    .btn { width: 100%; justify-content: center; }
+    .btn { width: 100%; justify-content: center; text-decoration: none; }
     &:empty { display: none; }
   }
 

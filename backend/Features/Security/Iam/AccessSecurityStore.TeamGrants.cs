@@ -9,13 +9,20 @@ namespace AgentStudio.Security;
 /// </summary>
 public sealed partial class AccessSecurityStore
 {
-    public IReadOnlyList<StandingGrant> RenewTeamMemberTeamGrants(string workspaceId,
-        IReadOnlyCollection<string> activeTeamMemberIds, HumanPrincipal owner)
+    /// <summary>
+    /// Renews every member with an active identity and names the others in <c>SkippedIds</c>. It never creates or
+    /// enables an identity, and it consumes the step-up only when at least one member has one.
+    /// </summary>
+    public (IReadOnlyList<StandingGrant> Renewed, IReadOnlyList<string> SkippedIds) RenewTeamMemberTeamGrants(
+        string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds, HumanPrincipal owner)
         => RenewTeamGrants(workspaceId, activeTeamMemberIds, owner, duration: null);
 
-    /// <summary>Stores the duration and renews the grants of the given members with it, in one save and with one step-up.</summary>
-    public IReadOnlyList<StandingGrant> SetTeamGrantDuration(string workspaceId, string? duration,
-        IReadOnlyCollection<string> activeTeamMemberIds, HumanPrincipal owner)
+    /// <summary>
+    /// Stores the duration and renews the grants of the given members with it, in one save and with one step-up.
+    /// Members without an active identity are named in <c>SkippedIds</c>; the choice is saved even when none has one.
+    /// </summary>
+    public (IReadOnlyList<StandingGrant> Renewed, IReadOnlyList<string> SkippedIds) SetTeamGrantDuration(
+        string workspaceId, string? duration, IReadOnlyCollection<string> activeTeamMemberIds, HumanPrincipal owner)
     {
         if (duration is null || !TeamGrantDurations.All.Contains(duration))
             throw new SecurityOperationException(400, "invalid-grant-duration",
@@ -23,15 +30,18 @@ public sealed partial class AccessSecurityStore
         return RenewTeamGrants(workspaceId, activeTeamMemberIds, owner, duration);
     }
 
-    private List<StandingGrant> RenewTeamGrants(string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds,
-        HumanPrincipal owner, string? duration)
+    private (IReadOnlyList<StandingGrant> Renewed, IReadOnlyList<string> SkippedIds) RenewTeamGrants(
+        string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds, HumanPrincipal owner, string? duration)
     {
         lock (_gate)
         {
             var next = Copy(StateLocked());
             RequireActiveOwnerLocked(next, owner.User.Id);
-            var accounts = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
-                .Select(id => ActiveTeamMemberLocked(next, workspaceId, id)).ToList();
+            var members = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
+                .Select(id => (Id: id, Account: FindActiveTeamMemberLocked(next, workspaceId, id))).ToList();
+            var accounts = members.Select(member => member.Account).OfType<ServiceAccount>().ToList();
+            var skippedIds = members.Where(member => member.Account is null).Select(member => member.Id).ToList();
+            if (duration is null && accounts.Count == 0) throw TeamMemberPrincipalNotFound();
             ConsumeStepUpLocked(next, owner);
             var now = Now;
             var previous = TeamGrantDurationLocked(next, workspaceId);
@@ -65,8 +75,8 @@ public sealed partial class AccessSecurityStore
                     new { duration, previous, grantIds });
             foreach (var (action, grant) in renewed) AuditTeamMemberGrant(owner.User.Id, action, grant);
             AppendIamAudit(owner.User.Id, "team-member.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
-                new { grantIds, duration = current });
-            return renewed.Select(row => row.Grant).ToList();
+                new { grantIds, duration = current, skippedIds });
+            return (renewed.Select(row => row.Grant).ToList(), skippedIds);
         }
     }
 

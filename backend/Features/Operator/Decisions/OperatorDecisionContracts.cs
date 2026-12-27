@@ -52,6 +52,8 @@ public static class OperatorDecisionTypes
     public const string ReleasePending = "release.pending";
     /// <summary>AGT-5466: the dated rights of a workspace's team end within three days.</summary>
     public const string TeamRightsEnding = "team-rights.ending";
+    /// <summary>AGT-5480: machines whose provider sign-in is invalid; only the Owner can sign in again.</summary>
+    public const string ProviderSignInRequired = "provider.sign-in-required";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
     public const string WardenHandoff = "operations-warden.handoff";
@@ -63,7 +65,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
-        CapacityUnderused, ChainHeadHolding, ReleasePending, TeamRightsEnding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
+        CapacityUnderused, ChainHeadHolding, ReleasePending, ProviderSignInRequired, TeamRightsEnding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -122,6 +124,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.GateHostUnreachable => [StallsInspect, BatchTriage],
         OperatorDecisionTypes.AuditAlert => [OwnerDecide],
         OperatorDecisionTypes.OperatorApprovalPending => [OwnerDecide],
+        OperatorDecisionTypes.ProviderSignInRequired => [OwnerDecide],
         OperatorDecisionTypes.ElevationRateEnded => [OwnerDecide],
         OperatorDecisionTypes.TeamRightsEnding => [OwnerDecide],
         OperatorDecisionTypes.HostModelUnavailable => [CapacityRead, RoutingChange],

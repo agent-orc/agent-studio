@@ -236,6 +236,15 @@ dated team rights end within three days. It is installation-wide, suggests
 it. See
 [Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
 
+The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
+group of machines whose sign-in at one provider is confirmed invalid. The event
+is installation-wide, suggests `owner.decide`, and names the machines, the time
+since when and the number of waiting cards in `reason`. The first `evidence`
+link opens the page of the first machine. The event clears when every named
+machine is signed in again. Only a person can sign in; an operator hands the
+item to the Owner. See
+[Sign-in requests](../system/domains/runner.md).
+
 The quota distribution round service publishes `quota.reset-headroom` and
 `quota.near-limit` (AGT-5246). Both are installation-wide and suggest
 `capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly
@@ -316,9 +325,10 @@ Each item has `kind`, `runnerId`, `runnerName`, `project`, `taskKey`, `code`,
 - `rejected`: the claim skipped the card with a refusal `code` and `reason`,
   the same values the card's `remoteDispatchRejection` records (for example
   `completion-pending`, `earlier-run-still-leased`, `host-capability-missing`,
-  `quota-admission`, `project-concurrency-full`, `parallel-conflict`).
+  `quota-admission`, `claude-parallel-cap`, `project-concurrency-full`,
+  `parallel-conflict`).
 - `lease-refused`: the scan chose the card and the lease authority refused the
-  lease (`completion-pending` or `lease-acquire-refused`).
+  lease (`completion-pending`, `claude-parallel-cap`, or `lease-acquire-refused`).
 - `starvation`: a fleet-wide summary of the starvation watchdog, written when
   it emits its `remote-ready-starvation` warning. `runnerId`, `runnerName`,
   `project` and `taskKey` are null; `waitingTasks`, `availableSlots` and

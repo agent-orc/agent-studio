@@ -140,6 +140,37 @@ describe('TeamManageComponent', () => {
     expect(select.value).toBe('7-days');
   });
 
+  it('names a skipped member with a link to the member page, only for its own workspace', () => {
+    const { fixture, root } = render(true);
+    const lines = () => [...root.querySelectorAll('[data-testid="team-grant-renewal"] p')]
+      .map(line => line.textContent!.replace(/\s+/g, ' ').trim());
+    // Local time without a zone, so the expected clock time holds in every time zone.
+    const expiresAt = '2027-01-03T10:40:00';
+    const renewal = { workspaceId: 'ws', grants: [{ principalId: 'a', expiresAt }, { principalId: 'b', expiresAt }],
+      skipped: [{ instanceId: 'prs_cost', displayName: 'Quinn', roleTitle: 'Cost controller', reason: 'team-member-principal-not-found' }] };
+    expect(lines()).toEqual([]);
+    fixture.componentRef.setInput('renewal', renewal);
+    fixture.detectChanges();
+    expect(lines()).toEqual([
+      'Renewed for 2 members until 3 January, 10:40.',
+      'Quinn (Cost controller) has no access identity. Deactivate and activate this member.',
+    ]);
+    const link = root.querySelector('[data-testid="team-grant-renewal"] a')!;
+    expect(link.textContent).toBe('Quinn');
+    expect(link.getAttribute('href')).toBe('#/workspace/team/prs_cost?workspace=ws');
+
+    fixture.componentRef.setInput('renewal', { ...renewal, grants: renewal.grants.slice(1), skipped: [] });
+    fixture.detectChanges();
+    expect(lines()).toEqual(['Renewed for 1 member until 3 January, 10:40.']);
+    // Rights without an end date have only an idle deadline, which is not an end.
+    fixture.componentRef.setInput('renewal', { ...renewal, skipped: [], grants: renewal.grants.map(grant => ({ ...grant, untilEnded: true })) });
+    fixture.detectChanges();
+    expect(lines()).toEqual(['Renewed for 2 members.']);
+    fixture.componentRef.setInput('renewal', { ...renewal, workspaceId: 'other' });
+    fixture.detectChanges();
+    expect(lines()).toEqual([]);
+  });
+
   it('shows the code field only in the row whose action needs it', () => {
     const { fixture, root, press, run } = render(true);
     expect(root.querySelector('app-owner-step-up')).toBeNull();

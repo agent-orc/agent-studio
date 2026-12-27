@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -41,20 +42,19 @@ public sealed partial class TaskServerClient
         }
     }
 
-    public async Task<bool> CompleteTeamMemberAsync(TeamMemberLeaseCompletionWire completion, CancellationToken ct)
+    /// <summary>Returns null when the server accepts the completion, otherwise its refusal.</summary>
+    internal async Task<TeamMemberLeaseRefusal?> CompleteTeamMemberAsync(TeamMemberLeaseCompletionWire completion,
+        CancellationToken ct)
     {
         var path = "/api/runner/team-members/complete";
         var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
-        if (url is null) return false;
-        try
-        {
-            _ = await PostJsonAsync<TeamMemberLeaseCompletionWire, object>(url,
-                completion, ct);
-            return true;
-        }
-        catch (TaskServerException ex) when (ex.StatusCode is 409 or 422)
-        {
-            return false;
-        }
+        if (url is null) return new(false, "team-member-route-unavailable");
+        using var response = await _http.PostAsJsonAsync(url, completion, Json, ct);
+        if (response.IsSuccessStatusCode) return null;
+        var text = await response.Content.ReadAsStringAsync(ct);
+        if (response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity)
+            return TryReadError<TeamMemberLeaseRefusal>(text) ?? new(false, null);
+        throw new TaskServerException((int)response.StatusCode,
+            $"POST {url} -> {(int)response.StatusCode}: {Trim(text)}", TryReadApiErrorCode(text));
     }
 }

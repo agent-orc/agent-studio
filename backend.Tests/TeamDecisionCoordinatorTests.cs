@@ -170,6 +170,48 @@ public sealed class TeamDecisionCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_retried_decision_stays_open_and_a_resumed_flow_that_used_its_attempts_asks_nobody()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(Member, "release", "Release it.");
+        runner.Fail(Giver, new TeamVerdictMissingException("no quota", countsAsAttempt: false));
+        var plan = Plan(TeamDecisionRight.WithSecondOpinion, giver: Giver, dispute: Decider) with { RequireAgreement = true };
+        var id = Create();
+        Task<TeamDecisionResult> Pass() => _coordinator.DecideAsync(
+            Request(id) with { Retry = new(new Dictionary<string, string> { [Giver] = "Jordan" }) },
+            () => (plan, "team-v1"), runner, () => Revision, null, CancellationToken.None);
+
+        for (var pass = 0; pass < 4; pass++) Assert.Equal(TeamDecisionOutcomes.Waiting, (await Pass()).Status);
+        var record = _store.Read(id)!;
+        Assert.Equal("Jordan: no verdict yet, no quota", record.Reasons);
+        Assert.Null(record.Choice);
+        var since = _clock.GetUtcNow().UtcDateTime;
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        runner.Fail(Giver, new HttpRequestException("The connection was refused."));
+        Assert.Equal(TeamDecisionOutcomes.Waiting, (await Pass()).Status);
+        Assert.Equal(TeamDecisionOutcomes.Waiting, (await Pass()).Status);
+        var missing = Assert.Single(_store.Read(id)!.Timeline, step => step.TeamDecision?.Missing is not null).TeamDecision!.Missing!;
+        Assert.Equal(new("The connection was refused", since.AddMinutes(5), 2), missing);
+        Assert.Equal(TeamDecisionOutcomes.Owner, (await Pass()).Status);
+        Assert.Equal(TeamDecisionOutcomes.Owner, (await Pass()).Status);
+        Assert.Equal((1, 7), (runner.Calls.Count(call => call == Member), runner.Calls.Count(call => call == Giver)));
+        Assert.Contains("No verdict from Jordan after 3 failed attempts", _store.Read(id)!.Reasons);
+        Assert.DoesNotContain(Decider, runner.Calls);
+
+        // The process stopped after the third failed attempt was saved and before the outcome was.
+        var stopped = Create("stopped");
+        var start = record.Timeline.Single(step => step.TeamDecision?.Role == TeamDecisionCoordinator.Start);
+        _store.Append(stopped, $"team:{Revision}:start", start);
+        var last = _store.Read(id)!.Timeline.Single(step => step.TeamDecision?.Missing is not null);
+        _store.SaveTeamFlowStep(stopped, $"team:{Revision}:unavailable:second-opinion", last, [Giver]);
+        var calls = runner.Calls.Count;
+        id = stopped;
+        Assert.Equal(TeamDecisionOutcomes.Owner, (await Pass()).Status);
+        Assert.Equal(calls, runner.Calls.Count);
+    }
+
+    [Fact]
     public async Task Upward_only_proposes_and_the_reports_to_member_decides_with_the_proposal()
     {
         var runner = new FakeRunner();

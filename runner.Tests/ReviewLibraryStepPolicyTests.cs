@@ -172,6 +172,72 @@ public sealed class ReviewLibraryStepPolicyTests
         Assert.Equal("{\"memoryBytes\":1073741824}", memoryOnly);
     }
 
+    /// <summary>
+    /// AGT-5474: an executor skips the whole preparation when every tool step is
+    /// reused from a receipt. Only that report may lack preparation evidence.
+    /// </summary>
+    [Fact]
+    public void Pass_may_lack_preparation_evidence_only_when_every_tool_step_was_reused()
+    {
+        var plan = PreparedPlan();
+        var build = Evidence(plan.Commands[0].LibraryStep!);
+        var lint = Evidence(plan.Commands[1].LibraryStep!);
+        var aspect = Evidence(plan.Commands[2].LibraryStep!);
+        ReviewCommandEvidenceDto Reused(ReviewCommandEvidenceDto item) => item with { VerifyReusedFromAttemptId = "attempt-a" };
+        ReviewCommandEvidenceDto Prepared(int index) => Evidence(plan.Preparation![index].LibraryStep!) with { Phase = "preparation" };
+        var missingPreparation = new ReviewStepMismatchDto("prepare-1", Phase: "preparation");
+
+        Assert.True(ReviewLibraryStepPolicy.ValidReport(plan, [Reused(build), Reused(lint), aspect], "Pass"));
+        Assert.True(ReviewLibraryStepPolicy.ValidReport(
+            plan, [build, lint, aspect, Prepared(0), Prepared(1)], "Pass"));
+
+        Assert.Equal(missingPreparation,
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), lint, aspect], "Pass"));
+        Assert.Equal(new ReviewStepMismatchDto("prepare-2", Phase: "preparation"),
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), Reused(lint), aspect, Prepared(0)], "Pass"));
+        Assert.Equal(new ReviewStepMismatchDto("aspect-code-quality", Phase: "verification"),
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), Reused(lint)], "Pass"));
+        Assert.Equal(new ReviewStepMismatchDto("verify-2", Phase: "verification"),
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), aspect], "Pass"));
+
+        // Without any tool step nothing was reused, so the preparation is owed.
+        var aspectOnly = plan with { Commands = [plan.Commands[2]] };
+        Assert.Equal(missingPreparation, ReviewLibraryStepPolicy.FirstMismatch(aspectOnly, [aspect], "Pass"));
+    }
+
+    [Fact]
+    public void A_mismatch_names_the_step_and_the_field_that_differs()
+    {
+        var plan = PreparedPlan();
+        var step = plan.Commands[0].LibraryStep!;
+        ReviewStepMismatchDto? Mismatch(ReviewCommandEvidenceDto item) => ReviewLibraryStepPolicy.FirstMismatch(plan, [item]);
+
+        Assert.Equal(new ReviewStepMismatchDto("verify-1", "libraryStep.digest"),
+            Mismatch(Evidence(step with { Digest = new string('0', 64) })));
+        Assert.Equal(new ReviewStepMismatchDto("verify-1", "libraryStep"), Mismatch(Evidence(step) with { LibraryStep = null }));
+        Assert.Equal(new ReviewStepMismatchDto("verify-1", "headBefore"),
+            Mismatch(Evidence(step) with { HeadBefore = new string('b', 40) }));
+        Assert.Equal(new ReviewStepMismatchDto("unplanned", "stepId"), Mismatch(Evidence(step) with { StepId = "unplanned" }));
+        Assert.Equal("{\"stepId\":\"prepare-1\",\"phase\":\"preparation\"}", JsonSerializer.Serialize(
+            new ReviewStepMismatchDto("prepare-1", Phase: "preparation"), JsonSerializerOptions.Web));
+    }
+
+    private static ReviewPlanDto PreparedPlan()
+        => ReviewLibraryStepPolicy.Seal(new ReviewPlanDto(
+            [
+                new ReviewCommandDto("verify-1", "build-tests", "sh", ["-lc", "dotnet build"]),
+                new ReviewCommandDto("verify-2", "build-tests", "sh", ["-lc", "npm run lint"]),
+                new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
+                    ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "codex"),
+            ],
+            ["build-tests", "code-quality"],
+            Preparation:
+            [
+                new ReviewPreparationCommandDto("prepare-1", "dotnet", ["restore"]),
+                new ReviewPreparationCommandDto("prepare-2", "npm", ["ci"], "frontend"),
+            ],
+            LibraryVersion: ReviewLibraryStepPolicy.Version), SubjectSha);
+
     private static ReviewPlanDto Plan()
         => new(
             [new ReviewCommandDto("verify-1", "build-tests", "sh", ["-lc", "dotnet test"],
