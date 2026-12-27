@@ -30,6 +30,7 @@ import {
   BoardGroupSwitcherComponent, BoardHeadlineComponent, BoardTaskListComponent, DELIVERY_GROUP_ID, groupShownUnderFocus, laneGroupSumText,
   buildLaneGroups,
   flattenGrouped,
+  ServerCheckoutBoardNoticeComponent,
   type BoardLaneGroup,
 } from './features/board';
 import { BoardDocumentFocusDirective } from './features/board/document-focus/board-document-focus';
@@ -164,7 +165,6 @@ import { AuthGateComponent } from './components/auth-gate/auth-gate';
 import { CodexSignInDialogService, ClaudeSignInDialogService } from './features/remote-hosts';
 import { CodexSignInDialogComponent, ClaudeSignInDialogComponent, RemoteHostsPanelComponent } from './features/remote-hosts/lazy';
 import { ScrollMemoryDirective } from './directives/scroll-memory.directive';
-import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
 import { MOBILE_THEME, MobileRouteService } from './features/mobile';
 import { MobileRootComponent } from './features/mobile/lazy';
 import { SubAppRouteService } from './features/sub-apps';
