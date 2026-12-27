@@ -5,6 +5,7 @@ using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -106,6 +107,198 @@ public sealed class PostMergeTrainTests : IDisposable
         Assert.Equal(3, fixture.Gate.Requests.Count);
         Assert.All(fixture.Gate.Requests, request =>
             Assert.Equal(TestExecutionLevels.CompileOnly, request.RequiredTestLevel));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task ACardThatLandsWithThePlannedTreeAndAnotherSecondParentUsesTheTrain()
+    {
+        var fixture = CreateFixture();
+        var plan = await PlanPair(fixture, "src/a.txt", "src/b.txt");
+        Assert.NotNull(plan);
+        // The same content as another commit, as the lane publishes a net change.
+        Git(fixture.Repo, "checkout", "-q", $"task/{Second}");
+        Git(fixture.Repo, "commit", "-q", "--amend", "-m", "Integrate net change");
+        Git(fixture.Repo, "checkout", "-q", "develop");
+        Assert.NotEqual(plan!.Entries[1].DeliverySha, fixture.Tip($"task/{Second}"));
+
+        await Land(fixture, First, reused: true);
+        var second = await Land(fixture, Second, reused: true);
+
+        Assert.Equal(fixture.Tip($"task/{Second}"), fixture.Tip(second.MergedSha + "^2"));
+        Assert.Single(fixture.Gate.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task ADocumentAddedAfterTheTrainKeepsItsProof()
+    {
+        var fixture = CreateFixture();
+        await PlanPair(fixture, "src/a.txt", "src/b.txt");
+        fixture.AdvanceDevelop("docs/a.md");
+        // The planning accepts the same difference as the gate.
+        Assert.Null(await Plan(fixture));
+
+        foreach (var job in new[] { First, Second })
+        {
+            var outcome = await Land(fixture, job, reused: true);
+            Assert.EndsWith("in strategy fast; since then only documents changed (1 files).", GateReason(fixture, job, outcome));
+        }
+
+        Assert.Single(fixture.Gate.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task ADocumentDeletedAfterTheTrainCountsAsCode()
+    {
+        var fixture = CreateFixture();
+        fixture.AdvanceDevelop("docs/old.md");
+        await PlanPair(fixture, "src/a.txt", "src/b.txt");
+        Git(fixture.Repo, "rm", "-q", "docs/old.md");
+        Git(fixture.Repo, "commit", "-qm", "docs: remove a document");
+
+        await Land(fixture, First, reused: false);
+        await Land(fixture, Second, reused: false);
+
+        Assert.Equal(3, fixture.Gate.Requests.Count);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task APlannedTreeGitCannotReadProvesNothing()
+    {
+        var fixture = CreateFixture();
+        var plan = await PlanPair(fixture, "src/a.txt", "src/b.txt");
+        PostMergeTrainEntryStore.Write(fixture.JobFolder(First),
+            plan!.Entries[0] with { MergedTreeSha = new string('d', 40) });
+
+        await Land(fixture, First, reused: false);
+
+        Assert.Equal(2, fixture.Gate.Requests.Count);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task WaitingCardsGetOneNewTrainWhenCodeLandedAfterTheOldOne()
+    {
+        var log = new CapturingLogger();
+        var fixture = CreateFixture(logger: log);
+        var old = await PlanPair(fixture, "src/a.txt", "src/b.txt");
+        fixture.AdvanceDevelop("src/other.txt");
+
+        var plan = await Plan(fixture);
+
+        Assert.NotNull(plan);
+        Assert.NotEqual(old!.TrainId, plan!.TrainId);
+        Assert.Equal([First, Second], plan.Entries.Select(entry => entry.JobId).ToArray());
+        await Land(fixture, First, reused: true);
+        await Land(fixture, Second, reused: true);
+        Assert.Equal(2, fixture.Gate.Requests.Count);
+        var replanned = Assert.Single(log.Messages, message => message.StartsWith("post-merge-train replanned", StringComparison.Ordinal));
+        Assert.StartsWith($"post-merge-train replanned project=Fixture train={old.TrainId} reason=", replanned);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task ATrainThatStillProvesItsHeadIsNotPlannedAgain()
+    {
+        var fixture = CreateFixture();
+        await PlanPair(fixture, "src/a.txt", "src/b.txt");
+
+        Assert.Null(await Plan(fixture));
+
+        Assert.Single(fixture.Gate.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task ATrainOfDocumentsRunsNoBuild()
+    {
+        var fixture = CreateFixture();
+        var plan = await PlanPair(fixture, "docs/a.md", "docs/b.md");
+
+        const string reason = "no build ran: the train changes only documents (2 files)";
+        Assert.Equal(reason, Assert.Single(plan!.Compiles).Reason);
+        foreach (var job in new[] { First, Second })
+        {
+            var entry = PostMergeTrainEntryStore.Read(fixture.JobFolder(job))!;
+            Assert.Equal((PostMergeTrainStatuses.Covered, reason, 0), (entry.Status, entry.Reason, entry.CompileCount));
+            var outcome = await Land(fixture, job, reused: true);
+            var receipt = GateReason(fixture, job, outcome);
+            Assert.StartsWith("Covered by post-merge train", receipt);
+            Assert.Contains(reason, receipt);
+        }
+        Assert.Empty(fixture.Gate.Requests);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task ARedTrainStillCompilesItsDocumentCardInTheSearch()
+    {
+        var fixture = CreateFixture();
+        fixture.Gate.Respond = request => new BuildTestGateResult(BuildTestGateVerdict.Fail, 1, 10, "", "CS0103", true, false)
+            { FailureKind = BuildTestGateFailureKind.Code, ExpectedSha = request.ExpectedSha, TestedSha = request.ExpectedSha };
+
+        var plan = await PlanPair(fixture, "docs/a.md", "src/b.txt");
+
+        Assert.Equal(3, plan!.Compiles.Count);
+        Assert.All(plan.Entries, entry => Assert.Equal(PostMergeTrainStatuses.CompileRed, entry.Status));
+        Assert.Null(await Plan(fixture));
+    }
+
+    [Theory]
+    [InlineData("A", "docs/a.md", true)]
+    [InlineData("M", "docs/a.md", true)]
+    [InlineData("D", "docs/a.md", false)]
+    [InlineData("T", "docs/a.md", false)]
+    [InlineData("M", "src/a.md", false)]
+    public void OnlyAddedOrModifiedDocumentsKeepAProof(string status, string path, bool expected)
+    {
+        Assert.Equal(expected ? 2 : null,
+            PostMergeTrainProof.DocumentsOnly([new("A", "README.md"), new(status, path)]));
+        Assert.Null(PostMergeTrainProof.DocumentsOnly([]));
+        Assert.Null(PostMergeTrainProof.DocumentsOnly(null));
+    }
+
+    private const string First = "AGT-9401";
+    private const string Second = "AGT-9402";
+
+    private static async Task<PostMergeTrainPlan?> PlanPair(Fixture fixture, string firstPath, string secondPath)
+    {
+        fixture.Deliver(First, firstPath);
+        fixture.Deliver(Second, secondPath);
+        return await Plan(fixture);
+    }
+
+    private static Task<PostMergeTrainPlan?> Plan(Fixture fixture)
+        => fixture.Runner.PlanPostMergeTrainAsync("Fixture", fixture.Repo, "develop",
+            [new(First, fixture.JobFolder(First), null), new(Second, fixture.JobFolder(Second), null)],
+            CancellationToken.None);
+
+    private static async Task<MergeIntoIntegrationResult> Land(Fixture fixture, string job, bool reused)
+    {
+        var outcome = await fixture.Runner.RunAsync("Fixture", job, fixture.JobFolder(job), fixture.Repo,
+            "develop", CancellationToken.None);
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, outcome.Outcome);
+        Assert.Equal(reused, outcome.GateVerdictReused);
+        return outcome;
+    }
+
+    private static string GateReason(Fixture fixture, string job, MergeIntoIntegrationResult outcome)
+        => IntegrationGateReceipts.ReadExact(fixture.JobFolder(job), IntegrationGateJournal.PreDevelopBuildGateStep,
+            outcome.MergedSha!)!.Reason;
+
+    private sealed class CapturingLogger : ILogger<MergeIntoDevelopRunner>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            lock (Messages) Messages.Add(formatter(state, exception));
+        }
     }
 
     [Theory]
@@ -396,7 +589,8 @@ public sealed class PostMergeTrainTests : IDisposable
         Assert.Equal(strategy != TestingStrategies.Fast, PostMergeIntegrationPolicy.NeedsPathEvidence(strategy));
     }
 
-    private Fixture CreateFixture(bool enableBackendPilot = false)
+    private Fixture CreateFixture(bool enableBackendPilot = false,
+        ILogger<MergeIntoDevelopRunner>? logger = null)
     {
         var repo = Path.Combine(_root, "repo");
         Directory.CreateDirectory(repo);
@@ -435,7 +629,7 @@ public sealed class PostMergeTrainTests : IDisposable
         var runs = new PostMergeRunStore(Path.Combine(_root, "post-merge"));
         var mode = new PostMergeModeService(projects, runs);
         var gate = new RecordingGate();
-        var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
+        var runner = new MergeIntoDevelopRunner(git, log, logger ?? NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
             preDevelopBuildGate: new PreDevelopBuildGate(gate) { CapacityRetryDelay = TimeSpan.Zero }, postMergeMode: mode,
             configuration: config);
