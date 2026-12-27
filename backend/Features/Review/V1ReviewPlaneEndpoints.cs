@@ -4263,6 +4263,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, CapabilityState> _capabilityStates =
         new(StringComparer.Ordinal);
+    private readonly ProviderSignInTracker _signIns = new();
     private readonly Dictionary<string, ReviewClaimEmptyObservation> _lastEmptyReviewClaims =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, CapabilityFailureState>> _capabilityFailures =
@@ -4681,6 +4682,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     && existing.ModelAcceptanceAdvertised)
                 || capabilities.Any(item => item.Key.StartsWith("model-acceptance:", StringComparison.Ordinal)),
                 request.CheckoutReadProbeToken);
+            _signIns.Observe(runnerId, capabilities);
             // A generic advertisement is not a recovery verdict. Provider auth
             // is the deliberate exception: an explicit successful status probe
             // is stronger evidence than the earlier run failure and clears only
@@ -5047,6 +5049,17 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 && state.InstanceId == registration.InstanceId
                 && state.Telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null;
         }
+    }
+
+    /// <summary>AGT-5480: since when each registered runner role reports its provider sign-in as it does now.</summary>
+    public IReadOnlyList<ProviderSignInReport> ListProviderSignIns()
+    {
+        lock (_gate)
+            return _registrations.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                .SelectMany(entry => _signIns.Of(entry.Key).Select(run => new ProviderSignInReport(
+                    entry.Value.HostId, entry.Value.Name,
+                    entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.ReviewExecutor),
+                    entry.Value.LastSeenAt, run.Key, run.Value))).ToArray();
     }
 
     /// <summary>
