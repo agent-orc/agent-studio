@@ -21,14 +21,7 @@ stored file and computes nothing.
 
 ```json
 {
-  "projectId": "PROJ-002",
-  "project": "Agent Studio",
   "day": "2026-12-27",
-  "since": "2026-12-20T00:00:00Z",
-  "until": "2026-12-27T00:00:00Z",
-  "computedAt": "2026-12-27T03:00:12Z",
-  "finishedCards": 10,
-  "finishedCardsBefore": 10,
   "losses": [
     {
       "key": "wait.coding-slot",
@@ -48,10 +41,7 @@ stored file and computes nothing.
 
 | Field | Meaning |
 |---|---|
-| `projectId`, `project` | Registry id and name of the project. |
-| `day`, `since`, `until` | The day of the list and its window. |
-| `computedAt` | When the list was computed (UTC). |
-| `finishedCards`, `finishedCardsBefore` | Finished cards of the window and of the week before. |
+| `day` | The day of the list; its window ends at 00:00 UTC of this day. |
 | `losses[]` | One row per key of the [table of losses](#table-of-losses), largest hours first. |
 | `overlapNote` | Always the text above. |
 | `excludedHours` | `human` and `dependency`: hours spent waiting for a person or for another card. They are not losses of the studio. |
@@ -64,8 +54,8 @@ stored file and computes nothing.
 | `changePercent` | Change of the minutes per card against the week before, or `null`. |
 | `examples` | Up to three card keys with the largest share in the window, largest first. Empty for the group `run`, because the run-time report has no value per card. |
 
-Without a list, `projectId`, `project` and `overlapNote` keep their values,
-`losses` is `[]` and all other fields are `null`.
+Without a list, `day` is `null`, `losses` is `[]`, `overlapNote` keeps its
+text and `excludedHours` is `{ "human": null, "dependency": null }`.
 
 ## Table of losses
 
@@ -92,7 +82,6 @@ Without a list, `projectId`, `project` and `overlapNote` keep their values,
 `resources`, `holds` and `steps` from the
 [cycle-time report](../concepts/cycle-time-stage-model.md#flow-episode-and-throughput).
 A key with zero hours in both weeks is left out.
-Workspace preparation in coding runs has no row.
 
 There is no total over the groups. The rows of the group `rework` are also
 contained in the `coding.*` rows, as `overlapNote` says.
@@ -123,7 +112,7 @@ contain rounds without a merge conflict.
   of the week before.
 - `changePercent` compares `minutesPerCard` with `minutesPerCardBefore`, one
   decimal; a negative value is an improvement. It is `null` when one side is
-  missing or the week before is zero.
+  missing, also when the week before has no hours to compare with.
 
 ## Recording
 

@@ -24,7 +24,7 @@ public sealed class ImprovementLossBuilderTests
         ], list.Losses.Select(l => (l.Key, l.Group, l.Hours, l.MinutesPerCard!.Value)));
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCardBefore));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));
-        Assert.Equal((Since, Until, 10), (list.Since, list.Until, list.FinishedCards));
+        Assert.Equal(Day, list.Day);
         Assert.Equal("Extra rounds are part of the coding hours above.", list.OverlapNote);
     }
 
@@ -179,7 +179,7 @@ public sealed class ImprovementLossBuilderTests
         segments: [Segment("AGT-1", "resourceWait", 54_000, resource: "codingSlot")]);
 
     private static ImprovementLossList Build(ImprovementLossInput current, ImprovementLossInput? before = null)
-        => ImprovementLossBuilder.Build("PROJ-001", "Demo", Day, Until.AddHours(4), current, before);
+        => ImprovementLossBuilder.Build(Day, current, before);
 
     private static ImprovementLoss Loss(ImprovementLossList list, string key) => Assert.Single(list.Losses, l => l.Key == key);
 

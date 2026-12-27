@@ -20,10 +20,10 @@ public sealed class ImprovementLossStore(string root)
         => DateOnly.TryParseExact(value, DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
 
     /// <summary>Stores the list of its day and deletes the lists of every project that are older than <see cref="RetentionDays"/>.</summary>
-    public void Write(ImprovementLossList list)
+    public void Write(string projectId, ImprovementLossList list)
     {
         var day = list.Day ?? throw new ArgumentException("A stored list needs its day.", nameof(list));
-        _writer.WriteJson(PathFor(list.ProjectId, day), list, Json);
+        _writer.WriteJson(PathFor(projectId, day), list, Json);
         DeleteBefore(day.AddDays(-RetentionDays));
     }
 

@@ -52,21 +52,26 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         var none = await Get(client, route);
         Assert.Equal(JsonValueKind.Null, none.GetProperty("day").ValueKind);
         Assert.Equal(0, none.GetProperty("losses").GetArrayLength());
+        Assert.Equal(["human", "dependency"], Names(none.GetProperty("excludedHours")));
+        Assert.All(none.GetProperty("excludedHours").EnumerateObject(), p => Assert.Equal(JsonValueKind.Null, p.Value.ValueKind));
 
         var store = factory.Services.GetRequiredService<ImprovementLossStore>();
         foreach (var day in new[] { 26, 27 })
-            store.Write(new ImprovementLossList(project.Id, project.DisplayName)
-            {
-                Day = new DateOnly(2026, 12, day),
-                Losses = [new("coding.build", "Builds in coding runs", "run", day, 60, 120, -50, [])],
-                ExcludedHours = new(2, 1),
-            });
+            store.Write(project.Id, new ImprovementLossList(new DateOnly(2026, 12, day),
+                [new("coding.build", "Builds in coding runs", "run", day, 60, 120, -50, [])], new(2, 1)));
 
         var newest = await Get(client, route);
         Assert.Equal("2026-12-27", newest.GetProperty("day").GetString());
         Assert.Equal("Extra rounds are part of the coding hours above.", newest.GetProperty("overlapNote").GetString());
         Assert.Equal(1, newest.GetProperty("excludedHours").GetProperty("dependency").GetDouble());
         var loss = Assert.Single(newest.GetProperty("losses").EnumerateArray());
+        // Exactly the published fields, in the published example and in the answer.
+        var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
+        var example = JsonSerializer.Deserialize<JsonElement>(page.Split("```json")[1].Split("```")[0]);
+        Assert.Equal(["day", "excludedHours", "losses", "overlapNote"], Names(newest).Order(StringComparer.Ordinal));
+        Assert.Equal(Names(newest).Order(StringComparer.Ordinal), Names(example).Order(StringComparer.Ordinal));
+        Assert.Equal(["key", "label", "group", "hours", "minutesPerCard", "minutesPerCardBefore", "changePercent", "examples"], Names(loss));
+        Assert.Equal(Names(loss), Names(example.GetProperty("losses")[0]));
         Assert.Equal((120.0, -50.0), (loss.GetProperty("minutesPerCardBefore").GetDouble(), loss.GetProperty("changePercent").GetDouble()));
 
         var selected = await Get(client, $"/api/projects/{project.Id}/improvements/losses?day=2026-12-26");
@@ -100,9 +105,8 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         ]);
 
         var list = factory.Services.GetRequiredService<ImprovementLossService>()
-            .Compute(project, DateOnly.FromDateTime(Until), Until.AddHours(4))!;
+            .Compute(project, DateOnly.FromDateTime(Until))!;
 
-        Assert.Equal((1, 1), (list.FinishedCards, list.FinishedCardsBefore));
         var build = Assert.Single(list.Losses, l => l.Key == "coding.build");
         Assert.Equal((1.5, 90.0, 120.0, -25.0), (build.Hours, build.MinutesPerCard, build.MinutesPerCardBefore, build.ChangePercent));
         var wait = Assert.Single(list.Losses, l => l.Key == "wait.coding-slot");
@@ -117,6 +121,8 @@ public sealed class ImprovementLossEndpointTests : IDisposable
         Assert.Equal(["AGT-2", "AGT-1"], page.Tasks.Select(t => t.TaskKey));
         Assert.Equal(3, page.Coverage.TasksTerminal);
     }
+
+    private static IEnumerable<string> Names(JsonElement value) => value.EnumerateObject().Select(p => p.Name);
 
     private static async Task<JsonElement> Get(HttpClient client, string route)
     {

@@ -48,9 +48,9 @@ public sealed class ImprovementLossRecorder(
                 var now = clock.GetUtcNow();
                 if (DueDay(now, TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId)) is not { } day
                     || store.Read(project.Id, day) is not null
-                    || losses.Compute(project, day, now.UtcDateTime) is not { } list)
+                    || losses.Compute(project, day) is not { } list)
                     continue;
-                store.Write(list);
+                store.Write(project.Id, list);
                 stored++;
                 logger.LogInformation("improvement-losses-stored project={ProjectId} day={Day:yyyy-MM-dd} losses={Losses}",
                     project.Id, day, list.Losses.Count);

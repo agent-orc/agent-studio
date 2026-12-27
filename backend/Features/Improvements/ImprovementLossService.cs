@@ -12,12 +12,12 @@ public class ImprovementLossService(
     private const string Window = "7d";
 
     /// <summary>The list of the seven UTC days before <paramref name="day"/>; null when the project has no readable task storage.</summary>
-    public virtual ImprovementLossList? Compute(ProjectRecord project, DateOnly day, DateTime computedAt)
+    public virtual ImprovementLossList? Compute(ProjectRecord project, DateOnly day)
     {
         var until = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         var current = Read(project, until);
         return current is null ? null
-            : ImprovementLossBuilder.Build(project.Id, project.DisplayName, day, computedAt, current, Read(project, until.AddDays(-7)));
+            : ImprovementLossBuilder.Build(day, current, Read(project, until.AddDays(-7)));
     }
 
     private ImprovementLossInput? Read(ProjectRecord project, DateTime until)

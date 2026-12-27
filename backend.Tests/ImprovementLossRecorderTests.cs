@@ -96,16 +96,16 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     public void The_store_deletes_lists_older_than_400_days_and_skips_an_unreadable_one()
     {
         var day = new DateOnly(2026, 12, 27);
-        _store.Write(List("PROJ-001", day.AddDays(-401)));
-        _store.Write(List("PROJ-002", day.AddDays(-400)));
-        _store.Write(List("PROJ-002", day.AddDays(-401)));
-        _store.Write(List("PROJ-002", day));
+        _store.Write("PROJ-001", List(day.AddDays(-401)));
+        _store.Write("PROJ-002", List(day.AddDays(-400)));
+        _store.Write("PROJ-002", List(day.AddDays(-401)));
+        _store.Write("PROJ-002", List(day));
 
         Assert.Null(_store.ReadNewest("PROJ-001"));
         Assert.Null(_store.Read("PROJ-002", day.AddDays(-401)));
         Assert.NotNull(_store.Read("PROJ-002", day.AddDays(-400)));
 
-        File.WriteAllText(Path.Combine(_store.Root, "PROJ-002", "2026-12-27.json"), "{\"projectId\":");
+        File.WriteAllText(Path.Combine(_store.Root, "PROJ-002", "2026-12-27.json"), "{\"day\":");
         Assert.Null(_store.Read("PROJ-002", day));
         Assert.Equal(day.AddDays(-400), _store.ReadNewest("PROJ-002")!.Day);
     }
@@ -118,7 +118,7 @@ public sealed class ImprovementLossRecorderTests : IDisposable
         new FixedTime(DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture)),
         NullLogger<ImprovementLossRecorder>.Instance);
 
-    private static ImprovementLossList List(string projectId, DateOnly day) => new(projectId, projectId) { Day = day };
+    private static ImprovementLossList List(DateOnly day) => ImprovementLossList.Empty with { Day = day };
 
     private sealed class CountingLosses() : ImprovementLossService(null!, null!, null!, null!, null!,
         NullLogger<ImprovementLossService>.Instance)
@@ -126,11 +126,11 @@ public sealed class ImprovementLossRecorderTests : IDisposable
         public List<string> Computed { get; } = [];
         public string? Fails { get; set; }
 
-        public override ImprovementLossList? Compute(ProjectRecord project, DateOnly day, DateTime computedAt)
+        public override ImprovementLossList? Compute(ProjectRecord project, DateOnly day)
         {
             Computed.Add(project.Id);
             if (project.Id == Fails) throw new IOException("unreadable report");
-            return List(project.Id, day);
+            return List(day);
         }
     }
 

@@ -26,7 +26,7 @@ public static class ImprovementLossEndpoints
             if (Resolve(projectName, projects, scanner) is not { } project)
                 return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
             var list = selected is { } value ? store.Read(project.Id, value) : store.ReadNewest(project.Id);
-            return Results.Ok(list ?? new ImprovementLossList(project.Id, project.DisplayName));
+            return Results.Ok(list ?? ImprovementLossList.Empty);
         });
     }
 

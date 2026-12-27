@@ -44,8 +44,7 @@ public static class ImprovementLossBuilder
     ];
 
     /// <summary><paramref name="before"/> is null when the week before has no figures.</summary>
-    public static ImprovementLossList Build(string projectId, string project, DateOnly day, DateTime computedAt,
-        ImprovementLossInput current, ImprovementLossInput? before)
+    public static ImprovementLossList Build(DateOnly day, ImprovementLossInput current, ImprovementLossInput? before)
     {
         var cards = current.CycleTime.Coverage.TasksInWindow;
         var cardsBefore = before?.CycleTime.Coverage.TasksInWindow ?? 0;
@@ -62,18 +61,8 @@ public static class ImprovementLossBuilder
                     row.Loss.Cards is null ? [] : Largest(row.Loss.Cards(current)));
             })
             .ToList();
-        var until = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        return new ImprovementLossList(projectId, project)
-        {
-            Day = day,
-            Since = until.AddDays(-7),
-            Until = until,
-            ComputedAt = computedAt,
-            FinishedCards = cards,
-            FinishedCardsBefore = before is null ? null : cardsBefore,
-            Losses = losses,
-            ExcludedHours = new ImprovementExcludedHours(FlowHours(current, "humanWait"), FlowHours(current, "dependencyWait")),
-        };
+        return new ImprovementLossList(day, losses,
+            new ImprovementExcludedHours(FlowHours(current, "humanWait"), FlowHours(current, "dependencyWait")));
     }
 
     private static Loss Run(string key, string label, string kind, Func<string, bool> category)
