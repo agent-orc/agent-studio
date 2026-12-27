@@ -29,6 +29,8 @@ const settingsHistoryFixture = {
     { version: '1', number: 1, atUtc: '2026-11-20T08:00:00Z', change: null },
   ],
 };
+/** AGT-5408: the longest detail the server sends, without a place to break the line. */
+const longAnswerDetail = `$.${'x'.repeat(283)}: unknown field`;
 /** AGT-4977: the consequences of a model category change, shown before it is saved. */
 const modelChangePreview = {
   id: 'b'.repeat(32), kind: 'team-member', objectId: 'mira', action: 'settings', atUtc: '2026-12-13T10:00:00Z',
@@ -358,6 +360,10 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/decision-lessons')) return route.fulfill({ json: [] });
     if (path.endsWith('/sheet')) return route.fulfill({ json: { experience: 72.4, rank: 'Member',
       sessions: [
+        { key: 's-3', wakeCause: 'base-rhythm', state: 'failed', reason: 'response-schema-invalid', createdAtUtc: '2026-12-27T04:00:00Z',
+          lastNoCallAtUtc: null, noCalls: [], refusedAnswers: [{ id: 'answer-1', atUtc: '2026-12-27T04:01:00Z',
+            detail: '$.figures[0].value: number expected', url: '/api/workspaces/ws-demo/team-members/mira/refused-answers/answer-1' },
+            { id: 'answer-2', atUtc: '2026-12-27T04:02:00Z', detail: longAnswerDetail, url: null }] },
         { key: 's-2', wakeCause: 'base-rhythm', state: 'admitted', reason: null, createdAtUtc: '2026-12-27T03:00:00Z',
           lastNoCallAtUtc: '2026-12-27T03:05:00Z', noCalls: [{ atUtc: '2026-12-27T03:01:00Z', reason: 'member-not-onboarded' }] },
         { key: 's-1', wakeCause: 'base-rhythm', state: 'failed', reason: 'runner-lease-unclaimed', createdAtUtc: '2026-12-27T02:21:58Z',
@@ -1096,7 +1102,11 @@ test('character sheet shows distinct time-window and revision statistics in both
   await expect(sessions.getByText('No host took this session within 30 minutes.')).toBeVisible();
   await expect(sessions.getByText('The host offers no model that this member may use.')).toBeVisible();
   await expect(sessions.getByText('The hiring of this member is not finished.')).toBeVisible();
-  await expect(sessions.getByTestId('status-indicator').first()).toHaveAttribute('data-tone', 'neutral');
+  await expect(sessions.getByText('The answer had the wrong format: $.figures[0].value: number expected')).toBeVisible();
+  await expect(sessions.getByText(longAnswerDetail)).toBeVisible();
+  await expect(sessions.getByTestId('team-member-refused-answer'))
+    .toHaveAttribute('href', '/api/workspaces/ws-demo/team-members/mira/refused-answers/answer-1');
+  await expect(sessions.getByTestId('status-indicator').nth(1)).toHaveAttribute('data-tone', 'neutral');
   await expect(sessions.getByTestId('status-indicator').last()).toHaveAttribute('data-tone', 'warning');
   for (const [size, width] of [['phone', 390], ['desktop', 1280]] as const) {
     await page.setViewportSize({ width, height: 900 });

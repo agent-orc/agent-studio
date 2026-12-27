@@ -606,6 +606,38 @@ report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
 
+#### Second try for an answer with a wrong format
+
+Completion reads the answer of a member session as `TeamMemberOccurrenceResponseV1`
+and the answer of a goal session as `GoalOccurrenceResponse`. Invalid JSON, an
+unknown field, a missing field or a value of another type is a wrong format.
+For the first one in a session the server keeps the run `claimed` and answers
+HTTP 422 with `{ "accepted": false, "error": "response-schema-invalid",
+"retry": true, "detail": "$.figures[0].value: number expected" }`. `detail`
+names the path of the field and the expected type in at most 300 characters.
+
+The runner then runs one more turn with the same checkout and time limit. Its
+prompt is the prompt of the refused turn, the previous answer, the `detail` and
+"Return only the corrected JSON object." It passes the same size check as the
+first turn. The runner completes the run again with the token sum of all turns.
+If the prompt is too large, the runner makes no call and completes with
+`response-schema-invalid`. If the second call fails, the run ends with the error
+of that call. A second wrong format ends the run with `response-schema-invalid`
+and HTTP 422 without `retry`. A runner that ignores `retry` leaves the run
+claimed until its time limit ends it with `team-member-lease-expired`; the
+receipt keeps the tokens of the first turn. A fleet diagnosis gets no second try
+when twice its metered input exceeds its input limit. Errors in the content of
+an answer, such as the number of items, still end the run at once.
+
+The server stores each refused answer with its `detail` and time in
+`.metadata/team-member-grounds/<claim-token>.refused-answer-<id>.json`. It cuts
+the text at 16 KB. The receipt lists the refused answers, also when the second
+try succeeds, and the member sheet shows them. Readers of the member's reports
+open the text with
+`GET /api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}`
+(`workspace.read`, `text/plain`). If the text cannot be stored, the session
+continues and the sheet shows the `detail` without a link.
+
 Codex can write several messages in one turn. For team member sessions,
 decision jobs and one-shot jobs the runner takes the last non-empty message as
 the answer and ignores the messages before it. It does not search for JSON
