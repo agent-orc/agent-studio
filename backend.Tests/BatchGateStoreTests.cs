@@ -216,7 +216,7 @@ public sealed class BatchGateStoreTests : IDisposable
         Assert.Equal(PerTaskFallbackRules.BatchPaused,
             state.GetProperty("members").GetProperty("task-1").GetProperty("fallbackRule").GetString());
 
-        var ledger = new GateRunLedger(Path.Combine(_root, "ledger"));
+        var ledger = new GateRunLedger(Path.Combine(_root, "ledger"), new FakeTimeProvider(Now.AddMinutes(26)));
         ledger.Append(new GateRunLedgerRow("fallback-run", "per-task-fallback", "project", ["task-1"],
             null, null, Now.AddMinutes(22), Now.AddMinutes(23), null, Now.AddMinutes(23),
             Now.AddMinutes(25), "pass", 120_000, 0, [], null, 0, null, null, null));
