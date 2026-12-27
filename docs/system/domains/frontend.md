@@ -2146,6 +2146,20 @@ before the first report the period starts with `activatedAt`. Paused, inactive
 and retired members are never overdue. A member that never ran shows
 `plannedModel` from its profile with the word "planned".
 
+The **chart** (`app-team-roster`, AGT-5458) orders its rows by the distance to
+the Owner along `reports-to`. A row is named "Reports to <name>", or "Level 3"
+when its members have different managers. Members whose reporting line does not
+end at the Owner stand in the row "Not linked to the Owner", members without a
+`reports-to` relation in the last row "No reporting line". A reader who cannot
+load the team definition sees one row "Members". A row that does not fit into
+one line stands in a frame, and one line leads to the frame; it names each
+manager above their reports when there are several. Lines are drawn only in the
+space between two rows (`team-roster.lines.ts`). A relation of the selected
+member that would cross a card is not drawn; it stands in the member panel. On
+a phone there are no lines and the cards take the full width. All cards have
+one size. The project stands on a card only when the members work for
+different projects; model and version stand in the member panel and the list.
+
 ## Line guardian weekly review (RT-9)
 
 **Limits** in the Manage tab opens the project-scoped Line guardian team member section. It shows the six
