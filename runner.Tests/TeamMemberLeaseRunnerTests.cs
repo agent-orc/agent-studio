@@ -136,6 +136,7 @@ public sealed class TeamMemberLeaseRunnerTests
                   *Read\ my\ series*) reply='{"operation":"history.read","query":{"figure":"Latency","from":"2024-01-01T00:00:00Z","to":"2024-03-01T00:00:00Z","granularity":"week"}}' ;;
                   *) reply='{}' ;;
                 esac
+                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"I will check the figures first."}}'
                 printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$(printf '%s' "$reply" | sed 's/"/\\"/g')"
                 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
                 """);
@@ -171,6 +172,7 @@ public sealed class TeamMemberLeaseRunnerTests
             if (readsHistory)
             {
                 Assert.Equal("{\"items\":[]}", completion.Response);
+                Assert.Equal(1, handler.HistoryReads);
                 Assert.Equal("Latency", handler.History?.Query.Figure);
                 Assert.Equal(completion.ClaimToken, handler.History?.ClaimToken);
             }
@@ -183,11 +185,13 @@ public sealed class TeamMemberLeaseRunnerTests
     {
         public TeamMemberLeaseCompletionWire? Completion { get; private set; }
         public AgentStudio.TaskServer.Contracts.TeamMemberLeaseHistoryRequest? History { get; private set; }
+        public int HistoryReads { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.RequestUri?.AbsolutePath == "/api/runner/team-members/history")
             {
+                HistoryReads++;
                 History = await request.Content!.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.TeamMemberLeaseHistoryRequest>(ct);
                 return new(HttpStatusCode.OK) { Content = new StringContent("{\"points\":[],\"truncated\":false}") };
             }
