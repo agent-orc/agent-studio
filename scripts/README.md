@@ -134,6 +134,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`seed-demo-workspace.mjs`](seed-demo-workspace.mjs)
 - [`seed-demo-workspace.test.mjs`](seed-demo-workspace.test.mjs)
 - [`serve-prebuilt-backend.sh`](serve-prebuilt-backend.sh)
+- [`serve-prebuilt-backend.test.sh`](serve-prebuilt-backend.test.sh)
 - [`split-backend-tests.py`](split-backend-tests.py)
 - [`split-backend-tests.test.py`](split-backend-tests.test.py)
 - [`stable-frontend-boot-probe.mjs`](stable-frontend-boot-probe.mjs)
