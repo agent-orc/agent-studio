@@ -72,6 +72,11 @@ into `server-checkout-missing`. The same action is available for any project
 from the first-run checklist, whose project selector also verifies
 repository access for a project other than the first one.
 
+Above the board, one notice lists only the projects the board shows: the
+project of a project board, otherwise the chosen project filter, otherwise
+the chosen workspace. Each project has its own line with its name, state and
+button. With more than three projects, the others open on demand.
+
 Until the checkout exists, the Settings verify notice links to the repository
 checkout path in Project basics. Stack detection and verify-command discovery
 run only after the repository can be read.
