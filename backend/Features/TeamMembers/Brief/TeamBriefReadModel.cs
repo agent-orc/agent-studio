@@ -34,7 +34,7 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
         var standing = view.Standing;
         return new(
             new(standing.State, standing.SinceUtc, standing.Reason, standing.PermissionEndsAtUtc, standing.Permission,
-                StudioDecisionContext.Owner(context, security) is not null, standing.Members.Count,
+                security.TeamGrantDuration(view.WorkspaceId), StudioDecisionContext.Owner(context, security) is not null, standing.Members.Count,
                 standing.Members.Count(member => member.Works)),
             view.Projects.SelectMany(project => Goals(view, project)).OrderBy(goal => goal.Kind == TeamBriefGoalKinds.Limit)
                 .ThenBy(goal => Order(goal.State)).ThenBy(goal => goal.Since ?? DateTime.MaxValue)

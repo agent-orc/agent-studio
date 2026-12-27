@@ -24,7 +24,7 @@ const PROJECT = { project: 'PROJ-001', projectName: 'Fixture Project' };
 const NOW = new Date('2026-12-27T10:00:00+01:00');
 const at = (hours: number) => new Date(NOW.getTime() + hours * 3_600_000).toISOString();
 
-type State = 'working' | 'partly' | 'ending' | 'ended' | 'paused';
+type State = 'working' | 'partly' | 'ending' | 'ended' | 'paused' | 'idle' | 'partly-idle';
 
 const goals = [
   { ...PROJECT, key: 'FIX-G1', title: 'The websites run on the new server', kind: 'goal', state: 'waiting-for-owner', steps: 4, stepsDone: 2,
@@ -55,6 +55,8 @@ const activity = [
 
 interface Backend {
   state: State;
+  /** What the Owner chose; undefined is an older server that does not name it. */
+  duration: string | undefined;
   canRenew: boolean;
   empty: boolean;
   verified: boolean;
@@ -71,13 +73,16 @@ function team(backend: Backend): Record<string, unknown> {
     partly: { state: 'partly-working', since: at(-20), reason: 'permission-ended', permission: 'ended', permissionEndsAt: at(100), workingMembers: 3 },
     ended: { state: 'standing-still', since: at(-96), reason: 'permission-ended', permission: 'ended', permissionEndsAt: at(-96), workingMembers: 0 },
     paused: { state: 'standing-still', since: at(-50), reason: 'paused', workingMembers: 0 },
+    idle: { state: 'standing-still', since: at(-96), reason: 'permission-paused', workingMembers: 0 },
+    'partly-idle': { state: 'partly-working', since: at(-20), reason: 'permission-paused', permission: 'valid', workingMembers: 3 },
   };
-  return { ...facts[backend.state], canRenew: backend.canRenew, members: 4 };
+  return { ...facts[backend.state], permissionDuration: backend.duration, canRenew: backend.canRenew, members: 4 };
 }
 
 function member(person: typeof people[number], backend: Backend): Record<string, unknown> {
   const stopped = backend.state === 'ended' || backend.state === 'partly' && person.id === 'prs_noah';
-  const state = backend.state === 'paused' ? 'paused' : stopped ? 'permission-ended' : 'working';
+  const idle = backend.state === 'idle' || backend.state === 'partly-idle' && person.id === 'prs_noah';
+  const state = backend.state === 'paused' ? 'paused' : idle ? 'permission-paused' : stopped ? 'permission-ended' : 'working';
   return { id: person.id, name: person.name, role: person.role, department: person.department, state,
     ...(person.run ? { lastRun: { at: at(person.hours), text: person.run } } : {}), ...(state === 'working' ? { nextRunAt: at(21) } : {}) };
 }
@@ -118,7 +123,7 @@ function json(route: Route, body: unknown, status = 200): Promise<void> {
 }
 
 async function mockBackend(page: Page, state: State = 'working', options: Partial<Backend> = {}): Promise<Backend> {
-  const backend: Backend = { state, canRenew: true, empty: false, verified: false, briefStatus: 200, renewals: 0, requests: [], errors: [], ...options };
+  const backend: Backend = { state, duration: '7-days', canRenew: true, empty: false, verified: false, briefStatus: 200, renewals: 0, requests: [], errors: [], ...options };
   page.on('request', request => backend.requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
   page.on('pageerror', error => backend.errors.push(error.stack ?? error.message));
   await page.clock.install({ time: NOW });
@@ -225,6 +230,36 @@ test('a team that stands still says so first and works again after the second fa
   await expect(page).toHaveURL(/#\/m\/team$/);
   expect(backend.renewals).toBe(1);
   expect(backend.errors).toEqual([]);
+});
+
+test('a team that paused after 30 days without a run continues after the second factor', async ({ page }) => {
+  const backend = await mockBackend(page, 'idle', { duration: 'until-ended' });
+  await open(page);
+  const notice = page.getByTestId('team-notice');
+  await expect(notice.getByRole('heading')).toHaveText('The team stands still since 23 December');
+  await expect(notice).toContainText('The members completed no run for 30 days, so they paused. They start again after you continue them.');
+  await expect(page.getByTestId('team-member').first()).toContainText('Paused');
+  await expect(page.getByTestId('team-renew')).toHaveText('Continue the team');
+  await page.getByTestId('team-renew').tap();
+  await expect(page.getByRole('dialog', { name: 'Second factor' }))
+    .toContainText('The members may work until you end it. This needs your second factor.');
+  await page.getByTestId('team-factor-code').fill('123456');
+  await page.getByRole('button', { name: 'Confirm', exact: true }).tap();
+  await expect(page.getByTestId('team-renewed')).toHaveText('The team works until you end it.');
+  await expect(notice).toHaveCount(0);
+  expect(backend.renewals).toBe(1);
+  expect(backend.errors).toEqual([]);
+});
+
+test('the renewal names the chosen duration, and no number when the server does not name it', async ({ page }) => {
+  const backend = await mockBackend(page, 'ended', { duration: '30-days', verified: true });
+  await open(page);
+  await expect(page.getByTestId('team-renew')).toHaveText('Renew for 30 days');
+  await page.getByTestId('team-renew').tap();
+  await expect(page.getByTestId('team-renewed')).toHaveText('The permission is renewed for 30 days.');
+  Object.assign(backend, { state: 'ended', duration: undefined });
+  await page.reload();
+  await expect(page.getByTestId('team-renew')).toHaveText('Renew the permission');
 });
 
 test('a renewal that failed says so and can be repeated', async ({ page }) => {
@@ -365,6 +400,23 @@ for (const theme of ['light', 'dark'] as const) {
     await shoot('09-renewal-failed');
     await show('paused');
     await shoot('10-paused');
+    Object.assign(backend, { duration: 'until-ended', verified: false });
+    await show('partly-idle');
+    await shoot('10-some-members-paused');
+    await show('idle', false);
+    await shoot('10-paused-after-30-days-without-the-right');
+    await show('idle');
+    await shoot('10-paused-after-30-days');
+    await page.getByTestId('team-renew').tap();
+    await expect(page.getByTestId('team-factor-code')).toBeVisible();
+    await shoot('10-until-ended-second-factor');
+    await page.getByTestId('team-factor-code').fill('123456');
+    await page.getByRole('button', { name: 'Confirm', exact: true }).tap();
+    await expect(page.getByTestId('team-renewed')).toBeVisible();
+    await shoot('10-until-ended-continued');
+    backend.duration = '30-days';
+    await show('ended');
+    await shoot('10-renew-for-30-days');
     await show('working');
     await page.getByTestId('team-goal').first().getByRole('link').tap();
     await expect(page.getByTestId('team-step')).toHaveCount(4);

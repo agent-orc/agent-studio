@@ -379,7 +379,8 @@ lives in `features/mobile/`:
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   two details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  for every state are in `models/team-brief.ts`, and those of the renewal follow
+  `team.permissionDuration`. "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
