@@ -13,6 +13,7 @@ that origin.
 |---|---|---|
 | Task or epic card | `/?task=AGT-1234` | Public task key |
 | All Projects Board | `/#/board` | Global workspace scope |
+| Workspaces | `/#/workspaces` | Every registry workspace, independent of the header's workspace scope |
 | Activity Feed | `/#/feed` | Global workspace scope |
 | Decisions | `/#/decisions` | Global workspace scope with optional view suffix |
 | Dossier overview | `/#/workbenches[?<document-view-query>]` | Global workspace scope plus optional view state |

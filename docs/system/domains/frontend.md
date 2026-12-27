@@ -166,6 +166,21 @@ project, applies no filter. Opening a project makes its workspace the scope.
 Facts without a project (installation, hosts, quota, change records) stay in
 every scope. A new view with workspace-wide data reads through the same service.
 
+The Workspaces page (`#/workspaces`, `features/work-area/work-workspaces`,
+AGT-5561) is the one view that ignores the scope: it shows every workspace of
+`ProjectLookupService.workspaceList()` as a tile and labels the chosen one
+"Current". The workspace name in the header opens it, the arrow beside the name
+opens the workspace menu, and below 768 px the navigation lists it. Card
+figures come from `TaskService.grouped()` through `projectWorkTable`; running
+is the In Progress and Auto review lanes. `withUnloadedCards` (`models/work-lanes.ts`)
+adds the cards the board feed names only in `laneReferences`, because the feed
+carries just the newest 20 completed cards. Open decisions count the decision
+cards the feed carries. Goals are read per project, and one failed project
+read shows "Goals not available" in that tile. An open goal is any goal that is
+not draft, rejected, achieved, closed or dropped; `problemCount` of the goal
+list tells which have a problem. A tile's name opens the Overview and its
+decisions number opens Needs decision, each after choosing the workspace.
+
 With All projects, Progress & Story (`#/progress`), Wiki (`#/wiki`), Goals
 (`#/workspace/team/goals`) and Insights (`#/insights`) open their
 workspace-wide form instead of the first project (AGT-5116). They read the
