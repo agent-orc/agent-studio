@@ -108,6 +108,20 @@ public sealed class GreenDeployReleasePolicyTests : IDisposable
     }
 
     [Fact]
+    public void A_full_window_run_does_not_clear_a_red_nightly_run_whose_nightly_suite_it_never_ran()
+    {
+        var red = Run("nightly", "red", 0) with { SuiteSelection = new(["backend", "crash-matrix"], [], []) };
+        var window = Run("window", "green", 0) with { StartedAtUtc = At.AddHours(1) };
+        var nightly = red with { Status = "green", StartedAtUtc = At.AddHours(2) };
+        Assert.Equal(FullCheckStatus.Red, FullCheckEvidence.PostMerge(State(red, window), Commit)!.Status);
+        var redWindow = window with { Status = "red", StartedAtUtc = At.AddMinutes(30) };
+        Assert.Equal(FullCheckStatus.Red, FullCheckEvidence.PostMerge(State(red, redWindow, window), Commit)!.Status);
+        Assert.Equal(FullCheckStatus.Green, FullCheckEvidence.PostMerge(State(red, window, nightly), Commit)!.Status);
+        Assert.Equal(FullCheckStatus.Green,
+            FullCheckEvidence.PostMerge(State(red with { SuiteSelection = window.SuiteSelection }, window), Commit)!.Status);
+    }
+
+    [Fact]
     public void The_batch_gate_counts_only_a_final_verdict_of_the_full_suite_on_the_same_commit()
     {
         var pass = new BatchGateBaseVerdict("alpha", Commit, "digest", "pass", null, "", "", At, BatchGateBaseCheckSources.FullSuite);

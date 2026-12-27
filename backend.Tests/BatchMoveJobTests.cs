@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using AgentStudio.Review;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 using Xunit;
 
@@ -142,6 +145,60 @@ public sealed class BatchMoveJobTests : IDisposable
         Assert.Equal(1, completed.Failed);
         Assert.Equal(["moved", "conflict", "moved"], completed.Results.Select(result => result.Status).ToArray());
         Assert.Equal("simulated collision", completed.Results[1].Message);
+    }
+
+    [Fact]
+    public async Task Keyed_card_with_a_live_run_needs_an_intent_and_revoke_stops_the_run()
+    {
+        // AGT-5439: the claim files the run under the visible key, not the storage key.
+        const string id = "keyed-batch";
+        const string key = "AGT-5439";
+        await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["WatchPaths:0:Name"] = "batch-job-test",
+                    ["WatchPaths:0:Path"] = _watchPath,
+                    ["WatchPaths:0:RootPath"] = _watchPath,
+                    ["TaskRepository"] = _taskRepository,
+                }));
+            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+        });
+        // Start the host first: its startup may relocate or re-key cards that already exist.
+        var index = factory.Services.GetRequiredService<TaskIndexCache>();
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, id);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id, key, title = "Keyed batch card", state = TaskStates.Progress, order = 1, agent = "codex",
+        }));
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), "Brief");
+        index.ForceRefresh();
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var attempt = authority.AcquireRun(key, "repo", null, "runner-a", "host-a", 120, "claim").RunAttempt!;
+        var executor = factory.Services.GetRequiredService<IBatchMoveItemExecutor>();
+        var item = new BatchMoveItem { JobId = id, WatchPath = _watchPath, TargetState = TaskStates.Ready };
+
+        var refused = await executor.ExecuteAsync(item, default, "human:owner");
+
+        Assert.Equal("rejected", refused.Status);
+        Assert.Equal("run-intent-required", refused.Message);
+        Assert.Equal(TaskStates.Progress, scanner.FindJob(id, _watchPath)!.State);
+        Assert.Equal(AttemptLifecycleState.Leased, authority.GetRun(attempt.AttemptId)!.State);
+
+        var moved = await executor.ExecuteAsync(item with { RunIntent = "revoke" }, default, "human:owner");
+
+        Assert.Equal("moved", moved.Status);
+        var card = scanner.FindJob(id, _watchPath)!;
+        Assert.Equal(TaskStates.Ready, card.State);
+        var run = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Superseded, run.State);
+        Assert.Equal("operator-revoked", run.TerminalOutcome);
+        Assert.Equal(attempt.AttemptId, Assert.Single(factory.Services.GetRequiredService<TimelineLog>()
+            .ReadAll(card.FolderPath), entry => entry.Kind == TimelineEventKinds.RunAttemptRevoked).RunId);
     }
 
     private sealed class GatedExecutor : IBatchMoveItemExecutor

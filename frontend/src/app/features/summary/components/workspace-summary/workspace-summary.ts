@@ -1,3 +1,4 @@
+import { TooltipDirective } from 'coding-agent-chat/shared';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
   ChangeDetectionStrategy,
@@ -12,6 +13,7 @@ import { DatePipe } from '@angular/common';
 
 import { TaskService } from '../../../../services/task.service';
 import type { ExecutiveSummaryResponse } from '../../models/executive-summary.model';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 const STORAGE_WINDOW_KEY = 'workspaceSummary.windowHours';
 
@@ -36,7 +38,7 @@ const WINDOW_OPTIONS: { hours: number; label: string; testId: string }[] = [
 @Component({
   selector: 'app-workspace-summary',
   standalone: true,
-  imports: [SegmentedControlComponent, DatePipe],
+  imports: [TooltipDirective, IconComponent, SegmentedControlComponent, DatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-summary.html',
   styleUrl: './workspace-summary.scss',

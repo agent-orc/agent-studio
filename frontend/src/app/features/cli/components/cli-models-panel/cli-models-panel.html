@@ -86,7 +86,7 @@
                 [attr.data-testid]="'cli-models-toggle-' + g.cliType"
                 (click)="toggle(g.cliType)">
           <app-disclosure-marker [open]="isExpanded(g.cliType)" [size]="10" />
-          <span class="cli-models__icon" aria-hidden="true">{{ g.icon }}</span>
+          <app-icon class="cli-models__icon" [name]="g.icon" />
           <span class="cli-models__name">{{ g.label }}</span>
           <span class="cli-models__count">{{ g.models.length }} model{{ g.models.length === 1 ? '' : 's' }}</span>
           <span class="cli-models__summary">

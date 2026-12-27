@@ -63,14 +63,21 @@ public sealed class FullCheckEvidence(ProjectRegistry projects, PostMergeRunStor
 
     internal static FullCheckFact? PostMerge(PostMergeProjectState state, string commit)
     {
-        FullCheckFact? check = null;
+        PostMergeRunRecord? green = null;
+        var red = new List<PostMergeRunRecord>();
         foreach (var run in state.Runs.Where(run => Same(run.TipSha, commit)).OrderBy(run => run.StartedAtUtc))
         {
-            if (run.Status == "red") check = new(Name(run), FullCheckStatus.Red);
-            else if (run.Status == "green" && IsFull(run)) check = new(Name(run), FullCheckStatus.Green);
+            if (run.Status == "red") red.Add(run);
+            else if (run.Status == "green" && IsFull(run))
+            {
+                green = run;
+                red.RemoveAll(earlier => Repeats(run, earlier));
+            }
         }
-        return check ?? (state.ActiveRun is { } active && Same(active.TipSha, commit)
-            ? new(Name(active), FullCheckStatus.Unfinished) : null);
+        if (red.Count > 0) return new(Name(red[^1]), FullCheckStatus.Red);
+        if (green is not null) return new(Name(green), FullCheckStatus.Green);
+        return state.ActiveRun is { } active && Same(active.TipSha, commit)
+            ? new(Name(active), FullCheckStatus.Unfinished) : null;
     }
 
     internal static FullCheckFact? BatchGate(IEnumerable<BatchGateBaseVerdict> verdicts, string commit)
@@ -105,6 +112,14 @@ public sealed class FullCheckEvidence(ProjectRegistry projects, PostMergeRunStor
 
     private static bool IsFull(PostMergeRunRecord run)
         => run.Kind == "nightly" || run.SuiteSelection is { OmittedSuites.Count: 0 };
+
+    /// <summary>
+    /// Whether a green run answers a red one: it ran every suite the red run selected.
+    /// A merge window never runs a nightly suite and does not list it as omitted.
+    /// </summary>
+    private static bool Repeats(PostMergeRunRecord green, PostMergeRunRecord red)
+        => red.SuiteSelection is not { } selection
+            || !selection.SelectedSuites.Except(green.SuiteSelection?.SelectedSuites ?? [], StringComparer.Ordinal).Any();
 
     private static string Name(PostMergeRunRecord run) => run.Kind == "nightly" ? "nightly post-merge run" : "post-merge run";
 
