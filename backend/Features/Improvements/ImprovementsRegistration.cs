@@ -14,6 +14,8 @@ internal static class ImprovementsRegistration
             hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "improvement-losses"),
             provider.GetRequiredService<ILogger<ImprovementLossStore>>()));
         registrations.AddSingleton<ImprovementLossService>();
+        registrations.AddSingleton<ImprovementLiveTimes>();
+        registrations.AddSingleton<ImprovementEffectService>();
         if (!publicDemoExecutionProfile && !underTestHost)
             registrationOrder.Add(285, () => registrations.AddHostedService<ImprovementLossRecorder>());
     }

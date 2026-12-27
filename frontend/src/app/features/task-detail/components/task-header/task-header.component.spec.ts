@@ -286,6 +286,19 @@ describe('TaskHeaderComponent - pager and lane', () => {
     expect(runActivityTone('later-kind')).toBe('neutral');
   });
 
+  it('shows no running host while the run waits for a sign-in (AGT-5481)', async () => {
+    const executionLocation = { state: 'remote-running', executionKind: 'remote', runnerId: 'runner-berlin' } as TaskInfo['executionLocation'];
+    const tone = (element: Element | null) => element?.querySelector('[data-tone]')?.getAttribute('data-tone');
+    const working = await build({ info: info({ state: '3-progress', executionLocation }) });
+    expect(tone(query(working, 'studio-execution-location'))).toBe('running');
+    TestBed.resetTestingModule();
+    const waiting = await build({ info: info({
+      state: '3-progress', executionLocation,
+      liveStatus: { queue: { kind: 'runner', state: 'capacity-wait' } } as TaskInfo['liveStatus'],
+    }) });
+    expect(tone(query(waiting, 'studio-execution-location'))).toBe('neutral');
+  });
+
   it('hides the execution-location badge while nothing is executing', async () => {
     const fixture = await build({
       info: info({ executionLocation: { state: 'no-active-execution' } as TaskInfo['executionLocation'] }),

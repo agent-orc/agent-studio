@@ -620,7 +620,6 @@
     "src/app/features/shell/components/status-bar/status-bar-host-load.ts#StatusBarLoadCorrelation",
     "src/app/features/shell/components/status-bar/status-bar-host-load.ts#StatusBarLoadTone",
     "src/app/features/shell/components/status-bar/status-bar-host-load.ts#StatusBarPlaneHostSlots",
-    "src/app/features/shell/components/status-bar/status-bar-host-load.ts#StatusBarPlaneSlots",
     "src/app/features/shell/components/status-bar/status-bar-host-load.ts#StatusBarSlotsByRole",
     "src/app/features/structure/live/live-structure.facts.ts#LiveFactLevel",
     "src/app/features/structure/live/live-structure.facts.ts#LiveGapKind",

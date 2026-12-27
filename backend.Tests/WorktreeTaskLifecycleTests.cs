@@ -871,6 +871,52 @@ public sealed class WorktreeTaskLifecycleTests : IDisposable
         return new GitService(NullLogger<GitService>.Instance, scanner, config);
     }
 
+    [Fact]
+    public void Recursive_delete_removes_nested_folders_without_write_permission()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(_tempDir, "read-only-tree");
+        var nested = Directory.CreateDirectory(Path.Combine(root, "nested")).FullName;
+        File.WriteAllText(Path.Combine(root, "file.txt"), "x");
+        File.WriteAllText(Path.Combine(nested, "file.txt"), "x");
+        File.SetUnixFileMode(nested, ReadOnlyDirectoryMode);
+        File.SetUnixFileMode(root, ReadOnlyDirectoryMode);
+
+        WorktreeDirectoryCleanup.DeleteDirectoryWithoutFollowingReparsePoints(root);
+
+        Assert.False(Directory.Exists(root));
+    }
+
+    [Fact]
+    public void Recursive_delete_removes_a_link_and_leaves_its_read_only_target_unchanged()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateDirectory(Path.Combine(_tempDir, "tree-with-link")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(_tempDir, "outside")).FullName;
+        var outsideFile = Path.Combine(outside, "file.txt");
+        File.WriteAllText(outsideFile, "keep");
+        File.SetUnixFileMode(outside, ReadOnlyDirectoryMode);
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(root, "link"), outside);
+
+            WorktreeDirectoryCleanup.DeleteDirectoryWithoutFollowingReparsePoints(root);
+
+            Assert.False(Directory.Exists(root));
+            Assert.Equal("keep", File.ReadAllText(outsideFile));
+            Assert.Equal(ReadOnlyDirectoryMode, File.GetUnixFileMode(outside));
+        }
+        finally
+        {
+            File.SetUnixFileMode(outside, ReadOnlyDirectoryMode | UnixFileMode.UserWrite);
+        }
+    }
+
+    private const UnixFileMode ReadOnlyDirectoryMode =
+        UnixFileMode.UserRead | UnixFileMode.UserExecute
+        | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+        | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
     private static TaskScannerService BuildScanner(string repo)
         => BuildScanner(BuildConfig(repo));
 

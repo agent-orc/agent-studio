@@ -36,6 +36,8 @@ select {
 .waiting-panel {
   @include m.deck-panel(0);
 
+  --first-load-inset: 0 var(--studio-spacing-3) var(--studio-spacing-3);
+
   min-width: 0;
 }
 

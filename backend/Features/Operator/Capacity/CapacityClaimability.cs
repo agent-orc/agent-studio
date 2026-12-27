@@ -128,8 +128,9 @@ internal static class CapacityClaimability
         if (dispatch is { Admit: false })
             blocks.Add(new("dispatch-rule", dispatch.Reason));
         // AGT-4774: an admitting dispatch plan does not know that the lease
-        // authority refuses this card until its earlier completion settles.
-        else if (task.RemoteDispatchRejection is { IsCompletionPending: true } pending
+        // authority refuses this card until its earlier completion settles, or
+        // that the hosts have no free Codex sign-in for it (AGT-5481).
+        else if (task.RemoteDispatchRejection is { } pending && (pending.IsCompletionPending || pending.IsSignInWait)
             && pending.RejectedAtUtc >= task.EnteredLaneAt)
             blocks.Add(new("dispatch-rule", $"Last claim refusal: {pending.Code}: {pending.Reason}"));
         else if (dispatch is null && task.RemoteDispatchRejection is { } rejection && rejection.RejectedAtUtc >= task.EnteredLaneAt)

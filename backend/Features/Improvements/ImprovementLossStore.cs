@@ -30,14 +30,15 @@ public sealed class ImprovementLossStore(string root, ILogger<ImprovementLossSto
         DeleteBefore(day.AddDays(-RetentionDays));
     }
 
-    public ImprovementLossList? Read(string projectId, DateOnly day) => ReadFile(PathFor(projectId, day), out _);
+    public ImprovementLossList? Read(string projectId, DateOnly day) => Read(projectId, day, out _);
 
     /// <summary>
-    /// True when the day has no list that a write could destroy: no file, or one
-    /// with broken content. A file that cannot be opened may hold a good list.
+    /// <paramref name="inaccessible"/> is true when the file exists but cannot be
+    /// read now. It may hold a good list, so a caller must not overwrite it or
+    /// store a result that takes the list for missing.
     /// </summary>
-    public bool CanWrite(string projectId, DateOnly day)
-        => ReadFile(PathFor(projectId, day), out var inaccessible) is null && !inaccessible;
+    public ImprovementLossList? Read(string projectId, DateOnly day, out bool inaccessible)
+        => ReadFile(PathFor(projectId, day), out inaccessible);
 
     /// <summary>The newest readable list, or null when the project has none.</summary>
     public ImprovementLossList? ReadNewest(string projectId)

@@ -26,6 +26,8 @@ export type {
   ChatQuestionAnswer,
   ChatActionResponse,
   ChatRecipientResponse,
+  ChatOpinionAccepted,
+  ChatOpinionPreview,
   OrchestratorChatTurnAccepted,
   OrchestratorChatTurnEventPage,
   OrchestratorChatFollowUpList,

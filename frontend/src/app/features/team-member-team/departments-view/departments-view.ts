@@ -4,6 +4,8 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, ou
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ProjectLookupService } from '../../../services/project-lookup.service';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { teamMemberWakeLabels, type DepartmentStatus, type TeamMemberReport, type TeamMemberWake } from '../team-member-team-view/team-member-team.model';
@@ -25,7 +27,7 @@ const statusTones: Record<DepartmentStatus, StatusTone> = { good: 'success', wat
 
 @Component({
   selector: 'app-departments-view',
-  imports: [DatePipe, DecimalPipe, DepartmentSeriesComponent, DisclosureMarkerComponent,
+  imports: [DatePipe, DecimalPipe, DepartmentSeriesComponent, DisclosureMarkerComponent, FirstLoadComponent,
     LoadingSurfaceComponent, TeamMemberReportContentComponent, StatusIndicatorComponent],
   templateUrl: './departments-view.html',
   styleUrl: './departments-view.scss',
@@ -51,6 +53,8 @@ export class DepartmentsViewComponent {
   }));
   protected readonly revision = signal(0);
   private readonly http = inject(HttpClient);
+  /** AGT-5403: no project is only a fact once the registry answered. */
+  protected readonly registry = inject(ProjectLookupService).registryRead;
 
   constructor() {
     effect(onCleanup => {

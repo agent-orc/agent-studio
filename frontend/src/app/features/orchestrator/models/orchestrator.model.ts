@@ -240,11 +240,87 @@ export interface OrchestratorChatTurn {
   memberRole?: string | null;
   /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
   recipientReason?: string | null;
+  /** The position a member's answer takes (AGT-5103). */
+  verdict?: ChatVerdict | null;
+  /** The second-opinion exchange this turn answers for (AGT-5103). */
+  opinion?: ChatOpinionLink | null;
   /**
    * AGT-5102: on a member reply, the handover it offers; on a user turn, the
    * handover the person confirmed with that message.
    */
   handover?: ChatHandover | null;
+}
+
+/** Verdict of a member's answer, from its fenced `studio-verdict` block (backend `ChatVerdict`). */
+export interface ChatVerdict {
+  position: string;
+  stance: 'yes' | 'no' | 'conditional';
+  optionId?: string | null;
+}
+
+/** `turns` is the count of member turns the exchange reached with this one. */
+interface ChatOpinionLink {
+  /** A `notice` says why an exchange started no turn. */
+  role: 'second-opinion' | 'dispute' | 'notice';
+  questionTurnId: string;
+  decisionId?: string | null;
+  turns: number;
+}
+
+/** Answer of `POST .../orchestrator-chat/opinions/preview`: nothing has started yet. */
+export interface ChatOpinionPreview {
+  member: ChatRecipientMember | null;
+  giver: ChatRecipientMember | null;
+  disputeDecider: ChatRecipientMember | null;
+  minTurns: number;
+  maxTurns: number;
+  /** Null when a member's model has no known price. */
+  estimatedCost: { min: number; max: number; currency: string } | null;
+  /** Why no second opinion can start here. */
+  unavailable?: string | null;
+}
+
+/** `turnId` is the streamed first answer of an `ask`; `notice` says why no turn started. */
+export interface ChatOpinionAccepted {
+  contextKey: string;
+  decisionId: string | null;
+  turnId?: string | null;
+  notice?: string | null;
+}
+
+export interface ChatOpinionAnswer {
+  role: string;
+  turnId: string | null;
+  member: ChatRecipientMember | null;
+  text: string;
+  status: 'running' | 'done' | 'failed';
+  blind: boolean;
+  verdict: ChatVerdict | null;
+}
+
+/** One second-opinion exchange, projected from its decision record (backend `ChatOpinionGroup`). */
+export interface ChatOpinionGroup {
+  decisionId: string;
+  /** `proposal`: the coordinator asked for the second opinion on a proposed action. */
+  kind: 'answer' | 'proposal';
+  questionTurnId: string;
+  answerTurnId: string;
+  question: string;
+  at: string;
+  /** `interrupted` exchanges continue from their recorded steps when asked again. */
+  state: 'running' | 'interrupted' | 'done';
+  opinions: ChatOpinionAnswer[];
+  outcome: 'pending' | 'agree' | 'dissent';
+  decision: ChatOpinionAnswer | null;
+  choice: string | null;
+  options: { id: string; label: string }[];
+  expectedSteps: number;
+  minTurns: number;
+  maxTurns: number;
+  canOverride: boolean;
+  notice?: string | null;
+  /** `replaces` is null when the members had left the decision to the owner. */
+  overridden?: { choice: string; reason: string; at: string; lessonRecorded: boolean; replaces?: string | null } | null;
 }
 
 /** A handover between team members (backend `OrchestratorChatHandoverDto`). Handles keep their leading `@`. */
@@ -439,7 +515,9 @@ export interface OrchestratorChatTurnStreamEvent {
     /** A follow-up handed to the turn changed state; `stepId` is its id, `status` the state. */
     | 'follow-up.updated'
     /** AGT-5165: the turn stored an artifact version; the label reads "wrote <name>/v<N>". */
-    | 'artifact.version' | 'steering.message';
+    | 'artifact.version' | 'steering.message'
+    /** AGT-5103: a second-opinion exchange changed; `turnId` is its decision id and `seq` is 0. */
+    | 'opinion.updated';
   contextKey: string;
   turnId: string;
   seq: number;
@@ -496,6 +574,8 @@ export interface OrchestratorChatModelOverride {
 }
 
 export interface StudioChatTurnMetadata {
+  /** How the turn ended, for example `stopped`; absent on older turns. */
+  status?: string | null;
   model?: string | null;
   effort?: string | null;
   providerThreadId?: string | null;
@@ -606,6 +686,8 @@ export interface OrchestratorChatAttachment {
 export interface OrchestratorChatResponse {
   project: string;
   turns: OrchestratorChatTurn[];
+  /** Second-opinion exchanges of the context (AGT-5103). */
+  opinionGroups?: ChatOpinionGroup[] | null;
   executionContext?: ChatExecutionContext | null;
   executionReadiness?: ChatExecutionReadiness | null;
 }

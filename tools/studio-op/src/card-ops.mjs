@@ -291,6 +291,32 @@ export const cardCommands = {
     },
   },
 
+  // AGT-5422: the loss of "where the time goes" a card should reduce, and its target.
+  improvement: {
+    summary: 'improvement KEY --loss LOSS --target MINUTES | --clear: name the loss a card should reduce, or remove it.',
+    spec: { project: 'string', loss: 'string', target: 'string', clear: 'boolean' },
+    async run(ctx, positionals, options) {
+      const usageLine = 'improvement KEY --loss LOSS --target MINUTES | improvement KEY --clear [--project NAME]';
+      const key = key1(positionals, usageLine);
+      if (options.clear) {
+        if (options.loss !== undefined || options.target !== undefined) throw usage('unexpected-option', '--clear takes no --loss or --target.');
+        const answer = await cardWrite(ctx, key, options.project, 'DELETE', '/improvement');
+        return { data: { key, improvement: null, answer }, text: `${key} no longer names a loss.` };
+      }
+      const lossKey = options.loss?.trim();
+      if (!lossKey || !options.target?.trim()) throw usage('missing-option', usageLine);
+      const targetMinutesPerCard = Number(options.target);
+      if (!Number.isFinite(targetMinutesPerCard) || targetMinutesPerCard < 0)
+        throw usage('invalid-option', '--target must be a number of minutes per finished card, zero or more.');
+      const answer = await cardWrite(ctx, key, options.project, 'PUT', '/improvement', { lossKey, targetMinutesPerCard });
+      const improvement = answer?.improvement ?? { lossKey, targetMinutesPerCard };
+      const start = improvement.startMinutesPerCard ?? null;
+      return { data: { key, improvement, answer },
+        text: `${key} should reduce ${improvement.lossKey} to ${improvement.targetMinutesPerCard} minutes per card`
+          + (start === null ? '; no measured start value yet.' : `; it was ${start} on ${improvement.startDay}.`) };
+    },
+  },
+
   brief: {
     summary: 'brief KEY: print the brief; --file F replaces it and prints a short diff (refused while a run is live).',
     spec: { project: 'string', file: 'string' },

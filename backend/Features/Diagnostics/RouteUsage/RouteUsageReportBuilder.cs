@@ -56,6 +56,8 @@ public static class RouteUsageMarks
         ("PUT", "/api/tasks/AGT-1/short-version"),
         ("PUT", "/api/tasks/AGT-1/route"),
         ("PUT", "/api/tasks/AGT-1/exclusive"),
+        ("PUT", "/api/tasks/AGT-1/improvement"),
+        ("DELETE", "/api/tasks/AGT-1/improvement"),
         ("POST", "/api/tasks/AGT-1/prompt/append"),
         ("PUT", "/api/tasks/AGT-1/cli-type"),
         ("PUT", "/api/tasks/AGT-1/model"),

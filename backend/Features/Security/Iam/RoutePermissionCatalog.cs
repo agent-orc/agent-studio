@@ -544,6 +544,9 @@ public static class RoutePermissionCatalog
             "/api/runner/workbench:{}/{}/orchestrator-chat/proposals/**",
             "/api/runner/project:{}/orchestrator-chat/actions", "/api/runner/task:{}/{}/orchestrator-chat/actions",
             "/api/runner/workbench:{}/{}/orchestrator-chat/actions",
+            // AGT-5103: second opinions; the override also checks for the Owner in its handler.
+            "/api/runner/project:{}/orchestrator-chat/opinions/**", "/api/runner/task:{}/{}/orchestrator-chat/opinions/**",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/opinions/**",
             "/api/orchestrator/**");
 
         // --- Cards ---------------------------------------------------------
@@ -566,7 +569,9 @@ public static class RoutePermissionCatalog
             // AGT-4782: an operator park holds a card in its lane, like a move to Backlog did.
             "park", "unpark",
             // AGT-5029: the operator mark "run alone in this project".
-            "exclusive");
+            "exclusive",
+            // AGT-5422: the loss a card should reduce and its target.
+            "improvement");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");

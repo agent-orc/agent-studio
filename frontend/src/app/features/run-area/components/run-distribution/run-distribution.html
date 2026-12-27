@@ -15,7 +15,7 @@
       }
       <span class="run-dim" data-testid="distribution-mode-description">{{ modeDescription(current) }}</span>
     } @else {
-      <span class="run-dim">{{ modeRead().state === 'loading' ? 'Loading…' : 'The mode could not be read.' }}</span>
+      <app-first-load [read]="modeRead" kind="list" label="distribution mode"><span class="run-dim">Not reported</span></app-first-load>
     }
   </div>
 
@@ -31,147 +31,155 @@
 
   <section class="run-panel run-panel--flush" data-testid="distribution-windows" aria-labelledby="dist-windows-title">
     <header class="run-panel__head">
-      <h3 class="run-panel__title" id="dist-windows-title">Provider windows<span class="run-count">{{ windows().length }}</span></h3>
+      <h3 class="run-panel__title" id="dist-windows-title">Provider windows@if (outlookRead.loadedAt() !== null) {<span class="run-count">{{ windows().length }}</span>}</h3>
       <p class="run-panel__sub">State as the latest round read it</p>
     </header>
-    @if (windows().length) {
-      <div class="run-table-wrap">
-        <table class="run-table">
-          <thead>
-            <tr>
-              <th scope="col">Window</th><th scope="col" class="run-num">Used</th><th scope="col" class="run-num">Cap</th>
-              <th scope="col">Reset</th><th scope="col" class="run-num">Hours left</th><th scope="col">State</th>
-              <th scope="col" class="run-num">Unused at reset</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of windows(); track row.key) {
-              <tr data-testid="distribution-window-row">
-                <td><span class="run-strong">{{ row.provider }}</span> {{ row.window }}
-                  @if (row.account) { <div class="run-dim run-mono">{{ row.account }}</div> }</td>
-                <td class="run-num">{{ pct(row.usedPct) }}</td>
-                <td class="run-num">{{ pct(row.capPct) }}</td>
-                <td class="run-nowrap">{{ utc(row.resetAt) || '—' }}</td>
-                <td class="run-num">{{ hours(row.hoursLeft) }}</td>
-                <td><app-status-indicator [tone]="stateTone(row.state)" [label]="stateLabel(row.state)" /></td>
-                <td class="run-num">{{ points(row.unusedAtReset) }}</td>
+    <app-first-load [read]="outlookRead" kind="list" label="provider windows">
+      @if (windows().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead>
+              <tr>
+                <th scope="col">Window</th><th scope="col" class="run-num">Used</th><th scope="col" class="run-num">Cap</th>
+                <th scope="col">Reset</th><th scope="col" class="run-num">Hours left</th><th scope="col">State</th>
+                <th scope="col" class="run-num">Unused at reset</th>
               </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    } @else {
-      <p class="run-empty">{{ outlookRead().state === 'loading' ? 'Loading…' : outlookRead().state === 'failed' ? 'The quota outlook could not be read.' : 'No provider reports a quota window.' }}</p>
-    }
+            </thead>
+            <tbody>
+              @for (row of windows(); track row.key) {
+                <tr data-testid="distribution-window-row">
+                  <td><span class="run-strong">{{ row.provider }}</span> {{ row.window }}
+                    @if (row.account) { <div class="run-dim run-mono">{{ row.account }}</div> }</td>
+                  <td class="run-num">{{ pct(row.usedPct) }}</td>
+                  <td class="run-num">{{ pct(row.capPct) }}</td>
+                  <td class="run-nowrap">{{ utc(row.resetAt) || '—' }}</td>
+                  <td class="run-num">{{ hours(row.hoursLeft) }}</td>
+                  <td><app-status-indicator [tone]="stateTone(row.state)" [label]="stateLabel(row.state)" /></td>
+                  <td class="run-num">{{ points(row.unusedAtReset) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty">No provider reports a quota window.</p>
+      }
+    </app-first-load>
   </section>
 
   <section class="run-panel run-panel--flush" data-testid="distribution-moves" aria-labelledby="dist-moves-title">
     <header class="run-panel__head">
-      <h3 class="run-panel__title" id="dist-moves-title">Active moves<span class="run-count" data-testid="distribution-moves-count">{{ moves().length + stepMoves().length }}</span></h3>
+      <h3 class="run-panel__title" id="dist-moves-title">Active moves@if (movesRead.loadedAt() !== null) {<span class="run-count" data-testid="distribution-moves-count">{{ moves().length + stepMoves().length }}</span>}</h3>
       <p class="run-panel__sub">A card or review step returns to its own route at the end time</p>
     </header>
     <h4 class="dist-group">Cards</h4>
-    @if (moves().length) {
-      <div class="run-table-wrap">
-        <table class="run-table">
-          <thead>
-            <tr>
-              <th scope="col">Card</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Reason</th>
-              <th scope="col">Decision record</th><th scope="col">Expires</th><th scope="col"><span class="dist-sr">Action</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (move of moves(); track move.id) {
-              <tr data-testid="distribution-move-row" [attr.data-move-id]="move.id">
-                <td><a class="run-key" [href]="'#/tasks/' + move.cardKey">{{ move.cardKey }}</a><div class="run-dim">{{ move.project }}</div></td>
-                <td class="run-mono">{{ route(move.from) }}</td>
-                <td class="run-mono">{{ target(move) }}</td>
-                <td>{{ move.reason }}</td>
-                <td><a class="run-link" [href]="decisionHref(move.decisionRecordId)">{{ move.decisionRecordId }}</a></td>
-                <td class="run-nowrap">{{ utc(move.until) }}
-                  @if (move.endsAtUsedPct; as ceiling) { <div class="run-dim">or at {{ ceiling }} % used</div> }</td>
-                <td>
-                  <button type="button" class="dist-btn" data-testid="distribution-move-undo"
-                          [appPendingButton]="pendingMoves().has(move.id)" pendingLabel="Undoing…" [attr.aria-label]="'Undo the move of ' + move.cardKey"
-                          (click)="undoMove(move)">Undo</button>
-                </td>
+    <app-first-load [read]="activeRead" kind="list" label="active moves">
+      @if (moves().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead>
+              <tr>
+                <th scope="col">Card</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Reason</th>
+                <th scope="col">Decision record</th><th scope="col">Expires</th><th scope="col"><span class="dist-sr">Action</span></th>
               </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    } @else {
-      <p class="run-empty" data-testid="distribution-moves-empty">{{ activeRead().state === 'loading' ? 'Loading…' : activeRead().state === 'failed' ? 'The active moves could not be read.' : 'No card is moved.' }}</p>
-    }
+            </thead>
+            <tbody>
+              @for (move of moves(); track move.id) {
+                <tr data-testid="distribution-move-row" [attr.data-move-id]="move.id">
+                  <td><a class="run-key" [href]="'#/tasks/' + move.cardKey">{{ move.cardKey }}</a><div class="run-dim">{{ move.project }}</div></td>
+                  <td class="run-mono">{{ route(move.from) }}</td>
+                  <td class="run-mono">{{ target(move) }}</td>
+                  <td>{{ move.reason }}</td>
+                  <td><a class="run-link" [href]="decisionHref(move.decisionRecordId)">{{ move.decisionRecordId }}</a></td>
+                  <td class="run-nowrap">{{ utc(move.until) }}
+                    @if (move.endsAtUsedPct; as ceiling) { <div class="run-dim">or at {{ ceiling }} % used</div> }</td>
+                  <td>
+                    <button type="button" class="dist-btn" data-testid="distribution-move-undo"
+                            [appPendingButton]="pendingMoves().has(move.id)" pendingLabel="Undoing…" [attr.aria-label]="'Undo the move of ' + move.cardKey"
+                            (click)="undoMove(move)">Undo</button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty" data-testid="distribution-moves-empty">No card is moved.</p>
+      }
+    </app-first-load>
     <h4 class="dist-group dist-group--next">Review steps</h4>
-    @if (stepMoves().length) {
-      <ul class="dist-steps">
-        @for (move of stepMoves(); track move.id) {
-          <li class="dist-step" data-testid="distribution-step-row" [attr.data-move-id]="move.id">
-            <div class="dist-step__text">
-              <div><span class="run-strong">{{ stepLabel(move) }}</span>&ngsp;<span class="run-dim">{{ move.project }}</span></div>
-              <div class="run-mono">
-                <span class="dist-route">{{ move.from ? route(move.from) : 'not recorded' }}</span>&ngsp;→&ngsp;<span class="dist-route">{{ target(move) }}</span>
+    <app-first-load [read]="stepsRead" kind="list" label="moved review steps">
+      @if (stepMoves().length) {
+        <ul class="dist-steps">
+          @for (move of stepMoves(); track move.id) {
+            <li class="dist-step" data-testid="distribution-step-row" [attr.data-move-id]="move.id">
+              <div class="dist-step__text">
+                <div><span class="run-strong">{{ stepLabel(move) }}</span>&ngsp;<span class="run-dim">{{ move.project }}</span></div>
+                <div class="run-mono">
+                  <span class="dist-route">{{ move.from ? route(move.from) : 'not recorded' }}</span>&ngsp;→&ngsp;<span class="dist-route">{{ target(move) }}</span>
+                </div>
               </div>
-            </div>
-            <div class="dist-step__end">
-              <span class="run-nowrap">{{ utc(move.until) }}</span>
-              <button type="button" class="dist-btn" data-testid="distribution-step-undo"
-                      [appPendingButton]="pendingMoves().has(move.id)" pendingLabel="Undoing…"
-                      [attr.aria-label]="'Undo the move of ' + stepLabel(move) + ' in ' + move.project"
-                      (click)="undoStep(move)">Undo</button>
-            </div>
-          </li>
-        }
-      </ul>
-    } @else {
-      <p class="run-empty" data-testid="distribution-steps-empty">{{ stepsRead().state === 'loading' ? 'Loading…' : stepsRead().state === 'failed' ? 'The moved review steps could not be read.' : 'No review step is moved.' }}</p>
-    }
+              <div class="dist-step__end">
+                <span class="run-nowrap">{{ utc(move.until) }}</span>
+                <button type="button" class="dist-btn" data-testid="distribution-step-undo"
+                        [appPendingButton]="pendingMoves().has(move.id)" pendingLabel="Undoing…"
+                        [attr.aria-label]="'Undo the move of ' + stepLabel(move) + ' in ' + move.project"
+                        (click)="undoStep(move)">Undo</button>
+              </div>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="run-empty" data-testid="distribution-steps-empty">No review step is moved.</p>
+      }
+    </app-first-load>
   </section>
 
   <section class="run-panel run-panel--flush" data-testid="distribution-rounds" aria-labelledby="dist-rounds-title">
     <header class="run-panel__head">
-      <h3 class="run-panel__title" id="dist-rounds-title">Rounds<span class="run-count">{{ roundList().length }}</span></h3>
+      <h3 class="run-panel__title" id="dist-rounds-title">Rounds@if (roundsRead.loadedAt() !== null) {<span class="run-count">{{ roundList().length }}</span>}</h3>
       <p class="run-panel__sub">Newest first; undo a round to end all its moves</p>
     </header>
-    @if (roundList().length) {
-      <div class="run-table-wrap">
-        <table class="run-table">
-          <thead>
-            <tr>
-              <th scope="col">Round</th><th scope="col">Mode</th><th scope="col">Status</th>
-              <th scope="col" class="run-num">Applied</th><th scope="col" class="run-num">Refused</th>
-              <th scope="col">Decision record</th><th scope="col"><span class="dist-sr">Action</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (round of roundList(); track round.id) {
-              <tr data-testid="distribution-round-row" [attr.data-round-id]="round.id">
-                <td class="run-nowrap">{{ utc(round.at) }}<div class="run-dim">{{ round.trigger }}</div></td>
-                <td>{{ modeLabel(round.mode) }}</td>
-                <td><app-status-indicator [tone]="roundTone(round.status)" [label]="roundLabel(round.status)" />
-                  @if (round.detail) { <div class="run-dim">{{ round.detail }}</div> }</td>
-                <td class="run-num">{{ round.applied }} / {{ round.chosen }}</td>
-                <td class="run-num">{{ round.refused }}</td>
-                <td>
-                  @if (round.decisionRecordId) {
-                    <a class="run-link" [href]="decisionHref(round.decisionRecordId)">{{ round.decisionRecordId }}</a>
-                  } @else { <span class="run-dim">—</span> }
-                </td>
-                <td>
-                  @if (round.undoable) {
-                    <button type="button" class="dist-btn" data-testid="distribution-round-undo"
-                            [appPendingButton]="pendingRounds().has(round.id)" pendingLabel="Undoing…" [attr.aria-label]="'Undo round ' + round.id"
-                            (click)="undoRound(round.id)">Undo round</button>
-                  }
-                </td>
+    <app-first-load [read]="roundsRead" kind="list" label="rounds">
+      @if (roundList().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead>
+              <tr>
+                <th scope="col">Round</th><th scope="col">Mode</th><th scope="col">Status</th>
+                <th scope="col" class="run-num">Applied</th><th scope="col" class="run-num">Refused</th>
+                <th scope="col">Decision record</th><th scope="col"><span class="dist-sr">Action</span></th>
               </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    } @else {
-      <p class="run-empty">{{ roundsRead().state === 'loading' ? 'Loading…' : roundsRead().state === 'failed' ? 'The rounds could not be read.' : 'No round recorded yet.' }}</p>
-    }
+            </thead>
+            <tbody>
+              @for (round of roundList(); track round.id) {
+                <tr data-testid="distribution-round-row" [attr.data-round-id]="round.id">
+                  <td class="run-nowrap">{{ utc(round.at) }}<div class="run-dim">{{ round.trigger }}</div></td>
+                  <td>{{ modeLabel(round.mode) }}</td>
+                  <td><app-status-indicator [tone]="roundTone(round.status)" [label]="roundLabel(round.status)" />
+                    @if (round.detail) { <div class="run-dim">{{ round.detail }}</div> }</td>
+                  <td class="run-num">{{ round.applied }} / {{ round.chosen }}</td>
+                  <td class="run-num">{{ round.refused }}</td>
+                  <td>
+                    @if (round.decisionRecordId) {
+                      <a class="run-link" [href]="decisionHref(round.decisionRecordId)">{{ round.decisionRecordId }}</a>
+                    } @else { <span class="run-dim">—</span> }
+                  </td>
+                  <td>
+                    @if (round.undoable) {
+                      <button type="button" class="dist-btn" data-testid="distribution-round-undo"
+                              [appPendingButton]="pendingRounds().has(round.id)" pendingLabel="Undoing…" [attr.aria-label]="'Undo round ' + round.id"
+                              (click)="undoRound(round.id)">Undo round</button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty">No round recorded yet.</p>
+      }
+    </app-first-load>
   </section>
 </section>

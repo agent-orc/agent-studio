@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { catchError, map, of } from 'rxjs';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { firstLoad } from '../../../utils/first-load';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 
 /** The fields of `GET /api/usage/cockpit` the panel reads (the footer's usage snapshot). */
@@ -22,6 +24,7 @@ interface CapacityRead { readonly queuedCards?: readonly { readonly project: str
  */
 @Component({
   selector: 'app-work-capacity',
+  imports: [FirstLoadComponent],
   templateUrl: './work-capacity.html',
   styleUrl: './work-capacity.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,14 +32,11 @@ interface CapacityRead { readonly queuedCards?: readonly { readonly project: str
 export class WorkCapacityComponent {
   private readonly http = inject(HttpClient);
   private readonly scope = inject(WorkspaceScopeService);
-  protected readonly snapshot = toSignal(this.http.get<CockpitRead>('/api/usage/cockpit').pipe(
-    map(read => ({ read, failed: false })),
-    catchError(() => of({ read: null, failed: true })),
-  ), { initialValue: null });
-  protected readonly clis = computed(() => (this.snapshot()?.read?.clis ?? [])
+  protected readonly snapshot = firstLoad(this.http.get<CockpitRead>('/api/usage/cockpit'));
+  protected readonly clis = computed(() => (this.snapshot.value()?.clis ?? [])
     .map(cli => ({ cliId: cli.cliId, window: weeklyWindow(cli.windows) }))
     .filter((row): row is { cliId: string; window: QuotaWindow } => row.window !== null));
-  protected readonly slots = computed(() => (this.snapshot()?.read?.slots ?? [])
+  protected readonly slots = computed(() => (this.snapshot.value()?.slots ?? [])
     .filter(slot => slot.capacity !== null && slot.capacity > 0));
   private readonly capacity = toSignal(this.http.get<CapacityRead>('/api/operator/capacity').pipe(
     map(response => response?.queuedCards ?? []),

@@ -1,11 +1,11 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal, type Signal, type WritableSignal } from '@angular/core';
-import { BehaviorSubject, interval, merge } from 'rxjs';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal, type WritableSignal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { formatUtc, formatUtcTime } from '../../models/run-figures';
-import { readValue, refreshingRead, staleSince, type RunRead } from '../../models/run-read';
+import { FirstLoadComponent } from '../../../../components/first-load/first-load';
+import { combineReads, firstLoad, staleSince, type FirstLoadValue } from '../../../../utils/first-load';
 import {
   DISTRIBUTION_MODES, activeStepMoves, describeRoute, formatHours, formatPct, formatPoints, isDistributionMode, modeDescription, modeLabel,
   moveTarget, roundRows, roundStatusLabel, roundStatusTone, stepLabel, windowRows, windowStateLabel, windowStateTone,
@@ -29,24 +29,24 @@ const MODE_PATH = '/api/model-selection/policy/quota-distribution';
  */
 @Component({
   selector: 'app-run-distribution',
-  imports: [PendingButtonDirective, SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [FirstLoadComponent, PendingButtonDirective, SegmentedControlComponent, StatusIndicatorComponent],
   templateUrl: './run-distribution.html',
   styleUrl: './run-distribution.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RunDistributionComponent {
   private readonly http = inject(HttpClient);
-  /** Emits on open and after each undo; the minute interval adds the periodic refresh. */
-  private readonly reload = new BehaviorSubject<void>(undefined);
 
   protected readonly outlookRead = this.read<QuotaOutlookWindow[]>('/api/cli/quota/outlook');
   protected readonly activeRead = this.read<CardMove[]>('/api/quota-distribution/active');
   protected readonly stepsRead = this.read<StepMove[]>('/api/quota-distribution/step-moves');
   protected readonly roundsRead = this.read<DistributionRound[]>(`/api/quota-distribution/rounds?limit=${ROUND_LIMIT}`);
   protected readonly modeRead = this.read<DistributionModeState>(MODE_PATH);
+  /** The count of active moves adds both groups, so it needs both answers. */
+  protected readonly movesRead = combineReads(this.activeRead, this.stepsRead);
   /** The time of the oldest values shown while a refresh fails. */
   protected readonly stale = computed(() =>
-    staleSince([this.outlookRead(), this.activeRead(), this.stepsRead(), this.roundsRead(), this.modeRead()]));
+    staleSince([this.outlookRead, this.activeRead, this.stepsRead, this.roundsRead, this.modeRead]));
 
   /** Moves undone in this view; hidden at once, before the next read confirms it. */
   private readonly undone = signal<ReadonlySet<string>>(new Set());
@@ -55,24 +55,22 @@ export class RunDistributionComponent {
   protected readonly modePending = signal(false);
   protected readonly error = signal<string | null>(null);
 
-  private readonly rounds = computed(() => readValue(this.roundsRead()) ?? []);
-  protected readonly windows = computed(() => windowRows(readValue(this.outlookRead()) ?? [], this.rounds()));
+  private readonly rounds = computed(() => this.roundsRead.value() ?? []);
+  protected readonly windows = computed(() => windowRows(this.outlookRead.value() ?? [], this.rounds()));
   protected readonly moves = computed(() => {
     const undone = this.undone();
-    return (readValue(this.activeRead()) ?? [])
+    return (this.activeRead.value() ?? [])
       .filter(move => !undone.has(move.id))
       .sort((a, b) => a.until.localeCompare(b.until) || a.cardKey.localeCompare(b.cardKey, undefined, { numeric: true }));
   });
   protected readonly stepMoves = computed(() => {
     const undone = this.undone();
-    return activeStepMoves(readValue(this.stepsRead()) ?? []).filter(move => !undone.has(move.id));
+    return activeStepMoves(this.stepsRead.value() ?? []).filter(move => !undone.has(move.id));
   });
   protected readonly roundList = computed(() => roundRows(this.rounds()));
-  /** Keeps its identity when a refresh fails, so an old value never overwrites a later switch. */
-  private readonly modeState = computed(() => readValue(this.modeRead()));
-  /** The server's mode; a successful switch sets it until the next successful read. */
-  protected readonly mode = linkedSignal(() => this.modeState()?.mode ?? null);
-  protected readonly canChangeMode = computed(() => this.modeState()?.canChange === true);
+  /** The server's mode; a successful switch sets it until the next successful read; a failed one keeps it. */
+  protected readonly mode = linkedSignal(() => this.modeRead.value()?.mode ?? null);
+  protected readonly canChangeMode = computed(() => this.modeRead.value()?.canChange === true);
   protected readonly modeOptions: readonly SegmentedOption<DistributionMode>[] = DISTRIBUTION_MODES.map(mode => ({
     value: mode, label: modeLabel(mode), testid: `distribution-mode-${mode}`, tooltip: modeDescription(mode),
   }));
@@ -116,7 +114,7 @@ export class RunDistributionComponent {
       next: () => {
         this.undone.update(ids => new Set(ids).add(id));
         this.settle(this.pendingMoves, id);
-        this.reload.next();
+        this.reload();
       },
       error: (failure: unknown) => {
         this.settle(this.pendingMoves, id);
@@ -132,12 +130,12 @@ export class RunDistributionComponent {
     this.http.post<DistributionRound>(`/api/quota-distribution/rounds/${encodeURIComponent(id)}/undo`, {}).subscribe({
       next: () => {
         this.settle(this.pendingRounds, id);
-        this.reload.next();
+        this.reload();
       },
       error: (failure: unknown) => {
         this.settle(this.pendingRounds, id);
         this.error.set(`Could not undo round ${id}: ${reasonOf(failure)}.`);
-        this.reload.next();
+        this.reload();
       },
     });
   }
@@ -166,9 +164,14 @@ export class RunDistributionComponent {
     });
   }
 
-  /** Read on open, every minute and after each undo; a failed refresh keeps the last value. */
-  private read<T>(url: string): Signal<RunRead<T>> {
-    return refreshingRead(merge(this.reload, interval(REFRESH_MS)), this.http.get<T>(url));
+  /** After an undo the figures are read at once, not at the next minute. */
+  private reload(): void {
+    for (const read of [this.outlookRead, this.activeRead, this.stepsRead, this.roundsRead, this.modeRead]) read.retry();
+  }
+
+  /** Read on open and every minute; keeps the last value while a refresh runs or fails. */
+  private read<T>(url: string): FirstLoadValue<T> {
+    return firstLoad(this.http.get<T>(url), REFRESH_MS);
   }
 }
 
