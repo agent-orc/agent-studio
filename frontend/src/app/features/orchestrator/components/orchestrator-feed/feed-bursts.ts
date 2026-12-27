@@ -34,6 +34,12 @@ export interface FeedRow {
   readonly burst?: FeedBurst;
 }
 
+/**
+ * Characters of a shortened summary that decide its cause. The list cuts the
+ * summary at a fixed length, so card keys of different length move the cut.
+ */
+const SHORTENED_CAUSE_CHARS = 150;
+
 /** The summary of a card-scoped entry without the card it names. */
 export function feedCauseLabel(entry: OrchestratorLogEntry): string {
   let text = entry.summary ?? '';
@@ -49,7 +55,9 @@ export function feedCauseLabel(entry: OrchestratorLogEntry): string {
 /** Null when the entry never joins a burst. */
 export function feedCause(entry: OrchestratorLogEntry): string | null {
   if (!entry.jobId || !BURST_KINDS.has(entry.kind)) return null;
-  return [entry.kind, entry.topic, feedCauseLabel(entry)].join('\u0000');
+  const label = feedCauseLabel(entry);
+  const cause = entry.truncated && label.endsWith('…') ? label.slice(0, SHORTENED_CAUSE_CHARS) : label;
+  return [entry.kind, entry.topic, cause].join('\u0000');
 }
 
 /**
