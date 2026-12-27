@@ -1,5 +1,11 @@
 {
   "documented": {
+    "src/app/features/mobile/pages/decide/decide-question/decide-question.html": {
+      "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
+      "controls": [
+        "testid:'decide-option-' + option.id:checked"
+      ]
+    },
     "src/app/components/dossier-slice-link/dossier-slice-link.html": {
       "reason": "A card's document chip toggles a board-wide highlight, including other chips for the same document. The chip is separate from task navigation.",
       "controls": [

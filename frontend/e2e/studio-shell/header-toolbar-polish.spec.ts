@@ -14,8 +14,10 @@ import { openPane } from '../helpers/task-panes';
  *    primary "+ Add task") live in a single `studio-board-actions` flex row
  *    with an in-cluster separator before the primary, instead of loose
  *    whitespace-spaced buttons; and
- *  - the header actions (search, theme, Needs you, account) stay one grouped
- *    cluster. Project Chat moved to the sidebar Chat item (AGT-5019).
+ *  - the header actions (search, live state, Needs you, default model,
+ *    account) stay one grouped cluster on one row; the theme switch is an
+ *    entry of the account menu (AGT-5402). Project Chat moved to the sidebar
+ *    Chat item (AGT-5019).
  *
  * Visual deliverable: screenshots of the header region with the toggles in
  * both rest and active states, copied into the job's results/ folder by the
@@ -73,7 +75,7 @@ test.describe('Header toolbar polish', () => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await gotoBoard(page);
 
-    await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('studio-titlebar-account')).toBeVisible({ timeout: 20_000 });
 
     // Board cluster wrapper present with its controls inside it. (AGT-2035
     // removed the Full/Compact toggle along with the abolished card density,
@@ -91,11 +93,23 @@ test.describe('Header toolbar polish', () => {
     // The Lanes/Dossiers toggle exposes a pressed state so it reads as a switch.
     await expect(dossierToggle).toHaveAttribute('aria-pressed', /true|false/);
 
-    // Header actions are grouped together; Project Chat is a sidebar item now.
+    // Header actions are grouped together on one 48 px row; Project Chat is a sidebar item now.
     const titleActions = page.getByTestId('studio-titlebar-actions');
     await expect(titleActions).toBeVisible();
-    await expect(titleActions.getByTestId('studio-titlebar-theme')).toHaveCount(1);
-    await expect(titleActions.getByTestId('studio-global-search-trigger')).toHaveCount(1);
+    for (const id of ['studio-global-search-trigger', 'studio-attention-trigger', 'studio-titlebar-defaults', 'studio-titlebar-account']) {
+      await expect(titleActions.getByTestId(id), id).toHaveCount(1);
+    }
+    await expect(page.getByTestId('studio-titlebar-theme')).toHaveCount(0);
+    expect((await page.getByTestId('studio-titlebar').boundingBox())!.height).toBe(48);
+    const tops = await Promise.all(['studio-global-search-trigger', 'studio-attention-trigger', 'studio-titlebar-account']
+      .map(async id => { const box = (await page.getByTestId(id).boundingBox())!; return box.y + box.height / 2; }));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(4);
+    // The theme (light, dark, system) is reachable from the account menu.
+    await page.getByTestId('studio-titlebar-account').click();
+    for (const theme of ['light', 'dark', 'system']) {
+      await expect(page.getByTestId(`studio-account-menu-item-theme-${theme}`)).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('studio-nav-chat')).toBeVisible();
 
     // --- Screenshots: header region + clusters in rest state -------------

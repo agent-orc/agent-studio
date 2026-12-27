@@ -71,10 +71,7 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "team-member-call-failed");
         try
         {
-            var inputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : 12_000;
-            var outputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500;
-            if (lease.MaxInputTokens > inputLimit || lease.MaxOutputTokens > outputLimit ||
-                PromptOverrun(lease.Prompt, lease.MaxInputTokens))
+            if (ExceedsLimits(lease))
                 throw new InvalidDataException("team-member-ground-cap-exceeded");
             var seconds = Math.Min(lease.Investigation ? 900 : 300,
                 Math.Max(1, lease.TimeoutSeconds));
@@ -196,12 +193,16 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
         return null;
     }
 
-    internal static bool PromptOverrun(string prompt, int maxInput)
+    internal static bool ExceedsLimits(TeamMemberLeaseWire lease)
     {
-        var bytes = System.Text.Encoding.UTF8.GetByteCount(prompt);
-        var estimate = Math.Max((bytes + 1) / 2, prompt.Count(c => !char.IsLetterOrDigit(c)));
-        return estimate + Math.Max(256, estimate / 5) > maxInput;
+        var inputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : TeamMemberLeaseProtocol.SessionMaxInputTokens;
+        var outputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : TeamMemberLeaseProtocol.SessionMaxOutputTokens;
+        return lease.MaxInputTokens > inputLimit || lease.MaxOutputTokens > outputLimit ||
+            PromptOverrun(lease.Prompt, lease.MaxInputTokens);
     }
+
+    internal static bool PromptOverrun(string prompt, int maxInput)
+        => TeamMemberLeaseProtocol.EstimateInputTokens(prompt) > maxInput;
 
     private static async Task<string> PrepareInvestigationAsync(IReadOnlyList<string> repositories,
         string directory, CancellationToken ct)

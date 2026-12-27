@@ -117,6 +117,19 @@ describe('MobileRouteService', () => {
     expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
   });
 
+  it('replaces a sub-path without a new entry, so the in-app back still returns to the list', () => {
+    setHash('#/m/decide');
+    const route = create();
+    route.open('decide', ['one']);
+    const entries = window.history.length;
+    route.replace('decide', ['card|two']);
+    expect(route.subPath()).toEqual(['card|two']);
+    expect(window.history.length).toBe(entries);
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    route.up();
+    expect(back).toHaveBeenCalledOnce();
+  });
+
   describe('entry rule', () => {
     const phoneMedia = (query: string) => query.includes('pointer: coarse') || query.includes('max-width');
 

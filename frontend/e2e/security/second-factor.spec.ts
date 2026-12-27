@@ -148,7 +148,9 @@ test('Owner can inspect and revoke sessions and receives a new-session notice', 
   });
   await page.goto('/');
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
-  await page.getByTestId('session-manager-toggle').click();
+  // AGT-5402: Sessions is an entry of the desktop account menu.
+  await page.getByTestId('studio-titlebar-account').click();
+  await page.getByTestId('studio-account-menu-item-sessions').click();
   await expect(page.getByTestId('session-row')).toHaveCount(1);
   sessions.push({ id: 'new', device: 'Second browser', address: '192.0.2.11',
     createdAt: '2026-11-02T10:00:00Z', lastUseAt: '2026-11-02T10:00:00Z', current: false });

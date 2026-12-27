@@ -40,7 +40,12 @@ public sealed record HostQuotaReportRequest(
     DateTime ObservedAt, string? CliVersion, string? Plan,
     IReadOnlyList<HostQuotaWindowDto> Windows, string? Error, string? HostTimeZone = null);
 
+/// <summary>
+/// The last good reading of one subscription. A later failed try only fills the
+/// <c>Probe…</c> fields; <paramref name="Error"/> is set when no good reading exists.
+/// </summary>
 public sealed record HostQuotaReadingDto(
     string Provider, string SubscriptionKey, string HostId, DateTime ObservedAt,
     string? CliVersion, string? Plan, IReadOnlyList<HostQuotaWindowDto> Windows,
-    string? Error, DateTime? ProbeFailedAt = null, string? HostTimeZone = null);
+    string? Error, DateTime? ProbeFailedAt = null, string? HostTimeZone = null,
+    string? ProbeError = null, string? ProbeFailedHostId = null);

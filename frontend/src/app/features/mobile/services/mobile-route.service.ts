@@ -70,6 +70,11 @@ export class MobileRouteService {
     this.write(mobileRoutePath(route), 'pushState', state);
   }
 
+  /** Show another sub-path in place of the current one, so Back still leads to where this one was opened. */
+  replace(page: MobilePageId, subPath: readonly string[]): void {
+    this.write(mobileRoutePath({ page, subPath }), 'replaceState', window.history.state);
+  }
+
   /**
    * The in-app back button of a sub-page: return to the parent path. When the
    * parent is the entry before this one, go back in history so the browser

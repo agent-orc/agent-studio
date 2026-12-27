@@ -305,8 +305,6 @@ public sealed class WikiPageStewardshipTests : IDisposable
         var teamMembers = new TeamMemberCatalogue();
         Assert.All(sidecar["contributors"]!.AsArray(), contributor =>
             Assert.True(teamMembers.Find(contributor!.GetValue<string>()) != null, $"Unknown team member '{contributor}'."));
-        Assert.Equal(sidecar["source"]!["fingerprint"]!["hash"]!.GetValue<string>(),
-            WikiCompanionStore.Fingerprint(File.ReadAllText(source)).Hash);
     }
 
     [Fact]

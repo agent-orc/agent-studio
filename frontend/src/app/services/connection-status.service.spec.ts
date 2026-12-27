@@ -52,4 +52,17 @@ describe('ConnectionStatusService', () => {
   it('does not report an outage to an account without a project (AGT-3668)', () => {
     expect(offlineAfterGraceFor(user('viewer', []))).toBe(false);
   });
+
+  it('knows no outage while no socket was started, as in the phone view (AGT-5395)', () => {
+    started.set(false);
+    expect(offlineAfterGraceFor(user('owner', []))).toBe(false);
+    // The desktop reported an outage, then the person opened the phone view.
+    started.set(true);
+    TestBed.tick();
+    vi.advanceTimersByTime(5_000);
+    expect(TestBed.inject(ConnectionStatusService).offline()).toBe(true);
+    started.set(false);
+    TestBed.tick();
+    expect(TestBed.inject(ConnectionStatusService).offline()).toBe(false);
+  });
 });

@@ -17,14 +17,25 @@ for (const state of states) {
       quarantines: state.count ? [{ id: 'held', test: 'FixtureTests.Concurrent', kind: 'held', expiresAtUtc: '2026-11-27T12:00:00Z' },
         { id: 'report', test: 'ReviewTests.Mixed', kind: 'report-only', expiresAtUtc: '2026-12-02T12:00:00Z' }] : [],
     }] }));
+    await page.route('**/api/system/version', route => route.fulfill({ json: { version: '0.9.5', commit: 'b'.repeat(40) } }));
     await page.goto('/');
+    // AGT-5402: from 768 px one live state button carries develop; its panel holds the indicator.
+    const live = page.getByTestId('studio-live-deploy');
+    const more = page.getByTestId('studio-topbar-more');
     const indicator = page.getByTestId('board-develop-state');
-    await expect(indicator).toHaveText(state.label);
-    await expect(indicator).toHaveAttribute('data-tone', state.tone);
     for (const width of [1280, 1024, 390]) {
       await page.setViewportSize({ width, height: 844 });
       for (const theme of ['light', 'dark'] as const) {
         await setThemeThroughControl(page, theme);
+        if (width === 390) {
+          await more.click();
+        } else {
+          await expect(live).toHaveText(state.lineStop ? 'Live 0.9.5 · Develop stopped' : 'Live 0.9.5');
+          await expect(page.getByTestId('studio-live-state')).toHaveAttribute('data-tone', state.tone);
+          await live.click();
+        }
+        await expect(indicator).toHaveText(state.label);
+        await expect(indicator).toHaveAttribute('data-tone', state.tone);
         const colors = await indicator.evaluate(element => {
           const css = getComputedStyle(element);
           const probe = document.createElement('span');
@@ -38,15 +49,17 @@ for (const state of states) {
         expect(colors.actual).toBe(colors.expected);
         expect(colors.background).not.toBe('rgba(0, 0, 0, 0)');
         if (state.count) {
-          const more = page.getByTestId('studio-topbar-more');
-          if (width === 390) await more.click();
-          await expect(indicator).toBeVisible();
           await indicator.hover();
           const developTooltip = page.getByRole('tooltip').filter({ hasText: 'last green develop SHA' });
           await expect(developTooltip).toContainText('FixtureTests.Concurrent · held · ends 2026-11-27');
           await expect(developTooltip).toContainText('ReviewTests.Mixed · report-only');
-          if (width === 390) await more.click();
         }
+        if (process.env.JOB_RESULTS_DIR && width !== 390) {
+          mkdirSync(process.env.JOB_RESULTS_DIR, { recursive: true });
+          await page.getByTestId('studio-live-panel').screenshot({ path: join(process.env.JOB_RESULTS_DIR, `develop-${state.name}-panel-${width}-${theme}.png`) });
+        }
+        if (width === 390) await more.click();
+        else await page.keyboard.press('Escape');
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
         const collisions = await page.getByTestId('studio-titlebar').evaluate(element => {
           const buttons = Array.from(element.querySelectorAll('button')).map(button => ({

@@ -41,6 +41,7 @@ export class ConnectionStatusService {
 
   constructor() {
     effect(() => {
+      // A socket that was not started is no outage: the phone view reads and writes without one (AGT-5395).
       const up = this.hub.connected() || !this.hub.started();
       untracked(() => {
         if (up) {
