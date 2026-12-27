@@ -81,16 +81,9 @@
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
       (workspaceChanged)="changeWorkspace($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event, 'Model settings could not be saved.')" />
-    <section class="team-administration" aria-labelledby="team-administration">
-      <h2 id="team-administration">Team administration</h2>
-      <div class="team-actions">
-        @if (overview.tab() !== 'roles') { <ng-container *ngTemplateOutlet="verification" /> }
-        <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy() || !workspaceId()"
-          (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
-        <button type="button" [appPendingButton]="busy() === 'Stop all team members'" [disabled]="!!busy() || !workspaceId()"
-          (click)="stopAll()" data-testid="team-stop-all">Stop all team members</button>
-      </div>
-    </section>
+    <app-team-administration [workspaceId]="workspaceId()" [verification]="overview.tab() === 'roles' ? null : verification"
+      [(busy)]="busy" (started)="error.set('')" (renewed)="refreshOverview()"
+      (renewFailed)="actionFailed($event, 'Renew team grants failed. Try again.')" (stopAll)="stopAll()" />
     @if (installationOwner()) {
       <section class="team-group">
         <h2>Installation team members</h2>

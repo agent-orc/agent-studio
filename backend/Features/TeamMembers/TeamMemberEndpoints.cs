@@ -403,9 +403,12 @@ public static class TeamMemberEndpoints
             var owner = AccessSecurityEndpoints.RequireHuman(context, security);
             var workspace = store.List(id);
             var active = workspace.Instances.Where(instance => instance.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired))
-                .Select(instance => instance.InstanceId!).ToList();
-            var grants = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, active, owner);
-            return Results.Ok(new { grants = grants.Select(security.ToStandingGrantResponse).ToList() });
+                .ToDictionary(instance => instance.InstanceId!, StringComparer.Ordinal);
+            var (renewed, skippedIds) = security.RenewTeamMemberTeamGrants(workspace.WorkspaceId, active.Keys, owner);
+            return Results.Ok(new TeamMemberGrantRenewalResponse(
+                renewed.Select(security.ToStandingGrantResponse).ToList(),
+                skippedIds.Select(instanceId => new TeamMemberGrantSkipResponse(instanceId, active[instanceId].DisplayName,
+                    active[instanceId].Descriptor.Title, AccessSecurityStore.TeamMemberPrincipalNotFoundCode)).ToList()));
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
 

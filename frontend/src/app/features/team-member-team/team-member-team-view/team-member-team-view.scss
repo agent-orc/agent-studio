@@ -58,13 +58,6 @@
 .report-selected { background: var(--studio-bg-selected); }
 .team-change-preview { display: block; margin-top: var(--studio-spacing-4); }
 
-.team-administration {
-  margin-top: var(--studio-spacing-6);
-  padding-top: var(--studio-spacing-4);
-  border-top: 1px solid var(--studio-border);
-}
-.team-administration h2 { @include team.section-heading; }
-
 /* Repository paths and review controls need room to wrap within narrow member panels. */
 .environment-item > div:first-of-type {
   min-width: 0;

@@ -1,0 +1,18 @@
+<section class="team-administration" aria-labelledby="team-administration">
+  <h2 id="team-administration">Team administration</h2>
+  <div class="team-actions">
+    <ng-container *ngTemplateOutlet="verification()" />
+    <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy() || !workspaceId()"
+      (click)="renew()">Renew team grants</button>
+    <button type="button" [appPendingButton]="busy() === 'Stop all team members'" [disabled]="!!busy() || !workspaceId()"
+      (click)="requestStopAll()" data-testid="team-stop-all">Stop all team members</button>
+  </div>
+  <div class="grant-renewal" role="status" data-testid="team-grant-renewal">
+    @if (renewal(); as result) {
+      <p>Renewed for {{ result.members }} {{ result.members === 1 ? 'member' : 'members' }}@if (result.until; as until) { until {{ until | date:'d MMMM, HH:mm' }}}.</p>
+      @for (member of result.skipped; track member.instanceId) {
+        <p><a [href]="member.href">{{ member.displayName }}</a> ({{ member.roleTitle }}) has no access identity. Deactivate and activate this member.</p>
+      }
+    }
+  </div>
+</section>

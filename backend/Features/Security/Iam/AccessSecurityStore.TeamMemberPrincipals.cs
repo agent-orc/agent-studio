@@ -268,15 +268,22 @@ public sealed partial class AccessSecurityStore
         }
     }
 
-    public IReadOnlyList<StandingGrant> RenewTeamMemberTeamGrants(string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds,
-        HumanPrincipal owner)
+    /// <summary>
+    /// Renews every member with an active identity and names the others in <c>SkippedIds</c>. It never creates or
+    /// enables an identity, and it consumes the step-up only when at least one member has one.
+    /// </summary>
+    public (IReadOnlyList<StandingGrant> Renewed, IReadOnlyList<string> SkippedIds) RenewTeamMemberTeamGrants(
+        string workspaceId, IReadOnlyCollection<string> activeTeamMemberIds, HumanPrincipal owner)
     {
         lock (_gate)
         {
             var next = Copy(StateLocked());
             RequireActiveOwnerLocked(next, owner.User.Id);
-            var accounts = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
-                .Select(id => ActiveTeamMemberLocked(next, workspaceId, id)).ToList();
+            var members = activeTeamMemberIds.Distinct(StringComparer.Ordinal)
+                .Select(id => (Id: id, Account: FindActiveTeamMemberLocked(next, workspaceId, id))).ToList();
+            var accounts = members.Select(member => member.Account).OfType<ServiceAccount>().ToList();
+            var skippedIds = members.Where(member => member.Account is null).Select(member => member.Id).ToList();
+            if (accounts.Count == 0) throw TeamMemberPrincipalNotFound();
             ConsumeStepUpLocked(next, owner);
             var now = Now;
             var renewed = new List<StandingGrant>();
@@ -305,32 +312,46 @@ public sealed partial class AccessSecurityStore
             foreach (var grant in renewed) AuditTeamMemberGrant(owner.User.Id,
                 grant.RenewedAt == now ? "standing-grant.renew" : "standing-grant.create", grant);
             AppendIamAudit(owner.User.Id, "team-member.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
-                new { grantIds = renewed.Select(grant => grant.Id).ToList() });
-            return renewed;
+                new { grantIds = renewed.Select(grant => grant.Id).ToList(), skippedIds });
+            return (renewed, skippedIds);
         }
     }
 
     private static bool MatchesTeamMember(ServiceAccount account, string id)
         => account.TeamMemberInstanceId == id || account.TeamMemberId == id;
 
+    /// <summary>
+    /// Gives an account from before the member ids its instance id. An account with an id keeps it, and a second
+    /// account never gets an id that another account already carries.
+    /// </summary>
     internal void BindTeamMemberInstance(string workspaceId, string historicalId, string instanceId)
     {
         lock (_gate)
         {
             var current = StateLocked();
-            var index = current.ServiceAccounts.FindIndex(account => account.Origin == ServiceAccountOrigins.TeamMember
-                && account.TeamMemberWorkspaceId == workspaceId && account.TeamMemberId == historicalId);
-            if (index < 0 || current.ServiceAccounts[index].TeamMemberInstanceId == instanceId) return;
+            bool InWorkspace(ServiceAccount account) => account.Origin == ServiceAccountOrigins.TeamMember
+                && account.TeamMemberWorkspaceId == workspaceId;
+            if (current.ServiceAccounts.Any(account => InWorkspace(account) && account.TeamMemberInstanceId == instanceId)) return;
+            var index = current.ServiceAccounts.FindIndex(account => InWorkspace(account)
+                && account.TeamMemberId == historicalId && account.TeamMemberInstanceId is null);
+            if (index < 0) return;
             var next = Copy(current);
             next.ServiceAccounts[index] = next.ServiceAccounts[index] with { TeamMemberInstanceId = instanceId };
             SaveLocked(next);
         }
     }
 
-    private static ServiceAccount ActiveTeamMemberLocked(SecurityState state, string workspaceId, string teamMemberId)
+    private static ServiceAccount? FindActiveTeamMemberLocked(SecurityState state, string workspaceId, string teamMemberId)
         => state.ServiceAccounts.FirstOrDefault(account => account.Origin == ServiceAccountOrigins.TeamMember
-                && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, teamMemberId) && account.DisabledAt is null)
-           ?? throw new SecurityOperationException(404, "team-member-principal-not-found", "Active team member principal not found.");
+                && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, teamMemberId) && account.DisabledAt is null);
+
+    private static ServiceAccount ActiveTeamMemberLocked(SecurityState state, string workspaceId, string teamMemberId)
+        => FindActiveTeamMemberLocked(state, workspaceId, teamMemberId) ?? throw TeamMemberPrincipalNotFound();
+
+    internal const string TeamMemberPrincipalNotFoundCode = "team-member-principal-not-found";
+
+    private static SecurityOperationException TeamMemberPrincipalNotFound()
+        => new(404, TeamMemberPrincipalNotFoundCode, "Active team member principal not found.");
 
     private static StandingGrant NewTeamMemberGrant(string principalId, IReadOnlyList<string> operations,
         IReadOnlyList<string> projects, string ownerId, DateTime now, int days = DefaultStandingGrantDays)

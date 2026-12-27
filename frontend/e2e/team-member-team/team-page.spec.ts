@@ -904,6 +904,40 @@ test('pool totals equal the visible cards; Stop all paints at once and rolls bac
   await expect(page.getByTestId('team-node-mira')).toContainText('Active');
 });
 
+test('Renew team grants names the member without an access identity and links to its page', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await setup(page, { instanceTeam: true, names: true });
+  const expiresAt = new Date(2027, 0, 3, 10, 40).toISOString();
+  await page.route('**/api/workspaces/ws-demo/team-members/renew-grants', route => route.fulfill({ json: {
+    grants: [{ principalId: 'opa_quinn', expiresAt }],
+    skipped: [{ instanceId: 'prs_proj-003', displayName: 'River', roleTitle: 'Quality lead', reason: 'team-member-principal-not-found' }],
+  } }));
+  const administration = page.getByRole('region', { name: 'Team administration' });
+  await administration.getByRole('button', { name: 'Renew team grants' }).click();
+  const status = administration.getByTestId('team-grant-renewal');
+  await expect(status).toContainText('Renewed for 1 member until 3 January, 10:40.');
+  await expect(status).toContainText('River (Quality lead) has no access identity. Deactivate and activate this member.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      // The page around the section shows the distance to the next one.
+      await administration.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: join(resultDir, `team-grant-renewal-${theme}-${width}.png`) });
+    }
+    expect(await status.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await status.getByRole('link', { name: 'River' }).click();
+  await expect(page).toHaveURL(/#\/workspace\/team\/prs_proj-003/);
+  await expect(page.getByTestId('team-member-page').getByRole('heading', { level: 1 })).toContainText('River');
+  expect(errors).toEqual([]);
+});
+
 test('member sheet shows goal sessions below the weekly allowance only for a goal lead', async ({ page }) => {
   await setup(page);
   const details = page.getByTestId('team-member-details');
