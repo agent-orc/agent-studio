@@ -19,6 +19,8 @@ import { buildIdentityInterceptor } from './services/build-identity.interceptor'
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
 import { loadReferenceHydratorsOnFirstDocument } from './services/reference-hydrator-loader';
 import { ProviderAuthStatusService } from './features/remote-hosts';
+import { mobileHomeRoute } from './features/mobile';
+import { STUDIO_HOME_ROUTE } from './features/sub-apps';
 import { ShellAccessService } from './services/shell-access.service';
 import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
@@ -46,6 +48,8 @@ export const appConfig: ApplicationConfig = {
     { provide: CHAT_MEDIA_LIGHTBOX, useExisting: MediaLightboxService },
     // Core workspace state reads the registry and refreshes tasks through this port.
     WORKSPACE_DIRECTORY_PROVIDER,
+    // A sub-app left without a page before it opens what this device opens without an address.
+    { provide: STUDIO_HOME_ROUTE, useValue: () => mobileHomeRoute() },
     {
       provide: ENVIRONMENT_INITIALIZER,
       multi: true,

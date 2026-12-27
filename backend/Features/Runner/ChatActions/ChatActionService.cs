@@ -93,6 +93,20 @@ public sealed class ChatActionService(
         if (approvals.Count > 0) store.Add(watchPath, contextKey, approvals);
     }
 
+    /// <summary>The context's proposals the coordinator sent to a second opinion.</summary>
+    internal IReadOnlyList<ChatActionProposal> OpinionProposals(string watchPath, string contextKey) =>
+        store.Read(watchPath, contextKey).Where(item => item.SecondOpinion).ToArray();
+
+    /// <summary>Shows or withholds the approval block after an exchange. False when a person already acted on it.</summary>
+    internal bool SettleOpinion(string watchPath, string contextKey, string id, bool supported)
+    {
+        var status = supported ? ChatActionStatuses.Proposed : ChatActionStatuses.Withheld;
+        var (current, applied) = store.Update(watchPath, contextKey, id, proposal => proposal.Status != status
+            && proposal.Status is ChatActionStatuses.AwaitingOpinion or ChatActionStatuses.Withheld or ChatActionStatuses.Proposed
+                ? proposal with { Status = status } : null);
+        return applied || current?.Status == status;
+    }
+
     internal ActionCheck ValidateMemberProposal(ChatActionProposal proposal, string watchPath)
     {
         if (proposal.Kind == ChatActionKinds.CardCreate && Lane(proposal.Args, TaskStates.Backlog) != TaskStates.Backlog)
@@ -121,7 +135,7 @@ public sealed class ChatActionService(
     {
         if (proposal.DecisionId is not { } id) return true;
         if (decisions?.Read(id) is not { } record || record.Timeline[0].ChatProposal is not { } link
-            || (link.Mode != TeamDecisionRight.Alone
+            || (link.Mode is not (TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion)
                 && !(link.Mode == TeamDecisionRight.OwnerOnly && ChatActionKinds.IsConfigurationChange(proposal.Kind)))
             || link.ProposalId != proposal.Id || link.ContextKey != proposal.ContextKey) return false;
 
@@ -134,7 +148,8 @@ public sealed class ChatActionService(
         string watchPath, string contextKey, IReadOnlyList<OrchestratorChatTurn> turns)
     {
         var proposals = store.Read(watchPath, contextKey)
-            .Where(item => item.TurnId.Length > 0)
+            .Where(item => item.TurnId.Length > 0
+                && item.Status is not (ChatActionStatuses.AwaitingOpinion or ChatActionStatuses.Withheld))
             .GroupBy(item => item.TurnId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => (IReadOnlyList<ChatActionProposal>)group.ToArray(), StringComparer.Ordinal);
         if (proposals.Count == 0) return turns;

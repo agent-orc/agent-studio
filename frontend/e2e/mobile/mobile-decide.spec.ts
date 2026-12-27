@@ -356,6 +356,7 @@ test('gives a stuck card an instruction, and leaving the page sends it at once',
   const backend = await mockBackend(page);
   await open(page);
   await page.getByTestId('decide-segment-stuck').tap();
+  await expect(page.getByTestId('decide-item')).toHaveCount(1);
   await page.getByTestId('decide-item').getByRole('link').tap();
   await page.getByTestId('decide-instruction').fill('Write to the second disk.');
   await expect(answer(page)).toHaveText('Send instruction');
@@ -363,7 +364,7 @@ test('gives a stuck card an instruction, and leaving the page sends it at once',
   await expect(page.getByTestId('mobile-undo')).toBeVisible();
   await page.getByTestId('mobile-page-back').tap();
   await expect(page.getByTestId('mobile-state-empty')).toHaveText('Nothing is stuck.');
-  expect(backend.sent).toHaveLength(1);
+  await expect.poll(() => backend.sent.length).toBe(1);
   expect(backend.sent[0]).toMatchObject({ url: '/api/v1/projects/PROJ-1/tasks/ALPHA-9/continue', body: { prompt: 'Write to the second disk.', mode: 'steer' } });
 });
 

@@ -39,6 +39,9 @@ public sealed partial class RemoteTaskRunner
 
     private sealed class PrelaunchAuthorityException(string message) : Exception(message);
 
+    /// <summary>AGT-5481: the first worker waited the full limit for a sign-in and started no agent.</summary>
+    private sealed class SignInWaitExpiredException(string message) : Exception(message);
+
     internal const int MaxEnvironmentPreparationAttempts = 3;
     private const int MaxArtifactTransferAttempts = 3;
 
@@ -727,7 +730,10 @@ public sealed partial class RemoteTaskRunner
             lease,
             _log,
             inventory: _inventory,
-            authority: authority);
+            authority: authority,
+            capacityWait: () => ProviderAdmissionState.Read(
+                (_state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) ?? slot).WorkerDirectory)?.Wait);
+        Func<Task>? confirmReattachedStart = null;
         if (reattach
             && (_client.UsesDurableTaskServer || CliSelection.Describe(_options, slot.RunSpec).CliType != CliSelection.ClaudeCli)
             && slot.ProcessId is > 0
@@ -741,7 +747,15 @@ public sealed partial class RemoteTaskRunner
             // detached worker spec contains the exact prompt handed to the
             // still-running process. Repeat the idempotent hash only when that
             // prompt contains this claim's complete identity-marked block.
-            heartbeat.ConfirmWorkerStartedWithPrompt(reattachedFollowUp.PromptSha256);
+            // A worker that still waits for a sign-in may give the card back, so
+            // its follow-up stays recoverable until the worker is admitted.
+            confirmReattachedStart = () =>
+            {
+                heartbeat.ConfirmWorkerStartedWithPrompt(reattachedFollowUp.PromptSha256);
+                return Task.CompletedTask;
+            };
+            if (ProviderAdmissionState.Passed(slot.WorkerDirectory))
+                await confirmReattachedStart();
         }
         using var heartbeatShutdown = CancellationTokenSource.CreateLinkedTokenSource(
             shutdown,
@@ -839,7 +853,8 @@ public sealed partial class RemoteTaskRunner
                     outbox,
                     stopRun.Token,
                     daemonShutdown,
-                    operatorStopRequested: () => heartbeat.StopRequest is not null)
+                    operatorStopRequested: () => heartbeat.StopRequest is not null,
+                    onAdmitted: confirmReattachedStart)
                 : await ExecuteAsync(
                     slot,
                     workspace,
@@ -1164,6 +1179,17 @@ public sealed partial class RemoteTaskRunner
             lostWorker = await SalvageLostWorkerAsync(slot, workspace, ex.Message, shipper);
             teardownAttempted = true;
             return 3;
+        }
+        catch (SignInWaitExpiredException ex)
+        {
+            // No agent started. The server returns the card to its old Ready
+            // position and charges no failure budget.
+            releaseOnly = true;
+            handedBack = true;
+            infrastructureFailureCode = RunCapacityWaitReasons.Expired;
+            infrastructureFailureDetail = ex.Message;
+            _log($"{RunCapacityWaitReasons.Expired} task={taskKey} attempt={slot.AttemptId} {ex.Message}");
+            return 1;
         }
         catch (ContinuationBaseUnavailableException ex)
         {
@@ -1539,11 +1565,11 @@ public sealed partial class RemoteTaskRunner
                         outbox?.RecordHandoffState("abandoned-prelaunch");
                     DeleteSettledSlot(slot);
                 }
-                else if (missingContainerResult)
+                else if (missingContainerResult || infrastructureFailureCode == RunCapacityWaitReasons.Expired)
                 {
                     var latest = _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) ?? slot;
                     DeferFinalization(latest, securedTeardown,
-                        new InvalidOperationException("Lost container release has no acknowledgement."));
+                        new InvalidOperationException("The release of the run has no acknowledgement."));
                 }
             }
         }
@@ -2056,7 +2082,8 @@ public sealed partial class RemoteTaskRunner
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
                 log: _log, modelCallCapture: ModelCallCapture(slot, needsConflictEdits || hasSavedResolution),
-                physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup, providerFederation: federation?.Launch);
+                physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup, providerFederation: federation?.Launch,
+                signInWaitLimit: RunCapacityWaitReasons.MaximumWait);
         }
         catch (Exception ex)
         {
@@ -2070,34 +2097,41 @@ public sealed partial class RemoteTaskRunner
             Phase = "running",
         });
         _inventory.AttachProcess(slot.RunId ?? slot.AttemptId, process.ProcessId);
+        // The acknowledgement consumes the operator's follow-up on the server. It
+        // waits until the worker has its sign-in: an expired wait returns the
+        // card, and the follow-up with it.
+        Func<Task>? acknowledgeStart = null;
         if (acknowledgedFollowUp is { } followUp
             && (_client.UsesDurableTaskServer || invocation.CliType != CliSelection.ClaudeCli))
         {
-            heartbeat.ConfirmWorkerStartedWithPrompt(followUp.PromptSha256);
-            try
+            acknowledgeStart = async () =>
             {
-                var acknowledged = await _client.RenewLeaseAsync(
-                    new RunLeaseHeartbeatRequest(
-                        taskKey,
-                        lease.LeaseId,
-                        lease.FencingToken,
-                        _options.RunnerId,
-                        _options.TtlSeconds,
-                        lease.AttemptId,
-                        lease.AuthorityEpoch,
-                        $"worker-start:{slot.AttemptId}:{followUp.PromptSha256}",
-                        Inventory: _inventory.Snapshot(),
-                        StartedPromptSha256: followUp.PromptSha256),
-                    shutdown);
-                if (!acknowledged.Granted)
-                    throw new InvalidOperationException(
-                        $"Task Server refused the worker-start prompt acknowledgement: {acknowledged.Outcome} {acknowledged.Message}");
-            }
-            catch
-            {
-                process.Kill();
-                throw;
-            }
+                heartbeat.ConfirmWorkerStartedWithPrompt(followUp.PromptSha256);
+                try
+                {
+                    var acknowledged = await _client.RenewLeaseAsync(
+                        new RunLeaseHeartbeatRequest(
+                            taskKey,
+                            lease.LeaseId,
+                            lease.FencingToken,
+                            _options.RunnerId,
+                            _options.TtlSeconds,
+                            lease.AttemptId,
+                            lease.AuthorityEpoch,
+                            $"worker-start:{slot.AttemptId}:{followUp.PromptSha256}",
+                            Inventory: _inventory.Snapshot(),
+                            StartedPromptSha256: followUp.PromptSha256),
+                        shutdown);
+                    if (!acknowledged.Granted)
+                        throw new InvalidOperationException(
+                            $"Task Server refused the worker-start prompt acknowledgement: {acknowledged.Outcome} {acknowledged.Message}");
+                }
+                catch
+                {
+                    process.Kill();
+                    throw;
+                }
+            };
         }
         _log($"detached worker started task={taskKey} pid={process.ProcessId} attempt={slot.AttemptId}");
         return await AwaitDetachedAsync(
@@ -2107,7 +2141,8 @@ public sealed partial class RemoteTaskRunner
             outbox,
             stopRun.Token,
             daemonShutdown,
-            operatorStopRequested: operatorStopRequested);
+            operatorStopRequested: operatorStopRequested,
+            onAdmitted: acknowledgeStart);
     }
 
     private async Task<ProviderFederationHost?> RestoreProviderFederationAsync(PersistedRunnerSlot slot,
@@ -2247,7 +2282,8 @@ public sealed partial class RemoteTaskRunner
         CancellationToken stopRun,
         CancellationToken daemonShutdown = default,
         int sameSessionResumeAttempts = 0,
-        Func<bool>? operatorStopRequested = null)
+        Func<bool>? operatorStopRequested = null,
+        Func<Task>? onAdmitted = null)
     {
         var process = DurableAgentProcess.Attach(slot);
         slot.RunSpec?.SkillSelection?.WriteDeliveryEvidence(ResultsDir(slot.TaskKey), "delivered");
@@ -2281,6 +2317,19 @@ public sealed partial class RemoteTaskRunner
                 }
 
                 var observation = DurableAgentProcess.InspectForReattach(slot);
+                if (observation.Result is { RunnerFailureReason: RunCapacityWaitReasons.Expired } expired)
+                {
+                    stopRun.ThrowIfCancellationRequested();
+                    ReportWorkerEnvelope(slot, shipper);
+                    await shipper.FlushAsync(stopRun);
+                    throw new SignInWaitExpiredException(expired.StdErr);
+                }
+                if (onAdmitted is not null
+                    && (observation.Result is not null || ProviderAdmissionState.Passed(slot.WorkerDirectory)))
+                {
+                    await onAdmitted();
+                    onAdmitted = null;
+                }
                 if (observation.Result is { } result)
                 {
                     if (result.ContextFallback == MechanicalContextFallback.FreshSession)
@@ -2886,80 +2935,14 @@ public sealed partial class RemoteTaskRunner
         bool requireTransferAcknowledgement = false)
     {
         if (plan is null) return;
-        var issues = plan.Skipped.ToList();
-        var uploaded = 0;
-        foreach (var file in plan.Files)
-        {
-            try
-            {
-                var bytes = await File.ReadAllBytesAsync(file.FullPath, CancellationToken.None);
-                var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-                if (bytes.LongLength != file.SizeBytes
-                    || !string.Equals(sha, file.Sha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    var changed = new ArtifactTransferIssue(
-                        file.RelativePath,
-                        bytes.LongLength,
-                        "changed after artifact manifest preparation; skipped to preserve manifest integrity",
-                        ArtifactTransferOutcomes.TransferFailed);
-                    issues.Add(changed);
-                    _log(
-                        $"artifact-transfer outcome=ArtifactTransferFailed task={taskKey} "
-                        + ArtifactFact(changed));
-                    continue;
-                }
-                var upload = new RunnerArtifactUpload(file.RelativePath, Convert.ToBase64String(bytes));
-                var response = await UploadArtifactWithRetryAsync(new ArtifactIngestRequest(
-                    taskKey,
-                    [upload],
-                    RunnerId: lease.RunnerId,
-                    LeaseId: lease.LeaseId,
-                    FencingToken: lease.FencingToken,
-                    AttemptId: lease.AttemptId,
-                    Fence: lease.FencingToken,
-                    AuthorityEpoch: lease.AuthorityEpoch,
-                    IdempotencyKey: $"artifact:{lease.AttemptId}:{file.RelativePath}:{WireDigest.Hash(upload.ContentBase64)}"));
-                ValidateArtifactAcknowledgement(taskKey, [upload], response);
-                uploaded++;
-            }
-            catch (TaskServerException ex) when (ArtifactTransferPolicy.IsCapacityRejection(ex))
-            {
-                var reason = ex.StatusCode == 413
-                    ? OneLine(ex.Message)
-                    : "was refused because artifact storage is full (HTTP 507)";
-                var issue = new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    reason,
-                    ArtifactTransferOutcomes.ArtifactTooLarge);
-                issues.Add(issue);
-                var fact = ArtifactFact(issue);
-                _log($"artifact-transfer outcome=ArtifactTooLarge task={taskKey} {fact}");
-                shipper.Add("system", $"[runner] {fact}");
-            }
-            catch (ArtifactUploadFailedException ex)
-            {
-                var issue = new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    $"upload failed after {ex.Attempts} attempt(s) ({OneLine(ex.InnerException?.Message ?? ex.Message)})",
-                    ArtifactTransferOutcomes.TransferFailed,
-                    ex.Attempts);
-                issues.Add(issue);
-                _log($"artifact-transfer outcome=ArtifactTransferFailed task={taskKey} {ArtifactFact(issue)}");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                var issue = new ArtifactTransferIssue(
-                    file.RelativePath,
-                    file.SizeBytes,
-                    $"upload failed ({OneLine(ex.Message)})",
-                    ArtifactTransferOutcomes.TransferFailed,
-                    Attempts: 1);
-                issues.Add(issue);
-                _log($"artifact-transfer outcome=ArtifactTransferFailed task={taskKey} {ArtifactFact(issue)}");
-            }
-        }
+        var transfer = await new ResultFileTransfer(_client, _log).SendAsync(
+            new ResultFileOwner(taskKey, lease.RunnerId, lease.LeaseId, lease.FencingToken, lease.AttemptId, lease.AuthorityEpoch),
+            plan.Files, plan.Limits,
+            ArtifactAcknowledgementJournal.Open(_options.WorkDir, taskKey, lease.AttemptId ?? lease.LeaseId),
+            MaxArtifactTransferAttempts, CancellationToken.None);
+        foreach (var refused in transfer.Issues.Where(issue => issue.Outcome == ArtifactTransferOutcomes.ArtifactTooLarge))
+            shipper.Add("system", $"[runner] {ArtifactFact(refused)}");
+        var issues = plan.Skipped.Concat(transfer.Issues).ToList();
 
         try
         {
@@ -3019,40 +3002,7 @@ public sealed partial class RemoteTaskRunner
         {
             outbox.RecordHandoffState("transferring");
         }
-        _log($"artifact-transfer task={taskKey} artifacts={(issues.Count == 0 ? "complete" : "partial")} uploaded={uploaded} notTransferred={issues.Count}");
-    }
-
-    private async Task<ArtifactIngestResponse?> UploadArtifactWithRetryAsync(
-        ArtifactIngestRequest request)
-    {
-        for (var attempt = 1; attempt <= MaxArtifactTransferAttempts; attempt++)
-        {
-            try
-            {
-                return await _client.UploadArtifactsAsync(request, CancellationToken.None);
-            }
-            catch (Exception ex) when (attempt < MaxArtifactTransferAttempts && IsRetryableArtifactFault(ex))
-            {
-                _log($"artifact upload retry task={request.TaskKey} attempt={attempt + 1}/{MaxArtifactTransferAttempts} reason={OneLine(ex.Message)}");
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt));
-            }
-            catch (Exception ex) when (IsRetryableArtifactFault(ex))
-            {
-                throw new ArtifactUploadFailedException(attempt, ex);
-            }
-        }
-
-        throw new InvalidOperationException("Artifact upload retry loop exited without a result.");
-    }
-
-    private static bool IsRetryableArtifactFault(Exception exception)
-        => exception is HttpRequestException or TimeoutException
-           || exception is TaskServerException { StatusCode: 408 or 429 or >= 500 };
-
-    private sealed class ArtifactUploadFailedException(int attempts, Exception innerException)
-        : Exception("Artifact upload retry budget was exhausted.", innerException)
-    {
-        public int Attempts { get; } = attempts;
+        _log($"artifact-transfer task={taskKey} artifacts={(issues.Count == 0 ? "complete" : "partial")} uploaded={transfer.Uploaded} alreadyStored={transfer.AlreadyStored} notTransferred={issues.Count}");
     }
 
     internal static List<(string FullPath, string RelativePath, long SizeBytes)> ObserveResultFiles(
@@ -3135,7 +3085,7 @@ public sealed partial class RemoteTaskRunner
         File.WriteAllText(path, updated.TrimEnd() + Environment.NewLine);
     }
 
-    private static string ArtifactFact(ArtifactTransferIssue issue)
+    internal static string ArtifactFact(ArtifactTransferIssue issue)
         => $"result artifact {Path.GetFileName(issue.Path)} "
            + $"{ArtifactTransferPolicy.FormatMb(issue.SizeBytes)} MB {issue.Reason}; not transferred";
 

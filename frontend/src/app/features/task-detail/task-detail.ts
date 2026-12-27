@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { RelatedLayoutComponent } from '../focus-graph/related-layout/related-layout';
 import { EvidenceRouteFocusService } from '../../services/evidence-route-focus.service';
+import { serverErrorMessage } from '../../utils/server-error-message';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -1063,16 +1064,12 @@ export class TaskDetailComponent implements OnDestroy {
   }
 
   protected showError(err: unknown): string {
-    const detail = err as { status?: number; statusText?: string; message?: string; error?: unknown };
-    const bodyError =
-      typeof detail.error === 'object' && detail.error !== null && 'error' in detail.error
-        ? (detail.error as { error?: unknown }).error
-        : detail.error;
+    const detail = err as { status?: number; statusText?: string; message?: string };
     const message =
       detail.status === 0
         ? 'Backend not reachable — is the API running on localhost:5030?'
-        : (typeof bodyError === 'string' && bodyError.trim()) ||
-          `Request failed (${detail.status || 'unknown'}): ${detail.statusText || detail.message || 'Unknown error'}`;
+        : serverErrorMessage(err,
+          `Request failed (${detail.status || 'unknown'}): ${detail.statusText || detail.message || 'Unknown error'}`);
     this.errorMsg.set(message);
     this.errorDialog.show(err, {
       title: 'Task action failed',

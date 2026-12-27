@@ -34,6 +34,19 @@ describe('OrchestratorPanelStateService', () => {
     expect(panel.open()).toBe(true);
   });
 
+  it('closes on navigation, but not before the composer took a waiting text (AGT-5397)', () => {
+    const panel = TestBed.inject(OrchestratorPanelStateService);
+    const handoff = TestBed.inject(ChatComposerHandoffService);
+    handoff.address('@quinn');
+    TestBed.tick();
+    panel.closeOnNavigation();
+    expect(panel.open()).toBe(true);
+
+    handoff.take();
+    panel.closeOnNavigation();
+    expect(panel.open()).toBe(false);
+  });
+
   it('ignores stored visibility from the retired persistent dock', () => {
     sessionStorage.setItem('atp.studio.orchestratorOpen.v1', '1');
     expect(TestBed.inject(OrchestratorPanelStateService).open()).toBe(false);

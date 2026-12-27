@@ -1,0 +1,112 @@
+{
+ "page": "docs/studio-sub-apps/example/index.html",
+ "shots": [
+  "example-member-evidence-1440-dark.png",
+  "example-member-evidence-1440-light.png",
+  "example-member-evidence-390-dark.png",
+  "example-member-evidence-390-light.png",
+  "example-member-failed-1440-dark.png",
+  "example-member-failed-1440-light.png",
+  "example-member-failed-390-dark.png",
+  "example-member-failed-390-light.png",
+  "example-member-stale-1440-dark.png",
+  "example-member-stale-1440-light.png",
+  "example-member-stale-390-dark.png",
+  "example-member-stale-390-light.png",
+  "example-minutes-1440-dark.png",
+  "example-minutes-1440-light.png",
+  "example-minutes-390-dark.png",
+  "example-minutes-390-light.png",
+  "example-start-1440-dark.png",
+  "example-start-1440-light.png",
+  "example-start-390-dark.png",
+  "example-start-390-light.png"
+ ],
+ "requests": [],
+ "errors": [],
+ "overflow": [],
+ "smallTargets": [],
+ "axe": [
+  {
+   "shot": "example-member-evidence-1440-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-evidence-1440-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-evidence-390-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-evidence-390-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-failed-1440-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-failed-1440-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-failed-390-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-failed-390-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-stale-1440-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-stale-1440-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-stale-390-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-member-stale-390-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-minutes-1440-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-minutes-1440-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-minutes-390-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-minutes-390-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-start-1440-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-start-1440-light.png",
+   "violations": []
+  },
+  {
+   "shot": "example-start-390-dark.png",
+   "violations": []
+  },
+  {
+   "shot": "example-start-390-light.png",
+   "violations": []
+  }
+ ],
+ "walk": "passed"
+}

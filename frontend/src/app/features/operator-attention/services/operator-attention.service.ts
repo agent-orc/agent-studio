@@ -7,6 +7,7 @@ import { credentialNeedsAttention, CredentialInventoryService, type CredentialIn
 import { isBackupOverview, type BackupOverview } from '../../backups/backup-status.model';
 import { ProjectDocsService } from '../../../services/project-docs.service';
 import { TaskService } from '../../../services/task.service';
+import { ReadStatus, settledBy, type FirstLoadRead } from '../../../utils/first-load';
 
 const POLL_INTERVAL_MS = 15_000;
 type ReadSource = 'attention' | 'backups' | 'dossiers' | 'credentials';
@@ -26,12 +27,18 @@ export class OperatorAttentionService {
   private readonly _dossiers = signal<readonly OperatorAttentionItem[]>([]);
   private readonly _archivedProjects = signal<ReadonlySet<string>>(new Set());
   private readonly _backup = signal<OperatorAttentionItem | null>(null);
-  private readonly _coverage = signal<Record<ReadSource, CoverageState>>({
-    attention: 'pending', backups: 'pending', dossiers: 'pending', credentials: 'pending',
-  });
+  private readonly reads: Record<ReadSource, ReadStatus> = {
+    attention: new ReadStatus(() => this.refresh()),
+    backups: new ReadStatus(() => this.refresh()),
+    dossiers: new ReadStatus(() => this.refresh()),
+    credentials: new ReadStatus(() => this.inventory.load()),
+  };
+  private readonly _denied = signal<ReadonlySet<ReadSource>>(new Set());
+  private readonly _coverage = computed<Record<ReadSource, CoverageState>>(() => ({
+    attention: this.coverageOf('attention'), backups: this.coverageOf('backups'),
+    dossiers: this.coverageOf('dossiers'), credentials: this.coverageOf('credentials'),
+  }));
   private readonly _credentials = signal<CredentialInventory | null>(null);
-  private readonly _loaded = signal(false);
-  private readonly _error = signal(false);
   private readonly _readiness = signal<ReadonlyMap<string, AcceptanceReadinessItem>>(new Map());
   private readonly _readinessChecked = signal(false);
   private readonly _readinessLoading = signal(false);
@@ -76,8 +83,12 @@ export class OperatorAttentionService {
   readonly coverageDetail = computed(() => this.coverage().filter(source => source.state !== 'current')
     .map(source => `${source.source}: ${source.state}`).join('; '));
 
-  readonly loaded = this._loaded.asReadonly();
-  readonly error = this._error.asReadonly();
+  /** Whether the attention facts come from an answer (AGT-5403). */
+  readonly factsRead: FirstLoadRead = this.reads.attention;
+  /** The same for `count`, which also holds the open Dossier decisions. */
+  readonly countRead = settledBy(this.reads.attention, this.reads.dossiers);
+  /** The same for `noticeCount`, which also holds backups and credentials. */
+  readonly noticesRead = settledBy(settledBy(this.reads.attention, this.reads.backups), this.reads.credentials);
   readonly decisions = computed(() => this.items().filter(isAttentionDecision));
   readonly count = computed(() => this.decisions().length);
   readonly notices = computed(() => this.items().filter(item => !isAttentionDecision(item)));
@@ -249,29 +260,41 @@ export class OperatorAttentionService {
         }
         if (!Array.isArray(response?.items)) {
           this.recordRead('attention', false);
-          this._error.set(true);
           return;
         }
         const items = response.items;
         this.recordRead('attention', true);
         if (!sameRows(this._facts(), items)) this._facts.set(items);
         if (this.readinessActive) void this.refreshReadiness();
-        this._loaded.set(true);
-        this._error.set(false);
       },
       error: (error: unknown) => {
         if (attentionReadDenied(error)) this._facts.set([]);
         this.inFlight = false;
         this.readOutdated = false;
-        this._error.set(true);
         this.recordRead('attention', false, attentionReadDenied(error));
       },
     });
   }
 
   private recordRead(source: ReadSource, success: boolean, denied = false): void {
-    this._coverage.update(coverage => ({ ...coverage, [source]: success ? 'current' : denied ? 'denied'
-      : coverage[source] === 'current' || coverage[source] === 'stale' ? 'stale' : 'unavailable' }));
+    if (denied) this.reads[source].reset();
+    if (success) this.reads[source].succeed();
+    else this.reads[source].fail();
+    this._denied.update(sources => {
+      if (sources.has(source) === denied) return sources;
+      const next = new Set(sources);
+      if (denied) next.add(source);
+      else next.delete(source);
+      return next;
+    });
+  }
+
+  private coverageOf(source: ReadSource): CoverageState {
+    const read = this.reads[source];
+    if (read.state() === 'not-loaded') return 'pending';
+    if (read.state() === 'loaded') return 'current';
+    if (this._denied().has(source)) return 'denied';
+    return read.loadedAt() === null ? 'unavailable' : 'stale';
   }
 
   private async refreshReadiness(): Promise<void> {

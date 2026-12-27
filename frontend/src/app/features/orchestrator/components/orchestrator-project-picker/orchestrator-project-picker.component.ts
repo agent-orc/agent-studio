@@ -1,8 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 @Component({
   selector: 'app-orchestrator-project-picker',
   standalone: true,
+  imports: [IconComponent],
   templateUrl: './orchestrator-project-picker.component.html',
   styleUrl: './orchestrator-project-picker.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

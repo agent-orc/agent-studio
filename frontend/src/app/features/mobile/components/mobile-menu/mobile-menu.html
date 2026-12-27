@@ -26,6 +26,12 @@
       </div>
     </div>
     <div class="m-menu__actions">
+      @for (app of subApps; track app.id) {
+        <button type="button" class="btn" [attr.data-testid]="'mobile-sub-app-' + app.id" (click)="openSubApp(app.id)">
+          {{ app.name }}
+          @if (app.state === 'experiment') { <app-status-indicator tone="info" label="Experiment" [compact]="true" /> }
+        </button>
+      }
       <button type="button" class="btn" data-testid="mobile-open-full-studio" [disabled]="offline()" (click)="openFullStudio()">Open the full Studio</button>
       @if (signedIn()) {
         <button type="button" class="btn btn--ghost" data-testid="mobile-sign-out" [disabled]="offline() || signingOut()"

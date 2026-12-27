@@ -53,7 +53,9 @@ export async function mockBackend(page: Page, options: { networked?: boolean } =
   await page.route('**/update/status', route => json(route, { phase: 'idle', isRunning: false, behindBy: 0 }));
   await page.route('**/api/**', route => json(route, []));
   await page.route(/\/api\/workbenches\?view=brief$/, route => json(route, { count: 0, projects: [] }));
-  await stubMockedStudioSession(page, { auth: !options.networked });
+  await stubMockedStudioSession(page, { auth: !options.networked, workspaces: true });
+  await page.route('**/api/workspaces/*/team-members/brief', route => json(route,
+    { team: { state: 'standing-still', reason: 'no-members', canRenew: false, members: 0, workingMembers: 0 }, goals: [], members: [], activity: [] }));
   await page.route('**/api/operator/attention/brief', route => json(route, { counts: { questions: 0, accept: 0, stuck: 0 }, items: [], unread: 0 }));
   await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));

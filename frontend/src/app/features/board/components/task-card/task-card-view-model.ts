@@ -4,18 +4,20 @@ import type { TaskCommitInfo } from '../../../../features/git';
 import type { StructuredTooltip } from 'coding-agent-chat/shared';
 import type { MenuItem } from '@studio/ui/components/menu/index';
 import type { AutoReviewStatusView } from '../../../../services/auto-review-status.store';
-import { cliTypeLabel, shortModelName, taskModeLabel } from '../../../../services/format.util';
+import { cliTypeLabel, shortModelName, taskModeIcon, taskModeLabel } from '../../../../services/format.util';
 import { shouldShowFailureToast } from '../../../task-detail/services/run-outcome.util';
 import { buildThinkingLevelIndicator, type ThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { phaseStaticLabel } from '../../../../services/lifecycle-phase.util';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
-import { isTaskRunActive, resolveRunActivityKind, type StalledTaskState } from '../../../../services/run-activity.util';
+import { isCapacityWait, isTaskRunActive, resolveRunActivityKind, resultUploadHeadline, type StalledTaskState } from '../../../../services/run-activity.util';
 import { buildTokenCostTooltip, formatTokenCostDisplay } from '../../../tokens';
 import { laneName, lanePresentation } from '../../../../models/lane-presentation';
 import { laneMoveRefusal, laneMoveRefusalText } from '../../../../models/lane-move-guard';
 import { MANUAL_MOVE_LANES, manualMoveSkipsExecution } from '../../../task-detail/state/triage-actions.model';
 import type { IconName } from '../../../../models/icon-name';
+import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { capacityWaitHeadline } from '../../../../components/task-live-status/task-live-status.util';
 import { dependencyTone, issueTone } from './task-card-status-tones';
 
 export function taskTypeIconName(kind: string): StudioIconName {
@@ -84,12 +86,6 @@ const MODE_TOOLTIP: Record<Exclude<TaskMode, 'coding'>, string> = {
   concept: 'Concept mode: one docs-only Dossier awaiting human review.',
 };
 
-const MODE_ICON: Record<Exclude<TaskMode, 'coding'>, IconName> = {
-  planning: 'clipboard-list',
-  research: 'search',
-  concept: 'file-text',
-};
-
 /**
  * Mode badge for the card. Only non-coding modes get a badge so that the board
  * stays quiet for the common case (coding is the default) while planning and
@@ -101,7 +97,7 @@ export function buildModeBadge(mode: TaskInfo['mode']): ModeBadge | null {
   return {
     mode,
     label: taskModeLabel(mode),
-    icon: MODE_ICON[mode],
+    icon: taskModeIcon(mode),
     tooltip: MODE_TOOLTIP[mode],
   };
 }
@@ -1683,10 +1679,22 @@ export function buildOutcomeIssueBadge(job: TaskInfo): OutcomeIssueBadge | null 
   };
 }
 
+export interface CompactReason {
+  tone: StatusTone;
+  label: string;
+  detail: string | null;
+  /** Visible second line below the label. */
+  note?: string | null;
+}
+
 /** Pick one current reason for a compact card. The lane facts own escalations. */
-export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | null, running: boolean) {
+export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | null, running: boolean): CompactReason | null {
   if (job.state === TaskState.Escalated && job.parkedBlocker?.reason?.trim()) return null;
 
+  if (isCapacityWait(job)) {
+    const queue = job.liveStatus?.queue;
+    return { tone: 'neutral' as const, label: capacityWaitHeadline(queue?.since), detail: null, note: queue?.reason };
+  }
   const issue = buildOutcomeIssueBadge(job);
   if (issue) return { tone: issueTone(issue.tone), label: issue.label, detail: issue.tooltip };
   if (stalled) return { tone: 'warning' as const, label: stalled.label, detail: stalled.tooltip };
@@ -1696,7 +1704,7 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
   }
   const label = job.waitingReason?.trim();
   if (label) return { tone: 'neutral' as const, label, detail: label };
-  return running ? { tone: 'running' as const, label: 'Running', detail: null } : null;
+  return running ? { tone: 'running' as const, label: resultUploadHeadline(job) ?? 'Running', detail: null } : null;
 }
 
 /**

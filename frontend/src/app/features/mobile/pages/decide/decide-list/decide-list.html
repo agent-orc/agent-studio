@@ -1,7 +1,7 @@
 <app-mobile-page title="Decide" [lead]="lead()" data-testid="mobile-page-decide">
   @for (entry of outbox.unsent(); track entry.question.item.occurrenceId) {
     <app-mobile-not-sent data-testid="decide-failure" [message]="entry.message" [repeatable]="entry.repeatable" (retry)="outbox.retry(entry)">
-      <h2 class="decide-item"><a [href]="href(entry.question.item)" (click)="open($event, entry.question.item)">{{ entry.question.item.title }}</a></h2>
+      <h2 class="m-open"><a [href]="href(entry.question.item)" (click)="open($event, entry.question.item)">{{ entry.question.item.title }}</a></h2>
     </app-mobile-not-sent>
   }
   @switch (list.state()) {
@@ -17,7 +17,7 @@
         </article>
       }
       @for (item of items(); track item.occurrenceId) {
-        <article class="m-card decide-item" data-testid="decide-item">
+        <article class="m-card m-open" data-testid="decide-item">
           <p class="m-meta">{{ meta(item) }}</p>
           <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
           @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }

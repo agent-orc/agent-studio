@@ -70,6 +70,10 @@ public static class ChatActionStatuses
     public const string Rejected = "rejected";
     public const string Executed = "executed";
     public const string Failed = "failed";
+    /// <summary>Waits for a second opinion; the chat shows no approval block yet (AGT-5103).</summary>
+    public const string AwaitingOpinion = "awaiting-opinion";
+    /// <summary>The second-opinion exchange did not support the proposal, so it shows no approval block.</summary>
+    public const string Withheld = "withheld";
 }
 
 /// <summary>Who wrote the action: the model in a reply, or the person through a composer directive or a control.</summary>
@@ -122,6 +126,9 @@ public sealed record ChatActionProposal
     public string? Error { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionId { get; init; }
+    /// <summary>The coordinator asked for a second opinion on the proposal (AGT-5103).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SecondOpinion { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? ImpactPreview { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

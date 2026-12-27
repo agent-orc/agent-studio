@@ -34,12 +34,16 @@ function numbers(root: HTMLElement, selector: string): number[] {
 describe('WorkOverviewComponent (AGT-5020)', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify({ ignoreCancelled: true }));
 
-  async function render(prepare?: () => void): Promise<HTMLElement> {
+  async function render(prepare?: () => void, board: 'pending' | 'loaded' | 'failed' = 'loaded'): Promise<HTMLElement> {
     await TestBed.configureTestingModule({
       imports: [WorkOverviewComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
-    TestBed.inject(TaskService).grouped.set(GROUPED);
+    const tasks = TestBed.inject(TaskService);
+    tasks.grouped.set(GROUPED);
+    if (board === 'loaded') tasks.boardRead.succeed();
+    if (board === 'failed') tasks.boardRead.fail();
+    TestBed.inject(ProjectLookupService).setWorkspaces([]);
     prepare?.();
     const fixture = TestBed.createComponent(WorkOverviewComponent);
     fixture.detectChanges();
@@ -58,6 +62,27 @@ describe('WorkOverviewComponent (AGT-5020)', () => {
     expect(text(root, 'work-tile-escalated-value')).toBe('1');
     expect(text(root, 'work-tile-human-review-value')).toBe('2');
     expect(text(root, 'work-tile-human-review')).toContain('Oldest B-4');
+  });
+
+  it('shows skeletons instead of zeros before the board answered (AGT-5403)', async () => {
+    const root = await render(undefined, 'pending');
+
+    for (const place of ['work-overview-meta', 'work-tile-escalated', 'work-tile-human-review', 'work-overview-open-sum',
+      'work-overview-running', 'work-overview-completed', 'work-overview-projects']) {
+      expect(root.querySelector(`[data-testid="${place}"] [data-testid="first-load-skeleton"]`), place).not.toBeNull();
+      expect(text(root, place), place).not.toMatch(/(^|\s)0(\s|$)/);
+    }
+    expect(root.textContent).not.toContain('Nothing runs right now');
+    expect(root.textContent).not.toContain('Nothing escalated');
+  });
+
+  it('says that a failed board is not available, and the tile is no link around its button (AGT-5403)', async () => {
+    const root = await render(undefined, 'failed');
+
+    const tile = root.querySelector('[data-testid="work-tile-escalated"]')!;
+    expect(text(root, 'work-tile-escalated')).toMatch(/Not available\s*Try again/);
+    expect(tile.hasAttribute('href')).toBe(false);
+    expect(root.textContent).not.toContain('Nothing runs right now');
   });
 
   it('draws the sum bar legend with counts that add up to the open total (R3)', async () => {
