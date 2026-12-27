@@ -206,7 +206,19 @@ launches a command is work, including when its script waits internally.
   those readings into `QuotaService`, which keeps plausibility, history, alarms,
   and cockpit projection on the existing path. The cockpit includes the opaque
   subscription digest when multiple accounts need distinct rows. Host terminal output and
-  credential material never cross this route. Gemini has no host-readable
+  credential material never cross this route.
+  Claude runs are the second source. `POST /api/runner/logs` stores the lines of a
+  batch and then takes the usage from the last `stdout` `rate_limit_event` line that
+  has windows. `HostQuotaCoordinator.ObserveRun` stores it with the time of the line
+  under the key of the runner's last Claude claim, and the same path imports it into
+  `QuotaService`. A line counts when it is at most 10 minutes old, at most 1 minute in
+  the future and newer than the stored good reading, so a repeated delivery changes
+  nothing. Without a known key, for example before the runner's first claim after a
+  server restart, the line only stays in the log. A running probe lease stays valid,
+  and its older result does not replace a newer line. The next probe is granted
+  7.5 minutes after the newest reading, so hosts are not asked while runs report.
+  Codex runs, review runs and runs that report to a standalone Task Server
+  (`TaskServer:BaseUrl`) do not supply readings this way. Gemini has no host-readable
   subscription quota and is shown as unavailable.
   For Codex and Claude, a reset label that gives only a clock time uses the
   host-local date. It rolls to tomorrow only when the time is more than

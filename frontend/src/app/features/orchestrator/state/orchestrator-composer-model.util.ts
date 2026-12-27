@@ -1,10 +1,13 @@
 import type { ChatCliOption, ChatModelSelection } from 'coding-agent-chat/core';
 import type { CliModelInfo } from '../../cli';
 import { CLI_TYPES, type CliType } from '../../../models/task.model';
-import { cliTypeIcon, cliTypeLabel } from '../../../services/format.util';
+import { cliTypeLabel } from '../../../services/format.util';
 import type { ChatModelAllowList, ChatModelAllowListEntry, ChatModelRoute } from '../models/orchestrator.model';
 
 export const NOT_ALLOWED_REASON = 'Not on the chat model allow-list';
+
+/** The composer package draws a CLI as one text character, so `app-icon` cannot be used there. */
+const CHAT_CLI_GLYPH: Readonly<Record<CliType, string>> = { claude: '✻', codex: '⌬', gemini: '✦' };
 
 /** Studio CLI type for an allow-list CLI name; Antigravity (`agy`) runs as `gemini`. */
 export function normalizeChatCli(cliType: string | null | undefined): string {
@@ -31,7 +34,7 @@ export function composerCliOptions(list: ChatModelAllowList | null): ChatCliOpti
   return CLI_TYPES.map(cliType => ({
     id: cliType,
     label: cliTypeLabel(cliType),
-    icon: cliTypeIcon(cliType),
+    icon: CHAT_CLI_GLYPH[cliType],
     ...(list && !allowListEntry(list, cliType) ? { disabledReason: NOT_ALLOWED_REASON } : {}),
   }));
 }

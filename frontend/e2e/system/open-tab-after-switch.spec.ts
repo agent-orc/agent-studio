@@ -1,8 +1,10 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { openSidebarItem, viewTitle } from '../helpers/studio-nav';
 
 /**
@@ -72,16 +74,19 @@ test.describe('open tab after a version switch', () => {
 
   const bundle = (version: string) => path.join(work, 'bundles', version);
 
+  // This process also proxies the API of the open tab. A blocking copy or deploy
+  // would stall that connection until it times out, so both run asynchronously.
+
   /** Replace the served version in place, so the API connection of the tab stays up. */
-  const serve = (version: string) => {
+  const serve = async (version: string) => {
     const next = mkdtempSync(path.join(work, 'next-'));
-    cpSync(path.join(work, 'web-assets/files'), next, { recursive: true });
-    cpSync(bundle(version), next, { recursive: true });
+    await cp(path.join(work, 'web-assets/files'), next, { recursive: true });
+    await cp(bundle(version), next, { recursive: true });
     renameSync(serving, mkdtempSync(path.join(work, 'gone-')));
     renameSync(next, serving);
   };
 
-  const deploy = (live: string, target: string) => execFileSync('python3', ['-B', '-c', retain,
+  const deploy = (live: string, target: string) => promisify(execFile)('python3', ['-B', '-c', retain,
     path.join(repoRoot, 'deploy/compose/scripts/studio-deploy'), path.join(work, 'web-assets'),
     path.join(repoRoot, 'deploy/compose/monolith-networked/Caddyfile.frontend'), live, target],
   { env: { ...process.env, BUNDLES: path.join(work, 'bundles'), PATH: `${path.join(work, 'bin')}:${process.env.PATH}` } });
@@ -158,8 +163,8 @@ test.describe('open tab after a version switch', () => {
   test('opens parts it had not loaded, after a switch and after a way back', async ({ page, browser }) => {
     test.setTimeout(120_000);
     const oldTab = await openTab(page);
-    deploy(first, second);
-    serve(second);
+    await deploy(first, second);
+    await serve(second);
     await openNewParts(page, oldTab, first, second);
 
     // A context of its own: shared storage would reopen the area the first tab left.
@@ -167,7 +172,7 @@ test.describe('open tab after a version switch', () => {
     const newPage = await newContext.newPage();
     const newTab = await openTab(newPage);
     expect([...newTab.loaded].some(name => hashed.test(name) && !oldTab.loaded.has(name)), 'a new tab gets the new version').toBe(true);
-    serve(first);
+    await serve(first);
     await openNewParts(newPage, newTab, second, first);
     await newContext.close();
   });

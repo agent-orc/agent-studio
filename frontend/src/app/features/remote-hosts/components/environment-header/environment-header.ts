@@ -1,9 +1,10 @@
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 @Component({
   selector: 'app-environment-header', standalone: true,
-  imports: [SegmentedControlComponent],
+  imports: [IconComponent, SegmentedControlComponent],
   templateUrl: './environment-header.html', styleUrl: './environment-header.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

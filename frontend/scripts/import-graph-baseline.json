@@ -1,8 +1,8 @@
 {
   "description": "Exact existing frontend import exceptions (AGT-4998, slice F01 of docs/frontend-layering). Remove entries as the layering cards land; never add new ones.",
   "graph": {
-    "features": 63,
-    "featureEdges": 202,
+    "features": 64,
+    "featureEdges": 205,
     "directSccs": [
       {
         "size": 26,
@@ -40,7 +40,7 @@
     "projectedSccs": [
       {
         "size": 55,
-        "edges": 301,
+        "edges": 306,
         "members": [
           "components",
           "features/acceptance-readiness",

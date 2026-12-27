@@ -430,6 +430,26 @@ public class PickupHoldPolicyTests
             hold.Resolutions.Select(resolution => resolution.Kind).ToArray());
     }
 
+    // AGT-5481: a busy sign-in is a wait with its own text, not a refusal to repair.
+    [Theory]
+    [InlineData(RemoteDispatchRejection.CodexSignInBusyCode)]
+    [InlineData(RemoteDispatchRejection.CodexSignInRequiredCode)]
+    public void SignInSkip_IsAWaitWithTheRecordedReason(string code)
+    {
+        var hold = Evaluate(Card(), rejection: new RemoteDispatchRejection
+        {
+            Code = code,
+            RunnerName = "r1",
+            Reason = "All Codex sign-ins on the connected hosts are in use.",
+            RejectedAtUtc = Now,
+        });
+
+        Assert.Equal(PickupHoldMechanisms.SignInWait, hold!.Mechanism);
+        Assert.Equal("All Codex sign-ins on the connected hosts are in use.", hold.Reason);
+        Assert.False(hold.Unsatisfiable);
+        Assert.Empty(hold.Resolutions);
+    }
+
     // AGT-3840: "Open Execution Hosts" led to a list that showed the refusing
     // host Online without the capability it lacked. The way out names both.
     [Fact]

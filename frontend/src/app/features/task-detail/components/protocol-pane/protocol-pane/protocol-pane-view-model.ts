@@ -8,10 +8,11 @@ import {
   taskModeIcon,
   taskModeLabel,
 } from '../../../../../services/format.util';
+import type { IconName } from '../../../../../models/icon-name';
 
 export interface ComposeModeBadge {
   mode: TaskMode;
-  icon: string;
+  icon: IconName;
   label: string;
   /** True for the read-only modes ContinueModeGuardPolicy guards on the backend. */
   guarded: boolean;

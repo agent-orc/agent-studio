@@ -7,6 +7,7 @@ import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import type { CliSessionInfo, CliUsageReport, CliUsageSection } from '../../../../features/cli';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { IconName } from '../../../../models/icon-name';
 
 interface ProjectCliEnvironmentPaths {
   path: string;
@@ -30,7 +31,7 @@ interface ProjectCliContextModeRow {
 interface ProjectCliEnvironmentRow {
   cliType: string;
   label: string;
-  icon: string;
+  icon: IconName;
   available: boolean;
   version: string | null;
   path: string | null;

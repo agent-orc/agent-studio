@@ -4,6 +4,8 @@ import { ChangeDetectionStrategy, Component, TemplateRef, computed, effect, inje
 import { firstValueFrom } from 'rxjs';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ChangePreviewComponent, changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ReadStatus } from '../../../utils/first-load';
 import { stepUpMessage } from '../../../services/step-up-error';
 import { TeamMemberHandoverComponent, type Handover } from '../team-member-handover/team-member-handover';
 
@@ -29,7 +31,7 @@ export interface ReviewMember { id: string; label: string; serving: boolean }
  */
 @Component({
   selector: 'app-team-monthly-reviews',
-  imports: [DatePipe, NgTemplateOutlet, StatusIndicatorComponent, ChangePreviewComponent, TeamMemberHandoverComponent],
+  imports: [DatePipe, FirstLoadComponent, NgTemplateOutlet, StatusIndicatorComponent, ChangePreviewComponent, TeamMemberHandoverComponent],
   templateUrl: './team-monthly-reviews.html',
   styleUrl: './team-monthly-reviews.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,7 +43,8 @@ export class TeamMonthlyReviewsComponent {
   readonly verification = input<TemplateRef<unknown>>();
   readonly changed = output<void>();
   protected readonly lines = signal<ReviewLine[]>([]);
-  protected readonly loaded = signal(false);
+  private readonly retry = signal(0);
+  protected readonly read = new ReadStatus(() => this.retry.update(count => count + 1));
   protected readonly error = signal('');
   protected readonly busy = signal('');
   protected readonly pending = signal<{ line: ReviewLine; proposal: ReviewProposal } | null>(null);
@@ -50,10 +53,11 @@ export class TeamMonthlyReviewsComponent {
   constructor() {
     effect(onCleanup => {
       const workspace = this.workspaceId();
-      this.loaded.set(false); this.pending.set(null);
+      this.retry();
+      this.read.reset(); this.pending.set(null);
       const call = this.http.get<ReviewLine[]>(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/reviews`).subscribe({
-        next: lines => { this.lines.set(Array.isArray(lines) ? lines : []); this.loaded.set(true); },
-        error: () => { this.lines.set([]); this.loaded.set(true); this.error.set('The monthly reviews could not be loaded.'); },
+        next: lines => { this.lines.set(Array.isArray(lines) ? lines : []); this.read.succeed(); },
+        error: () => { this.lines.set([]); this.read.fail(); },
       });
       onCleanup(() => call.unsubscribe());
     });

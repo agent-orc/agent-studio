@@ -366,6 +366,28 @@ entries, with `credentialHealth` reporting `valid` or `invalid` and `signal`
 reporting `busy`, `ok` or `signed-out`. An invalid credential digest excludes
 that entry from heavy work until its credential changes.
 
+A coding card with a Codex route is claimed only on a host with a free, valid
+sign-in entry. The Studio backend counts the active Codex runs and Codex agent
+reviews of the host, and adds every claim since the last capability report to
+the entries that report calls busy. Two claims within one report therefore
+never take the same entry. When no entry is free, the host is offered the next
+card that it can start. The Codex card keeps its place in Ready, and its
+waiting reason says that all Codex sign-ins on the connected hosts are in use,
+or names the connected host that has a free one. A runner that advertises no
+`codex-sign-in:<entry-number>` capability is not checked. A card that runs on a
+workspace provider account takes no entry. The rule is
+`CodexSignInAdmissionPolicy`.
+
+A claimed run can still find no free process slot (`codex-sign-in-busy`,
+`codex-sign-in-required` or `claude-parallel-cap`). Its lease heartbeat then
+carries `capacityWait` with the reason and the start time, and the card shows
+"Waiting for a free sign-in since ..." instead of a running state. A run whose
+first worker has waited for ten minutes ends without an agent process and
+releases its lease with outcome `provider-capacity-wait-expired`. The backend
+returns the card to its old position in Ready without using an attempt. The
+limit is the code constant `RunCapacityWaitReasons.MaximumWait`. Reviews and
+later workers of the same run wait without this limit.
+
 Claude heavy work has two limits, both with the reason `claude-parallel-cap`:
 
 1. The claim in Studio applies first (AGT-5225). A coding run or a review with

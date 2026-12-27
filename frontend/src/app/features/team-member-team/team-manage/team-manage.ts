@@ -3,11 +3,13 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LOCALE_ID, output, signal, TemplateRef } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { teamHref } from '../../../core/navigation/studio-route';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { versionHistoryUrl, type VersionHistory } from '../../../models/version-history';
 import { TeamTemplateApi } from '../../../services/team-template-api';
+import type { FirstLoadRead } from '../../../utils/first-load';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { skillLibraryPath } from '../skill-library/skill-library.model';
@@ -29,7 +31,7 @@ interface IssueLine { id: string; kind: string; masthead: string; publishedAtUtc
 /** The settings of the team as one list: a row names the setting, says in one sentence what it does and carries its buttons. */
 @Component({
   selector: 'app-team-manage',
-  imports: [DatePipe, DecimalPipe, PendingButtonDirective, DisclosureMarkerComponent, OwnerStepUpComponent,
+  imports: [DatePipe, DecimalPipe, FirstLoadComponent, PendingButtonDirective, DisclosureMarkerComponent, OwnerStepUpComponent,
     AssignmentPanelComponent, TeamMonthlyReviewsComponent],
   templateUrl: './team-manage.html',
   styleUrl: './team-manage.scss',
@@ -49,6 +51,8 @@ export class TeamManageComponent {
   /** The duration being saved, until the server confirms or refuses it. */
   readonly chosenDuration = input<TeamRightsDuration | null>(null);
   readonly totals = input.required<TeamManageTotals>();
+  /** The read behind the totals; the page below this list offers its retry (AGT-5403). */
+  readonly read = input.required<FirstLoadRead>();
   readonly members = input<readonly ReviewMember[]>([]);
   readonly verification = input<TemplateRef<unknown>>();
   readonly busy = input(false);

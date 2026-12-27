@@ -137,14 +137,12 @@ describe('deriveProtocolVerdict', () => {
       statusMarkdown: '# Status\n- Result: Success\n[[TASK_' + 'DONE]]'
     }));
     expect(v.kind).toBe('unclear');
-    expect(v.emoji).toBe('🟡');
     expect(v.label).toBe('Running');
   });
 
   it('keeps the run unclear when summary generation itself failed', () => {
     const v = deriveProtocolVerdict(baseInputs({ summaryStatus: 'failed', statusMarkdown: null }));
     expect(v.kind).toBe('unclear');
-    expect(v.emoji).toBe('🟡');
     expect(v.label).toBe('Result summary failed');
   });
 

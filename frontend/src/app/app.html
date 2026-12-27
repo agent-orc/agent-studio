@@ -1,9 +1,13 @@
-<!-- AGT-5394: while the address names the phone view (`#/m/...`) the phone root replaces the shell; the desktop does not start. -->
-@if (auth.studioAllowed() && !noProjectAccess() && mobileRoute.active()) {
-  <div class="app-phone" data-testid="app-phone">
+<!-- AGT-5394, AGT-5495: while the address names a sub-app (`#/apps/...`) or the phone view (`#/m/...`) its root replaces the shell; the desktop does not start. -->
+@if (auth.studioAllowed() && !noProjectAccess() && shellReplaced()) {
+  <div class="app-shell-replacement" [attr.data-testid]="subApps.active() ? 'app-sub-app' : 'app-phone'">
     <app-recovery-sign-in-notice />
     <app-public-demo-banner />
-    @defer (on immediate) { <app-mobile-root /> }
+    @if (subApps.active()) {
+      @defer (on immediate) { <app-sub-app-root /> }
+    } @else {
+      @defer (on immediate) { <app-mobile-root /> }
+    }
     @defer (when confirmDialog.active() !== null) { <app-confirm-dialog /> }
   </div>
 } @else if (auth.studioAllowed() && !noProjectAccess()) {

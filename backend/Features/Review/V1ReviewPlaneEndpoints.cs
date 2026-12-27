@@ -5682,6 +5682,34 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         }
     }
 
+    /// <summary>
+    /// AGT-5481: the Codex sign-ins of every connected coding runner. A runner
+    /// that reports none is listed with no entries.
+    /// </summary>
+    internal IReadOnlyList<CodexSignInReport> ListCodexSignInReports()
+    {
+        lock (_gate)
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            var cli = Contract.CapabilityProtocol.CliExecution(CliTypes.Codex);
+            return _registrations
+                .Where(entry => entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
+                .Select(entry => (Runner: entry, State: _capabilityStates.GetValueOrDefault(entry.Key)))
+                .Where(item => item.State is { } state && state.InstanceId == item.Runner.Value.InstanceId)
+                .Select(item => (item.Runner, Codex: item.State!.Capabilities.FirstOrDefault(capability =>
+                    capability.Key == cli && capability.FreshUntil > now && Claimable(capability.AdvertisedStatus)),
+                    Entries: item.State.Capabilities.Where(capability =>
+                        capability.Key.StartsWith("codex-sign-in:", StringComparison.Ordinal)).ToArray()))
+                .Where(item => item.Codex is not null)
+                .Select(item => new CodexSignInReport(item.Runner.Key, item.Runner.Value.Name, item.Runner.Value.HostId,
+                    item.Codex!.AdvertisedAt,
+                    item.Entries.Select(entry => new AgentStudio.OrchestrationDecisions.CodexSignInEntry(
+                        Valid: entry.CredentialHealth != "invalid" && entry.Signal != "signed-out",
+                        Busy: entry.Signal == "busy")).ToArray()))
+                .ToArray();
+        }
+    }
+
     public bool ProviderReadyForRouting(string runnerId, string? instanceId, string provider)
     {
         lock (_gate)

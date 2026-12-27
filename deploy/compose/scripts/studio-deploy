@@ -28,6 +28,8 @@ import uuid
 # Loading the shared catalog writer must also be read-only during a dry run.
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
+# Repository with the release commits. main() replaces it for an installed copy.
+SOURCE = ROOT
 sys.path.insert(0, str(ROOT / "deploy/networked"))
 from remote_host import (CATALOG_ENTRY_POINTS, IMAGE_REVISION, archive_resolves, catalog_key,
                          claim_web_releases, env_set, known_reader, prune_web_releases, release_zip,
@@ -50,6 +52,7 @@ STEPS = (
     ("Review host rollout", "review_rollout", "review-host"),
     ("Catalog after the rollout", "catalog_final", "other"),
 )
+PREPARE_ACTIONS = ("builds", "verification", "review_image", "catalog_before", "preflight")
 ERRORS = (RuntimeError, ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError)
 VERIFY = Path(__file__).with_name("studio-deploy-verify.sh")
 RETAINED_MOUNT = "/srv/retained"
@@ -57,10 +60,21 @@ RETAINED_VERSIONS = 2
 RETAINED_SECONDS = 7 * 24 * 3600
 NOT_RETAINED = ("Open tabs lose their files at this switch: the frontend does not serve " + RETAINED_MOUNT
                 + ". Owner step: studio-deploy.md, Files for open tabs")
+APPROVER = "/usr/local/sbin/studio-deploy-approve"
+RETRY_SECONDS = 600
+FREE_BYTES = 20 * 10**9
+FREE_PERCENT = 15
+# Keepalives turn a silently dead connection into exit 255 after two minutes.
+SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+       "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=6")
 
 
 class Refusal(RuntimeError):
-    pass
+    returncode = None
+
+
+class Abort(Refusal):
+    """Ends the attempt, even inside a probe that reads other failures as "not yet"."""
 
 
 def utc():
@@ -86,7 +100,9 @@ def safe_version(value):
 def run(argv, *, seconds=30, **kwargs):
     result = subprocess.run(argv, capture_output=True, text=True, timeout=seconds, **kwargs)
     if result.returncode:
-        raise Refusal(f"{argv[0]} exited {result.returncode}: {result.stderr.strip()}")
+        error = Refusal(f"{argv[0]} exited {result.returncode}: {result.stderr.strip()}")
+        error.returncode = result.returncode
+        raise error
     return result.stdout.strip()
 
 
@@ -95,7 +111,56 @@ def docker(*args, **kwargs):
 
 
 def ssh(host, *args):
-    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, shlex.join(map(str, args))]
+    return [*SSH, "--", host, shlex.join(map(str, args))]
+
+
+def ssh_lost(error):
+    # ssh reports its own failures as 255. Other codes belong to the remote command.
+    return isinstance(error, subprocess.TimeoutExpired) or getattr(error, "returncode", None) == 255
+
+
+def http_lost(error):
+    if isinstance(error, HTTPError):
+        return error.code in (408, 429) or error.code >= 500
+    return isinstance(error, (OSError, HTTPException))
+
+
+def repeat(host, operation, lost=ssh_lost):
+    """Repeat an operation that is safe to run twice while its connection fails, for up to ten minutes."""
+    deadline, pause = None, 2
+    while True:
+        try:
+            return operation()
+        except (*ERRORS, HTTPException) as error:
+            if isinstance(error, Abort) or not lost(error):
+                raise
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + RETRY_SECONDS
+            if now >= deadline:
+                raise Abort(f"{host} did not answer for {RETRY_SECONDS // 60} minutes: {error}") from error
+            print(f"{host} did not answer, trying again: {error}", file=sys.stderr, flush=True)
+            time.sleep(min(pause, deadline - now))
+            pause = min(pause * 2, 60)
+
+
+def repository_host(url):
+    return (urlsplit(url).hostname or url) if "://" in url else url.split("@")[-1].split(":")[0]
+
+
+def fetch_commit(repository, commit):
+    known = ["git", "-C", repository, "cat-file", "-e", commit + "^{commit}"]
+    if subprocess.run(known, capture_output=True, timeout=30).returncode == 0:
+        return
+    host = repository_host(run(["git", "-C", repository, "remote", "get-url", "origin"]))
+
+    def fetch():
+        run(["git", "-C", repository, "fetch", "--quiet", "--no-tags", "origin", commit], seconds=600,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+    # Git uses one exit code for all its failures. Only an unknown commit is certain.
+    repeat(host, fetch, lost=lambda error: "not our ref" not in str(error))
+    run(known)
 
 
 def wait_until(seconds, interval, ready, reason):
@@ -144,8 +209,8 @@ STACK_PATH = "deploy/compose/monolith-networked"
 
 
 def release_stack(commit):
-    paths = run(["git", "-C", ROOT, "ls-tree", "--name-only", f"{commit}:{STACK_PATH}"]).splitlines()
-    return {name: run(["git", "-C", ROOT, "show", f"{commit}:{STACK_PATH}/{name}"])
+    paths = run(["git", "-C", SOURCE, "ls-tree", "--name-only", f"{commit}:{STACK_PATH}"]).splitlines()
+    return {name: run(["git", "-C", SOURCE, "show", f"{commit}:{STACK_PATH}/{name}"])
             for name in paths if name == "compose.yaml" or name.startswith("Caddyfile.")}
 
 
@@ -199,7 +264,7 @@ def release_compose_fields(commit, document):
             inherited = owner
             if "file" in extends:
                 path = Path(STACK_PATH) / extends["file"]
-                inherited = yaml.safe_load(run(["git", "-C", ROOT, "show", f"{commit}:{path}"]))
+                inherited = yaml.safe_load(run(["git", "-C", SOURCE, "show", f"{commit}:{path}"]))
             fields.update(service_fields(name, inherited["services"][extends["service"]], inherited))
         return fields
 
@@ -305,7 +370,7 @@ def prune_web_assets(config):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("Retained web files unchanged: a deploy is running")
+            print("Retained web files unchanged: a deploy or preparation is running")
             return
         if (journal_root / "switch-pending").exists():
             print("Retained web files unchanged: a server transaction is unfinished")
@@ -325,21 +390,22 @@ def check_stack(stack, live, target, compose_call):
         # Compose resolves secrets. Never include command diagnostics or configuration values in the report.
         result = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True, **options)
         return stack_comparison(stack, live, target, json.loads(result.stdout))
-    except Refusal as error:
-        if str(error).startswith("deploy interrupted by signal"):
-            raise
-        return "Stack comparison: not checked"
+    except Abort:
+        raise
     except Exception:
         return "Stack comparison: not checked"
 
 
 class DryRun:
+    actions = tuple(action for _, action, _ in STEPS)
+    completed = "succeeded"
+
     def __init__(self, fixture, commit):
         self.fixture = fixture
         if fixture is not None and revision(fixture["commit"]) != commit:
             raise Refusal("fixture is for a different commit")
         self.version = safe_version(fixture["version"] if fixture is not None
-                                    else run(["git", "-C", ROOT, "show", f"{commit}:VERSION"]))
+                                    else run(["git", "-C", SOURCE, "show", f"{commit}:VERSION"]))
         self.previous = revision(fixture["fromCommit"]) if fixture is not None else None
         self.outage = None
         self.outcome = "stopped-before-switch"
@@ -479,13 +545,20 @@ class RunReporter:
 
 
 class Installation:
+    actions = DryRun.actions
+    completed = "succeeded"
+    needs_token = True
+    prepared = None
+
     def __init__(self, config, commit, skip_review):
         self.config = config
         self.studio = config["studio"]
         self.gate = config["gate"]
         self.review = None if skip_review else config["review"]
         self.commit = commit
-        self.version = safe_version(run(["git", "-C", ROOT, "show", f"{commit}:VERSION"]))
+        if SOURCE != ROOT:
+            fetch_commit(SOURCE, commit)
+        self.version = safe_version(run(["git", "-C", SOURCE, "show", f"{commit}:VERSION"]))
         self.tag = f"v{self.version}-{commit[:9]}"
         self.stack = self.absolute(self.studio["stack"])
         self.engine = self.absolute(self.studio["engineStack"])
@@ -507,7 +580,7 @@ class Installation:
         url = urlsplit(config["studioUrl"])
         if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
             raise Refusal("studioUrl must be the installation HTTPS URL")
-        if not self.token or any(char.isspace() for char in self.token):
+        if self.needs_token and not self.token or any(char.isspace() for char in self.token):
             raise Refusal("set STUDIO_DEPLOY_TOKEN to the installation API token")
         self.origin = config["studioUrl"].rstrip("/")
         self.http = build_opener(NoRedirect)
@@ -532,7 +605,10 @@ class Installation:
         # One chain at a time, including the final report and rollback.
         self.journal_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (self.journal_root / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise Refusal("another deploy or preparation is running") from error
             self.pending = self.journal_root / "switch-pending"
             if self.pending.exists():
                 raise Refusal(f"unfinished server transaction: {self.pending.read_text().strip()}")
@@ -544,8 +620,13 @@ class Installation:
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
         data = json.dumps(body).encode() if body is not None else None
         request = Request(self.origin + path, data, headers, method="POST" if post else "GET")
-        with self.http.open(request, timeout=20) as response:
-            return json.load(response)
+
+        def send():
+            with self.http.open(request, timeout=20) as response:
+                return json.load(response)
+
+        # A lost answer to a POST does not say whether the change happened.
+        return send() if post else repeat(urlsplit(self.origin).hostname, send, http_lost)
 
     def save(self, record):
         write_catalog_file(self.journal / "deploy-record.json", record)
@@ -587,21 +668,51 @@ class Installation:
     def review_command(self, *args):
         return ssh(self.review["ssh"], *args)
 
-    def builds(self):
-        status_dir = self.absolute(self.studio["buildStatusRoot"]) / self.commit
-        worker_status = self.worker.parent / "build.status"
+    # Only for reads and for commands that are safe to run twice.
+    def gate_repeat(self, *args):
+        return repeat(self.gate["ssh"], lambda: run(self.gate_command(*args)))
+
+    def review_repeat(self, *args):
+        return repeat(self.review["ssh"], lambda: run(self.review_command(*args)))
+
+    def use_prepared(self, attempt):
+        """Reuse the full verification and the review image of a finished preparation."""
+        if not re.fullmatch(r"prepare-[0-9TZ]+-[0-9a-f]{9}-[0-9a-f]{8}", attempt):
+            raise Refusal("--prepared needs the name of a preparation attempt")
+        prepared = json.loads((self.journal_root / attempt / "prepared.json").read_text())
+        if prepared["outcome"] != "prepared" or prepared["commit"] != self.commit:
+            raise Refusal(f"{attempt} is not a finished preparation of {self.commit}")
+        if self.review and not prepared["reviewImage"]:
+            raise Refusal(f"{attempt} has no review image; switch with --skip-kori")
+        self.prepared = prepared
+
+    def observe_live(self):
         self.base = {service: self.container(stack, service) for stack, service in
                      ((self.stack, "api"), (self.stack, "frontend"), (self.engine, "orchestrator-engine"))}
         self.base_images = {service: docker("inspect", "-f", "{{.Image}}", container)
                             for service, container in self.base.items()}
         self.previous = revision(docker("image", "inspect", "-f", IMAGE_REVISION, self.base_images["api"]))
 
+    def builds(self):
+        self.observe_live()
+        self.check_builds()
+        if self.prepared:
+            images = {role: image["id"] for role, image in self.prepared["images"].items()}
+            if images != self.ids or self.prepared["agentHostReleaseId"] != self.runner_release_id():
+                raise Refusal(f"the builds changed after {self.prepared['id']}")
+
+    def check_builds(self):
+        status_dir = self.absolute(self.studio["buildStatusRoot"]) / self.commit
+        worker_status = self.worker.parent / "build.status"
+
         def probe():
             status = {}
             for name in ("images", "runner", "worker"):
                 if name == "worker":
                     try:
-                        status[name] = run(self.gate_command("cat", worker_status))
+                        status[name] = self.gate_repeat("cat", worker_status)
+                    except Abort:
+                        raise
                     except (RuntimeError, subprocess.TimeoutExpired):
                         status[name] = "pending"
                 else:
@@ -634,9 +745,11 @@ class Installation:
             worker = "pending"
             if runner == "green":
                 try:
-                    run(self.gate_command("test", "-s", self.worker / "OrchestratorApi.dll"))
-                    if run(self.gate_command("cat", self.worker / "COMMIT")) == self.commit:
+                    self.gate_repeat("test", "-s", self.worker / "OrchestratorApi.dll")
+                    if self.gate_repeat("cat", self.worker / "COMMIT") == self.commit:
                         worker = "green"
+                except Abort:
+                    raise
                 except (RuntimeError, subprocess.TimeoutExpired):
                     pass
             observed = {"images": "green", "runner": runner, "worker": worker}
@@ -660,6 +773,8 @@ class Installation:
         return value
 
     def verification(self, reason):
+        if self.prepared:
+            return f"Green verification reused from {self.prepared['id']}"
         log = self.journal / "verification.log"
         with VERIFY.open() as script, log.open("w") as output:
             result = subprocess.run(self.gate_command("timeout", "5970", "bash", "-s", "--",
@@ -673,28 +788,29 @@ class Installation:
         if not self.review:
             return
         self.review_ref = self.review["imageRepository"] + ":" + self.tag
+        if self.prepared:
+            self.review_id = self.review_image_id(self.review_ref)
+            if self.prepared["reviewImage"] != {"ref": self.review_ref, "id": self.review_id}:
+                raise Refusal(f"the review image changed after {self.prepared['id']}")
+            return f"Review image reused from {self.prepared['id']}"
         # A previous attempt can have promoted this tag. Retain the running image
         # by ID and replace only the tag. Docker refuses removal when unsafe.
-        image_ids = run(self.review_command("docker", "images", "-q", "--filter",
-                                            f"reference={self.review_ref}")).split()
-        if image_ids:
+        if self.review_tag_exists():
             existing = self.review_image_id(self.review_ref)
             active = any(self.remote_image_id(self.review_container(service)) == existing
                          for service in self.review["services"])
             if active:
-                expected = run(self.review_command("docker", "image", "inspect", "-f",
-                                                    IMAGE_REVISION, self.review_ref))
-                if expected != self.commit:
+                if self.review_revision() != self.commit:
                     raise Refusal("review image tag is running with a different revision")
                 self.review_id = existing
                 return "Existing target image is already in service"
-            run(self.review_command("docker", "image", "rm", self.review_ref))
+            self.remove_review_tag(self.review_ref)
         release = self.runner_release_id()
         built_at = datetime.strptime(release[:16], "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
         dockerfile = review_dockerfile(
             self.review["baseImage"], self.commit, self.commit, review_release_id(self.commit, built_at), built_at,
-            (ROOT / "deploy/agy/agy-release.json").read_text(),
-            (ROOT / "deploy/agy/install-image-cli.sh").read_text())
+            run(["git", "-C", SOURCE, "show", f"{self.commit}:deploy/agy/agy-release.json"]),
+            run(["git", "-C", SOURCE, "show", f"{self.commit}:deploy/agy/install-image-cli.sh"]))
         with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
             path = Path(scratch)
             (path / "Dockerfile").write_text(dockerfile)
@@ -702,11 +818,36 @@ class Installation:
             with tarfile.open(archive, "w") as bundle:
                 bundle.add(path / "Dockerfile", arcname="Dockerfile")
                 bundle.add(self.publish, arcname="publish")
-            with archive.open("rb") as source, (self.journal / "review-build.log").open("w") as log:
-                subprocess.run(self.review_command("timeout", "3570", "docker", "build", "--tag",
-                                                   self.review_ref, "-"), stdin=source, stdout=log,
-                               stderr=subprocess.STDOUT, timeout=3600, check=True)
+
+            def build():
+                # The old tag is gone, so a tag here means a build finished after
+                # its connection was lost. BuildKit gives a repeated build the same ID.
+                if self.review_tag_exists() and self.review_revision() == self.commit:
+                    return
+                with archive.open("rb") as source, (self.journal / "review-build.log").open("a") as log:
+                    subprocess.run(self.review_command("timeout", "3570", "docker", "build", "--tag",
+                                                       self.review_ref, "-"), stdin=source, stdout=log,
+                                   stderr=subprocess.STDOUT, timeout=3600, check=True)
+
+            self.own("review", self.review_ref)
+            repeat(self.review["ssh"], build)
         self.review_id = self.review_image_id(self.review_ref)
+
+    def own(self, kind, name=None):
+        """A preparation records what it makes, so that a later one can remove it."""
+
+    def review_tag_exists(self, ref=None):
+        return bool(self.review_repeat("docker", "images", "-q", "--filter", f"reference={ref or self.review_ref}"))
+
+    def review_revision(self):
+        return self.review_repeat("docker", "image", "inspect", "-f", IMAGE_REVISION, self.review_ref)
+
+    def remove_review_tag(self, ref):
+        def remove():
+            if self.review_tag_exists(ref):
+                run(self.review_command("docker", "image", "rm", ref))
+
+        repeat(self.review["ssh"], remove)
 
     def review_compose(self, *args, image=None, seconds=30):
         prefix = ["env", f"REVIEW_IMAGE_REF={image}"] if image else ["env", "-u", "REVIEW_IMAGE_REF"]
@@ -714,20 +855,23 @@ class Installation:
                                        self.review["stack"], *args), seconds=seconds)
 
     def review_container(self, service):
-        ids = self.review_compose("ps", "-aq", service).split()
+        ids = repeat(self.review["ssh"], lambda: self.review_compose("ps", "-aq", service)).split()
         if len(ids) != 1:
             raise Refusal(f"expected one review container for {service}")
         return ids[0]
 
     def remote_image_id(self, container):
-        return run(self.review_command("docker", "container", "inspect", "-f", "{{.Image}}", container))
+        return self.review_repeat("docker", "container", "inspect", "-f", "{{.Image}}", container)
 
     def review_image_id(self, image):
-        return run(self.review_command("docker", "image", "inspect", "-f", "{{.Id}}", image))
+        return self.review_repeat("docker", "image", "inspect", "-f", "{{.Id}}", image)
 
-    def archive_command(self, command, destination):
-        with destination.open("wb") as stream:
-            subprocess.run(command, stdout=stream, timeout=600, check=True)
+    def archive_command(self, command, destination, host=None):
+        def copy():
+            with destination.open("wb") as stream:
+                subprocess.run(command, stdout=stream, timeout=600, check=True)
+
+        repeat(host, copy) if host else copy()
 
     def runtime_catalog(self, api_images):
         # Resolve all readers before publishing any catalog rows. Each observed
@@ -746,7 +890,8 @@ class Installation:
 
             gate = scratch / "gate.tar"
             for worker, release, commit in self.gate_readers():
-                self.archive_command(self.gate_command("tar", "-C", worker, "-cf", "-", "."), gate)
+                self.archive_command(self.gate_command("tar", "-C", worker, "-cf", "-", "."), gate,
+                                     self.gate["ssh"])
                 self.package(gate, "gate", "", readers)
                 readers[-1].update(release=release, revision=commit)
 
@@ -797,7 +942,7 @@ class Installation:
         if not release or not commit:
             raise Refusal("runtime compatibility catalog: live gate reports no release or revision")
         old_path = self.absolute(old_worker)
-        if run(self.gate_command("cat", old_path / "COMMIT")) != revision(commit):
+        if self.gate_repeat("cat", old_path / "COMMIT") != revision(commit):
             raise Refusal("runtime compatibility catalog: live gate revision differs from its worker")
         return [target, (old_path, release, commit)]
 
@@ -805,14 +950,13 @@ class Installation:
         seen = set()
         for service in self.review["services"]:
             container = self.review_container(service)
-            raw = run(self.review_command("docker", "inspect", "-f",
-                                          "{{json .Config.Env}}", container))
+            raw = self.review_repeat("docker", "inspect", "-f", "{{json .Config.Env}}", container)
             environment = dict(item.split("=", 1) for item in json.loads(raw) if "=" in item)
             release = environment.get("RUNNER_RELEASE_ID")
             commit = environment.get("RUNNER_RELEASE_COMMIT")
             runner_dir = self.review["runnerDirectory"]
             if not commit:
-                commit = run(self.review_command("docker", "exec", container, "cat", f"{runner_dir}/COMMIT"))
+                commit = self.review_repeat("docker", "exec", container, "cat", f"{runner_dir}/COMMIT")
             image_ref = environment.get("RUNNER_REVIEW_IMAGE_REF")
             integrity = image_ref if image_ref and re.fullmatch(r".+@sha256:[0-9a-f]{64}", image_ref) else None
             identity = (release, revision(commit), integrity, self.remote_image_id(container))
@@ -820,7 +964,8 @@ class Installation:
                 continue
             seen.add(identity)
             source = scratch / "review.tar"
-            self.archive_command(self.review_command("docker", "cp", f"{container}:{runner_dir}", "-"), source)
+            self.archive_command(self.review_command("docker", "cp", f"{container}:{runner_dir}", "-"), source,
+                                 self.review["ssh"])
             self.package(source, "runner", Path(runner_dir).name + "/", readers)
             readers[-1].update(release=release, revision=identity[1], integrity=integrity)
 
@@ -921,9 +1066,9 @@ class Installation:
             return None
         try:
             prune_retained(self.web_root)
+        except Abort:
+            raise
         except ERRORS as error:
-            if str(error).startswith("deploy interrupted by signal"):
-                raise
             note = f"Old web files not removed: {error}"
             print(note, file=sys.stderr, flush=True)
             return note
@@ -1243,7 +1388,7 @@ class Installation:
                     if not status["drained"] or status["running"] or status["reportedActiveSlots"]:
                         continue
                     container = self.review_container(service)
-                    processes = run(self.review_command("docker", "top", container, "-eo", "args"))
+                    processes = self.review_repeat("docker", "top", container, "-eo", "args")
                     if re.search(r"--detached-(?:review-)?worker(?:\s|$)", processes):
                         continue
                     self.quarantine_review_work(config)
@@ -1275,8 +1420,7 @@ class Installation:
         container = self.review_container(service)
         if self.remote_image_id(container) != self.review_id:
             raise Refusal(f"replaced: {service} is running another review image")
-        return run(self.review_command("docker", "inspect", "-f", "{{.State.Health.Status}}",
-                                       container)) == "healthy"
+        return self.review_repeat("docker", "inspect", "-f", "{{.State.Health.Status}}", container) == "healthy"
 
     def resume_review(self, client):
         self.api(f"/api/clients/{quote(client, safe='')}/resume", post=True)
@@ -1294,11 +1438,304 @@ class Installation:
                                 Path(self.review["stack"]) / ".env", self.review_ref))
 
 
+class PreparedResult:
+    """The five steps before the switch. Their result is prepared.json instead of a deploy record."""
+    actions = PREPARE_ACTIONS
+    completed = "prepared"
+    outcome = "failed"
+
+    def save(self, record):
+        write_catalog_file(self.journal / "prepared.json", {
+            "schemaVersion": 1, "id": record["id"], "outcome": record.get("outcome", "running"),
+            "commit": record["toCommit"], "version": record["version"], "liveCommit": record["fromCommit"],
+            **self.artifacts(), "startedAtUtc": record["startedAtUtc"], "endedAtUtc": record.get("endedAtUtc"),
+            "steps": record["steps"], "note": record.get("note"),
+        })
+
+    def report(self, record):
+        print(f"Preparation {record['outcome']}: {self.journal / 'prepared.json'}", flush=True)
+
+
+class Rehearsal(PreparedResult, DryRun):
+    """Evaluate fixture facts and write their prepared.json under the deploy lock."""
+    attempt = Installation.attempt
+
+    def __init__(self, config, commit):
+        super().__init__(config["fixture"], commit)
+        self.outcome = PreparedResult.outcome
+        self.journal_root = Installation.absolute(config["journalDirectory"])
+
+    def artifacts(self):
+        return self.fixture["artifacts"]
+
+
+# $1 staged worker, $2 worker directory, $3 commit, $4 status file. Safe to run twice.
+PROMOTE_WORKER = """set -eu
+if [ ! -e "$2" ]; then mv "$1" "$2"; fi
+test -s "$2/OrchestratorApi.dll"
+test "$(cat "$2/COMMIT")" = "$3"
+printf 'green\\n' > "$4.tmp"
+mv "$4.tmp" "$4"
+"""
+
+
+class Preparation(PreparedResult, Installation):
+    """Build one commit and prepare it on the installation. Never changes a running container."""
+    needs_token = False
+
+    def __init__(self, config, commit, skip_review):
+        super().__init__(config, commit, skip_review)
+        self.outcome = PreparedResult.outcome
+        self.release_id = self.worker_commit = self.review_id = None
+        self.ledgers = self.journal_root / "artifacts"
+
+    def artifacts(self):
+        return {
+            "images": {role: {"ref": ref, "id": self.ids.get(role)} for role, ref in self.refs.items()},
+            "agentHostReleaseId": self.release_id, "workerCommit": self.worker_commit,
+            "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
+        }
+
+    def builds(self):
+        self.observe_live()
+        self.remove_old_artifacts()
+        self.require_space()
+        self.copy_commit_to_gate()
+        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
+            scratch = Path(scratch)
+            source = scratch / "source"
+            source.mkdir()
+            run(["git", "--no-replace-objects", "-C", SOURCE, "archive", "-o", scratch / "source.tar", self.commit],
+                seconds=300)
+            run(["tar", "-xf", scratch / "source.tar", "-C", source], seconds=300)
+            with self.producer("images"):
+                self.build_images(source)
+            with self.producer("runner"):
+                self.build_runner(source)
+            self.build_worker(source, scratch)
+        self.check_builds()
+        self.release_id, self.worker_commit = self.runner_release_id(), self.commit
+
+    def require_space(self):
+        disks = [("Docker disk", Path(docker("info", "-f", "{{.DockerRootDir}}"))), ("journal disk", self.journal_root)]
+        containerd = Path("/var/lib/containerd")
+        if containerd.is_dir():
+            # Docker's containerd image store keeps the layers here.
+            disks.append(("Docker disk", containerd))
+        for name, path in disks:
+            usage = shutil.disk_usage(path)
+            percent = 100 * usage.free / usage.total
+            if usage.free < FREE_BYTES or percent < FREE_PERCENT:
+                raise Refusal(f"{name} {path} has {usage.free / 10**9:.1f} GB ({percent:.1f} %) free; "
+                              f"the builds need {FREE_BYTES // 10**9} GB and {FREE_PERCENT} %")
+
+    @contextmanager
+    def producer(self, name):
+        directory = self.absolute(self.studio["buildStatusRoot"]) / self.commit
+        directory.mkdir(parents=True, exist_ok=True)
+
+        def publish(status):
+            temporary = directory / f"{name}.status.tmp"
+            temporary.write_text(status + "\n")
+            temporary.replace(directory / f"{name}.status")
+
+        publish("pending")
+        try:
+            yield
+        except ERRORS:
+            publish("red")
+            raise
+        publish("green")
+
+    def build(self, name, argv, source, seconds):
+        log = self.journal / f"build-{name}.log"
+        print(f"Building {name}, log: {log}", flush=True)
+        with log.open("w") as output:
+            # A build server would outlive this attempt.
+            result = subprocess.run(argv, cwd=source, stdin=subprocess.DEVNULL, stdout=output,
+                                    stderr=subprocess.STDOUT, timeout=seconds,
+                                    env={**os.environ, "MSBUILDDISABLENODEREUSE": "1"})
+        if result.returncode:
+            raise Refusal(f"{name} build failed with exit {result.returncode}; see {log}")
+
+    def build_images(self, source):
+        for role, dockerfile in (("api", "backend/Dockerfile"), ("web", "frontend/Dockerfile"),
+                                 ("engine", "orchestrator-engine/Dockerfile")):
+            ref = self.refs[role]
+            if self.image_exists(ref):
+                if docker("image", "inspect", "-f", IMAGE_REVISION, ref) != self.commit:
+                    raise Refusal(f"image tag {ref} belongs to another commit")
+                continue
+            self.own("image", ref)
+            self.build(role, ["docker", "build", "--file", dockerfile, "--build-arg", f"SHA={self.commit}",
+                              "--build-arg", f"VERSION={self.version}", "--tag", ref, "."], source, 3600)
+
+    def build_runner(self, source):
+        if not self.publish.exists():
+            self.publish.parent.mkdir(parents=True, exist_ok=True)
+            staged = self.publish.with_name(f".{self.commit}.partial")
+            shutil.rmtree(staged, ignore_errors=True)
+            self.own("runner")
+            self.build("agent-host", ["dotnet", "publish", "runner/AgentRunner.csproj", "-c", "Release",
+                                      f"-p:SourceRevisionId={self.commit}", "-o", staged], source, 1800)
+            (staged / "COMMIT").write_text(self.commit + "\n")
+            (staged / "release-id").write_text(f"{utc():%Y%m%dT%H%M%SZ}-{self.tag}\n")
+            staged.rename(self.publish)
+        release = self.runner_release_id()
+        if ["runner", None] in self.owned(self.commit):
+            run(["sudo", "-n", APPROVER, self.commit], seconds=300)
+        elif not (self.absolute(self.studio["runnerApprovals"]) / (release + ".sha256")).is_file():
+            raise Refusal(f"agent-host build missing: {self.publish} is not from this service and has no approval")
+
+    def build_worker(self, source, scratch):
+        release, status = self.worker.parent, self.worker.parent / "build.status"
+        state = self.gate_repeat("sh", "-c", 'if [ ! -e "$1" ]; then echo absent; else cat "$1/COMMIT"; fi',
+                                 "sh", self.worker)
+        if state not in ("absent", self.commit):
+            raise Refusal(f"worker DLL missing: {self.worker} on {self.gate['ssh']} belongs to another commit")
+        self.gate_repeat("sh", "-c", 'mkdir -p "$1" && echo pending > "$2.tmp" && mv "$2.tmp" "$2"',
+                         "sh", release, status)
+        try:
+            staged = release / "backend.partial"
+            if state == "absent":
+                self.own("worker")
+                output = scratch / "worker"
+                self.build("gate-worker", ["dotnet", "publish", "backend/OrchestratorApi.csproj", "-c", "Release",
+                                           f"-p:SourceRevisionId={self.commit}", "-p:UseAppHost=false",
+                                           "-o", output], source, 1800)
+                (output / "COMMIT").write_text(self.commit + "\n")
+                archive = scratch / "worker.tar"
+                run(["tar", "-C", output, "-cf", archive, "."], seconds=300)
+
+                def copy():
+                    with archive.open("rb") as content:
+                        run(self.gate_command("sh", "-c", 'rm -rf "$1" && mkdir "$1" && tar -xf - -C "$1"',
+                                              "sh", staged), seconds=600, stdin=content)
+
+                repeat(self.gate["ssh"], copy)
+            self.gate_repeat("sh", "-c", PROMOTE_WORKER, "sh", staged, self.worker, self.commit, status)
+        except ERRORS:
+            # One try only. An unreachable gate has already used its ten minutes.
+            with suppress(*ERRORS):
+                run(self.gate_command("sh", "-c", 'echo red > "$1.tmp" && mv "$1.tmp" "$1"', "sh", status))
+            raise
+
+    def gate_ref(self, commit):
+        return f"refs/studio-deploy-prepare/{commit}"
+
+    def copy_commit_to_gate(self):
+        """Give the gate's source repository the commit without a credential on the gate."""
+        repository = self.gate["sourceRepository"]
+
+        def push():
+            known = run(self.gate_command("sh", "-c", 'git -C "$1" cat-file -e "$2" 2>/dev/null && echo known || true',
+                                          "sh", repository, self.commit + "^{commit}"))
+            if not known:
+                self.own("ref")
+                run(["git", "-C", SOURCE, "push", "--quiet", f"{self.gate['ssh']}:{repository}",
+                     f"{self.commit}:{self.gate_ref(self.commit)}"], seconds=600,
+                    env={**os.environ, "GIT_SSH_COMMAND": shlex.join(SSH)})
+
+        # Git reports a lost connection as 128. The lookup above makes a second push safe.
+        repeat(self.gate["ssh"], push,
+               lambda error: ssh_lost(error) or getattr(error, "returncode", None) == 128)
+
+    @staticmethod
+    def image_exists(ref):
+        return bool(docker("images", "-q", "--filter", f"reference={ref}"))
+
+    def owned(self, commit):
+        path = self.ledgers / f"{commit}.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def own(self, kind, name=None):
+        """Record an artifact before it is made, so that an interrupted attempt can be cleaned up."""
+        entries = self.owned(self.commit)
+        if [kind, name] not in entries:
+            self.ledgers.mkdir(mode=0o700, exist_ok=True)
+            write_catalog_file(self.ledgers / f"{self.commit}.json", [*entries, [kind, name]])
+
+    def version_before_live(self):
+        switches = []
+        try:
+            for path in self.journal_root.glob("*/deploy-record.json"):
+                record = json.loads(path.read_text())
+                if (record["toCommit"] == self.previous and record["fromCommit"] not in (None, self.previous)
+                        and any(step["name"] == "Server switch" and step["outcome"] == "succeeded"
+                                for step in record["steps"])):
+                    switches.append((record["startedAtUtc"], record["fromCommit"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return max(switches)[1] if switches else None
+
+    def last_prepared(self):
+        for path in sorted(self.journal_root.glob("prepare-*/prepared.json"), reverse=True):
+            result = json.loads(path.read_text())
+            if result["outcome"] == "prepared":
+                return result["commit"]
+        return None
+
+    def remove_old_artifacts(self):
+        """Remove what older attempts of this service made, except for versions still in use or in reach."""
+        # The deploy lock is held, so a scratch directory here belongs to a killed attempt.
+        for path in self.journal_root.glob("prepare-*/tmp*"):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+        before_live = self.version_before_live()
+        keep = {self.commit, self.previous, before_live, self.last_prepared()}
+        for path in sorted(self.ledgers.glob("*.json")):
+            commit = revision(path.stem)
+            if commit in keep:
+                continue
+            if before_live is None:
+                print("Keeping all older artifacts: no deploy record names the version before the live one", flush=True)
+                return
+            kept = []
+            for kind, name in self.owned(commit):
+                try:
+                    self.remove(kind, name, commit)
+                except Abort:
+                    raise
+                except ERRORS as error:
+                    print(f"Keeping {kind} {name or commit}: {error}", file=sys.stderr, flush=True)
+                    kept.append([kind, name])
+            if kept:
+                write_catalog_file(path, kept)
+            else:
+                path.unlink()
+
+    def remove(self, kind, name, commit):
+        status_dir = self.absolute(self.studio["buildStatusRoot"]) / commit
+        releases = self.worker.parent.parent
+        # Withdraw the status first, so that no attempt trusts a half-removed build.
+        if kind == "image":
+            (status_dir / "images.status").unlink(missing_ok=True)
+            if self.image_exists(name):
+                docker("image", "rm", name)
+        elif kind == "runner":
+            (status_dir / "runner.status").unlink(missing_ok=True)
+            for path in (self.publish.with_name(commit), self.publish.with_name(f".{commit}.partial")):
+                if path.exists():
+                    shutil.rmtree(path)
+        elif kind == "worker":
+            self.gate_repeat("rm", "-rf", "--", releases / commit / "build.status", releases / commit)
+        elif kind == "ref":
+            self.gate_repeat("git", "-C", self.gate["sourceRepository"], "update-ref", "-d", self.gate_ref(commit))
+        elif kind == "review":
+            if not self.review:
+                raise Refusal("the review host is skipped")
+            self.remove_review_tag(name)
+        with suppress(OSError):
+            status_dir.rmdir()
+
+
 def execute(driver, record, args, reporter):
     notes = []
     error = None
     reporter.hook_start(record, driver, args.skip_kori)
     for index, (name, action, kind) in enumerate(STEPS, 1):
+        if action not in driver.actions:
+            continue
         step = {"name": name, "startedAtUtc": timestamp()}
         print(f"{index:02}. {name}" + (" [skipped]" if args.skip_kori and index in (3, 12) else ""),
               flush=True)
@@ -1332,7 +1769,7 @@ def execute(driver, record, args, reporter):
         if error is not None:
             break
 
-    record.update(endedAtUtc=timestamp(), outcome="succeeded" if error is None else driver.outcome,
+    record.update(endedAtUtc=timestamp(), outcome=driver.completed if error is None else driver.outcome,
                   outageSeconds=driver.outage, note="\n".join(notes) or None)
     driver.save(record)
     try:
@@ -1347,7 +1784,7 @@ def execute(driver, record, args, reporter):
 
 
 def interrupted(signum, _frame):
-    raise Refusal(f"deploy interrupted by signal {signum}")
+    raise Abort(f"deploy interrupted by signal {signum}")
 
 
 def main():
@@ -1360,23 +1797,35 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="print the plan without effects")
     parser.add_argument("--skip-kori", action="store_true", help="keep the review host on its current image")
     parser.add_argument("--accept-red-verification", metavar="REASON")
+    parser.add_argument("--prepare-only", action="store_true",
+                        help="build the commit, run steps 1 to 4 and 7, write prepared.json and end")
+    parser.add_argument("--prepared", metavar="ATTEMPT",
+                        help="reuse the verification and review image of a finished --prepare-only attempt")
     parser.add_argument("--config", type=Path, default=Path(os.environ.get(
         "STUDIO_DEPLOY_CONFIG", "/etc/agent-studio/studio-deploy.json")))
     args = parser.parse_args()
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
-    if args.prune_web_assets == bool(args.commit) or (args.prune_web_assets and (args.check_stack or args.dry_run)):
+    if args.prune_web_assets == bool(args.commit) or (args.prune_web_assets and (
+            args.check_stack or args.dry_run or args.prepare_only or args.prepared)):
         parser.error("use either --commit or --prune-web-assets")
     if args.check_stack != bool(args.live_commit) or (args.check_stack and args.dry_run):
         parser.error("--check-stack requires --live-commit and cannot be combined with --dry-run")
+    if args.prepare_only and (args.check_stack or args.accept_red_verification or args.prepared):
+        parser.error("--prepare-only cannot be combined with --check-stack, --accept-red-verification or --prepared")
+    if args.prepared and (args.check_stack or args.dry_run or args.accept_red_verification):
+        parser.error("--prepared cannot be combined with --check-stack, --dry-run or --accept-red-verification")
     try:
         if args.prune_web_assets:
             prune_web_assets(json.loads(args.config.read_text()))
             return 0
         commit = revision(args.commit)
         started = timestamp()
-        record_id = f"deploy-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
+        record_id = f"{'prepare' if args.prepare_only else 'deploy'}-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
         config = json.loads(args.config.read_text())
+        global SOURCE
+        if not (ROOT / ".git").exists() and config.get("studio", {}).get("sourceRepository"):
+            SOURCE = Installation.absolute(config["studio"]["sourceRepository"])
         if args.check_stack:
             stack = Installation.absolute(config["studio"]["stack"])
             print(check_stack(stack, revision(args.live_commit), commit,
@@ -1385,17 +1834,27 @@ def main():
         record = {"id": record_id, "startedAtUtc": started, "toCommit": commit, "steps": []}
         if args.dry_run:
             driver = DryRun(config.get("fixture"), commit)
+            if args.prepare_only:
+                driver.actions = PREPARE_ACTIONS
             record.update(version=driver.version, fromCommit=driver.previous)
             return execute(driver, record, args, RunReporter(config, args))
-        if "fixture" in config:
+        if "fixture" in config and not args.prepare_only:
             raise Refusal("fixture configuration requires --dry-run")
-        driver = Installation(config, commit, args.skip_kori)
+        if args.prepare_only:
+            # Images and releases take their file modes from here. The journal stays private by its directory.
+            os.umask(0o022)
+            driver = Rehearsal(config, commit) if "fixture" in config else Preparation(config, commit, args.skip_kori)
+        else:
+            driver = Installation(config, commit, args.skip_kori)
+            if args.prepared:
+                driver.use_prepared(args.prepared)
         signal.signal(signal.SIGTERM, interrupted)
         signal.signal(signal.SIGINT, interrupted)
         with driver.attempt(record_id):
             record.update(version=driver.version, fromCommit=driver.previous)
             driver.save(record)
-            return execute(driver, record, args, RunReporter(config, args))
+            # Deployment history and run reporting describe deploys, not preparations.
+            return execute(driver, record, args, RunReporter({} if args.prepare_only else config, args))
     except ERRORS as error:
         print(f"studio-deploy: {error}", file=sys.stderr)
         return 1
