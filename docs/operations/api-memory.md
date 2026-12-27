@@ -545,6 +545,15 @@ read path for an entry it dropped:
 | `AgentMessageBusStore` projection per project (K7) | The newest 7 days of day files, whole oldest days dropped above 50,000 messages; older day files parsed on demand in a 32 MiB cache. An append adds to an immutable list instead of copying it. | `logs/bus/<project>/<yyyy-mm-dd>.jsonl` ([bus query surface](../system/architecture/bus/agent-message-bus.md#9a-http-query-surface)). |
 | `GitRepositoryFactCatalog` per repository (K8) | Commits 64 MiB, ranges and open run windows 16 MiB each, diff manifests 16 MiB, in-memory diff objects 64 MiB, all least recently used first; abbreviations, store misses and missing SHAs at most 16,384 entries each. | Commits (also by abbreviation) and ranges: the Git fact store, an indexed read without Git; a store miss is remembered until the producer adds the fact. Manifests: the fact store through `GitCardFactReader.DiffObject` and the producer. Open windows, in-memory diff objects and missing SHAs: the producer's next pass, from Git. |
 
+`TaskScannerService` reports `publication-blockers` (AGT-5411): one short
+result per accepted or delivery-lane card, "no blocker" for nearly all of
+them. It has no byte or entry limit of its own; an entry leaves with its card
+folder or when the card leaves those lanes. The scanner reads
+`<job folder>/pipeline-execution.json` again only when the write time or
+length of that file or of `logs/review-subject.json` changed. Before, each
+index pass parsed the logs of all accepted cards, more than the 64 MiB record
+cache holds.
+
 The archive caches of attempt authority (AGT-4793) also report here
 (`archive-cards`, `archive-shards`). Byte figures are estimates of the
 retained objects (UTF-16 text plus a fixed overhead per object), not exact

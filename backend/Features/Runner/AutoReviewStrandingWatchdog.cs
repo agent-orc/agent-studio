@@ -343,8 +343,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     continue;
                 if (previouslyEnqueuedOnly)
                 {
+                    // A stored wait reason (AGT-5393) is written while the delivery is still queued.
                     var last = IntegrationLaneEvents.Read(card.FolderPath)
-                        .LastOrDefault(entry => entry.Kind != RemoteDeliveryIntegrationCoordinator.ConflictPrecheckEvent);
+                        .LastOrDefault(entry => entry.Kind != RemoteDeliveryIntegrationCoordinator.ConflictPrecheckEvent
+                            && entry.Kind != IntegrationLaneWaitReasons.EventKind);
                     if (last is not { Kind: "enqueued" or "agent-round-re-entry" }
                         || last.DeliveredAtUtc != pending.Settlement.DeliveredAtUtc) continue;
                 }

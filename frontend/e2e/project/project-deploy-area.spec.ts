@@ -42,7 +42,7 @@ const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..
 const MISSING = Symbol('missing route');
 // AGT-3879 running Studio instance fixtures; imports hoist, so this sits apart from the shared import block.
 import { instanceDeployFixture } from '../../src/app/features/project-detail/testing/instance-deploy-fixtures';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectDestination } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /** Refreshes the area after moving the pinned clock: the AGT-3879 instance section re-reads when the area clock moves. */
 async function refreshLater(page: Page, seconds: number): Promise<void> {
@@ -244,12 +244,24 @@ async function openDeploy(page: Page, deploy: DeployMocks, navigationTimeoutMs =
   await expect(page.getByTestId('project-deploy-area')).toBeVisible({ timeout: 60_000 });
 }
 
-/** The project's Operations row lives in the project directory (the former Explorer tree). */
+/** The project's Operations area opens from the project page overview. */
 async function openProjectOperations(page: Page): Promise<void> {
-  await openProjectDirectory(page);
-  const row = page.getByTestId(`studio-explorer-project-operations-${PROJECT}`);
-  if (!(await row.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
-  await row.click();
+  // The project page opens on its overview, which reads the wiki pulse and the review economics.
+  await page.route('**/api/projects/*/wiki/pulse**', route => route.fulfill(json({
+    projectName: PROJECT, baseDir: '/mock/repo', exists: true, generatedAtUtc: DEPLOY_FIXTURE_NOW,
+    feed: { available: true, reason: null, items: [] },
+    inbox: { available: true, reason: null, count: 0, items: [] },
+    drift: { available: true, reason: null, overallGrade: 'Fresh', areas: [], counts: { fresh: 0, aging: 0, stale: 0, graded: 0 } },
+    critical: { available: true, reason: null, count: 0, overallGrade: 'none', items: [] },
+  })));
+  const metric = { median: null, p90: null, samples: 0, last7d: [], last30d: [] };
+  await page.route('**/api/projects/*/token-usage/reviews**', route => route.fulfill(json({
+    deliveryTokens: metric, deliveryUsd: metric, roundsUntilAcceptance: metric,
+    tokensPerAcceptedCard: metric, usdPerAcceptedCard: metric, reviewSharePercent: metric,
+    byStepTokens: {}, byStepUsd: {}, byModelLevelTokens: {}, byModelLevelUsd: {},
+    acceptedCards: [], reviews: [], warning: null,
+  })));
+  await openProjectDestination(page, PROJECT, 'operations');
 }
 
 async function capture(page: Page, name: string): Promise<void> {

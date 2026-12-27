@@ -38,6 +38,7 @@ export default defineConfig({
       '**/project/project-deploy-area.spec.ts',
       '**/project/main-scroll-keys.spec.ts',
       '**/project/release-pages.spec.ts',
+      '**/project/project-cycle-time-panel.spec.ts',
       '**/project/operations-security.spec.ts',
       '**/project/testing-strategy.spec.ts',
       '**/settings/elevated-sessions.spec.ts',

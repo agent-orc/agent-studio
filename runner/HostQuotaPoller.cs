@@ -163,7 +163,8 @@ public static class HostQuotaReader
 {
     private static readonly Regex Ansi = new(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)",
         RegexOptions.Compiled);
-    private static readonly Regex ClaudeUsage = new(@"Current\s*session|Current\s*week|Settings\s*Status\s*Config\s*Usage\s*Stats", RegexOptions.IgnoreCase);
+    private const int Columns = 160;
+    private const int Rows = 40;
     private static readonly Regex CodexReady = new(@"OpenAI\s*Codex|model:", RegexOptions.IgnoreCase);
     private static readonly Regex CodexStatus = new(@"5h\s*limit|Weekly\s*limit|Account:", RegexOptions.IgnoreCase);
 
@@ -175,9 +176,12 @@ public static class HostQuotaReader
         var ct = deadline.Token;
         string? version = null;
         string? plan = null;
+        QuotaTerminal? terminal = null;
         HostQuotaRead Failure(string reason)
         {
-            log?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {reason}");
+            var detail = provider == "claude" && terminal is not null
+                ? ClaudeInteractiveStartup.DescribeFailure(reason, terminal.Screen()) : reason;
+            log?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {detail}");
             return new(DateTime.UtcNow, version, plan, [], reason, TimeZoneInfo.Local.Id);
         }
 
@@ -194,10 +198,11 @@ public static class HostQuotaReader
             environment["DISABLE_AUTOUPDATER"] = "1";
             var connection = await PtyProvider.SpawnAsync(new PtyOptions
             {
-                Name = "xterm-256color", Cols = 160, Rows = 40, Cwd = scratch,
+                Name = "xterm-256color", Cols = Columns, Rows = Rows, Cwd = scratch,
                 App = binary, CommandLine = [], Environment = environment
             }, ct);
             await using var session = new QuotaTerminal(connection);
+            terminal = session;
             void RememberVersion() => version = ReadVersion(provider, session.Snapshot()) ?? version;
             void ClearStartupBuffer()
             {
@@ -213,15 +218,18 @@ public static class HostQuotaReader
                     () => session.ExitCode, ct))
                     await session.IdleAsync(800, 5000, ct);
                 await session.SendIfAsync(ClaudeInteractiveStartup.Theme.ToString(), "\r", 3500, ct, ClearStartupBuffer);
-                await session.SendIfAsync(ClaudeInteractiveStartup.Upsell.ToString(), "\x1b", 3500, ct, ClearStartupBuffer);
-                await session.SendIfAsync(ClaudeInteractiveStartup.Upsell.ToString(), "\x1b", 2500, ct, ClearStartupBuffer);
+                await session.SendIfAsync(ClaudeInteractiveStartup.Upsell.ToString(), "\x1b", 3500, ct, ClearStartupBuffer,
+                    ClaudeInteractiveStartup.CanSendCommand);
+                await session.SendIfAsync(ClaudeInteractiveStartup.Upsell.ToString(), "\x1b", 2500, ct, ClearStartupBuffer,
+                    ClaudeInteractiveStartup.CanSendCommand);
                 await session.WaitAsync(ClaudeInteractiveStartup.Ready, 10000, ct);
                 RememberVersion();
                 ClaudeFolderTrust.ThrowIfExited(session.ExitCode);
-                if (!ClaudeInteractiveStartup.CanSendCommand(session.Snapshot()))
+                if (!ClaudeInteractiveStartup.CanSendCommand(session.Snapshot(), session.Screen()))
                     return Failure("Claude startup dialog remained open.");
                 await session.SendAsync("/usage\r", ct);
-                await session.WaitAsync(ClaudeUsage, 8000, ct);
+                await ClaudeInteractiveStartup.WaitForUsageAsync(
+                    session.Screen, session.SendAsync, () => session.Ended, ct);
             }
             else
             {
@@ -235,15 +243,21 @@ public static class HostQuotaReader
                 await session.WaitAsync(CodexStatus, 10000, ct);
             }
             await session.IdleAsync(1200, 6000, ct);
-            var output = session.Snapshot();
+            var output = provider == "claude" ? session.Screen() : session.Snapshot();
             RememberVersion();
-            if (provider == "claude" && !ClaudeUsage.IsMatch(output))
-                ClaudeFolderTrust.ThrowIfExited(session.ExitCode);
+            if (provider == "claude")
+            {
+                var panel = ClaudeInteractiveStartup.PanelState(output);
+                if (panel == ClaudeUsagePanelState.Absent && !ClaudeInteractiveStartup.UsagePanel.IsMatch(output))
+                    ClaudeFolderTrust.ThrowIfExited(session.ExitCode);
+                // A loading or failed panel also shows session statistics, which are not a quota reading.
+                if (ClaudeInteractiveStartup.PanelFailure(panel) is { } reason) return Failure(reason);
+            }
             var observed = DateTime.UtcNow;
             var parsed = provider == "claude"
                 ? SubscriptionQuotaParser.ParseClaude(output, observed)
                 : SubscriptionQuotaParser.ParseCodex(output, observed, TimeZoneInfo.Local);
-            plan = provider == "claude" ? ClaudePlan(output) ?? plan : SubscriptionQuotaParser.CodexPlan(output);
+            plan = provider == "claude" ? ClaudePlan(session.Snapshot()) ?? plan : SubscriptionQuotaParser.CodexPlan(output);
             var windows = parsed.Select(window => new HostQuotaWindowDto(
                 window.Label, window.UsedPct, window.ResetAt, window.ResetLabel)).ToArray();
             var error = windows.Length == 0
@@ -260,10 +274,14 @@ public static class HostQuotaReader
         {
             return Failure(exception.Message);
         }
+        catch (OperationCanceledException)
+        {
+            return Failure((terminal is null ? null : ClaudeInteractiveStartup.PanelFailure(
+                ClaudeInteractiveStartup.PanelState(terminal.Screen()))) ?? "Quota probe timed out.");
+        }
         catch (Exception exception)
         {
-            return Failure(exception is OperationCanceledException ? "Quota probe timed out."
-                : exception is System.ComponentModel.Win32Exception or FileNotFoundException
+            return Failure(exception is System.ComponentModel.Win32Exception or FileNotFoundException
                     ? "Provider CLI is unavailable on this host."
                     : "Host quota probe failed.");
         }
@@ -285,11 +303,13 @@ public static class HostQuotaReader
     {
         private readonly IPtyConnection _connection;
         private readonly StringBuilder _buffer = new();
+        private readonly TerminalScreen _screen = new(Columns, Rows);
         private readonly object _gate = new();
         private readonly CancellationTokenSource _stop = new();
         private readonly Task _reader;
         private readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int? ExitCode => _exited.Task.IsCompletedSuccessfully ? _exited.Task.Result : null;
+        public bool Ended => _reader.IsCompleted && ExitCode is not null;
         private DateTime _lastByte = DateTime.UtcNow;
 
         public QuotaTerminal(IPtyConnection connection)
@@ -315,6 +335,7 @@ public static class HostQuotaReader
                     {
                         var decoded = decoder.GetChars(bytes, 0, count, chars, 0);
                         _buffer.Append(chars, 0, decoded);
+                        _screen.Write(chars.AsSpan(0, decoded));
                         if (_buffer.Length > 64 * 1024) _buffer.Remove(0, _buffer.Length - 64 * 1024);
                         _lastByte = DateTime.UtcNow;
                     }
@@ -330,6 +351,12 @@ public static class HostQuotaReader
 
         public string Snapshot() => Ansi.Replace(SnapshotRaw(), "");
 
+        /// <summary>What the terminal shows now. <see cref="Clear"/> does not change it.</summary>
+        public string Screen()
+        {
+            lock (_gate) return _screen.Render();
+        }
+
         public void Clear()
         {
             lock (_gate) _buffer.Clear();
@@ -341,7 +368,7 @@ public static class HostQuotaReader
             while (DateTime.UtcNow < until)
             {
                 ct.ThrowIfCancellationRequested();
-                var ended = _reader.IsCompleted && ExitCode is not null;
+                var ended = Ended;
                 if (pattern.IsMatch(Snapshot())) return true;
                 if (ended) return false;
                 await Task.Delay(100, ct);
@@ -349,9 +376,11 @@ public static class HostQuotaReader
             return false;
         }
 
-        public async Task SendIfAsync(string pattern, string keys, int timeoutMs, CancellationToken ct, Action? beforeSend = null)
+        public async Task SendIfAsync(string pattern, string keys, int timeoutMs, CancellationToken ct,
+            Action? beforeSend = null, Func<string, bool>? skipWhen = null)
         {
-            if (await WaitAsync(new Regex(pattern, RegexOptions.IgnoreCase), timeoutMs, ct) && ExitCode is null)
+            if (await WaitAsync(new Regex(pattern, RegexOptions.IgnoreCase), timeoutMs, ct) && ExitCode is null
+                && skipWhen?.Invoke(Snapshot()) != true)
             {
                 beforeSend?.Invoke();
                 await SendAsync(keys, ct);
@@ -378,7 +407,7 @@ public static class HostQuotaReader
             while (DateTime.UtcNow < until)
             {
                 ct.ThrowIfCancellationRequested();
-                if (_reader.IsCompleted && ExitCode is not null) return;
+                if (Ended) return;
                 lock (_gate) if ((DateTime.UtcNow - _lastByte).TotalMilliseconds >= idleMs) return;
                 await Task.Delay(75, ct);
             }

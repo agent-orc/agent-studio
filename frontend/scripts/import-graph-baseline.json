@@ -2,7 +2,7 @@
   "description": "Exact existing frontend import exceptions (AGT-4998, slice F01 of docs/frontend-layering). Remove entries as the layering cards land; never add new ones.",
   "graph": {
     "features": 63,
-    "featureEdges": 199,
+    "featureEdges": 198,
     "directSccs": [
       {
         "size": 26,
@@ -40,7 +40,7 @@
     "projectedSccs": [
       {
         "size": 55,
-        "edges": 302,
+        "edges": 301,
         "members": [
           "components",
           "features/acceptance-readiness",
@@ -441,9 +441,6 @@
     {"source":"features/studio-shell/components/environment-flow/environment-flow.component.ts","target":"features/watcher/models/watcher.model.ts","kind":"type-import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
     {"source":"features/studio-shell/components/environment-flow/environment-flow.model.ts","target":"features/remote-hosts/models/zone-policy.ts","kind":"type-import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/studio-shell/components/environment-flow/environment-flow.model.ts","target":"features/remote-hosts/models/zone-policy.ts","kind":"type-import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
-    {"source":"features/studio-shell/components/explorer-workbench-list/explorer-workbench-list.component.ts","target":"features/server-checkout/server-checkout.model.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
-    {"source":"features/studio-shell/components/explorer-workbench-list/explorer-workbench-list.component.ts","target":"features/server-checkout/server-checkout.store.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
-    {"source":"features/studio-shell/components/explorer-workspace-tree/explorer-workspace-tree.component.ts","target":"features/shell/index.ts","kind":"import","rule":"feature-cycle","owner":"F16 Separate shell composition and route codecs"},
     {"source":"features/studio-shell/components/global-search/global-search.component.ts","target":"features/board/index.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
     {"source":"features/studio-shell/components/project-hub-view/project-hub-view.component.ts","target":"features/magazine/magazine-view/magazine-view.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/studio-shell/components/project-hub-view/project-hub-view.component.ts","target":"features/magazine/magazine-view/magazine-view.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},

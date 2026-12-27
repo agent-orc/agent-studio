@@ -392,6 +392,32 @@ public sealed partial class GitFactStore
         return reader.Read() ? null : fact;
     }
 
+    /// <summary>
+    /// The stored authors of full commit SHAs, without reading the file lists
+    /// (AGT-5401). Indexed read, no Git. Empty when the store cannot be read:
+    /// the author is display evidence and must not fail its page.
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> ReadCommitAuthors(string repoId, IReadOnlyCollection<string> shas)
+    {
+        var authors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (shas.Count == 0 || !CanRead()) return authors;
+            using var connection = Connect(_path!);
+            using var command = Command(connection, null, """
+                SELECT sha, author FROM git_commit_facts
+                WHERE repo_id = $repo AND sha IN (SELECT value FROM json_each($shas))
+                """, ("$repo", repoId), ("$shas", JsonSerializer.Serialize(shas.Select(sha => sha.ToLowerInvariant()))));
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) authors[reader.GetString(0)] = reader.GetString(1);
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "git-commit-authors-read-failed repository={Repository}", repoId);
+        }
+        return authors;
+    }
+
     /// <summary>The stored SHAs of one commit range key, or null (AGT-4799). Indexed read, no Git.</summary>
     internal IReadOnlyList<string>? ReadRange(string repoId, string key)
     {

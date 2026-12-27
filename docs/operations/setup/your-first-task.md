@@ -73,10 +73,9 @@ fresh host probes; **Refresh** reads them again.
 
 ## 3. Create the project
 
-Choose **Create project** in the checklist, or the **+** button on a workspace
-row in the Explorer (tooltip "Create project in this workspace"). If the
-one-box has no workspace, choose **Create workspace**, give it a name, then
-open **Create project** again.
+Choose **Create project** in the checklist, or **Add project** on a workspace
+row in **Workspace settings > Workspaces**. If the one-box has no workspace,
+choose **Create workspace**, give it a name, then open **Create project** again.
 
 Select the workspace, enter the display name and short code, and enter the
 existing repository's credential-free clone URL and integration branch.

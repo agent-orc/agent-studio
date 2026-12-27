@@ -129,6 +129,7 @@
     "POST /api/v1/management/retention/archive/{taskId}/restore -> management",
     "POST /api/v1/management/retention/plan -> management",
     "POST /api/v1/one-shot-jobs -> tasks:write",
+    "POST /api/v1/one-shot-jobs/capacity -> runs:write|reviews:write",
     "POST /api/v1/one-shot-jobs/claim -> runs:claim|reviews:claim",
     "POST /api/v1/one-shot-jobs/complete -> runs:write|reviews:write",
     "POST /api/v1/orchestration/claims -> orchestration:claim",
