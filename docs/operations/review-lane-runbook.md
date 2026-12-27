@@ -122,6 +122,7 @@ Logs on both sides:
 | `lastReviewClaimAt` | Latest delivered claim. It is rebuilt from persisted leases after a restart. |
 | `oldestPendingAttemptId`, `oldestPendingTaskKey`, `oldestPendingAttemptCreatedAt` | The attempt that has waited longest. |
 | `unclaimableReason`, `unclaimableMissingCapabilities` | Why that attempt was refused, as last observed by the claim endpoint. |
+| `lastEmptyReviewClaims` | The latest empty claim answer of each review executor, with its reason and `detail`. Fields and lifetime: [Empty claims in the review queue](../system/contracts/review-plane.md#empty-claims-in-the-review-queue-agt-5431). |
 
 The claim clock starts at the later of the last delivered claim and the oldest
 pending attempt's creation. Only a delivered claim restarts it. Coding runs,
