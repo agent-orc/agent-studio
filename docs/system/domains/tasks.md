@@ -1154,6 +1154,29 @@ Each summary has `fingerprint`, `firstSeen`, `lastSeen`, `count`, distinct
 before aggregation, so all summary fields describe that window. The POST
 source identifies the reporter, currently `gate` or `review`.
 
+### Without a standalone Task Server
+
+When `TaskServer:BaseUrl` is not set, the live Studio backend answers the two
+reporter routes itself (AGT-5420) with the same contracts; the management route
+stays Task Server only. The events are in
+`<TaskRepository>/.metadata/failure-fingerprints/events.sqlite`. The first new
+event of a day deletes events older than 30 days. The differences are:
+
+- `GET` needs the runner scope `runner.claim` or a session with
+  `workspace.operate`; `POST` needs the runner scope `runner.events`.
+- A card has one name in the store, `key`, or `id` for a card without a key.
+  `POST` accepts both forms. A runner reads card ids, because it compares them
+  with `ReviewSubjectDto.TaskId`; a signed-in person reads the stored names. A
+  card that no longer exists keeps its stored name.
+- A runner credential bound to projects reads only the events of cards in these
+  projects, and `count` and `executors` cover only these events. `POST` for
+  another card, or for a card that does not exist, returns `403`
+  `runner-project-denied`. Only a credential for all projects reads the events
+  of a card that no longer exists.
+- Reusing a report key with different evidence returns `409`
+  `failure-fingerprint-conflict`, an empty or too long field `400`
+  `invalid-request`, and a backend without `TaskRepository` `503` `not-ready`.
+
 ## Result history
 
 `status.md` is the current Result. Lane moves, review requeues, runner
@@ -2667,7 +2690,9 @@ records the Owner's decisions for PT-14.
   request. Omit `before` for the newest page. A non-positive cursor or limit
   outside 1 to 100 returns `400 invalid-team-member-log-page`. Each entry includes
   its schema version, instance ID, sequence, previous digest, event metadata
-  and digest. The newest page also returns `nameHistory` in recorded order.
+  and digest. An entry of kind `no-call` carries in `event.reason` the
+  [code](runner.md#team-member-occurrences-pt-4) of a claim that passed over the
+  session or of a goal that got a new lead. The newest page also returns `nameHistory` in recorded order.
   Each entry includes `at`, `actor`, `action` (`rename` or `backfill`),
   `oldName`, `newName`, `oldHandle` and `newHandle`. Requests with `before`
   return an empty `nameHistory` array. The run log cursor and verification
@@ -3031,7 +3056,10 @@ records the Owner's decisions for PT-14.
   reports. `nextWake` is null for team members outside the standard workspace
   scheduler or with no scheduled wake. Otherwise it supplies `atUtc` and
   `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
-  admission can show a time in the past. Rates include denominators and hide below five decided items;
+  admission can show a time in the past. `sessions` holds the ten newest
+  occurrence receipts of the member with `key`, `wakeCause`, `state`, `reason`,
+  `createdAtUtc`, `lastNoCallAtUtc` and `noCalls` (`atUtc`, `reason`); the
+  [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
   with a matching scoped area and incident-tagged cards with an explicit

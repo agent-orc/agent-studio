@@ -440,7 +440,8 @@ public static class OrchestratorDecisionEndpoints
                         item.SubscriptionKey == key && item.Windows.Any(window => window.UsedPct is not null)) is { } current)
                     return current;
                 if (local && readings.FirstOrDefault(item => item.Provider == cli && item.SubscriptionKey == key
-                        && HostQuotaCoordinator.IsFreshForAdmission(item.ObservedAt, item.Error, now, ttl)
+                        && HostQuotaCoordinator.IsFreshForAdmission(item.ObservedAt, item.Error, now,
+                            HostQuotaCoordinator.AdmissionTtl(item.Windows.Select(window => window.UsedPct), ttl))
                         && item.Windows.Any(window => window.UsedPct is not null)) is { } reading)
                     return new QuotaSnapshot
                     {

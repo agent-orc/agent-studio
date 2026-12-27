@@ -80,6 +80,32 @@ describe('StatusIndicatorComponent', () => {
     }
   });
 
+  it('puts the full label first in the tooltip only while the label is cut off', () => {
+    vi.useFakeTimers();
+    try {
+      const { root, fixture } = render({ tone: 'info', label: 'Waiting for the integration host', detail: 'Since 10:00.' });
+      const label = root.querySelector('.status-indicator__label') as HTMLElement;
+      const hover = () => {
+        root.dispatchEvent(new MouseEvent('mouseenter'));
+        vi.advanceTimersByTime(400);
+        const text = document.querySelector('.app-tooltip-overlay')?.textContent ?? null;
+        root.dispatchEvent(new MouseEvent('mouseleave'));
+        return text;
+      };
+      expect(hover()).toBe('Since 10:00.');
+      Object.defineProperty(label, 'clientWidth', { configurable: true, value: 60 });
+      Object.defineProperty(label, 'scrollWidth', { configurable: true, value: 180 });
+      expect(hover()).toBe('Waiting for the integration host\nSince 10:00.');
+      fixture.componentRef.setInput('detail', null);
+      fixture.detectChanges();
+      expect(hover()).toBe('Waiting for the integration host');
+      Object.defineProperty(label, 'scrollWidth', { configurable: true, value: 60 });
+      expect(hover()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('treats a blank detail as no detail', () => {
     const { root } = render({ tone: 'info', label: 'Optional', detail: '   ' });
     expect(root.getAttribute('tabindex')).toBeNull();

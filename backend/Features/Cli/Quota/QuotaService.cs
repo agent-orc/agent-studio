@@ -118,12 +118,12 @@ public sealed class QuotaService : IQuotaChangeEvidence
                 }];
                 var hosted = _cache.Where(entry => entry.Key.StartsWith(k + ":", StringComparison.OrdinalIgnoreCase))
                     .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-                    .Select(entry => _clock.GetUtcNow().UtcDateTime - entry.Value.FetchedAt > _ttl
+                    .Select(entry => _clock.GetUtcNow().UtcDateTime - entry.Value.FetchedAt > AdmissionTtl(entry.Value)
                         && entry.Value.Error is null
                         ? entry.Value with
                         {
-                            Error = $"No recent reading from a healthy {k} host sign-in.",
-                            ProbeFailedAt = entry.Value.FetchedAt + _ttl
+                            Error = entry.Value.ProbeError ?? $"No recent reading from a healthy {k} host sign-in.",
+                            ProbeFailedAt = entry.Value.ProbeFailedAt ?? entry.Value.FetchedAt + _ttl
                         }
                         : entry.Value).ToArray();
                 if (hosted.Length > 0) return hosted;
@@ -150,6 +150,30 @@ public sealed class QuotaService : IQuotaChangeEvidence
         return _cache.TryGetValue(cliType, out var s) ? s : null;
     }
 
+    /// <summary>How long this snapshot counts for admission from its <see cref="QuotaSnapshot.FetchedAt"/>.</summary>
+    public TimeSpan AdmissionTtl(QuotaSnapshot snapshot)
+        => HostQuotaCoordinator.AdmissionTtl(snapshot.Windows.Select(window => window.UsedPct), _ttl, snapshot.Suspicious);
+
+    private bool IsFreshForAdmission(QuotaSnapshot snapshot, DateTime now)
+        => HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, now, AdmissionTtl(snapshot));
+
+    /// <summary>
+    /// The newest host reading of a provider, current or not, and the newest failed try after it.
+    /// Recovery messages use it to name the facts; it is never admission evidence.
+    /// </summary>
+    public (QuotaSnapshot? Reading, QuotaSnapshot? FailedTry) LastHostObservations(string cliType)
+    {
+        lock (_evidenceGate)
+        {
+            var accounts = _cache.Values.Where(snapshot => snapshot.SubscriptionKey is { Length: > 0 }
+                && string.Equals(snapshot.CliType, cliType, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var reading = accounts.Where(snapshot => snapshot.Windows.Count > 0).MaxBy(snapshot => snapshot.FetchedAt);
+            var failed = accounts.Where(snapshot => snapshot.ProbeFailedAt is { } at
+                && (reading is null || at > reading.FetchedAt)).MaxBy(snapshot => snapshot.ProbeFailedAt);
+            return (reading, failed);
+        }
+    }
+
     /// <summary>
     /// Routing reads current successful account observations, never display errors.
     /// Multiple accounts have no authoritative provider-wide quota percentage.
@@ -167,7 +191,7 @@ public sealed class QuotaService : IQuotaChangeEvidence
             var accounts = _cache.Values.Where(snapshot =>
                     string.Equals(snapshot.CliType, cliType, StringComparison.OrdinalIgnoreCase)
                     && snapshot.SubscriptionKey is { Length: > 0 }
-                    && HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, now, _ttl))
+                    && IsFreshForAdmission(snapshot, now))
                 .OrderBy(snapshot => snapshot.SubscriptionKey, StringComparer.Ordinal).ToArray();
             return accounts.Length switch
             {
@@ -187,7 +211,7 @@ public sealed class QuotaService : IQuotaChangeEvidence
             || subscriptionKey == ProviderAccountDigest.Create(cliType, null))
             return new(QuotaRoutingEvidenceKind.UnresolvedBinding, null, []);
         if (_networked && !_pinnedDemo && _cache.TryGetValue(cliType + ":" + subscriptionKey, out var snapshot)
-            && HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, _clock.GetUtcNow().UtcDateTime, _ttl)
+            && IsFreshForAdmission(snapshot, _clock.GetUtcNow().UtcDateTime)
             && snapshot.Windows.Any(window => window.UsedPct is { } used && double.IsFinite(used)))
             return new(QuotaRoutingEvidenceKind.CurrentAccount, snapshot, [snapshot]);
         return new(QuotaRoutingEvidenceKind.Missing, null, []);
@@ -223,8 +247,20 @@ public sealed class QuotaService : IQuotaChangeEvidence
             }).ToList(),
             Error = reading.Error,
             ProbeFailedAt = reading.ProbeFailedAt,
+            ProbeError = reading.ProbeError ?? (reading.ProbeFailedAt is null ? null : reading.Error),
+            ProbeFailedHostId = reading.ProbeFailedHostId,
         };
-        if (candidate.Error is not null)
+        if (HasLastGood(previous) && (candidate.Error is null ? RepeatsObservation(previous!) : previous!.Error is null))
+        {
+            // No new measurement: the last good reading keeps its time, windows and trust.
+            // A repeated observation must not confirm its own suspicious drop.
+            candidate = previous! with
+            {
+                Error = null, ProbeFailedAt = candidate.ProbeFailedAt,
+                ProbeError = candidate.ProbeError, ProbeFailedHostId = candidate.ProbeFailedHostId
+            };
+        }
+        else if (candidate.Error is not null)
         {
             candidate = RetainLastGoodOnFailure(previous, candidate);
         }
@@ -255,6 +291,9 @@ public sealed class QuotaService : IQuotaChangeEvidence
         _versionTracker?.Observe(reading.Provider, candidate.CliVersion, "host-quota-report");
         PersistCache();
         RecordHistory(candidate);
+
+        bool RepeatsObservation(QuotaSnapshot known) => known.FetchedAt == reading.ObservedAt
+            || _pendingHostDrops.TryGetValue(key, out var pending) && pending.FetchedAt == reading.ObservedAt;
         }
     }
 
@@ -366,10 +405,7 @@ public sealed class QuotaService : IQuotaChangeEvidence
     {
         var error = NormalizeProbeError(failed.Error);
         var failedAt = failed.ProbeFailedAt ?? failed.FetchedAt;
-        var hasLastGood = previous != null
-            && (previous.Windows.Count > 0 || !string.IsNullOrWhiteSpace(previous.Plan));
-
-        if (!hasLastGood)
+        if (!HasLastGood(previous))
         {
             return failed with
             {
@@ -382,12 +418,17 @@ public sealed class QuotaService : IQuotaChangeEvidence
         {
             CliVersion = failed.CliVersion ?? previous.CliVersion,
             ProbeFailedAt = failedAt,
+            ProbeError = failed.ProbeError,
+            ProbeFailedHostId = failed.ProbeFailedHostId,
             Error = error,
             RawSample = failed.RawSample ?? previous.RawSample,
             Suspicious = previous.Suspicious || failed.Suspicious,
             SuspiciousReason = failed.SuspiciousReason ?? previous.SuspiciousReason
         };
     }
+
+    private static bool HasLastGood(QuotaSnapshot? snapshot)
+        => snapshot is not null && (snapshot.Windows.Count > 0 || !string.IsNullOrWhiteSpace(snapshot.Plan));
 
     private static string NormalizeProbeError(string? error)
     {
@@ -442,7 +483,9 @@ public sealed class QuotaService : IQuotaChangeEvidence
     /// usage-limit error, which is proof the cached snapshot is wrong no matter
     /// how green it looks - the error text is the evidence. Flag the cached
     /// snapshot suspicious immediately so the admission gate stops trusting it,
-    /// then re-probe right now instead of waiting out the (10-minute) TTL.
+    /// then re-probe right now instead of waiting out the TTL. In the networked
+    /// profile the flag goes on every host account reading of the provider, because
+    /// those are the admission evidence; the next host reading replaces them.
     /// Returns the re-probe task so callers that care (tests) can await it;
     /// the runner fires it and forgets.
     /// </summary>
@@ -452,14 +495,22 @@ public sealed class QuotaService : IQuotaChangeEvidence
 
         lock (_evidenceGate)
         {
-            var existing = _cache.TryGetValue(cliType, out var s) ? s : new QuotaSnapshot { CliType = cliType };
-            _cache[cliType] = existing with
+            var accounts = _networked
+                ? _cache.Where(entry => entry.Key.StartsWith(cliType + ":", StringComparison.OrdinalIgnoreCase)).ToArray()
+                : [];
+            foreach (var (key, account) in accounts)
+                _cache[key] = account with { Suspicious = true, SuspiciousReason = reason };
+            if (accounts.Length == 0)
             {
-                CliType = cliType,
-                Suspicious = true,
-                SuspiciousReason = reason,
-                FetchedAt = DateTime.UtcNow
-            };
+                var existing = _cache.TryGetValue(cliType, out var s) ? s : new QuotaSnapshot { CliType = cliType };
+                _cache[cliType] = existing with
+                {
+                    CliType = cliType,
+                    Suspicious = true,
+                    SuspiciousReason = reason,
+                    FetchedAt = DateTime.UtcNow
+                };
+            }
         }
         PersistCache();
         _logger.LogWarning(

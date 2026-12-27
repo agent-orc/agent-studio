@@ -73,9 +73,12 @@ export class AttentionControlComponent {
   readonly enrollmentTime = formatAccessTime;
   readonly enrollmentPurpose = HOST_PURPOSE_LABELS;
   readonly readinessPresentation = readinessPresentation;
+  readonly partial = computed(() => this.attention.coverageLabel() === 'Partial coverage');
+  /** Names the missing sources so the warning icon explains itself. */
   readonly triggerLabel = computed(() => {
     const count = this.count();
-    const coverage = this.attention.coverageLabel();
+    const coverage = this.partial() ? `${this.attention.coverageLabel()} (${this.attention.coverageDetail()})`
+      : this.attention.coverageLabel();
     if (count === 0 && this.otherCount() === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
     const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No task decisions need you';
     const detail = this.reviewHostDrift() ? `${label}; review host differs from Stable` : label;

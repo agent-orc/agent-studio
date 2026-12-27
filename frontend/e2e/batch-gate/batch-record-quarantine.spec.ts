@@ -86,7 +86,7 @@ test('an unreadable batch record raises one attention item and the batch panel l
   await installRoutes(page);
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('studio-attention-other-count')).toHaveText('1', { timeout: 30_000 });
+  await expect(page.getByTestId('studio-attention-trigger')).toHaveAccessibleName(/Other decisions 1 Notices/, { timeout: 30_000 });
 
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);

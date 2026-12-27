@@ -104,7 +104,8 @@ test('idle ledger remains current while partial coverage names missing prices an
   await dismissDevErrorDialog(page);
   const cost = page.getByTestId('footer-usage-cost');
   await expect(cost).toHaveAttribute('data-state', 'partial');
-  await expect(cost).toContainText('Partial');
+  await expect(cost).toHaveText(/^\s*Today \$12\.48\s*$/);
+  await expect(page.getByTestId('status-bar-stale')).toHaveAccessibleName(/costs|price/);
   await expect(cost).not.toContainText('old');
   await expect(cost).toHaveAttribute('title', /Demo Platform: unknown-model.*Missing Source/);
   for (const theme of ['dark', 'light'] as const) {
@@ -292,7 +293,7 @@ test('footer omits the separator when usage has no visible entries', async ({ pa
   await expect(page.getByTestId('status-bar-separator')).toHaveCount(0);
 });
 
-test('local profile shows Settings without an account control', async ({ page }) => {
+test('local profile shows Settings and an account control with only the theme', async ({ page }) => {
   test.setTimeout(90_000);
   page.setDefaultNavigationTimeout(60_000);
   await page.route('**/api/auth/status', route => route.fulfill({ json: {
@@ -305,7 +306,12 @@ test('local profile shows Settings without an account control', async ({ page })
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('studio-nav-settings')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('studio-titlebar-defaults')).toBeVisible();
-  await expect(page.getByTestId('studio-titlebar-account')).toHaveCount(0);
+  // AGT-5402: without an account the control keeps the theme menu and offers no sign-out.
+  await expect(page.getByTestId('studio-titlebar-account')).toHaveAccessibleName('Theme and account');
+  await page.getByTestId('studio-titlebar-account').click();
+  await expect(page.getByTestId('studio-account-menu-item-theme-system')).toBeVisible();
+  await expect(page.getByTestId('studio-account-menu-item-sign-out')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('status-bar').getByText('Settings', { exact: true })).toHaveCount(0);
 });
 
@@ -399,7 +405,7 @@ test('failed subscriptions retain their values and shared detail navigates each 
   await expect(unavailable).toContainText('age unknown');
   await expect(unavailable).not.toContainText('35%');
   await expect(entries.locator('strong')).toHaveText([
-    'Claude · local ', 'Claude · subscription aaaaaaaa… ', 'Claude · subscription bbbbbbbb… ',
+    'Claude 1 ', 'Claude 2 ', 'Claude 3 ',
   ]);
   const triggerKeys = await entries.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-usage-trigger')));
   expect(new Set(triggerKeys).size).toBe(3);
