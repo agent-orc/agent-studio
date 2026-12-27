@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.CliHosting;
+using CodingAgentRunner;
+using CodingAgentRunner.Abstractions;
+using CodingAgentRunner.Execution;
 
 namespace AgentStudio.Cli;
 
@@ -52,14 +55,29 @@ public sealed class CodexOneShot : ICliOneShot
         var executable = GenericCliExecutionService.ResolveExecutable(_configuration["CodexCli:Path"] ?? "codex");
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
+
         using var capture = _modelCalls?.Start(request, request.Prompt, CliTypes.Codex);
         Process? process = null;
+        ProviderProcessLease? admission = null;
+        CliCleanContextLease? cleanContext = null;
         string? imageDirectory = null;
         try
         {
+            admission = await ProviderProcessAdmission.ForHost().AcquireAsync(CliTypes.Codex,
+                request.RequiresHeavyProcess, reason => _logger.LogInformation("Codex capacity wait: {Reason}", reason), ct);
+            timeoutCts.CancelAfter(timeout);
             var imagePaths = MaterializeInlineImages(request.InlineImages, out imageDirectory);
             var psi = BuildStartInfo(executable, request, imagePaths);
+            if (admission.SourceHome is { } sourceHome)
+            {
+                if (request.RequiresHeavyProcess)
+                {
+                    var runner = new CliRunner(new CliOptions { CodexPath = executable });
+                    cleanContext = runner.Get(CliTypes.Codex).AcquireCleanContext(sourceHome);
+                    foreach (var pair in cleanContext.EnvOverrides) psi.Environment[pair.Key] = pair.Value;
+                }
+                else psi.Environment["CODEX_HOME"] = sourceHome;
+            }
             process = HostCliSpawnGuard.Start(psi, !SecurityProfiles.IsLocal(_configuration), CliTypes.Codex);
             if (process == null)
                 return Record(request, CliOneShotResult.SpawnFailure("Process.Start returned null", requestedAt, DateTime.UtcNow));
@@ -119,7 +137,10 @@ public sealed class CodexOneShot : ICliOneShot
         }
         finally
         {
+            if (process is not null) await process.WaitForExitAsync(CancellationToken.None);
             process?.Dispose();
+            cleanContext?.Dispose();
+            admission?.Dispose();
             TryDeleteImageDirectory(imageDirectory);
         }
     }

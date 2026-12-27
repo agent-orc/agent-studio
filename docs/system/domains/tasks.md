@@ -2723,7 +2723,8 @@ records the Owner's decisions for PT-14.
   dotted event names. An omitted `alarms` list subscribes to zero alarms.
   `AgentStudio.TeamMembers.TeamMemberDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
-  manager operations belong to managers only. `places` accepts a non-empty
+  manager operations belong to managers only. It refuses `cadence.days` that
+  the [base rhythm](runner.md#team-member-occurrences-pt-4) of `cadence.report` never reaches and names them. `places` accepts a non-empty
   set of `installation`, `workspace` and `project`, defaulting to
   `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
 - **Catalogue.** The starter Agent role descriptors live in

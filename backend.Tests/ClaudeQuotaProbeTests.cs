@@ -1,6 +1,10 @@
 
 
 using System.Globalization;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -259,7 +263,70 @@ public class ClaudeQuotaProbeTests
         Assert.Contains("Okt13,14 Uhr (Europe/Berlin)", entry, StringComparison.Ordinal);
     }
 
-    private sealed class CollectingLogger(List<string> entries) : ILogger
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProbeAsync_WaitsForASlowUsagePanel(bool numbersArrive)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("claude-quota-probe-test-");
+        try
+        {
+            var recording = JsonSerializer.Deserialize<Dictionary<string, string>>(
+                ReadFixture("claude-usage-v2.1.354-slow-panel.json"))!;
+            foreach (var (name, output) in recording)
+                await File.WriteAllTextAsync(Path.Combine(directory.FullName, name), output);
+            var executable = Path.Combine(directory.FullName, "claude");
+            await File.WriteAllTextAsync(executable, $"""
+                #!/bin/sh
+                if [ "$1" = '--version' ]; then echo '2.1.354 (Claude Code)'; exit 0; fi
+                stty raw -echo
+                cd '{directory.FullName}'
+                cat start
+                [ "$(dd bs=1 count=7 2>/dev/null | od -An -tx1 | tr -d ' \n')" = '2f75736167650d' ] || exit 25
+                cat loading
+                {(numbersArrive ? "sleep 5; cat numbers; sleep 20" : "sleep 60")}
+                """.ReplaceLineEndings("\n"));
+            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:Profile"] = "local",
+                ["ClaudeCli:Path"] = executable
+            }).Build();
+            var entries = new List<string>();
+            var probe = new ClaudeQuotaProbe(
+                new CollectingLogger(entries),
+                new CliRouter(GenericCliExecutionService.ForClaude(
+                    NullLogger<GenericCliExecutionService>.Instance, configuration)),
+                new CliEnvironment(NullLogger<CliEnvironment>.Instance),
+                configuration);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+
+            var snapshot = await probe.ProbeAsync(timeout.Token);
+
+            Assert.True(snapshot.Plan == "Max", $"Plan {snapshot.Plan}, error {snapshot.Error}");
+            if (numbersArrive)
+            {
+                Assert.Null(snapshot.Error);
+                Assert.Equal([12d, 27d], snapshot.Windows.Select(window => window.UsedPct));
+                Assert.All(snapshot.Windows, window => Assert.NotNull(window.ResetAt));
+                Assert.Empty(entries);
+            }
+            else
+            {
+                Assert.Empty(snapshot.Windows);
+                Assert.Equal("The usage panel was still loading.", snapshot.Error);
+                Assert.Matches("still loading\\. Last screen line: \".*Loading usage data…\"$", Assert.Single(entries));
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class CollectingLogger(List<string> entries) : ILogger<ClaudeQuotaProbe>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -269,7 +336,9 @@ public class ClaudeQuotaProbeTests
             TState state,
             Exception? exception,
             Func<TState, Exception?, string> formatter)
-            => entries.Add(formatter(state, exception));
+        {
+            if (logLevel >= LogLevel.Warning) entries.Add(formatter(state, exception));
+        }
     }
 
     [Fact]

@@ -93,6 +93,8 @@ public sealed partial class MergeIntoDevelopRunner
     public const string SupersededReviewGenerationError = "superseded-review-generation";
     private int _mergeGateUsers;
     private readonly AsyncLocal<long?> _mergeLockWaitMs = new();
+    // AGT-5392: fallback quarantines active when this delivery passed its hold check.
+    private readonly AsyncLocal<IReadOnlyList<string>?> _fallbackQuarantineUnproven = new();
     private readonly AsyncLocal<RejectedPushReplayGateHolder?> _rejectedPushReplayGate = new();
     private sealed record RejectedPushReplayGate(
         string? DeliverySha, string BaseSha, BuildTestGateResult Gate);
@@ -719,7 +721,8 @@ public sealed partial class MergeIntoDevelopRunner
                 if (RejectsPreDevelopCandidate(original.Merge, resumedSha, gate))
                     IntegrationGateJournal.RequireRollbackOwned(jobFolderPath, resumed.Owner);
                 if (IntegrationGateReceipts.ReadExact(jobFolderPath, resumed.Step, resumedSha) is null)
-                    IntegrationGateReceipts.Record(jobFolderPath, resumed.Step, gate, _timeline);
+                    IntegrationGateReceipts.Record(jobFolderPath, resumed.Step, gate, _timeline,
+                        fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
                 (result, preDevelopResult) = FinishPreDevelopGate(
                     project, jobId, jobFolderPath, repoRoot, branch, resumed.Owner!, resumedSha,
                     resumed.PreMergeTip!, original.Merge, gate, BuildProfileFor(project));
@@ -1490,10 +1493,13 @@ public sealed partial class MergeIntoDevelopRunner
     internal string? QuarantineHoldReason(string project, string jobId, string? watchPath,
         string repository, string branch, string deliveryRef)
     {
+        _fallbackQuarantineUnproven.Value = null;
         var state = _postMergeMode?.ReadState(project);
         if (state is null) return null;
         var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(state.Quarantines, _gateTime.GetUtcNow());
-        return QuarantineHoldReason(jobId, watchPath, repository, branch, deliveryRef, holds);
+        var reason = QuarantineHoldReason(jobId, watchPath, repository, branch, deliveryRef, holds);
+        if (reason is null) _fallbackQuarantineUnproven.Value = MonolithTransitionAdapter.QuarantineUnprovenByFallback(holds);
+        return reason;
     }
 
     private string? QuarantineHoldReason(string jobId, string? watchPath, string repository, string branch,
@@ -1908,7 +1914,8 @@ public sealed partial class MergeIntoDevelopRunner
             };
             IntegrationGateReceipts.Record(jobFolderPath,
                 IntegrationGateJournal.PreDevelopBuildGateStep, reused, _timeline,
-                mergeLockWaitMs: _mergeLockWaitMs.Value);
+                mergeLockWaitMs: _mergeLockWaitMs.Value,
+                fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
             IntegrationGateJournal.ClearOwned(jobFolderPath, journalOwner);
             _rejectedPushReplayGate.Value!.Approval = null;
             return (result with { GateVerdictReused = true }, reused);
@@ -1940,7 +1947,8 @@ public sealed partial class MergeIntoDevelopRunner
             };
             IntegrationGateReceipts.Record(
                 jobFolderPath, IntegrationGateJournal.PreDevelopBuildGateStep, missingAnchor, _timeline,
-                mergeLockWaitMs: _mergeLockWaitMs.Value);
+                mergeLockWaitMs: _mergeLockWaitMs.Value,
+                fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
             IntegrationGateJournal.Clear(jobFolderPath);
             return (
                 MergeIntoIntegrationResult.Failed(
@@ -1968,7 +1976,8 @@ public sealed partial class MergeIntoDevelopRunner
             };
             IntegrationGateReceipts.Record(
                 jobFolderPath, IntegrationGateJournal.PreDevelopBuildGateStep, reused, _timeline,
-                mergeLockWaitMs: _mergeLockWaitMs.Value);
+                mergeLockWaitMs: _mergeLockWaitMs.Value,
+                fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
             IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "gate-finished",
                 level: "per-task-verdict", durationMs: 0, outcome: reused.Verdict.ToString(),
                 reuseToken: "per-task-verdict", reason: perTask.Reason, stageDurationsMs: reused.StageDurationsMs, gateAttempts: 0);
@@ -2004,7 +2013,8 @@ public sealed partial class MergeIntoDevelopRunner
             };
             IntegrationGateReceipts.Record(
                 jobFolderPath, IntegrationGateJournal.PreDevelopBuildGateStep, reused, _timeline,
-                mergeLockWaitMs: _mergeLockWaitMs.Value);
+                mergeLockWaitMs: _mergeLockWaitMs.Value,
+                fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
             IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "gate-finished",
                 level: "post-merge-train", durationMs: 0, outcome: reused.Verdict.ToString(),
                 reuseToken: "post-merge-train", reason: reused.Reason, receipt: train.CompiledSha,
@@ -2098,7 +2108,7 @@ public sealed partial class MergeIntoDevelopRunner
         if (gate.FailureKind != BuildTestGateFailureKind.Cancellation)
             IntegrationGateReceipts.Record(
                 gateEvidenceFolder, IntegrationGateJournal.PreDevelopBuildGateStep, gate, _timeline, reuse,
-                _mergeLockWaitMs.Value);
+                _mergeLockWaitMs.Value, fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
         IntegrationLaneEvents.Append(gateEvidenceFolder, project, jobId, "gate-finished",
             level: postMergeLevel ?? (reuse.Reused ? "exact" : "full"), durationMs: gate.DurationMs,
             queueWaitMs: gate.GateQueueWaitMs, outcome: gate.Verdict.ToString(),

@@ -346,6 +346,8 @@ public static class MonolithTransitionAdapter
     public static string? QuarantineIntegrationBlock(IReadOnlyCollection<string> paths,
         IReadOnlyList<TestQuarantineHoldFact> holds, string cardId, IReadOnlyList<string>? aliases = null)
         => HoldScopePolicy.IntegrationBlock(paths, holds, cardId, aliases);
+    public static IReadOnlyList<string> QuarantineUnprovenByFallback(IReadOnlyList<TestQuarantineHoldFact> holds)
+        => HoldScopePolicy.UnprovenByFallback(holds);
     public static IntegrationResultDecision IntegrationResult(string outcome, int attemptsUsed)
         => IntegrationResultPolicy.Decide(outcome, attemptsUsed);
     public static TimeSpan IntegrationHoldRecheckInterval => IntegrationResultPolicy.HoldRecheckInterval;

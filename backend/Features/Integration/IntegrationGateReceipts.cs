@@ -399,7 +399,8 @@ public static class IntegrationGateReceipts
         TimelineLog? timeline = null,
         IntegrationGateReuseDecision? reuse = null,
         long? mergeLockWaitMs = null,
-        TimeProvider? time = null, string? deliverySha = null)
+        TimeProvider? time = null, string? deliverySha = null,
+        IReadOnlyList<string>? fallbackQuarantineUnproven = null)
     {
         DeliveryFailureEvidence.RecordGate(jobFolderPath, result);
         var dir = Path.Combine(jobFolderPath, "post-steps");
@@ -458,6 +459,10 @@ public static class IntegrationGateReceipts
                 ? "none"
                 : string.Join(", ", result.QuarantinedFailures.Select(hit => $"{hit.Test}@{hit.Card}<={hit.ExpiresOn:yyyy-MM-dd}"))) +
             "\n" +
+            // AGT-5392: quarantined tests without a clear area hold only their own
+            // folder, so a delivery elsewhere passes without their proof.
+            "fallbackQuarantineUnproven=" + (fallbackQuarantineUnproven is not { Count: > 0 }
+                ? "none" : string.Join(", ", fallbackQuarantineUnproven)) + "\n" +
             $"gateAttempts={result.GateAttempts} stageTimingsIncomplete={result.StageTimingsIncomplete.ToString().ToLowerInvariant()}\n" +
             "gateRetryReasons=" + System.Text.Json.JsonSerializer.Serialize(result.GateRetryReasons) + "\n" +
             "--- stage-durations-ms.json ---\n" +

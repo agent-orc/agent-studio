@@ -240,6 +240,8 @@ export class StudioShellComponent {
   /** Bubbles to app.ts so the parent can flip the orchestrator side
    *  sheet open without the shell needing a reference to it. */
   readonly chatToggle = output<void>();
+  /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
+  readonly phoneViewRequested = output<void>();
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 

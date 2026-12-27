@@ -44,6 +44,11 @@ export interface FlowSegment {
   costUsd: number;
   calls: number;
   unpricedCalls: number;
+  /** Integration lane wait: the delivery the card waited behind. */
+  blockingJobId?: string | null;
+  /** Integration lane wait: the quarantined test and its repair card. */
+  quarantineTest?: string | null;
+  repairCardId?: string | null;
 }
 
 export interface FlowEpisode {
@@ -275,4 +280,54 @@ export interface ProjectCycleTimeResponse {
   holds?: FlowDimensionAggregate[];
   human?: FlowDimensionAggregate[];
   throughputPerDay?: CycleTimeThroughputDay[];
+  integrationLane?: IntegrationLaneSection | null;
+}
+
+/** Parts of the time between the end of coding and the merge, in order. */
+type IntegrationLanePartId = 'reviewSlotWait' | 'reviewRuns' | 'laneWait' | 'ownCheck' | 'mergePush';
+
+/** Why a delivery waited for the integration lane. */
+type IntegrationLaneWaitReason =
+  'otherDelivery' | 'quarantine' | 'gateHostUnavailable' | 'environmentRetry' | 'otherHold' | 'notRecorded';
+
+export interface IntegrationLaneCardRef {
+  taskKey: string;
+  taskId: string | null;
+  watchPath: string | null;
+}
+
+interface IntegrationLanePart {
+  id: IntegrationLanePartId;
+  label: string;
+  duration: CycleTimeAggregate;
+}
+
+interface IntegrationLaneReasonShare {
+  reason: IntegrationLaneWaitReason;
+  label: string;
+  cards: number;
+  seconds: number;
+  share: number;
+}
+
+interface IntegrationLaneLongWait {
+  taskId: string;
+  taskKey: string;
+  watchPath: string;
+  title: string;
+  completedAt: string;
+  seconds: number;
+  reason: IntegrationLaneWaitReason;
+  reasonLabel: string;
+  blockingCard: IntegrationLaneCardRef | null;
+  quarantineTest: string | null;
+  repairCard: IntegrationLaneCardRef | null;
+}
+
+/** The integration lane section: the five parts after coding, the lane wait, its reasons, and the longest waits. */
+export interface IntegrationLaneSection {
+  afterCoding: IntegrationLanePart[];
+  wait: CycleTimeAggregate;
+  reasons: IntegrationLaneReasonShare[];
+  longestWaits: IntegrationLaneLongWait[];
 }

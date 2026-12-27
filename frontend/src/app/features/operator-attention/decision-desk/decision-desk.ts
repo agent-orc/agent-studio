@@ -21,6 +21,7 @@ import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionHistoryComponent } from './decision-history/decision-history';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
+import { DecisionListCountComponent } from '../decision-list-count/decision-list-count';
 import { decisionBatchCandidates, decisionQueue, hasStoredDecisionBatch, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
@@ -91,7 +92,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -166,6 +167,11 @@ export class DecisionDeskComponent {
   private readonly selection = computed(() => {
     const row = this.selected();
     return row ? JSON.stringify([row.item.id, this.point()]) : null;
+  });
+  /** The default answer lists at most 50 entries per list; the reader can ask for all of them. */
+  protected readonly allEntries = linkedSignal(() => {
+    this.selection();
+    return false;
   });
   private readonly result = signal<{ key: string; value: DetailRead } | null>(null);
   readonly current = computed(() => {
@@ -267,7 +273,7 @@ export class DecisionDeskComponent {
       const dossier = index?.read;
       const point = this.points().find(point => point.id === this.point());
       if (!dossier && retry && untracked(() => this.current()?.state !== 'ready')) this.result.set(null);
-      const query = decisionDetailQuery(row.item, point);
+      const query = { ...decisionDetailQuery(row.item, point), ...(this.allEntries() ? { allEntries: true } : {}) };
       const read = dossier && !point ? of(dossier)
         : this.reads.read(query, dossier?.state === 'ready' ? dossier.detail.revision : undefined);
       const subscription = read.subscribe(value => {

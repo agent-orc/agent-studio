@@ -20,6 +20,7 @@ import {
   type DeliveryAction, type DeliveryCommand, type GapCommand, DecisionActionService, decisionError,
   isDeliveryAction, isGapAction, staleDecision,
 } from '../decision-action.service';
+import { DecisionListCountComponent } from '../../decision-list-count/decision-list-count';
 import { DecisionReceiptComponent } from '../decision-receipt/decision-receipt';
 
 interface Draft {
@@ -42,7 +43,7 @@ const STALE = 'The decision evidence changed. Refresh the detail and review a ne
 
 @Component({
   selector: 'app-decision-action',
-  imports: [NgTemplateOutlet, DecisionReceiptComponent],
+  imports: [NgTemplateOutlet, DecisionListCountComponent, DecisionReceiptComponent],
   templateUrl: './decision-action.html',
   styleUrl: './decision-action.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -52,6 +53,8 @@ export class DecisionActionComponent {
   readonly linkTemplate = input.required<TemplateRef<{ $implicit: DecisionLink; label?: string }>>();
   readonly finished = output<DecisionDetail | undefined>();
   readonly refreshRequested = output<void>();
+  readonly loadingAll = input(false);
+  readonly allRequested = output<void>();
 
   private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);

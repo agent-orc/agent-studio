@@ -329,6 +329,34 @@ Lane card titles are buttons. Enter or Space opens the focused task. In windowed
 lanes, arrow and paging keys move focus between titles. Tab reaches the card's
 other controls, and Shift+F10 opens its task actions menu.
 
+### Phone view (AGT-5394)
+
+`#/m/<page>` is a separate phone view with the pages Decide, Read, Team and
+Now; the design is the [phone Dossier](../../mobile-app/index.html). The code
+lives in `features/mobile/`:
+
+- `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
+  `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
+  a history entry, `up()` returns from a sub-path. The app root injects it
+  first, so its entry rule runs before any desktop service reads the hash: a
+  `(pointer: coarse)` device below 768 px without a hash route goes to
+  `#/m/decide` unless `atp.studio.mobile.full-studio` is set. "Open the full
+  Studio" sets that key; "Phone view" in the compact header's More menu clears it.
+- While the phone view is active, `app.html` renders the deferred
+  `<app-mobile-root>` instead of `.app-shell`, `initializeStudio()` does not
+  run (an initialized desktop is torn down), and the active-tab, selection and
+  settings effects do not write the hash. The phone view therefore requests no
+  board, no `/api/tasks` and no live board connection;
+  `frontend/e2e/mobile/mobile-shell.spec.ts` fails if it does.
+- `mobile-pages.ts` lists the pages with label, icon and lazy component; each
+  page owns `pages/<page>/`. The kit (`kit/`) holds `_mobile-kit.scss` (the
+  mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
+  text sizes, loaded by the root without encapsulation under `.m-app`),
+  `app-mobile-page`, `app-mobile-sheet`, `app-mobile-state` and
+  `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
+  The menu sets the theme through the `MOBILE_THEME` token the app root provides,
+  which keeps the desktop shell's modules out of the phone chunk.
+
 ## Manual task creation
 
 The create dialog resolves the selected project's `cliDefault` and

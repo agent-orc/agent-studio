@@ -1083,8 +1083,10 @@ so receipts of older runners stay valid, and the run route bounds them:
   outside test projects reach that file's folder; types defined in more than
   two folders and the hub types of the Dossier's evidence script are ignored.
   No folder, or more than 12, sets the fallback (`HoldScopePolicy.UsesSuiteAreaFallback`).
-  Vitest tests always fall back to their area. This is a static name match, not
-  runtime coverage.
+  Vitest tests always fall back. This is a static name match, not
+  runtime coverage. Since AGT-5392 a fallback hold covers only the test file,
+  the folder of the test file without its subfolders and the confirmed suspect
+  paths (see [scoped integration holds](#scoped-integration-holds-and-shared-readers-rt-5)).
 - `focusedRuns[]`: every repeat, control and bisect run and every partial build
   with phase, SHA, test count, exit code and duration, and `durationMs` on each
   command verdict. The [measurement note](#focused-run-cost-measurement)
@@ -1203,8 +1205,9 @@ explicit double-run bisect points and their parents, project quarantine entries,
 repair lanes, ages and lift runs. Environment evidence marks a run inconclusive;
 a regression requires two passing controls and a failing point with a passing
 parent. Mixed points stop attribution as flaky. Covering-folder holds match
-exact directories, with recursive suite-area fallback for zero or more than
-12 distinct folders, and include the test file and confirmed suspect paths.
+exact directories and include the test file and confirmed suspect paths. Zero
+or more than 12 distinct folders hold only the test file's own folder instead
+(AGT-5392).
 Repair, attributed-revert and owner-exempt cards pass their own hold. Later
 first-parent merges are coupled only by exact file overlap.
 
@@ -1317,16 +1320,24 @@ local merge path evaluate `HoldScopePolicy.MayIntegrate` through its named
 block result on the delivery's merge-base diff, for every active held quarantine,
 regardless of the latest T3 verdict or develop color. Covering folders match
 immediate directories. The test file and confirmed suspect paths match exact
-files; zero or more than twelve covering folders use the generated test-project
-reference graph's recursive suite areas, collected and persisted when the
-quarantine is written so state GET routes remain free of Git. Missing graph
-evidence uses a visible repository fallback. The repair, attributed revert and explicitly owner-exempt
+files. RT-3 fallback (AGT-5392): a test file that names no repository type, or
+types in more than twelve covering folders, holds only the test file, the folder
+of the test file without its subfolders and the confirmed suspect paths; an
+unknown test file holds only the suspects. The area of the whole test project
+no longer holds anything. The scope is derived again at every evaluation, so a
+quarantine stored with suite areas gets the narrow scope without a lift. The
+suite areas collected when the quarantine is written stay on the entry for
+reference, and hold facts keep an empty `suiteAreas` field with `fallbackScope`
+set. The post-merge run still covers every change and tolerates quarantined
+tests. A delivery that passes while a fallback quarantine is active records
+`fallbackQuarantineUnproven=<test>@<quarantine>, ...` in its integration gate
+log, next to the tolerated `testQuarantined` failures. The repair, attributed revert and explicitly owner-exempt
 cards pass their own hold. Other held quarantines still apply. An owner can
 repeat `start` for the same test and fingerprint with `ownerExemptCardIds` and
 `attributedRevertCardId` to update exemptions on an existing hold; this is audited
 and never extends its expiry.
 
-A refusal names the quarantine id, test, folder and repair. Remote publication
+A refusal names the quarantine id, test, held folder or file and repair. Remote publication
 keeps `blocked-failing-area` and its existing retry-budget exemption. The local
 delivery coordinator checks the same hold scope before dequeue,
 train planning and speculative integration. Held deliveries remain pending outside
@@ -6119,6 +6130,18 @@ the record marks `hasIncompleteGateTimings` and the phase totals remain unknown
 in the percentile input, rather than presenting the final attempt as the whole
 integration. Initial admission and held re-entry waits are summed. The standard
 median averages the two middle values for an even sample count.
+
+## Integration lane wait reasons (AGT-5393)
+
+The delivery integration coordinator appends a `wait-reason` row to the
+card's `integration-lane-events.jsonl` whenever the reason a queued delivery
+waits changes: `otherDelivery` (with `blockingJobId`), `quarantine` (with
+`quarantineTest` and `repairCardId`), `environmentRetry`, `otherHold`, or
+`notRecorded` once the bound of 32 rows per delivery is reached. The rows are
+appended outside the queue lock, a failed admission read stores none, and the
+lane's order, checks, retries and limits are unchanged. The cycle-time page
+reads them; the contract and the page section are in
+[cycle-time stage model](../../concepts/cycle-time-stage-model.md#integration-lane-agt-5393).
 
 ## Hourly integration-lane report (AGT-4658)
 
