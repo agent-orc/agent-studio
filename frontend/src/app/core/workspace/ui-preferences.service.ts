@@ -36,7 +36,15 @@ const STORAGE_KEY_CHAT_METADATA = 'atp.studio.chatMetadata.enabled.v1';
 // so its bespoke localStorage open-flag is no longer a live preference; the key
 // is proactively cleared on boot (see constructor).
 const STORAGE_KEY_ORCHESTRATOR_SETTINGS_OPEN = 'orchestratorSettingsOpen';
-const STORAGE_KEY_TREE_METRICS = 'atp.studio.explorer.metrics';
+// AGT-5388: the Projects page workspace tree was removed. Its stored view
+// state (metric view, expanded projects, collapsed sections, Dossier branches)
+// is no longer read; the keys are proactively cleared on boot (see constructor).
+const RETIRED_WORKSPACE_TREE_KEYS = [
+  'atp.studio.explorer.metrics',
+  'atp.studio.explorer.expanded',
+  'atp.studio.explorerSections',
+  'atp.studio.explorer.workbenches.state.v2',
+];
 /** Increment 3 shell sidebar shown as the 56 px icon rail (AGT-5019). */
 const STORAGE_KEY_SIDEBAR_COLLAPSED = 'atp.studio.sidebarCollapsed.v1';
 
@@ -46,9 +54,6 @@ export class UiPreferencesService {
   private readonly density = signal<SurfaceDensity>(this.savedSurfaceDensity());
   readonly surfaceDensity = this.density.asReadonly();
 
-  readonly treeMetricView = signal<'numbers' | 'dots'>(
-    localStorage.getItem(STORAGE_KEY_TREE_METRICS) === 'dots' ? 'dots' : 'numbers',
-  );
   /** Project Chat is the standard project entry unless the operator opts out. */
   readonly openProjectChatOnEntry = signal<boolean>(
     localStorage.getItem(STORAGE_KEY_OPEN_PROJECT_CHAT_ON_ENTRY) !== '0',
@@ -81,7 +86,7 @@ export class UiPreferencesService {
     // hash. Drop the modal's stale open-flag so a saved '1' can never try to
     // reopen a component that no longer exists.
     try { localStorage.removeItem(STORAGE_KEY_ORCHESTRATOR_SETTINGS_OPEN); } catch { /* ignore */ }
-    for (const key of RETIRED_FOCUSED_VIEW_KEYS) {
+    for (const key of [...RETIRED_FOCUSED_VIEW_KEYS, ...RETIRED_WORKSPACE_TREE_KEYS]) {
       try { localStorage.removeItem(key); } catch { /* ignore */ }
     }
     if (typeof window !== 'undefined') {
@@ -112,9 +117,6 @@ export class UiPreferencesService {
       case STORAGE_KEY_OPEN_PROJECT_CHAT_ON_ENTRY:
         this.openProjectChatOnEntry.set(e.newValue !== '0');
         return;
-      case STORAGE_KEY_TREE_METRICS:
-        this.treeMetricView.set(e.newValue === 'dots' ? 'dots' : 'numbers');
-        return;
       case STORAGE_KEY_SIDEBAR_COLLAPSED:
         this.sidebarCollapsed.set(e.newValue === '1');
         return;
@@ -136,11 +138,6 @@ export class UiPreferencesService {
     this.density.set(value);
     this.reflectSurfaceDensity();
     try { localStorage.setItem(STORAGE_KEY_SURFACE_DENSITY, value); } catch { /* storage blocked */ }
-  }
-
-  setTreeMetricView(value: 'numbers' | 'dots'): void {
-    this.treeMetricView.set(value);
-    localStorage.setItem(STORAGE_KEY_TREE_METRICS, value);
   }
 
   setOpenProjectChatOnEntry(open: boolean): void {

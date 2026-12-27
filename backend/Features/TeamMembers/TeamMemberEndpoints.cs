@@ -231,18 +231,19 @@ public static class TeamMemberEndpoints
             AccessSecurityEndpoints.Execute(() => Results.Ok(store.List(id))));
 
         teamMembers.MapGet("/budget", (string id, TeamMemberActivationStore store,
-            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota) =>
+            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var activations = store.Instances(id);
                 var snapshot = quota.Snapshot(id);
-                var budget = scheduling.Budget(id, DateTime.UtcNow, snapshot.Limits?.ModelTokensPerWeek, activations);
+                var budget = scheduling.Budget(id, time.GetUtcNow().UtcDateTime, snapshot.Limits?.ModelTokensPerWeek, activations);
                 return Results.Ok(new
                 {
                     budget.StartUtc, budget.EndUtc, budget.PoolTokens, budget.UsedTokens, budget.UsedSessions,
                     TeamMembers = activations.ToDictionary(instance => instance.TeamMemberId,
                         instance => budget.TeamMembers[instance.InstanceId ?? instance.TeamMemberId], StringComparer.Ordinal),
                     Instances = budget.TeamMembers,
+                    budget.Goals,
                 });
             })).RequirePermission(IamPermissions.WorkspaceRead);
 
@@ -255,7 +256,7 @@ public static class TeamMemberEndpoints
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
         teamMembers.MapPut("/budget", (string id, TeamMemberBudgetSettings request, HttpContext context,
             AccessSecurityStore security, TeamMemberActivationStore store,
-            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota) =>
+            TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
@@ -276,13 +277,14 @@ public static class TeamMemberEndpoints
                     throw new SecurityOperationException(400, "invalid-team-member-budget", ex.Message);
                 }
                 security.AppendTeamMemberAudit(owner.User.Id, "team-member.budget.set", id, "pool", request);
-                var budget = scheduling.Budget(id, DateTime.UtcNow, snapshot.Limits?.ModelTokensPerWeek, activations);
+                var budget = scheduling.Budget(id, time.GetUtcNow().UtcDateTime, snapshot.Limits?.ModelTokensPerWeek, activations);
                 return Results.Ok(new
                 {
                     budget.StartUtc, budget.EndUtc, budget.PoolTokens, budget.UsedTokens, budget.UsedSessions,
                     TeamMembers = activations.ToDictionary(instance => instance.TeamMemberId,
                         instance => budget.TeamMembers[instance.InstanceId ?? instance.TeamMemberId], StringComparer.Ordinal),
                     Instances = budget.TeamMembers,
+                    budget.Goals,
                 });
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 

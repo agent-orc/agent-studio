@@ -26,7 +26,8 @@ internal sealed partial class DecisionDeskReadModel(
     DecisionDeskPersonSteps personSteps,
     DecisionDeskGapTransfer gaps,
     TimeProvider clock,
-    PostMergeRunStore postMergeRuns)
+    PostMergeRunStore postMergeRuns,
+    GitCardFactReader gitFacts)
 {
     public Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
         => ReadCurrent(context, query, null, ct);
@@ -87,7 +88,8 @@ internal sealed partial class DecisionDeskReadModel(
         var configuredStep = item.Type == OperatorDecisionTypes.EscalationOpened
             && Allows(context, null, IamPermissions.WorkspaceRead)
             ? await personSteps.Card(context, project, item.CardKey, ct) : null;
-        var detail = ReadDelivery(context, item, project, card, revision, configuredStep, ct);
+        var detail = ReadDelivery(context, item, project, card, revision, configuredStep,
+            DecisionDeskLimits.For(query.AllEntries), ct);
         return DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath)) == revision
             ? detail : null;
     }
@@ -177,7 +179,7 @@ internal sealed partial class DecisionDeskReadModel(
     }
 
     private DecisionDeskDetail ReadDelivery(HttpContext context, OperatorAttentionItem item, ProjectRecord project,
-        TaskInfo card, string cardRevision, DeskPersonStep? configuredStep, CancellationToken ct)
+        TaskInfo card, string cardRevision, DeskPersonStep? configuredStep, int limit, CancellationToken ct)
     {
         string Url(string path) => TaskUrl(project, card, path);
         var owner = new OperatorEvidenceLink("Task", Url(""));
@@ -205,8 +207,11 @@ internal sealed partial class DecisionDeskReadModel(
         var stop = Stop(item, card, admission, content, proof, subject?.RunAttemptId,
             currentReview.Value?.AttemptId ?? attemptId, currentReview.Value?.ReceivedAt, currentReport);
         var brief = DecisionDeskBrief.Read(card, content, Url);
+        // The revision covers every result file; the answer lists the first ones.
         var resultFiles = DecisionDeskDelivery.Results(card, Url, context);
-        var commitFiles = DecisionDeskDelivery.Commits(card, integrationRequired, Url);
+        var allCommits = DecisionDeskDelivery.CommitRecords(card);
+        var commitFiles = DecisionDeskDelivery.Commits(allCommits, integrationRequired, Url, limit,
+            shas => gitFacts.CommitAuthors(card.WatchPath, shas));
         var reviewEvidence = ReviewEvidenceLog.ReadLatestPerId(card.FolderPath);
         var followUps = ReadFollowUps(context, project, reviewEvidence);
         var actions = new List<DeskAction>();
@@ -248,10 +253,12 @@ internal sealed partial class DecisionDeskReadModel(
                 actions.Add(new("accept-with-reason", new("Task move", Url("move")), RequiresReason: true));
         }
 
+        var gapTargets = 0;
         var gap = ready is not null && !isolated && canReview && Allows(context, project.Id, IamPermissions.ProjectCardsWrite)
             ? gaps.Describe(card, project, currentReview.Value, content,
                 subject?.ResultSha ?? publication?.Sha ?? card.Commit?.Sha, currentReport, reviewEvidence, Url,
-                ProjectAccessAuthorization.HoldsCardOverride(context, project.Id) || OperatorActorScope.Current is not null)
+                ProjectAccessAuthorization.HoldsCardOverride(context, project.Id) || OperatorActorScope.Current is not null,
+                limit, out gapTargets)
             : null;
         if (gap?.Findings.Any(finding => !finding.RequiresOverride) == true)
             actions.Add(new(DecisionDeskActionEndpoints.MoveGap, owner, RequiresReason: true));
@@ -291,19 +298,31 @@ internal sealed partial class DecisionDeskReadModel(
         };
         if (currentReport is not null) evidence.Add(currentReport);
         if (brief.Difference is { } difference) evidence.Add(difference);
-        if (resultFiles.Value is { } files) evidence.AddRange(files.Select(file => file.Link));
+        var evidenceTotal = evidence.Count + (resultFiles.Value?.Count ?? 0);
+        if (resultFiles.Value is { } files) evidence.AddRange(files.Take(limit - evidence.Count).Select(file => file.Link));
 
+        var claim = integrationRequired ? DecisionDeskBrief.ReadOptional(() => claims.Describe(card)) : null;
+        var totals = new DeskListTotals(resultFiles.Value?.Count ?? 0, allCommits.Count, claim?.Commits.Count ?? 0,
+            publication?.Repositories.Sum(repository => repository.Commits.Count) ?? 0,
+            proof?.GateNeutralCommits.Count ?? 0, projected.Attempts.Count, events?.Count ?? 0, followUps.Value?.Count ?? 0,
+            gap?.Findings.Count ?? 0, gapTargets, evidenceTotal);
         var delivery = new DeskDelivery(card.State, card.Mode, cardRevision, brief,
             subject is not null ? DeskEvidence<ReviewSubjectRecord>.Known(subject)
                 : integrationRequired ? DeskEvidence<ReviewSubjectRecord>.Unavailable()
                 : DeskEvidence<ReviewSubjectRecord>.Inapplicable(),
-            resultFiles, commitFiles, integrationRequired
-                ? Available(DecisionDeskBrief.ReadOptional(() => claims.Describe(card)))
+            Shorten(resultFiles, limit), commitFiles, integrationRequired
+                ? Available(claim is null ? null : claim with { Commits = DecisionDeskLimits.First(claim.Commits, limit) })
                 : DeskEvidence<TaskDeliveryClaimAnswer>.Inapplicable(),
-            integrationRequired ? Available(publication) : DeskEvidence<TaskIntegrationStatus>.Inapplicable(),
-            integrationRequired ? Available(proof) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
-            currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps)
-        { GapTransfer = gap };
+            integrationRequired ? Available(DecisionDeskLimits.Limit(publication, limit)) : DeskEvidence<TaskIntegrationStatus>.Inapplicable(),
+            integrationRequired ? Available(DecisionDeskLimits.Limit(proof, limit)) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
+            currentReview, projected with { Attempts = DecisionDeskLimits.First(projected.Attempts, limit) },
+            content, ready, stop, park,
+            Available<IReadOnlyList<TimelineEvent>>(events is null ? null : DecisionDeskLimits.Last(events, limit)),
+            Shorten(followUps, limit))
+        {
+            GapTransfer = gap is null ? null : gap with { Findings = DecisionDeskLimits.First(gap.Findings, limit) },
+            Totals = totals,
+        };
         var revision = Revision(cardRevision, item.Id, brief, subject?.RunAttemptId, subject?.ResultSha,
             attempts.AuthorityEpoch, run?.AttemptId, run?.State,
             currentReview, projected.Attempts, content, proof, stop,
@@ -476,6 +495,9 @@ internal sealed partial class DecisionDeskReadModel(
 
     private static DeskEvidence<T> Available<T>(T? value) where T : class
         => value is null ? DeskEvidence<T>.Unavailable() : DeskEvidence<T>.Known(value);
+
+    private static DeskEvidence<IReadOnlyList<T>> Shorten<T>(DeskEvidence<IReadOnlyList<T>> evidence, int limit)
+        => evidence.Value is { } rows ? evidence with { Value = DecisionDeskLimits.First(rows, limit) } : evidence;
 
     private static DeskEvidence<string> Text(string? value)
         => FirstText(value) is { } text ? DeskEvidence<string>.Known(text) : DeskEvidence<string>.Unavailable();

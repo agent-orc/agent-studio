@@ -12,7 +12,7 @@ import {
   buildIsolatedHtmlSrcdoc, openIsolatedHtmlExternalLink, resolveIsolatedHtmlNavigation,
 } from '../../../../services/sandboxed-html.util';
 import { resolveWikiImageSrc } from '../../../../services/wiki-image-resolver';
-import { containScrollKeys } from '../../state/contain-scroll-keys';
+import { containScrollKeys } from '../../../../utils/contain-scroll-keys';
 import { rootColorScheme } from '../../state/root-color-scheme';
 
 const TABBABLE = 'a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])';

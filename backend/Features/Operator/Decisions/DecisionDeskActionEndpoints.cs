@@ -368,7 +368,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                 && fresh.CardRevision == intent.CardRevision ? null : StaleEvidence();
         }
         if (card.State != TaskStates.HumanReview) return StaleEvidence();
-        var detail = await desk.Read(context, new DecisionDeskQuery(intent.OccurrenceId, "card", intent.SubjectKey, intent.Project), ct);
+        var detail = await desk.Read(context, new DecisionDeskQuery(intent.OccurrenceId, "card", intent.SubjectKey, intent.Project,
+            AllEntries: true), ct);
         if (detail?.Delivery is not { } delivery || detail.Revision != intent.SourceRevision
             || delivery.CardRevision != intent.CardRevision) return StaleEvidence();
         onVerified?.Invoke(detail);

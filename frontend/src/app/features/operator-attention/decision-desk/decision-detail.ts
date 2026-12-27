@@ -56,8 +56,19 @@ export interface GapFinding {
   target?: GapTarget | null;
   saved?: { targetTitle: string; work: string; criterion: string; reason: string } | null;
 }
+export interface DecisionCommit {
+  commit: TaskCommitInfo;
+  files: DecisionLink;
+  fileCount?: number;
+  author?: string | null;
+}
 export interface DecisionDelivery {
   cardRevision: string;
+  /** Full list sizes; the default answer lists at most 50 entries of each. */
+  totals?: {
+    results: number; commits: number; reviewAttempts: number; followUps: number;
+    gapFindings: number; gapTargets: number; evidence: number;
+  } | null;
   gapTransfer?: { findings: GapFinding[]; targets: GapTarget[] } | null;
   brief: {
     original: DecisionBrief;
@@ -69,7 +80,7 @@ export interface DecisionDelivery {
   };
   reviewSubject: DecisionEvidence<{ resultSha: string; runAttemptId: string }>;
   results: DecisionEvidence<{ path: string; sizeBytes: number; link: DecisionLink }[]>;
-  commits: DecisionEvidence<{ commit: TaskCommitInfo; files: DecisionLink }[]>;
+  commits: DecisionEvidence<DecisionCommit[]>;
   publication: DecisionEvidence<TaskDeliveryClaimAnswer>;
   integration: DecisionEvidence<TaskIntegrationStatus>;
   coveringProof: DecisionEvidence<TaskIntegrationVerification>;
@@ -147,6 +158,7 @@ export interface DecisionDetailQuery {
   subjectKey: string;
   project: string | null;
   decisionId?: string;
+  allEntries?: boolean;
 }
 
 export function decisionDetailQuery(item: OperatorAttentionItem, point?: DossierPoint | null): DecisionDetailQuery {

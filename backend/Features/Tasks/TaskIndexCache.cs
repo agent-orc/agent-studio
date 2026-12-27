@@ -1891,6 +1891,7 @@ public sealed class TaskIndexCache : IDisposable
         // still needs its in-place marker files read for this publication.
         foreach (var folder in _folderFacts.Keys.ToArray())
             if (!candidates.ContainsKey(folder)) RefreshVolatileMarkers(folder);
+        _scanner.RetainPublicationFacts(_folderFacts.ContainsKey);
         return _folderFacts.Values.ToList();
 
         void RefreshVolatileMarkers(string folder)

@@ -410,6 +410,22 @@ failed sync is visible after the sweep. An ahead-only checkout warns when its
 oldest unpublished commit is more than one hour old. Both views include the
 repository path, local commit count, and oldest commit age where Git can read
 them. The notice clears when the checkout follows origin.
+Each sweep, and each integration, searches the server checkout for empty loose
+object files. The full `git fsck --connectivity-only` takes seconds on a large
+repository, so it runs only for one of these reasons:
+
+- `process-start`: no full check has succeeded since the server started.
+- `empty-objects`: the search found an empty object file.
+- `git-error`: a server Git command in this repository reported a missing or
+  corrupt object since the last successful check.
+- `remaining-damage`: damage was found and no later check has succeeded. This
+  repeats at every call until the repository is repaired.
+- `interval`: the last successful check is six hours old.
+- `after-repair`: verification after a repair attempt.
+
+At most one full check runs at a time over all repositories. Each one writes one
+Information log line:
+`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error>`.
 A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
@@ -461,6 +477,21 @@ attempt history, readiness or park, timeline and transferred findings. The
 original brief is marked incomplete or unavailable when the authored source
 cannot support all three sentences. An overall result and aspect verdicts
 are independent fields.
+
+Each delivery list holds at most 50 entries: Result files, commits, the commits
+of the publication and integration answers, review attempts, timeline events,
+follow-ups, gap findings and gap destinations. `evidence` has the same limit.
+The timeline keeps its newest events; the other lists keep their first
+entries. `delivery.totals` gives the full size of each list (`results`,
+`commits`, `publicationCommits`, `integrationCommits`, `gateNeutralCommits`,
+`reviewAttempts`, `timeline`, `followUps`, `gapFindings`, `gapTargets`,
+`evidence`). Send `allEntries: true` to read every entry of these lists; it
+defaults to `false` and does not change the `revision`.
+
+Every commit row has its message, `fileCount`, the `author` when the Git facts
+store knows the commit, and the `files` link. `commit.files` holds file names
+from one budget of 50 for the whole answer, in commit order, also with
+`allEntries`. Read the complete file list of a commit from its `files` link.
 
 Use `delivery.stop` for the completion refusal and its evidence. The
 `run-attempt-missing`, `completion-content-gap` and `integration-dead-end`

@@ -21,7 +21,7 @@ namespace AgentStudio.Tasks;
 /// <see cref="TaskMutationService"/> for field-level edits and
 /// attachments, and <see cref="TaskSessionLog"/> for session telemetry.
 /// </summary>
-public class TaskScannerService : ITaskScanner
+public partial class TaskScannerService : ITaskScanner
 {
     private readonly object _fullScanGate = new();
     private long _rawScanCalls;
@@ -31,6 +31,7 @@ public class TaskScannerService : ITaskScanner
     private readonly ILogger<TaskScannerService> _logger;
     private readonly SummaryGenerationService _summaryService;
     private readonly PipelineExecutionLog? _pipelineLog;
+    private readonly TimeProvider _time;
     private readonly FileGenerationIndex? _fileGenerationIndex;
     private readonly AgentStudio.Registry.ProjectRegistry? _projectRegistry;
 
@@ -113,12 +114,14 @@ public class TaskScannerService : ITaskScanner
         FileGenerationIndex? fileGenerationIndex = null,
         AgentStudio.Registry.ProjectRegistry? projectRegistry = null,
         TimeSpan? folderMemoTimestampGranularity = null,
-        PipelineExecutionLog? pipelineLog = null)
+        PipelineExecutionLog? pipelineLog = null,
+        TimeProvider? timeProvider = null)
     {
         _config = config;
         _logger = logger;
         _summaryService = summaryService;
         _pipelineLog = pipelineLog;
+        _time = timeProvider ?? TimeProvider.System;
         _fileGenerationIndex = fileGenerationIndex;
         _projectRegistry = projectRegistry;
         _folderMemoTimestampGranularity =
@@ -820,6 +823,7 @@ public class TaskScannerService : ITaskScanner
             if (watchPath == null && !candidatePaths.Contains(livePath))
                 _liveFolders.TryRemove(livePath, out _);
         }
+        if (watchPath == null) RetainPublicationFacts(candidatePaths.Contains);
 
         sw.Stop();
         // Only log when the walk is slow enough to matter, so steady-state
@@ -1991,10 +1995,10 @@ public class TaskScannerService : ITaskScanner
     {
         if (ParkedBlockerCatalog.IsParkedLane(state) && ReadParkedStatus(jobFolder) is { } parked)
             return parked;
-        return _pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state))
-            ? AgentStudio.Integration.MergeIntoDevelopRunner.ReadRuntimePublicationBlocker(
-                _pipelineLog, jobFolder, state, DateTime.UtcNow)
-            : null;
+        if (_pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state)))
+            return ReadPublicationBlocker(_pipelineLog, jobFolder, state);
+        _publicationFacts.TryRemove(jobFolder, out _);
+        return null;
     }
 
     private NeedsInputStatus? ReadNeedsInput(string jobFolder, string state)

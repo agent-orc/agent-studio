@@ -21,6 +21,32 @@ internal static class GoalOccurrence
     internal const string Event = "goal.event";
     internal static bool IsGoal(string? cause) => cause is Daily or Event;
 
+    // AGT-5407: goal sessions run outside the member's weekly allowance, within these limits per goal
+    // and calendar day of the workspace time zone. The workspace pool still bounds them.
+    internal const int DailySessionsPerDay = 1;
+    internal const int EventSessionsPerDay = 4;
+    internal const long TokensPerDay = 80_000;
+    internal const string LimitReason = "goal-session-limit";
+
+    internal static string? Limit(string cause, string target, IEnumerable<TeamMemberOccurrenceReceipt> receipts,
+        DateTime now, TimeZoneInfo zone)
+    {
+        var today = TimeZoneInfo.ConvertTimeFromUtc(now, zone).Date;
+        var rows = receipts.Where(row => IsGoal(row.WakeCause) && Target(row) == target &&
+            TimeZoneInfo.ConvertTimeFromUtc(row.CreatedAtUtc, zone).Date == today).ToArray();
+        var sessions = rows.Count(row => row.WakeCause == cause && TeamMemberSchedulingService.UsesSession(row));
+        return sessions >= (cause == Daily ? DailySessionsPerDay : EventSessionsPerDay)
+            || rows.Sum(row => row.BudgetTokens) >= TokensPerDay ? LimitReason : null;
+    }
+
+    /// <summary>Splits a goal reference into its project and goal key; goal keys contain no colon.</summary>
+    internal static (string Project, string Key)? ParseReference(string reference)
+    {
+        var split = reference.LastIndexOf(':');
+        return reference.StartsWith("goal:", StringComparison.Ordinal) && split > 5 && split < reference.Length - 1
+            ? (reference[5..split], reference[(split + 1)..]) : null;
+    }
+
     internal static string Reference(string project, string key) => $"goal:{project}:{key}";
 
     // Occurrence sessions accept keys of at most 128 characters, even when registry ids are long.

@@ -90,6 +90,14 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Empty(services.GetRequiredService<TeamMemberItemStore>().List(project.WorkspaceId));
         Assert.Empty(services.GetRequiredService<TeamMemberReportStore>().List(project.WorkspaceId));
         Assert.Equal(now, services.GetRequiredService<GoalStateService>().Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        // AGT-5407: the budget route lists goal sessions apart from the member's own weekly figures.
+        var budget = await current.GetFromJsonAsync<JsonElement>(teamUrl + "/budget");
+        var goal = Assert.Single(budget.GetProperty("goals").EnumerateArray());
+        Assert.Equal((lead.InstanceId, project.Id, key, 1, 120L), (goal.GetProperty("instanceId").GetString(),
+            goal.GetProperty("project").GetString(), goal.GetProperty("key").GetString(),
+            goal.GetProperty("sessions").GetInt32(), goal.GetProperty("tokens").GetInt64()));
+        Assert.Equal(120L, budget.GetProperty("usedTokens").GetInt64());
+        Assert.Equal(0L, budget.GetProperty("instances").GetProperty(lead.InstanceId!).GetProperty("usedTokens").GetInt64());
     }
 
     [Theory]
