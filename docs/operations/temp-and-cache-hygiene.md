@@ -432,6 +432,12 @@ shows this host as `gate-ssh:<host>`; a missing work root uses its nearest exist
 parent filesystem. A low-space finding includes measured product
 consumers when the directory scan can finish.
 
+A runner reads free space in every sample. It counts its worktree, log and result
+archive folders in one background task, only while a disk is below a warning
+limit and at most every 30 minutes. Samples carry the last finished folder sizes
+and omit them until the first count finishes, so a size can be older than the
+free space beside it.
+
 The warning defaults are 20 GiB or 15% free. The critical defaults are 8 GiB
 or 5% free. Either limit crossing is enough. Critical space pauses new coding,
 review and gate claims on that host, and the API batch planner reports

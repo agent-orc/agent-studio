@@ -101,12 +101,17 @@ import { sumSentence, summarizeOpenWork } from '../../models/work-lanes';
 import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
+import { PROJECT_SETTINGS_TOPICS } from '../../models/project-settings-topic.model';
 import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
 import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
+const SETTINGS_TOPIC_TABS: readonly PaneTabDef[] = PROJECT_SETTINGS_TOPICS.map(topic => ({
+  id: topic.key, label: topic.label, testid: `studio-view-tab-${topic.key.replace('/', '-')}`,
+}));
+
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -650,7 +655,7 @@ export class StudioShellComponent {
   private readonly closeChatDockOnNavigation = effect(() => {
     this.chatDockView();
     untracked(() => {
-      if (this.chatOpen()) this.chatPanel.setOpen(false);
+      if (this.chatOpen()) this.chatPanel.closeOnNavigation();
     });
   });
   readonly chatView = viewChild<ChatViewComponent>('chatView');
@@ -665,7 +670,13 @@ export class StudioShellComponent {
       tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null);
   });
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
-  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
+  /** AGT-5459: the open topic of a project's settings; its topics are the tabs of the view bar. */
+  readonly settingsTopic = computed(() => {
+    const tab = this.activeTab();
+    const rail = tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null;
+    return PROJECT_SETTINGS_TOPICS.find(topic => topic.key === rail)?.key ?? null;
+  });
+  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.settingsTopic() ? SETTINGS_TOPIC_TABS : this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
       badge: this.activeNavItem().id === 'decisions'
@@ -812,6 +823,11 @@ export class StudioShellComponent {
   }
 
   onAreaView(viewId: string): void {
+    const tab = this.activeTab();
+    if (this.settingsTopic() && tab?.kind === 'hub') {
+      this.tabState.open({ kind: 'hub', projectName: tab.projectName, section: viewId });
+      return;
+    }
     const target = this.activeNavItem().views.find(view => view.id === viewId)?.target;
     if (target) this.openNavTarget(target);
   }

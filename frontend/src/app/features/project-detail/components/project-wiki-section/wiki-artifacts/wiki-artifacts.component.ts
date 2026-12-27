@@ -18,6 +18,9 @@ import {
   type ArtifactKindFilter, type TakeIntoDocsProposal,
 } from './wiki-artifacts.model';
 
+/** A longer plain-text error body is a dump, not a message for the person. */
+const MAX_PLAIN_ERROR_LENGTH = 200;
+
 /** Outcome of a confirmed "Take into docs" proposal. */
 interface TakeIntoDocsResult {
   cardKey: string;
@@ -188,13 +191,24 @@ export class WikiArtifactsComponent {
 }
 
 function errorText(error: unknown, fallback: string): string {
-  const body = (error as { error?: unknown } | null)?.error;
+  const raw = (error as { error?: unknown } | null)?.error;
+  // The HTML of a version is read as text, so its error body arrives as an unparsed string.
+  const body = typeof raw === 'string' ? parseJson(raw) : raw;
   if (body && typeof body === 'object') {
     // Artifact routes answer `{ error: code, message }`, chat action routes `{ code, error }`.
     const { message, error: text } = body as { message?: unknown; error?: unknown };
     if (typeof message === 'string' && message.trim()) return message;
     if (typeof text === 'string' && text.trim()) return text;
   }
-  if (typeof body === 'string' && body.trim() && !body.trimStart().startsWith('<')) return body;
+  if (typeof body === 'string' && body.trim() && body.length < MAX_PLAIN_ERROR_LENGTH && !body.trimStart().startsWith('<')) return body;
   return fallback;
+}
+
+/** The parsed JSON, or the text itself when it is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
 }

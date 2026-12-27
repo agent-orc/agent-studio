@@ -39,15 +39,18 @@ public sealed class ArtifactRequestLimitMiddleware(RequestDelegate next, Artifac
         => Problem(limit, received).ExecuteAsync(context);
 
     internal static IResult Problem(long limit, long? received)
-        => Results.Json(new
+        => Results.Json(ProblemBody(limit, received), statusCode: StatusCodes.Status413PayloadTooLarge,
+            contentType: "application/problem+json");
+
+    internal static object ProblemBody(long limit, long? received)
+        => new
         {
             type = "artifact-request-too-large",
             title = "Artifact request exceeds the server limit.",
             status = StatusCodes.Status413PayloadTooLarge,
             limitBytes = limit,
             receivedBytes = received,
-        }, statusCode: StatusCodes.Status413PayloadTooLarge,
-            contentType: "application/problem+json");
+        };
 }
 
 internal static class ArtifactRequestStreamExtensions

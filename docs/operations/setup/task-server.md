@@ -1060,6 +1060,12 @@ Review lifecycle routes:
 - `POST /api/v1/reviews/attempts/{id}/report`
 - `POST /api/v1/reviews/attempts/{id}/cleanup`
 
+A visual review reads the delivered pictures through
+`GET /api/v1/runs/{runId}/artifacts` and
+`GET /api/v1/runs/{runId}/artifacts/{artifactId}/content`. The backend of the
+live Studio serves both to the runner that holds the review lease of that run;
+see [the review plane contract](../../system/contracts/review-plane.md#pictures-for-the-visual-review-agt-5419).
+
 The fenced report binds repository identity, expected and actual HEAD, tree
 hash, dirty-before and dirty-after facts, environment, executable-digest
 toolchain identity, exact command arguments, exit or signal, output digests,

@@ -2,6 +2,8 @@ using AgentStudio.TaskServer.Contracts;
 using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using System.Buffers;
 using System.Buffers.Text;
+using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.RunnerProtocol;
@@ -34,7 +36,13 @@ public static class ArtifactIngestionEndpoints
                 requestLimits.MaxRequestBodyBytes,
                 settings.Get(task.ProjectName).ResultArtifactMaxFileBytes,
                 settings.Get(task.ProjectName).ResultArtifactMaxTotalBytes);
-            return Results.Ok(new { limits.MaxRequestBodyBytes, limits.MaxFileBytes, limits.MaxTotalBytes });
+            return Results.Ok(new
+            {
+                limits.MaxRequestBodyBytes,
+                limits.MaxFileBytes,
+                limits.MaxTotalBytes,
+                MaxFilesPerRequest = ArtifactPackageProtocol.MaxFiles,
+            });
         });
 
         app.MapPost("/api/runner/artifacts/outcome", (
@@ -90,6 +98,7 @@ public static class ArtifactIngestionEndpoints
             ILoggerFactory loggerFactory) =>
         {
             var logger = loggerFactory.CreateLogger("AgentStudio.Diagnostics.ArtifactIngestionEndpoints");
+            var started = Stopwatch.GetTimestamp();
             if (!RunnerLeaseAuthorization.IsCurrent(context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
             {
                 logger.LogWarning(
@@ -106,16 +115,33 @@ public static class ArtifactIngestionEndpoints
             if (task is null)
                 return Results.NotFound(new ArtifactIngestResponse(req.TaskKey, 0, [], $"No task '{req.TaskKey}'."));
 
+            var resolved = Stopwatch.GetTimestamp();
             req = req with { Artifacts = req.Artifacts ?? [] };
             var limits = ArtifactTransferPolicy.Resolve(
                 requestLimits.MaxRequestBodyBytes,
                 settings.Get(task.ProjectName).ResultArtifactMaxFileBytes,
                 settings.Get(task.ProjectName).ResultArtifactMaxTotalBytes);
+            // In a package a refused file must not hold back the others. The
+            // refusals depend on the request alone, so a repeated package gets
+            // the same ones.
+            List<ArtifactRefusal>? refused = null;
+            if (req.Artifacts.Count > 1)
+            {
+                var checks = req.Artifacts
+                    .Select(artifact => (Artifact: artifact, Refusal: ArtifactPackage.Refusal(artifact, limits.MaxFileBytes)))
+                    .ToList();
+                refused = checks.Select(check => check.Refusal).OfType<ArtifactRefusal>().ToList();
+                req = req with
+                {
+                    Artifacts = checks.Where(check => check.Refusal is null).Select(check => check.Artifact).ToList(),
+                };
+            }
             var oversized = req.Artifacts
                 .Select(artifact => ArtifactTransferPolicy.DecodedLength(artifact.ContentBase64))
                 .FirstOrDefault(size => size > limits.MaxFileBytes);
             if (oversized > limits.MaxFileBytes)
                 return ArtifactRequestLimitMiddleware.Problem(limits.MaxFileBytes, oversized);
+            if (req.Progress is { } before) leases.RecordResultUpload(req.LeaseId, before.Sent, before.Total);
 
             var projection = authority.GetTaskProjection(req.TaskKey);
             AttemptWriteReference? write = null;
@@ -193,6 +219,11 @@ public static class ArtifactIngestionEndpoints
                 return Results.Problem(CredentialRedactor.Redact($"Failed to ingest artifacts for '{req.TaskKey}': {ex.Message}"));
             }
 
+            if (req.FinalizeResult) leases.EndResultUpload(req.LeaseId);
+            else if (req.Progress is { } sent)
+                leases.RecordResultUpload(req.LeaseId, sent.Sent + written.Uploaded, sent.Total);
+            var stored = Stopwatch.GetTimestamp();
+
             // The artefacts are durable from here on, so the result HAS arrived.
             // Summary generation is a retryable step that must not hold the
             // acknowledgement: it runs behind a bounded budget and, when it is
@@ -207,6 +238,7 @@ public static class ArtifactIngestionEndpoints
                 resultDocument = await finalization.FinalizeForAcknowledgementAsync(task, resultSha: resultSha);
             }
 
+            var prepared = Stopwatch.GetTimestamp();
             var committedFiles = written.Files.ToList();
             if (resultDocument.CommitStatusDocument)
                 committedFiles.AddRange(["status.md", SummaryAssessmentStore.FileName]);
@@ -221,16 +253,23 @@ public static class ArtifactIngestionEndpoints
                 : $"failed:{commit.Error}";
             logger.LogInformation(
                 "runner-artifact-ingest taskKey={TaskKey} jobId={JobId} uploaded={Uploaded} commitStatus={CommitStatus} "
-                + "sha={Sha} resultDocument={ResultDocument}",
+                + "sha={Sha} resultDocument={ResultDocument} refused={Refused} "
+                + "resolveMs={ResolveMs} storeMs={StoreMs} documentMs={DocumentMs} gitMs={GitMs}",
                 req.TaskKey, task.Id, written.Uploaded, status, commit.Sha ?? "",
-                resultDocument.ResultDocumentStatus ?? "not-requested");
+                resultDocument.ResultDocumentStatus ?? "not-requested",
+                refused?.Count ?? 0,
+                (long)Stopwatch.GetElapsedTime(started, resolved).TotalMilliseconds,
+                (long)Stopwatch.GetElapsedTime(resolved, stored).TotalMilliseconds,
+                (long)Stopwatch.GetElapsedTime(stored, prepared).TotalMilliseconds,
+                (long)Stopwatch.GetElapsedTime(prepared).TotalMilliseconds);
 
             return Results.Ok(written with
             {
                 CommitSha = commit.Sha,
                 CommitStatus = status,
                 ResultDocumentGenerated = resultDocument.Generated,
-                ResultDocumentStatus = resultDocument.ResultDocumentStatus
+                ResultDocumentStatus = resultDocument.ResultDocumentStatus,
+                Refused = refused,
             });
         });
     }
@@ -271,7 +310,8 @@ public static class ArtifactIngestionEndpoints
                 using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                            DecodeChunkChars, FileOptions.SequentialScan))
                     DecodeBase64(artifact.ContentBase64 ?? string.Empty, output, artifact.Path);
-                if (TextExtensions.Contains(Path.GetExtension(rel)))
+                RequireDigest(artifact, temporary);
+                if (IsText(rel))
                     File.WriteAllBytes(temporary, RedactTextArtifact(rel, File.ReadAllBytes(temporary)));
                 File.Move(temporary, destination, overwrite: true);
             }
@@ -332,10 +372,25 @@ public static class ArtifactIngestionEndpoints
         }
     }
 
+    private static void RequireDigest(RunnerArtifactUpload artifact, string file)
+    {
+        if (string.IsNullOrWhiteSpace(artifact.Sha256)) return;
+        using var content = File.OpenRead(file);
+        RequireDigest(artifact, SHA256.HashData(content));
+    }
+
+    internal static void RequireDigest(RunnerArtifactUpload artifact, byte[] digest)
+    {
+        if (!string.Equals(Convert.ToHexString(digest), artifact.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new ArtifactIngestException($"Artifact SHA-256 does not match the uploaded content: {artifact.Path}");
+    }
+
+    internal static bool IsText(string path) => TextExtensions.Contains(Path.GetExtension(path));
+
     private static ArtifactIngestException InvalidBase64(string path)
         => new($"Artifact content is not valid base64: {path}");
 
-    private static byte[] RedactTextArtifact(string path, byte[] bytes)
+    internal static byte[] RedactTextArtifact(string path, byte[] bytes)
     {
         try
         {

@@ -2791,10 +2791,13 @@ card. A host that this rule refuses does not count as an idle alternative in
 `HostStarts:SettleMinutes` (default 10) set the reservation; see the
 [configuration inventory](../../operations/production-configuration.md).
 
-## Full gate parallel phases (AGT-5192)
+## Gate parallel phases (AGT-5192, AGT-5442)
 
 An explicitly declared `parallelGroup` allows adjacent independent commands
-of the same kind to execute together in a single-host full gate. The gate
+of the same kind to execute together on a single gate host. A full gate uses
+the groups for builds, lint and tests. The levels `compile-only` and
+`build-only` use them for builds only; their lint and test commands run one
+after another. The gate
 leases free eligible slots for each phase, shares the host processor
 partition with other admitted gates and retains the stage-memory admission
 and the configured run deadline. It allocates a baseline slot share to each
@@ -2804,9 +2807,10 @@ Projects that declare parallel groups can run independent full suites beside
 each other. Grouped full test commands include their architecture and guard
 tests under the original test filters. Projects without `parallelGroup`
 retain their existing command order, guard-first steps and shard plans.
-Studio's declaration groups the solution and frontend builds, the lint commands,
-and the full test suites. The release build check follows both builds as a
-barrier, and the backend routine suite runs as a single process.
+Studio's declaration groups the solution, frontend and release builds, the lint
+commands, and the full test suites. The backend routine suite runs as a single
+process. The result keeps the build durations apart (`build`, `frontendBuild`,
+`releaseBuildCheck`); the phase takes the wall time, not their sum.
 
 ## Sharded test suites in the gate (AGT-3232)
 
@@ -6104,8 +6108,13 @@ An optional repository `integrationBuild` map selects build-command indices
 and preparation shell commands for compile-only integration checks. This does
 not change review plans or post-merge checks. Each row has inline `paths`,
 `build` (zero-based indices of `commands.build`) and `prepare` lists. Every
-changed path must match; unmatched paths, malformed maps, profile overrides
-and missing path evidence retain the full declared build and preparation.
+changed path must match a row or be an added or modified document
+(`DocsOnlyDeliveryPolicy.IsDocsPath`), which selects no build. A row that
+declares `docs/` keeps its own rule. Other unmatched paths, a deleted document,
+malformed maps, profile overrides and missing path evidence retain the full
+declared build and preparation. A deleted document counts as code because some
+documents are embedded in assemblies. A diff that selects no row also retains
+the full build.
 Agent Studio declares frontend and .NET scopes. Backend changes build the
 solution and the Release backend/runner/task-server checks incrementally;
 frontend changes run its declared Angular build. Package installation is
@@ -6143,6 +6152,17 @@ no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
 backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
 other fields under `integration` are reported as `unknown-field`. Agent
 Studio's own definition omits the field because the defaults cover it.
+
+In strategy `fast` with the post-merge run, a merge whose changed paths are all
+documents, none of them deleted, has no build gate. The card records `no gate
+ran: the delivery changes only documents (<n> files); the post-merge run checks
+the repository rules`. The speculative integration gate and a later verification
+of the contained delivery apply the same rule; the verification writes it as a
+`NotApplicable` receipt. An unknown diff keeps the gate, and so do the paths that
+scope recovery adds. A delivery that settles a recorded merge conflict keeps its
+gate, because its publication needs a gate pass. A card that a post-merge train
+covers keeps the train as its evidence. Other strategies and release branches
+keep their gates.
 
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit

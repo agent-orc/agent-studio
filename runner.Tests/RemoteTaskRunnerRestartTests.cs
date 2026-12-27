@@ -30,9 +30,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
         var pushObserved = Path.Combine(_root, "push-observed");
         var hook = Path.Combine(origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, $"#!/bin/sh\ntouch '{pushObserved}'\n");
-        if (OperatingSystem.IsLinux())
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(hook, $"#!/bin/sh\ntouch '{pushObserved}'\n");
         var work = Path.Combine(_root, "runner-work");
         var state = Path.Combine(_root, "state");
         var stub = CarStubCli.Write(state, $$"""
@@ -238,9 +236,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         await workspace.PrepareAsync(_deadline.Token);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "retained.txt"), "finished work");
         var hook = Path.Combine(origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
-        if (OperatingSystem.IsLinux())
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
 
         var store = new RunnerStateStore(options.StateDir);
         var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
@@ -361,7 +357,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
 
         var hook = Path.Combine(origin, "hooks", "pre-receive");
         var refusedRefFile = Path.Combine(origin, "refused-ref");
-        await File.WriteAllTextAsync(hook, $$"""
+        ExecutableScript.Write(hook, $$"""
             #!/bin/sh
             read old new ref
             case "$ref" in
@@ -372,7 +368,6 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
             esac
             exit 0
             """);
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var server = new RunnerApiHandler(lease);
         using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };

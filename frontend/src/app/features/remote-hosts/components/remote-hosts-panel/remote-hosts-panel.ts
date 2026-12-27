@@ -319,7 +319,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   groupNeedsAttention(group: PhysicalHostGroup): boolean {
     return group.roles.some(role => role.status === 'degraded' || role.status === 'offline'
       || role.taskServerConnection?.status === 'unreachable' || role.runnerLink?.state === 'down'
-      || role.claimLoadGate?.state === 'closed');
+      || role.claimLoadGate?.state === 'closed' || !!role.codingPause);
   }
   /** List rows read the daemon's slot telemetry, the count the detail pane shows; board leases fill in without a sample. */
   slotFn = (host: RemoteHost): number => latestHostTelemetry(host)?.activeSlots ?? this.boardSlots(host);
@@ -425,6 +425,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
       case 'pause-link': this.service.pauseLink(evt.id); break;
       case 'resume-link': this.service.resumeLink(evt.id); break;
       case 'drain': this.service.drain(evt.id); break;
+      case 'resume': this.service.resume(evt.id); break;
       case 'update-clis': this.service.updateClis(evt.id); break;
       case 'cancel-cli-update': this.service.cancelCliUpdate(evt.id); break;
       case 'revive': this.service.revive(evt.id); break;

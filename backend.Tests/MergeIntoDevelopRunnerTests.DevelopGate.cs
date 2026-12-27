@@ -527,4 +527,86 @@ public sealed partial class MergeIntoDevelopRunnerTests
         Assert.Contains("resource-evidence.json", evidence);
         Assert.Contains("slowest-tests.json", evidence);
     }
+
+    // ---- Strategy fast: a delivery of documents has no build gate -----------
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(TestingStrategies.Fast, false, false)]
+    [InlineData(TestingStrategies.Fast, true, true)]
+    [InlineData(TestingStrategies.Balanced, false, true)]
+    public async Task RunAsync_DocumentsOnlyDelivery_SkipsTheGateOnlyInFastAndWithoutADeletion(
+        string strategy, bool deletes, bool gated)
+    {
+        var (repo, folder, gate, runner) = SeedDocumentDelivery(strategy, deletes);
+
+        var outcome = await runner.RunAsync("Fixture", "documents", folder, repo, "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, outcome.Outcome);
+        Assert.Equal(gated ? 1 : 0, gate.Invocations);
+        if (gated) Assert.Null(outcome.GateSkipReason);
+        else Assert.Equal("no gate ran: the delivery changes only documents (2 files); the post-merge run checks the repository rules",
+            outcome.GateSkipReason);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task RunAsync_DocumentsOnlyDelivery_UnknownDiffIsRefusedByTheGate()
+    {
+        var (repo, folder, gate, runner) = SeedDocumentDelivery(TestingStrategies.Fast, deletes: false);
+        runner.ReadPublicationPaths = (_, _, _) => null;
+
+        var outcome = await runner.RunAsync("Fixture", "documents", folder, repo, "develop", CancellationToken.None);
+
+        // The gate cannot derive its scope, so it refuses the merge; it is never skipped.
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, outcome.Outcome);
+        Assert.Contains("changed-file set", outcome.Error);
+        Assert.Null(outcome.GateSkipReason);
+        Assert.Equal(0, gate.Invocations);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_ContainedDocumentsOnlyDelivery_VerificationReachesTheSameResult(bool deletes)
+    {
+        var (repo, folder, gate, runner) = SeedDocumentDelivery(TestingStrategies.Fast, deletes);
+        var published = RunGit(repo, "rev-parse develop").Out.Trim();
+        RunGit(repo, "merge -q --no-ff -m \"Integrate documents\" task/documents");
+        KeepOnUnpublishedLane(repo, "develop", published);
+
+        var outcome = await runner.RunAsync("Fixture", "documents", folder, repo, "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.AlreadyMerged, outcome.Outcome);
+        Assert.Equal(deletes ? 1 : 0, gate.Invocations);
+        var receipt = IntegrationGateReceipts.ReadNewest(folder, [IntegrationGateJournal.PreDevelopBuildGateStep], _ => true);
+        Assert.Equal(deletes ? BuildTestGateVerdict.Ok : BuildTestGateVerdict.NotApplicable, receipt!.Verdict);
+        if (!deletes) Assert.Contains("only documents (2 files)", receipt.Reason);
+    }
+
+    private (string Repo, string JobFolder, CapturingBuildTestGateRunner Gate, MergeIntoDevelopRunner Runner)
+        SeedDocumentDelivery(string strategy, bool deletes)
+    {
+        var repo = SeedRepo("documents");
+        RunGit(repo, "checkout -q -b develop");
+        Directory.CreateDirectory(Path.Combine(repo, "docs"));
+        File.WriteAllText(Path.Combine(repo, "docs/a.md"), "before");
+        Commit(repo, "docs: seed");
+        RunGit(repo, "checkout -q -b task/documents");
+        if (deletes) File.Delete(Path.Combine(repo, "docs/a.md"));
+        else File.WriteAllText(Path.Combine(repo, "docs/a.md"), "after");
+        if (!deletes) File.WriteAllText(Path.Combine(repo, "docs/b.json"), "{}");
+        Commit(repo, "docs: change documents");
+        RunGit(repo, "checkout -q develop");
+
+        var (git, log, settings) = BuildWithSettings(repo);
+        settings.SetBuildProfile("Fixture", new BuildProfile { BuildCmds = ["cd ."] });
+        settings.SetTestingStrategy("Fixture", strategy);
+        var folder = BeginRun(log, repo, jobId: "documents");
+        var gate = new CapturingBuildTestGateRunner(new BuildTestGateResult(
+            BuildTestGateVerdict.Ok, 0, 10, string.Empty, "build passed", true, false));
+        return (repo, folder, gate, new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
+            projectSettings: settings, preDevelopBuildGate: new PreDevelopBuildGate(gate), postMergeMode: new PostMergeModeService()));
+    }
 }

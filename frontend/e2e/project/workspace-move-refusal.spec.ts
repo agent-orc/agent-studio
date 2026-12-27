@@ -46,7 +46,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     });
 
     await page.goto(`/#/projects/${PROJECT.toLowerCase()}/settings/general`);
-    await expect(page.getByTestId('project-detail-workspace')).toContainText('(2 currently)');
+    await expect(page.getByTestId('project-detail-workspace')).toContainText('2 at the moment');
     await page.getByTestId('project-detail-workspace-select').selectOption(TARGET);
     await page.getByTestId('project-detail-workspace-save').click();
     await page.getByTestId('confirm-dialog-confirm').click();

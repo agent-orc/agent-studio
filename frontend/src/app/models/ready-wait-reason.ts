@@ -119,7 +119,7 @@ export function quotaWaitHeadline(reason: string | null | undefined): string {
   return subject ?? 'Waiting for provider quota';
 }
 
-/** AGT-5225: six heavy Claude attempts already run on this sign-in across all hosts. */
+/** AGT-5225: the shared limit of heavy Claude attempts on this sign-in is reached across all hosts. */
 export const CLAUDE_CAP_HEADLINE = 'Waiting for a free Claude slot';
 
 const KIND_ORDER: Record<ReadyWaitKind, number> = { hold: 0, runner: 1, queued: 2 };

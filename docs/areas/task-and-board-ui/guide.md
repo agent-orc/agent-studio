@@ -57,7 +57,7 @@ This area covers the surfaces an operator works in every day: the board with its
 
 ### Phone view
 
-On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide and Read are ready; Team and Now are being built (AGT-5397, AGT-5398). The design is in the [phone Dossier](../../mobile-app/index.html).
+On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide, Read and Team are ready. Now is being built (AGT-5398). The design is in the [phone Dossier](../../mobile-app/index.html).
 
 | Element | Behaviour |
 |---|---|
@@ -73,6 +73,8 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Read, document | "Short" shows the summary and the open questions, "Full" the whole document in one column, "Contents" the headings. Text size in three steps, a progress line and the minutes left. Wide tables and pictures scroll inside themselves |
 | Read, questions | Choose an option and tap "Send 1 answer"; the answer is recorded in the document like on the desktop. A recommendation is only sent when you choose it. A question without options is answered in the full Studio |
 | Read, memory | Place, text size and read marks stay on this device per document; signing out deletes them. An answer that is not sent yet stays on the device too |
+| Team, list | Says first when the team stands still, since when and why, or that its permission ends within 24 hours. "Renew for 7 days" asks for the second factor in a panel; a person without the right sees the notice without the button. Below it: goals with their steps, limits with state and threshold, the members, and the last results |
+| Team, one goal or member | A goal shows its state, the next step and who takes it, all steps with dates, the latest entries and its documents. A member shows its purpose, next run, weekly budget and last five results; "Write to" opens the chat in the full Studio with the message addressed to it. Roles, budgets and new goals stay on the desktop |
 | Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
 | Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |

@@ -95,6 +95,13 @@ describe('MobileRouteService', () => {
     expect(window.location.hash).toBe('#/m/read');
   });
 
+  it('returns to a named parent above a path of several segments', () => {
+    setHash('#/m/team/goal/project/key');
+    const route = create();
+    route.up([]);
+    expect(window.location.hash).toBe('#/m/team');
+  });
+
   it('goes back in history when the parent is the entry it came from', () => {
     setHash('#/m/read');
     const route = create();

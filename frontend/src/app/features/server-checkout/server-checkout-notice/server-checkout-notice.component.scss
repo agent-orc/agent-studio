@@ -44,6 +44,12 @@
   gap: var(--studio-spacing-1) var(--studio-spacing-2);
 }
 
+// A settings row is already the container: no tinted box inside the card.
+:host-context(.setting-row) .checkout-notice {
+  padding: 0;
+  background: none;
+}
+
 // The shared action recipe is compact on the board and touch-sized on phones.
 @media (max-width: 640px), (pointer: coarse) {
   .btn { min-height: var(--studio-target-coarse-min); }

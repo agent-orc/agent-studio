@@ -800,6 +800,48 @@ describe('TaskLiveStatusComponent', () => {
     expect(root.dataset['liveTone']).toBe('stalled');
   });
 
+  it('counts the sent result files while the upload runs and stops when the run ends', () => {
+    const now = Date.now();
+    const location = {
+      state: 'remote-running' as const,
+      executionKind: 'remote' as const,
+      runnerId: 'agent-runner-01@linux-host',
+      hostDisplayName: 'agent-runner-01',
+      startedAt: new Date(now - 125_000).toISOString(),
+      connectionState: 'connected' as const,
+      leaseState: 'active' as const,
+      trustReason: 'Fresh fenced lease heartbeat.',
+      resultUpload: { sent: 120, total: 397 },
+    };
+    const uploading = {
+      state: '3-progress' as const,
+      runActivity: { kind: 'no-active-run' as const, attempt: 0 },
+      executionLocation: location,
+      liveStatus: {
+        attempt: 1,
+        activeStep: { stepId: 'core-agent-run', displayName: 'Agent run', kind: 'agent', startedAt: location.startedAt },
+        nextSteps: [],
+        queue: null,
+        latestEventAt: new Date(now).toISOString(),
+      },
+    };
+    fixture.componentRef.setInput('task', task(uploading as never));
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement.querySelector('[data-testid="task-live-status"]') as HTMLElement;
+    expect(root.textContent).toContain('Sending results: 120 of 397 files');
+    expect(root.textContent).toContain('on agent-runner-01');
+    expect(root.dataset['liveTone']).toBe('active');
+
+    fixture.componentRef.setInput('task', task({
+      ...uploading,
+      executionLocation: { ...location, state: 'recovering', connectionState: 'recovering' },
+      liveStatus: { ...uploading.liveStatus, activeStep: null },
+    } as never));
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('Sending results');
+  });
+
   it('shows a fresh remote lease as the current run when no local execution or pipeline step exists', () => {
     const now = Date.now();
     fixture.componentRef.setInput('task', task({

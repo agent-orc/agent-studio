@@ -175,7 +175,7 @@ Each entry uses the same fields:
 - **Signal raised:** `loop.remote-claim.environment-preparation-per-task.exhausted` with measured count, window and attempt; candidate actions: retry on another host, prepare repair, ask. Re-entry is blocked pending a model or Human Operator decision. When no model is available, the occurrence stays held for the operator.
 - **Breaker test:** [`backend.Tests/Architecture/RemoteClaimFailureBudgetTest.cs`](../../../backend.Tests/Architecture/RemoteClaimFailureBudgetTest.cs)
 - **Last fired:** Not yet observed in production.
-- **Notes:** An explicit operator requeue starts a new attempt chain; a changed cause fingerprint starts a new count. The failed claim and host identity remain evidence.
+- **Notes:** An explicit operator requeue starts a new attempt chain; a changed cause fingerprint starts a new count. The failed claim and host identity remain evidence. Failures of several different cards on one host pause that host and spend no card budget; see [Pause of a host after failed preparations](../../operations/remote-hosts.md#pause-of-a-host-after-failed-preparations).
 
 ## Candidates (LLM-proposed, human-reviewed)
 

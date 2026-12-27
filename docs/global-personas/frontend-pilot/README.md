@@ -184,7 +184,8 @@ not a gate host. They show behavior only, not gate timings:
    and Reliability engineer reports.
 3. Allowance from `steering.team-member.json` 2026.12.1: 25,000 tokens, one session of 15 minutes, one
    draft card and one steering update per week. A revert card is limited to one per experiment.
-   Standing grants last seven days. A 14-day comparison therefore needs
+   Team grants last seven days by default. A 14-day comparison therefore needs a longer
+   [duration](../../system/contracts/team-definition.md#duration-of-team-rights) or
    `POST /api/workspaces/{id}/team-members/renew-grants` with a fresh step-up.
 4. The activation click itself (**Confirm Steering activation** with the single-use step-up) stays
    with the Owner.

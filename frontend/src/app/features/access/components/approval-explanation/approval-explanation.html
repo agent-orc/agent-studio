@@ -1,0 +1,26 @@
+@let request = approval();
+<p [attr.data-testid]="'approval-effect-' + request.id">{{ request.explanation.effect }}</p>
+<p class="undo" [attr.data-testid]="'approval-undo-' + request.id">{{ request.explanation.undo }}</p>
+<div class="agent">
+  <p class="agent__label">Reason in the words of {{ agent() }}, not checked by Studio</p>
+  <blockquote [attr.data-testid]="'access-approval-reason-' + request.id">{{ request.reason ?? 'Not stated' }}</blockquote>
+  <p class="agent__label">Instruction source:
+    <span class="source" [attr.data-tone]="untrusted() ? 'untrusted' : null" [attr.data-testid]="'access-approval-source-' + request.id">{{ source() }}</span>
+    @if (untrusted()) { Content the agent read can propose an action, never authorize it. }
+  </p>
+</div>
+<button type="button" class="disclosure" [attr.aria-expanded]="requestOpen()" [attr.aria-controls]="requestId()"
+  [attr.data-testid]="'approval-show-request-' + request.id" (click)="requestOpen.set(!requestOpen())">
+  <app-disclosure-marker [open]="requestOpen()" /> Show the request
+</button>
+<dl [id]="requestId()" [hidden]="!requestOpen()">
+  <div><dt>Operation</dt><dd>{{ request.operationTitle }} · {{ tier() }}</dd></div>
+  <div><dt>Request</dt><dd><code [attr.data-testid]="'access-approval-request-' + request.id">{{ line() }}</code></dd></div>
+  <div><dt>Parameters</dt><dd>
+    @if (request.parameters; as parameters) { <pre tabindex="0" aria-label="Parameters" [attr.data-testid]="'access-approval-parameters-' + request.id">{{ parameters }}</pre> }
+    @else { No body }
+  </dd></div>
+  <div><dt>Parameter digest</dt><dd><code [attr.data-testid]="'access-approval-digest-' + request.id">{{ request.parameterDigest }}</code></dd></div>
+  <div><dt>Target</dt><dd>{{ request.target ?? 'Workspace' }}</dd></div>
+  <div><dt>Session</dt><dd><code>{{ request.actor }}</code></dd></div>
+</dl>

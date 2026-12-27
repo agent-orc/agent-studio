@@ -39,7 +39,7 @@ public sealed class PreparedCheckoutTests : IDisposable
         // It accepts only the production command that forbids full-copy fallback.
         var bin = Directory.CreateDirectory(Path.Combine(_root, "bin")).FullName;
         var cp = Path.Combine(bin, "cp");
-        await File.WriteAllTextAsync(cp, """
+        ExecutableScript.Write(cp, """
             #!/bin/sh
             set -eu
             [ "$1 $2 $3" = "-R --reflink=always --" ]
@@ -47,7 +47,6 @@ public sealed class PreparedCheckoutTests : IDisposable
             shift 3
             exec /bin/cp -R -- "$@"
             """);
-        File.SetUnixFileMode(cp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = Path.Combine(_root, "release");
         var live = Checkout("live", """

@@ -2164,7 +2164,7 @@ public sealed partial class TaskServerStore
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                $"{request.Outcome}:{diagnostic}".ToLowerInvariant())))[..16].ToLowerInvariant();
+                $"{request.Outcome}:{PreparationFailureText.Normalize(diagnostic)}".ToLowerInvariant())))[..16].ToLowerInvariant();
             var host = (string?)await ScalarAsync(connection,
                 """
                 SELECT COALESCE(coding_host_id, (SELECT host_id FROM runners WHERE id = $runner))
@@ -3030,10 +3030,7 @@ public sealed partial class TaskServerStore
 
     public async Task<ArtifactDto> IngestArtifactAsync(string runId, ArtifactIngestRequest request, string actorId, CancellationToken ct)
     {
-        byte[] content;
-        try { content = Convert.FromBase64String(request.ContentBase64); }
-        catch (FormatException) { throw new ArgumentException("Artifact content is not valid base64."); }
-        return await IngestArtifactBytesAsync(runId, request, content, actorId, ct);
+        return await IngestArtifactBytesAsync(runId, request, DecodeArtifact(request.ContentBase64), actorId, ct);
     }
 
     internal async Task<ArtifactDto> IngestArtifactBytesAsync(
@@ -3041,62 +3038,54 @@ public sealed partial class TaskServerStore
     {
         RequireWritable();
         ArtifactDto? result = null;
-        var actualSha = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
-        if (!string.Equals(actualSha, request.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Artifact SHA-256 does not match the uploaded content.");
+        var actualSha = RequireArtifactDigest(content, request.Sha256);
 
         await InWriteTransactionAsync(async (connection, transaction) =>
+            result = await StoreArtifactAsync(connection, transaction, runId, request, content, actualSha, actorId,
+                new ArtifactFence(this, runId, request.Fence, request.RunnerId, request.InstanceId, request.LeaseId), ct), ct);
+        return result!;
+    }
+
+    private async Task<ArtifactDto> StoreArtifactAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runId, ArtifactIngestRequest request,
+        byte[] content, string actualSha, string actorId, ArtifactFence fence, CancellationToken ct)
+    {
+        var replay = await ReadArtifactByIdempotencyKeyAsync(
+            connection, transaction, request.IdempotencyKey, ct);
+        if (replay is not null)
         {
-            var replay = await ReadArtifactByIdempotencyKeyAsync(
-                connection, transaction, request.IdempotencyKey, ct);
-            if (replay is not null)
-            {
-                ValidateArtifactReplay(replay, runId, request, actualSha, content.LongLength);
-                result = replay;
-                return;
-            }
-            if (IsReservedAuthorCheckLog(request))
-                throw new ArgumentException("The author-check log path and identity are reserved for fenced author-check receipts.");
-            var lease = await ReadLeaseAsync(connection, transaction, runId, ct)
-                ?? throw new KeyNotFoundException("Run lease was not found.");
-            if (lease.Fence != request.Fence)
-                throw new TaskServerConflictException("stale-fence", "Artifact fence does not match the run authority.");
-            await EnsureOutboxLeaseCurrentAsync(
-                connection,
-                transaction,
-                lease,
-                request.RunnerId,
-                request.InstanceId,
-                request.LeaseId,
-                ct,
-                allowCompleted: true);
-            await RecordOutboxSequenceAsync(
-                connection,
-                transaction,
-                runId,
-                request.Sequence,
-                request.IdempotencyKey,
-                "artifact",
-                ct);
-            var now = UtcNow;
-            // Above the inline limit the bytes go to the content object store and the row keeps the hash.
-            var objectStored = ContentObjects.Spills(content.LongLength);
-            if (objectStored) ContentObjects.Put(actualSha, content);
-            var inserted = await ExecuteAsync(connection, """
-                INSERT INTO artifacts(id, run_id, name, media_type, sha256, content, size_bytes, idempotency_key, fence, created_at, sequence, object_stored)
-                VALUES ($id, $run, $name, $media, $sha, $content, $size, $key, $fence, $now, $sequence, $object)
-                ON CONFLICT(idempotency_key) DO NOTHING;
-                """, ct, transaction,
-                ("$id", request.ArtifactId), ("$run", runId), ("$name", request.Name), ("$media", request.MediaType),
-                ("$sha", actualSha), ("$content", objectStored ? Array.Empty<byte>() : content), ("$size", content.LongLength),
-                ("$key", request.IdempotencyKey), ("$fence", request.Fence), ("$now", Iso(now)), ("$sequence", request.Sequence),
-                ("$object", objectStored ? 1 : 0));
-            result = await ReadArtifactByIdempotencyKeyAsync(connection, transaction, request.IdempotencyKey, ct);
-            ValidateArtifactReplay(result, runId, request, actualSha, content.LongLength);
-            if (inserted > 0)
-                await AuditAsync(connection, transaction, actorId, "artifact.ingested", "run", runId,
-                    JsonSerializer.Serialize(new { request.ArtifactId, request.Name, sha256 = actualSha, request.Fence }), ct);
-        }, ct);
+            ValidateArtifactReplay(replay, runId, request, actualSha, content.LongLength);
+            return replay;
+        }
+        if (IsReservedAuthorCheckLog(request))
+            throw new ArgumentException("The author-check log path and identity are reserved for fenced author-check receipts.");
+        await fence.RequireAsync(connection, transaction, ct);
+        await RecordOutboxSequenceAsync(
+            connection,
+            transaction,
+            runId,
+            request.Sequence,
+            request.IdempotencyKey,
+            "artifact",
+            ct);
+        var now = UtcNow;
+        // Above the inline limit the bytes go to the content object store and the row keeps the hash.
+        var objectStored = ContentObjects.Spills(content.LongLength);
+        if (objectStored) ContentObjects.Put(actualSha, content);
+        var inserted = await ExecuteAsync(connection, """
+            INSERT INTO artifacts(id, run_id, name, media_type, sha256, content, size_bytes, idempotency_key, fence, created_at, sequence, object_stored)
+            VALUES ($id, $run, $name, $media, $sha, $content, $size, $key, $fence, $now, $sequence, $object)
+            ON CONFLICT(idempotency_key) DO NOTHING;
+            """, ct, transaction,
+            ("$id", request.ArtifactId), ("$run", runId), ("$name", request.Name), ("$media", request.MediaType),
+            ("$sha", actualSha), ("$content", objectStored ? Array.Empty<byte>() : content), ("$size", content.LongLength),
+            ("$key", request.IdempotencyKey), ("$fence", request.Fence), ("$now", Iso(now)), ("$sequence", request.Sequence),
+            ("$object", objectStored ? 1 : 0));
+        var result = await ReadArtifactByIdempotencyKeyAsync(connection, transaction, request.IdempotencyKey, ct);
+        ValidateArtifactReplay(result, runId, request, actualSha, content.LongLength);
+        if (inserted > 0)
+            await AuditAsync(connection, transaction, actorId, "artifact.ingested", "run", runId,
+                JsonSerializer.Serialize(new { request.ArtifactId, request.Name, sha256 = actualSha, request.Fence }), ct);
         return result!;
     }
 

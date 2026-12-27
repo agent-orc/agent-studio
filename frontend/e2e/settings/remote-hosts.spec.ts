@@ -895,6 +895,70 @@ test.describe('Execution Hosts settings section', () => {
     }
   });
 
+  test('shows a paused host with its reason, end and failed cards, and resumes it', async ({ page }) => {
+    await stubGroupedHostApis(page);
+    // The page opens a few minutes into the pause; the resume action ends it.
+    const now = Date.now();
+    const minutes = (value: number) => new Date(now + value * 60_000).toISOString();
+    const error = "fatal: Unable to create '/srv/agent-studio/worktrees/index.lock': No space left on device";
+    let paused = true;
+    let testCard: string | null = null;
+    const pageErrors: string[] = [];
+    page.on('pageerror', failure => pageErrors.push(failure.message));
+    await page.route('**/api/clients', async route => {
+      const clients = [
+        { id: 'agent-runner-01', displayName: 'agent-runner-01', kind: 'service', registeredAt: minutes(-600),
+          lastSeenAt: minutes(0), runnerGitStatus: 'ready', runnerDaemonState: 'running', runnerActiveSlots: 1,
+          runnerAvailableSlots: 1, codingPause: paused ? { host: 'agent-runner-01', state: testCard ? 'tests-card' : 'paused', testCard,
+            reason: `3 different cards failed in the environment preparation on agent-runner-01 within 30 minutes; last error: ${error}.`,
+            startedAt: minutes(testCard ? -11 : -3), endsAt: minutes(testCard ? -1 : 6.9), durationMinutes: 10,
+            cards: ['AGT-5386', 'AGT-5391', 'AGT-5402'].map((taskKey, index) => ({ taskKey, failedAt: minutes(-12 + index * 4), reason: error })),
+          } : null },
+        { id: 'agent-runner-01-review', displayName: 'agent-runner-01-review', kind: 'service', registeredAt: minutes(-600),
+          lastSeenAt: minutes(0), runnerDaemonState: 'running', runnerActiveSlots: 0, runnerAvailableSlots: 6 },
+      ];
+      await route.fulfill({ json: clients });
+    });
+    await page.route('**/api/clients/agent-runner-01/resume', async route => {
+      expect(route.request().method()).toBe('POST');
+      paused = false;
+      await route.fulfill({ json: { id: 'agent-runner-01' } });
+    });
+    await page.goto('/#/workspace/settings/environment?host=agent-runner-01');
+    await page.reload();
+    const panel = page.getByTestId('remote-hosts-panel');
+    const pause = panel.getByTestId('remote-host-coding-pause');
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await expect(pause.getByTestId('remote-host-coding-pause-state')).toContainText('Paused for new coding work for');
+      await expect(pause).toContainText('3 different cards failed in the environment preparation on agent-runner-01');
+      await expect(pause.getByTestId('remote-host-coding-pause-end')).toHaveAttribute('datetime', minutes(6.9));
+      await expect(pause.getByTestId('remote-host-coding-pause-card')).toHaveCount(3);
+      expect(await pause.evaluate(element => element.scrollWidth <= element.clientWidth), `${width} wide`).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `page ${width} wide`).toBe(true);
+      await pause.scrollIntoViewIfNeeded();
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `host-coding-pause-${width}x${height}-${theme}--mocked.png`),
+          animations: 'disabled' });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(panel.getByTestId('environment-attention')).toContainText('agent-runner-01 is paused for new coding work');
+    await expect(panel.getByTestId('remote-host-coding-paused')).toBeVisible();
+    testCard = 'AGT-5410';
+    await panel.getByRole('button', { name: 'Reload' }).click();
+    await expect(pause.getByTestId('remote-host-coding-pause-state')).toContainText('Testing one card: AGT-5410');
+    await expect(pause).toContainText('Ended');
+    await setTheme(page, 'light');
+    await page.screenshot({ path: join(SHOT_DIR, 'host-coding-pause-test-card-1440x900-light--mocked.png'), animations: 'disabled' });
+    await pause.getByTestId('remote-host-action-resume').click();
+    await expect(pause).toHaveCount(0);
+    await expect(panel.getByTestId('remote-host-coding-paused')).toHaveCount(0);
+    await page.screenshot({ path: join(SHOT_DIR, 'host-coding-pause-resumed-1440x900-light--mocked.png'), animations: 'disabled' });
+    expect(pageErrors).toEqual([]);
+  });
+
   test('pinned installation checkpoints show observed facts and honest recovery limits in both themes', async ({ page }) => {
     const json = (body: unknown) => (route: Route) => route.fulfill({
       status: 200, contentType: 'application/json', body: JSON.stringify(body),

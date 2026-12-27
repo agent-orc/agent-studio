@@ -126,7 +126,7 @@ public sealed class TeamMemberLeaseRunnerTests
         try
         {
             var binary = Path.Combine(directory.FullName, "codex-fixture");
-            await File.WriteAllTextAsync(binary, """
+            ExecutableScript.Write(binary, """
                 #!/bin/sh
                 if [ "$1" != "exec" ]; then exit 2; fi
                 case "$*" in *--ignore-user-config*default_permissions*shell_tool*) ;; *) exit 3;; esac
@@ -140,7 +140,6 @@ public sealed class TeamMemberLeaseRunnerTests
                 printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$(printf '%s' "$reply" | sed 's/"/\\"/g')"
                 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
                 """);
-            File.SetUnixFileMode(binary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var handler = new CompletionHandler();
             using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
             using var client = new TaskServerClient(http, "team-member-runner");

@@ -32,6 +32,13 @@ describe('ChatComposerHandoffService (AGT-5177)', () => {
     expect(handoff.take()).toBeNull();
   });
 
+  it('starts a message to a team member without touching the clipboard', () => {
+    const handoff = TestBed.inject(ChatComposerHandoffService);
+    handoff.address('@quinn');
+    expect(handoff.take()).toBe('@quinn ');
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it('appends after a typed draft and replaces an empty one', () => {
     expect(appendToDraft('', 'ref')).toBe('ref');
     expect(appendToDraft('  \n', 'ref')).toBe('ref');
