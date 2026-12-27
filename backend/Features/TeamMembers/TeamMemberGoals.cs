@@ -67,8 +67,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
     {
         var reference = GoalOccurrence.Target(receipt);
         if (reference is null || goalStates is null) return null;
-        foreach (var project in projects.List().Where(project => project.WorkspaceId == receipt.WorkspaceId && !project.Archived
-                     && TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)))
+        foreach (var project in OpenProjects(receipt.WorkspaceId).Where(project =>
+                     TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)))
         {
             var list = goals.List(project.Id)?.Items ?? [];
             var goal = list.FirstOrDefault(goal => GoalOccurrence.Reference(project.Id, goal.Key) == reference);
@@ -83,6 +83,41 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         }
         return null;
     }
+
+    private IEnumerable<ProjectRecord> OpenProjects(string workspaceId) =>
+        projects.List().Where(project => project.WorkspaceId == workspaceId && !project.Archived);
+
+    /// <summary>The goal a session works on, its project, and whether its goal store could be read.</summary>
+    private (ProjectRecord? Project, GoalView? Goal, bool Readable) SessionGoal(string workspaceId, string? reference)
+    {
+        if (reference is null || GoalOccurrence.ParseReference(reference) is not { } target ||
+            OpenProjects(workspaceId).FirstOrDefault(project => project.Id == target.Project) is not { } project)
+            return (null, null, true);
+        var list = goals.List(project.Id);
+        var goal = list?.Items.FirstOrDefault(goal => goal.Key == target.Key);
+        return (project, goal, goal is not null || list is { Invalid.Count: 0 });
+    }
+
+    /// <summary>Why <see cref="OccurrenceGround"/> had no goal to work on.</summary>
+    internal string OccurrenceSkip(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation)
+    {
+        var (project, goal, readable) = SessionGoal(receipt.WorkspaceId, GoalOccurrence.Target(receipt));
+        if (!readable) return TeamMemberClaimSkip.GoalNotReadable;
+        if (project is null || goal is not { Type: GoalContracts.Outcome, State: "active" }) return TeamMemberClaimSkip.GoalNotOpen;
+        if (!GoalOccurrence.Leads(goal, activation)) return TeamMemberClaimSkip.GoalLeadChanged;
+        return TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)
+            ? TeamMemberClaimSkip.GoalNotOpen : TeamMemberClaimSkip.NoProjectInScope;
+    }
+
+    /// <summary>Keys of the open goal sessions whose goal meanwhile has another team lead.</summary>
+    internal IReadOnlySet<string> FormerLeadSessions(string workspaceId, IEnumerable<TeamMemberOccurrenceReceipt> receipts,
+        Func<string, TeamMemberActivationV1?> member) =>
+        receipts.Where(row => GoalOccurrence.IsGoal(row.WakeCause)
+                && row.State is TeamMemberOccurrenceStates.Waiting or TeamMemberOccurrenceStates.Admitted)
+            .GroupBy(GoalOccurrence.Target)
+            .SelectMany(group => SessionGoal(workspaceId, group.Key).Goal?.TeamLeadInstance is { } lead
+                ? group.Where(row => member(row.TeamMemberId)?.Handle != lead) : [])
+            .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
 
     internal string PublishOccurrence(TeamMemberActivationV1 activation, GoalOccurrenceGround ground,
         TeamMemberOccurrenceResponseV1 response, DateTime at)

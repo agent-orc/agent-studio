@@ -181,6 +181,7 @@
 /api/operator/access	free	-	-	-
 /api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
+/api/operator/attention/brief	reachable	measured-zero	-	-
 /api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
@@ -596,6 +597,7 @@
 /api/update-service/token	free	-	-	-
 /api/usage-reader-tokens/	free	-	-	-
 /api/usage/cockpit	free	-	-	-
+/api/v1/failure-fingerprints	free	-	-	-
 /api/v1/gates/subjects/{subjectId}	free	-	-	-
 /api/v1/management/backups	free	-	-	-
 /api/v1/management/backups/{id}/contents	free	-	-	-

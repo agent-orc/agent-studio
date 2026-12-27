@@ -242,6 +242,9 @@ public static class RoutePermissionCatalog
             "/api/runner/artifacts/**", "/api/runner/lease/**", "/api/pull-gates/**", "/api/gate-artifacts/**");
         Add("R", IamPermissions.ProjectRead, "/api/v1/reviews/attempts/{}");
         Add("W", IamPermissions.RunnerService, "/api/v1/reviews/attempts/**");
+        // A session reads the unfiltered history of every project; a runner sees its bound projects.
+        Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/failure-fingerprints");
+        Add("POST", IamPermissions.RunnerService, "/api/v1/failure-fingerprints");
         // Package attempt writes are runner-host operations, like per-card review attempts.
         Add("POST", IamPermissions.RunnerService,
             "/api/v1/review-packages/attempts/{}/lease/renew",
@@ -412,7 +415,7 @@ public static class RoutePermissionCatalog
         // lease is one per installation; holding it needs a binding that may
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
-            "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention",
+            "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups");
         AddProjectChecked("W", IamPermissions.ProjectRunsOperate,
@@ -555,7 +558,7 @@ public static class RoutePermissionCatalog
             "/api/title/generate", "/api/prompt/enhance");
         Add("DELETE", IamPermissions.ProjectCardsWrite, "/api/tasks/{}");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/tasks/{}",
-            "title", "summary", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
+            "title", "summary", "short-version", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
             "cli-type", "thinking-level", "route", "prompt/append", "requires-integration", "move", "move-to-top", "attachments",
             "preview-comments", "change-project", "intake", "review-priority", "decision", "decision/migrate",
             "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",

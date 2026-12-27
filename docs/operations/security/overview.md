@@ -1862,6 +1862,10 @@ stream that API tokens may read. SignalR stays closed to tokens.
   Dossier decision gates, backup and credential warnings from their existing reads.
   Its bell total equals the rows it shows. Decision facts are reused for up
   to one sweep interval.
+- `GET /api/operator/attention/brief` returns the same person's waiting
+  decisions, open Dossier questions and team decisions as short plain text. It
+  declares `project.read` and applies the same project scope; team decisions
+  appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project

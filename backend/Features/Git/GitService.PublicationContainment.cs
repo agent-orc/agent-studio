@@ -5,7 +5,7 @@ using AgentStudio.Shared;
 
 namespace AgentStudio.Git;
 
-public partial class GitService
+public partial class GitService : AgentStudio.Diagnostics.IBoundedCacheOwner
 {
     private static readonly TimeSpan PublicationAnswerLifetime = TimeSpan.FromMinutes(10);
     private const int PublicationEntriesPerLane = 2048;
@@ -17,6 +17,13 @@ public partial class GitService
     private readonly object _publicationRepositoriesGate = new();
     private readonly ByteBudgetLruCache<PublicationRepository> _publicationRepositories =
         new(64 * 1024 * 1024, FileSystemPathComparer.Instance);
+
+    /// <summary>The publication answers per repository for the memory monitor (AGT-5414).</summary>
+    public IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> BoundedCaches()
+    {
+        yield return AgentStudio.Diagnostics.BoundedCacheReading.Of(nameof(GitService), "publication-repositories",
+            _publicationRepositories, "Git (ancestry and content checks)");
+    }
 
     private sealed class PublicationRepository
     {

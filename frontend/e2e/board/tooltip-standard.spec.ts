@@ -195,12 +195,12 @@ test('canonical tooltip layer is lazy, instant, singleton, and visually shared a
     testInfo,
   );
 
-  // The header theme switch carries the shared tooltip (Workspace settings
-  // moved from the header to the sidebar with AGT-5019).
+  // The header search carries the shared tooltip (the theme switch moved into
+  // the account menu with AGT-5402).
   await expectTooltip(
     page,
-    page.getByTestId('studio-titlebar-theme'),
-    /Switch to (light|dark) theme/i,
+    page.getByTestId('studio-global-search-trigger'),
+    /Search tasks, dossiers/i,
     'tooltip-standard-statusbar',
     testInfo,
   );

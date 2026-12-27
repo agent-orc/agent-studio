@@ -10,7 +10,7 @@ Observation covers how the Studio watches itself and the projects it builds: wat
 
 | Topic | Today |
 |---|---|
-| Watcher sweep | One hosted sweep every 300 s with five model-free probes. Only the operational stall probe runs unless `Watcher:Enabled` is true (default false). |
+| Watcher sweep | One hosted sweep every 300 s with six model-free probes. Only the operational stall probe runs unless `Watcher:Enabled` is true (default false). |
 | Stall interventions | Default mode `observe`, which writes "would do" receipts. In `act` mode, each action has its own switch and the operator can undo it. |
 | Telemetry | OTLP/HTTP intake for metrics, logs and traces. Data lives in one built-in SQLite store per project environment. |
 | Health checks | The control plane probes declared environments (default every 60 s), records incidents and can call an incident webhook. |
@@ -23,7 +23,7 @@ Observation covers how the Studio watches itself and the projects it builds: wat
 
 | Part | What it does | Code |
 |---|---|---|
-| Probes | `operational-stalls`, `integration-failure-repetition`, `lane-integration-contradiction`, `hygiene-descriptor` and `quota-probe-silence-drift` read existing records. None makes a network call, runs a model or changes state. | [Probes](../../../backend/Features/Watcher/Probes/IWatcherSignalProbe.cs) |
+| Probes | `operational-stalls`, `integration-failure-repetition`, `lane-integration-contradiction`, `hygiene-descriptor`, `quota-probe-silence-drift` and `cache-without-effect` read existing records or readings. None makes a network call, runs a model or changes state. | [Probes](../../../backend/Features/Watcher/Probes/IWatcherSignalProbe.cs) |
 | Cases | Observations become durable cases keyed by an evidence fingerprint. A case that persists for 2 sweeps becomes ready for a proposal; the analysis model call runs only when the proposal budget allows a draft. A case keeps its episode start while it stays open. A sweep in which every probe ran resolves the cases it no longer reports, and a resolved case whose signal returns reopens as a new episode with a new Problem entry that names the earlier proposal card. Repeats are suppressed for 14 days. | [WatcherHostedService](../../../backend/Features/Watcher/WatcherHostedService.cs) |
 | Proposals | A ready case becomes a proposal card, or a comment on an open one, through the task API. A contingent caps this (default 10 proposals and 20 model calls per day). | [WatcherOptions](../../../backend/Features/Watcher/WatcherOptions.cs) |
 | Contradiction rule | `lane-integration-contradiction` reports a completed or auto-review card whose integration status is `conflict-skipped`, or `no-branch` when the card has a commit or a result reference (result SHA or delivery ref). More than 5 such cards with the same status in one project give one case that lists them. When the probe stops reporting a case, the sweep resolves it and archives its undecided draft if nobody edited, renamed or moved it; the proposal records the outcome `withdrawn`. A returning finding reopens the case (AGT-5320). | [TaskIntegrationSignalProbes](../../../backend/Features/Watcher/Probes/TaskIntegrationSignalProbes.cs) |

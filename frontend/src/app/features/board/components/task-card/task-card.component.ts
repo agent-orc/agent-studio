@@ -1,3 +1,4 @@
+import { cardShortVersion } from '../../../../models/card-short-version';
 import { BoardDocumentCardDirective } from '../../document-focus/board-document-card';
 import { CardWaitingLineComponent } from '../../../../components/card-waiting-line/card-waiting-line';
 import { deriveActiveTaskRun } from '../../../../services/run-activity.util';
@@ -102,6 +103,7 @@ import { DossierSliceLinkComponent } from '../../../../components/dossier-slice-
 import { AcceptanceReadinessNoteComponent } from '../../../acceptance-readiness/lazy';
 import { ServerCheckoutNoticeComponent } from '../../../server-checkout';
 import { holdsReturnedFocus } from '@studio/ui/directives/modal-focus.directive';
+import { ReleaseWaitLinkComponent } from '../release-wait-link/release-wait-link';
 import { TaskCardLaneFactsComponent } from '../task-card-lane-facts/task-card-lane-facts';
 // Shared clock keeps relative timestamps in lockstep without NG0100 changes.
 const nowTick = signal(Date.now());
@@ -111,13 +113,14 @@ if (typeof window !== 'undefined') {
 @Component({
   selector: 'app-task-card, app-job-card',
   standalone: true,
-  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, HoverInspectorDirective, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, TaskCardLaneFactsComponent],
+  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, HoverInspectorDirective, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, ReleaseWaitLinkComponent, TaskCardLaneFactsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-card.component.html',
   styleUrl: './task-card.component.scss',
 })
 export class TaskCardComponent implements OnInit, OnDestroy {
   readonly job = input.required<TaskInfo>();
+  readonly shortVersion = computed(() => cardShortVersion(this.job()));
   /** State-to-tone maps for the card's status indicators (AGT-3403). */
   protected readonly gradeTone = gradeTone;
   protected readonly decisionTone = decisionTone;

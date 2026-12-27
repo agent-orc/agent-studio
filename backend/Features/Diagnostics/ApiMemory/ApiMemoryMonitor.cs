@@ -22,6 +22,14 @@ namespace AgentStudio.Diagnostics;
 /// GC pause share, and raises one <c>api-memory-churn</c> warning and one
 /// <c>api_memory_churn</c> feed event when an average passes its limit.
 /// </para>
+/// <para>
+/// AGT-5414: on 27 December 2026 two caches smaller than one pass over their
+/// data used 38 % of the managed CPU time without returning a stored value.
+/// Every five minutes the monitor reads the counters of the bounded caches and
+/// raises one <c>api-memory-cache-without-effect</c> warning and one
+/// <c>api_memory_cache_without_effect</c> feed event per cache that dropped its
+/// values faster than it used them. The Watcher drafts a card from the finding.
+/// </para>
 /// </summary>
 public sealed class ApiMemoryMonitor : BackgroundService
 {
@@ -52,6 +60,9 @@ public sealed class ApiMemoryMonitor : BackgroundService
     private bool _churnRaised;
     private ApiMemoryChurnCrossing? _lastChurnCrossing;
     private ApiMemoryChurnCrossing? _unsentChurn;
+    private readonly Func<ApiCacheFinding, CancellationToken, Task<bool>> _notifyCache;
+    private readonly ApiCacheEffectTracker _cacheEffect;
+    private readonly List<ApiCacheFinding> _unsentCacheFindings = [];
 
     public ApiMemoryMonitor(
         ILogger<ApiMemoryMonitor> logger,
@@ -69,7 +80,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
             // Resolved when a snapshot is read, not at construction, so the
             // monitor's start with the host does not create the cache owners.
             () => services.GetServices<IApiBudgetedCache>().SelectMany(cache => cache.CacheReadings()).ToList(),
-            census.BoundedCaches)
+            census.BoundedCaches,
+            notifyCache: bus.EmitApiMemoryCacheWithoutEffectAsync)
     {
     }
 
@@ -83,7 +95,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
         Func<ApiMemoryChurnCrossing, CancellationToken, Task<bool>>? notifyChurn = null,
         Func<IReadOnlyList<ApiCacheReading>>? caches = null,
         Func<IReadOnlyList<BoundedCacheReading>>? boundedCaches = null,
-        Func<IReadOnlyList<FileWatchOwnerCount>>? fileWatches = null)
+        Func<IReadOnlyList<FileWatchOwnerCount>>? fileWatches = null,
+        Func<ApiCacheFinding, CancellationToken, Task<bool>>? notifyCache = null)
     {
         _logger = logger;
         _fileWatches = fileWatches ?? FileWatchCensus.Snapshot;
@@ -97,6 +110,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
         _boundedCaches = boundedCaches ?? (() => []);
         _startedAt = _time.GetUtcNow();
         _checkedAt = _startedAt;
+        _notifyCache = notifyCache ?? ((_, _) => Task.FromResult(true));
+        _cacheEffect = new ApiCacheEffectTracker(_startedAt);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -157,6 +172,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
         }
 
         ObserveChurn(sample, now);
+        ObserveCaches(now);
 
         if (previous != ApiMemoryLevel.Ok && raise is null && _raised == ApiMemoryLevel.Ok)
             _logger.LogInformation(
@@ -211,6 +227,14 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 if (ReferenceEquals(_unsentChurn, unsentChurn)) _unsentChurn = null;
             }
         }
+
+        ApiCacheFinding[] unsentCacheFindings;
+        lock (_gate) unsentCacheFindings = [.. _unsentCacheFindings];
+        foreach (var finding in unsentCacheFindings)
+        {
+            if (!await _notifyCache(finding, cancellationToken).ConfigureAwait(false)) continue;
+            lock (_gate) _unsentCacheFindings.Remove(finding);
+        }
         return crossing;
     }
 
@@ -262,6 +286,56 @@ public sealed class ApiMemoryMonitor : BackgroundService
             _unsentChurn = crossing;
         }
     }
+
+    /// <summary>
+    /// Reads the cache counters when a check is due. A finding raised by this
+    /// check is logged and queued for the operator feed. When the caches cannot
+    /// be read, the check runs again on the next reading.
+    /// </summary>
+    private void ObserveCaches(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (!_cacheEffect.IsDue(now)) return;
+        }
+        IReadOnlyList<BoundedCacheReading> readings;
+        // Read outside the gate: each cache takes its own lock.
+        try { readings = _boundedCaches(); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory bounded cache reading failed");
+            return;
+        }
+
+        ApiCacheCheck check;
+        lock (_gate)
+        {
+            check = _cacheEffect.Check(readings, now);
+            _unsentCacheFindings.AddRange(check.Raised);
+        }
+        foreach (var finding in check.Raised)
+            _logger.LogWarning(
+                "api-memory-cache-without-effect level=warning owner={Owner} cache={Cache} budget={Budget} entries={Entries} "
+                    + "requests={Requests} hitRatePercent={HitRatePercent} evictionsPerHour={EvictionsPerHour} "
+                    + "windowMinutes={WindowMinutes} onMiss={OnMiss}",
+                finding.Owner, finding.Cache, finding.Budget(), finding.Entries, finding.Requests,
+                finding.HitRatePercent, finding.EvictionsPerHour, finding.WindowMinutes, finding.OnMiss);
+        foreach (var finding in check.Ended)
+            _logger.LogInformation("api-memory-cache-without-effect-ended owner={Owner} cache={Cache}",
+                finding.Owner, finding.Cache);
+    }
+
+    /// <summary>The open findings of caches without effect, oldest first.</summary>
+    public IReadOnlyList<ApiCacheFinding> CacheFindings()
+    {
+        lock (_gate) return _cacheEffect.Findings();
+    }
+
+    /// <summary>
+    /// Whether the monitor has run for a full cache window. Before that, a
+    /// missing finding does not prove that a cache has an effect.
+    /// </summary>
+    public bool CacheWindowIsFull => _time.GetUtcNow() - _startedAt >= ApiMemoryPolicy.CacheWindow;
 
     private static string MiB(double bytes) => (bytes / 1048576).ToString("F0", CultureInfo.InvariantCulture);
 
@@ -316,8 +390,9 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 (int)_thresholds.Gen2WarningInterval.TotalSeconds,
                 _lastChurnCrossing,
                 caches,
-                boundedCaches,
-                fileWatches);
+                boundedCaches.Select(reading => reading with { LastHour = _cacheEffect.Activity(reading) }).ToList(),
+                fileWatches,
+                _cacheEffect.Findings());
         }
     }
 

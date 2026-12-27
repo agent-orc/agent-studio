@@ -96,6 +96,13 @@ public sealed record BuildTestGateRequest(
     /// <summary>Recent median slot-hold duration from the dispatcher, for preflight reporting.</summary>
     public double? EstimatedDurationSeconds { get; init; }
 
+    /// <summary>
+    /// AGT-5420: recent gate failures of the installation, set by a dispatcher
+    /// without a standalone Task Server. That dispatcher also records the
+    /// result, because the worker process cannot reach its store.
+    /// </summary>
+    public IReadOnlyList<FailureFingerprintHistoryDto>? FailureHistory { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public Action? OnMachineGateWaiting { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -1476,21 +1483,26 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var prior = 0;
         var otherCards = 0;
         HttpClient? client = null;
+        void UseHistory(IEnumerable<FailureFingerprintHistoryDto> entries)
+        {
+            var history = entries.FirstOrDefault(entry =>
+                string.Equals(entry.Fingerprint, fingerprint, StringComparison.Ordinal));
+            prior = history?.Count ?? 0;
+            otherCards = history?.CardKeys.Count(card =>
+                !string.Equals(card, request.JobId, StringComparison.Ordinal)) ?? 0;
+            historyAvailable = true;
+        }
         try
         {
-            client = _failureHistoryClients?.CreateClient(TaskServerPlaneProxy.ClientName);
-            if (client is not null)
+            if (request.FailureHistory is { } supplied)
+                UseHistory(supplied);
+            else if ((client = _failureHistoryClients?.CreateClient(TaskServerPlaneProxy.ClientName)) is not null)
             {
                 var path = "/api/v1/failure-fingerprints?fingerprint=" +
                            Uri.EscapeDataString(fingerprint) + "&sinceUtc=" +
                            Uri.EscapeDataString(DateTime.UtcNow.AddHours(-24).ToString("O"));
-                var entries = await client.GetFromJsonAsync<FailureFingerprintHistoryDto[]>(path, ct)
-                    .ConfigureAwait(false) ?? [];
-                var history = entries.FirstOrDefault();
-                prior = history?.Count ?? 0;
-                otherCards = history?.CardKeys.Count(card =>
-                    !string.Equals(card, request.JobId, StringComparison.Ordinal)) ?? 0;
-                historyAvailable = true;
+                UseHistory(await client.GetFromJsonAsync<FailureFingerprintHistoryDto[]>(path, ct)
+                    .ConfigureAwait(false) ?? []);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -1564,7 +1576,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 using var response = await client.PostAsJsonAsync("/api/v1/failure-fingerprints",
                     new RecordFailureFingerprintRequest(
                         fingerprint, request.JobId!, request.Executor, "gate",
-                        $"gate:{request.GateId}:{request.JobId}:{original.GateRunId ?? Guid.NewGuid().ToString("N")}"), ct)
+                        FailureReportKey(request, original)), ct)
                     .ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
             }
@@ -1592,6 +1604,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                      $" confidence={diagnosis.Confidence:0.00}; " + string.Join("; ", diagnosis.Evidence),
         };
     }
+
+    internal static string FailureReportKey(BuildTestGateRequest request, BuildTestGateResult result)
+        => $"gate:{request.GateId}:{request.JobId}:{result.GateRunId ?? Guid.NewGuid().ToString("N")}";
 
     internal static bool ConfirmedTargetedFailure(BuildTestGateResult result)
         => ConfirmedTargetedChecks(result).Count > 0;
@@ -1961,6 +1976,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         return Fingerprint(BuildTestGateFailureKind.Code,
             $"{failed.Phase}\n{FailureOutputNormalizer.ReplaceRoots(failed.Command, roots)}\nexit={failed.ExitCode}\n{normalized}");
     }
+
+    /// <summary>What every <see cref="DiagnosticFingerprint"/> starts with.</summary>
+    internal const string DiagnosticFingerprintPrefix = "code:";
 
     /// <summary>
     /// The exact-subject lease and the clean-repeat clone are one directory

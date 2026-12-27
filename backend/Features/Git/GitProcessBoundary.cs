@@ -17,7 +17,8 @@ namespace AgentStudio.Git;
 ///   links its deadline (a no-op outside an index run);</item>
 ///   <item>runs the process through <see cref="GitNetworkProcessRunner"/>,
 ///   which hardens the configuration and bounds time and cancellation;</item>
-///   <item>records the subcommand and duration in the telemetry scope;</item>
+///   <item>records the subcommand and duration in the telemetry scope, and a
+///   reported missing or corrupt object in <see cref="GitObjectDamageReports"/>;</item>
 ///   <item>after a kill, removes the locks the command left that no other git
 ///   process can hold (AGT-3409).</item>
 /// </list>
@@ -202,7 +203,7 @@ internal static class GitProcessBoundary
         ArgumentNullException.ThrowIfNull(startInfo);
         var command = CommandLabel(startInfo);
         GitReadRequestGuard.OnGitProcessStarting(command);
-        return new GitProcessSpan(command, GitChildProcessRegistry.Track(startInfo.WorkingDirectory));
+        return new GitProcessSpan(startInfo, command, GitChildProcessRegistry.Track(startInfo.WorkingDirectory));
     }
 
     /// <summary>
@@ -230,12 +231,14 @@ internal static class GitProcessBoundary
 /// <summary>One Git child between its guarded start and its recorded completion.</summary>
 internal sealed class GitProcessSpan : IDisposable
 {
+    private readonly ProcessStartInfo _startInfo;
     private readonly IDisposable _tracked;
     private readonly long _started = Stopwatch.GetTimestamp();
     private int _completed;
 
-    internal GitProcessSpan(string command, IDisposable tracked)
+    internal GitProcessSpan(ProcessStartInfo startInfo, string command, IDisposable tracked)
     {
+        _startInfo = startInfo;
         Command = command;
         _tracked = tracked;
     }
@@ -243,8 +246,11 @@ internal sealed class GitProcessSpan : IDisposable
     internal string Command { get; }
 
     internal void Complete(int exitCode, GitProcessFailureKind failureKind, string error)
-        => Complete(exitCode, failureKind == GitProcessFailureKind.TimedOut,
+    {
+        GitObjectDamageReports.Observe(_startInfo, Command, error);
+        Complete(exitCode, failureKind == GitProcessFailureKind.TimedOut,
             failureKind == GitProcessFailureKind.None ? null : $"{failureKind} (exit {exitCode}): {error}");
+    }
 
     /// <summary>Records the finished process once; later calls are ignored.</summary>
     internal void Complete(int exitCode, bool timedOut = false, string? processFailure = null)

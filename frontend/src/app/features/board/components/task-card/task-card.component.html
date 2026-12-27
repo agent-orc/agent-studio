@@ -73,6 +73,10 @@
             [attr.aria-label]="'Open ' + (job().title ? issueLabel() + ' ' + job().title : job().id)">{{ job().title || job().id }}</button>
   </h3>
   <app-task-card-lane-facts [job]="job()" part="reason" />
+  @if (shortVersion(); as summary) {
+    <p class="task-card__summary" data-testid="task-card-summary"
+       [attr.data-dossier-item-scope]="job().projectName">{{ summary }}@if (job().shortVersionGenerated) { <small> · Generated</small> }</p>
+  }
   @if (compact()) {
     @if (compactReason(); as reason) {
       <app-status-indicator class="task-card__compact-reason" [tone]="reason.tone" [label]="reason.label"
@@ -80,11 +84,8 @@
     } @else if (job().state === '4-auto-review') {
       <app-post-processing-activity [job]="job()" />
     }
+    <app-release-wait-link [task]="job()" />
   } @else {
-    @if (job().summary; as summary) {
-      <p class="task-card__summary" data-testid="task-card-summary"
-         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
-    }
     @if (!showManualPickupStatus()) {
       <app-card-waiting-line [task]="job()" />
     }
@@ -92,6 +93,7 @@
         || (!job().waitingReason && (job().waitsOn?.blocked || job().pickupHold || job().liveStatus?.queue?.reasonCode))) {
       <app-task-live-status [task]="job()" [dense]="compact()" />
     }
+    <app-release-wait-link [task]="job()" />
     @if (job().betterCandidates; as note) {
       <app-better-candidate-lines class="task-card__better-candidates" [note]="note" prefix="" />
     }

@@ -1,6 +1,6 @@
 import { CardWaitingLineComponent } from '../../../../../../components/card-waiting-line/card-waiting-line';
 import {
-  ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal,
+  ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, output, signal,
 } from '@angular/core';
 import { resolveProtocolImageSrc } from '../../../protocol-pane/protocol-image-resolver';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
@@ -17,7 +17,6 @@ import { OffStableGradeNoticeComponent } from '../../../off-stable-grade-notice/
 import { ArchiveRequestNoticeComponent } from '../../../archive-request-notice/archive-request-notice.component';
 import { ReviewerSession } from '../../../../../../services/reviewer-session.service';
 import { ConceptPromotionComponent } from '../../../../../../components/concept-promotion/concept-promotion.component';
-import { TaskPromptPopoverComponent } from '../../task-prompt-popover/task-prompt-popover.component';
 import { DossierSliceLinkComponent } from '../../../../../../components/dossier-slice-link/dossier-slice-link';
 import { laneTone } from '../../../../../../models/lane-presentation';
 import { lifecyclePhaseLabel } from '../../../../../../services/lifecycle-phase.util';
@@ -38,7 +37,7 @@ function makeAttachmentId(): string {
 
 /**
  * The Overview tab's hero block: the lane sub-line (lane, phase, Dossier
- * slice, prompt popover), the summary and agent brief, and the promote-to-
+ * slice), the summary and agent brief, and the promote-to-
  * coding affordance for a finished planning task. The key, title (with its
  * rename) and project sit in the Increment 3 task header (AGT-5021).
  *
@@ -61,7 +60,6 @@ function makeAttachmentId(): string {
     HumanReviewDecisionPanelComponent,
     OffStableGradeNoticeComponent,
     ArchiveRequestNoticeComponent,
-    TaskPromptPopoverComponent,
     DisclosureMarkerComponent,
     MarkdownViewComponent,
     DossierSliceLinkComponent,
@@ -77,29 +75,23 @@ export class OverviewTitleBlockComponent {
   readonly phaseTone = lifecyclePhaseTone;
 
   readonly job = input.required<TaskInfo>();
-  /** Raw task prompt markdown, surfaced through the sub-line's popover. */
+  /** The full brief remains available on request. */
   readonly promptMarkdown = input<string | null | undefined>('');
   /** AGT-5028: summary and brief, scanned for decision record keys. */
   readonly decisionText = computed(() => [this.job().summary, this.promptMarkdown()].filter(Boolean).join('\n'));
   readonly isRunning = input(false);
   readonly summarySaved = output<void>();
   readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
-  readonly summaryDraft = signal<string | null>(null);
+  private readonly taskIdentity = computed(() => this.job().taskKey);
+  readonly summaryDraft = linkedSignal({ source: this.taskIdentity, computation: (): string | null => null });
   readonly savingSummary = signal(false);
-  private readonly briefDisclosure = signal<boolean | null>(null);
-  readonly briefOpen = computed(() => this.briefDisclosure() ?? !this.job().summary);
+  readonly briefOpen = linkedSignal({ source: this.taskIdentity, computation: () => false });
+  readonly summaryOpen = linkedSignal({ source: this.taskIdentity, computation: () => false });
   readonly briefImageResolver = computed(() => {
     const { id, watchPath } = this.job();
     return (src: string) => resolveProtocolImageSrc(src, id, watchPath);
   });
 
-  private readonly taskIdentity = computed(() => this.job().taskKey);
-  private readonly resetSummaryEditor = effect(() => {
-    this.taskIdentity();
-    // A card identity change replaces the draft and disclosure state.
-    this.summaryDraft.set(null);
-    this.briefDisclosure.set(null);
-  });
   /**
    * The pane's live tick. Passed in rather than owned here so the phase chip's
    * elapsed wording advances on the same clock as the pipeline step timings
@@ -204,10 +196,6 @@ export class OverviewTitleBlockComponent {
     return pending;
   }
 
-  toggleBrief(): void {
-    this.briefDisclosure.set(!this.briefOpen());
-  }
-
   saveSummary(): void {
     const draft = this.summaryDraft();
     if (draft === null || draft.length > this.summaryMaxLength || this.isRunning() || this.savingSummary()) return;
@@ -218,7 +206,6 @@ export class OverviewTitleBlockComponent {
         this.savingSummary.set(false);
         if (this.job().taskKey !== job.taskKey) return;
         this.summaryDraft.set(null);
-        this.briefDisclosure.set(null);
         this.summarySaved.emit();
       },
       error: () => {

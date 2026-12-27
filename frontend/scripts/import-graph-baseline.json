@@ -2,7 +2,7 @@
   "description": "Exact existing frontend import exceptions (AGT-4998, slice F01 of docs/frontend-layering). Remove entries as the layering cards land; never add new ones.",
   "graph": {
     "features": 63,
-    "featureEdges": 198,
+    "featureEdges": 200,
     "directSccs": [
       {
         "size": 26,
@@ -394,7 +394,6 @@
     {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/remote-hosts/services/provider-auth-status.service.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/remote-hosts/services/provider-auth-status.service.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
     {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/usage-cockpit/index.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
-    {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/usage-cockpit/index.ts","kind":"type-import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/usage-cockpit/usage-clock.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},
     {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/usage-cockpit/usage-clock.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
     {"source":"features/shell/components/status-bar/status-bar.ts","target":"features/usage-cockpit/usage-detail.util.ts","kind":"import","rule":"feature-cycle","owner":"F25 Remove workspace and usage cycle edges"},

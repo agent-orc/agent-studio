@@ -40,9 +40,10 @@ for (const theme of ['light', 'dark'] as const) {
     const trigger = '[data-testid="studio-attention-trigger"].attention-control__trigger--active';
     await check('Activate team member', '[data-testid="team-activate"]');
     const partial = await check('Partial', `${trigger} [data-testid="attention-trigger-coverage"][data-tone="warning"] .status-indicator__label`);
-    const notices = await check('Notices', `${trigger} :text-is("Notices")`);
-    expect(notices.color).not.toBe(partial.color);
-    await check('Notice count', `${trigger} [data-testid="studio-attention-notice-count"] .count-badge`, /^\d+$/);
+    // AGT-5402: the button shows only Needs you and its count; notices sit in its panel.
+    const label = await check('Needs you', `${trigger} .attention-control__label`);
+    expect(label.color).not.toBe(partial.color);
+    await check('Needs you count', `${trigger} [data-testid="studio-attention-count"]`, /^\d+$/);
     await page.screenshot({ path: join(output, `team-390-${theme}--mocked.png`) });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.screenshot({ path: join(output, `team-1280-${theme}--mocked.png`) });

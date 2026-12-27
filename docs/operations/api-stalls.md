@@ -439,15 +439,43 @@ matched the baseline for all 2,000 cards in each variant. With zero runs, the
 lookup computed ancestry only for the 50 task-scoped source commits. Both
 variants computed zero additional results after a card state change.
 
-`BuildLookup` walks parent edges for run and task-scoped source commits. It
-computes card-to-run distances by walking child edges from each run and keeps
-only the distances queried by card anchors. The per-commit cache uses least
-recently used eviction with a 160 MiB estimated retention budget across all
-repositories in the service. The estimate charges dictionary capacity and
-each SHA string, including shared strings. The budget fits both measured
-fixtures and bounds retention on larger boards. Card-to-run cache entries
-also depend on the set of run commits, so a change to the set refreshes those
-answers while preserving reusable parent walks.
+AGT-5410 replaced the ancestor maps of this change by answers per pair of
+commits, described next.
+
+## Test evidence pair answers (AGT-5410)
+
+On 27 December 2026, a 25-second CPU profile of the live API attributed 25.6%
+of the managed CPU time to the ancestor maps of `TestRunService.BuildLookup`.
+`GET /api/projects/PROJ-002/test-runs` took 28.8 seconds and returned zero
+runs. About 4,500 review commits each needed a map of about 2.3 MB, so the
+160 MiB budget evicted every map before its next use. Each rewrite of
+`packed-refs` also discarded all maps.
+
+`TestRunAncestryCache` now keeps one answer per pair of commits: the distance
+from a source to a target, or "not contained". Review commits ask only for
+the anchor of their card, and for its integration merges when the anchor is
+not contained. Test runs ask the same for every card, and the reverse
+distance for the cards they do not contain. One breadth-first walk answers
+all open pairs of a source and ends when every target is found. Reverse
+distances are walked from the side with fewer commits.
+
+The history behind a full commit id does not change, so an answer stays valid
+as long as the process runs. The key contains the two commits and a digest of
+the common Git directory and the replace refs, loose and packed. A move of a
+card or a rewrite of `packed-refs` with the same replace refs walks nothing.
+Shallow repositories, grafts and `reftable` stay uncached.
+
+The answers have a budget of 16 MiB at about 256 estimated bytes per entry: 4 MiB for
+review commits (about 16,000 pairs) and 12 MiB for test runs (about 49,000
+pairs). The shares are separate so that many test runs cannot evict the review
+answers. A board whose run pairs exceed their share repeats at most two walks
+per run commit and lookup. The memory monitor reports both shares under the
+owner `TestRunService`.
+
+`TestRunAncestryCacheTests.KnownPairs_AreNotWalkedAgain_OnALargeBoard` counts
+the walks on a history of 13,000 commits with 2,000 cards and 5,000 reports.
+`TestRunServiceTests.BuildLookup_KnownPairs_AreNotWalkedAgain` repeats it
+through `BuildLookup` with real Git (`MachineBound`, so routine runs skip it).
 
 ## Open points
 

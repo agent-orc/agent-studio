@@ -33,6 +33,7 @@ export {
   describeLedgerScope,
   UNKNOWN,
 } from './usage-detail.util';
+export { costAmount, expiredSubscription, orderByAccount, usageFooterNote } from './usage-footer.util';
 export type { UsageDetailFocus, UsageDetailRequest, UsageDetailView, UsageLedgerScope } from './usage-detail.util';
 export {
   buildCliChipView,

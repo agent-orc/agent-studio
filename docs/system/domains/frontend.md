@@ -364,6 +364,19 @@ lives in `features/mobile/`:
   visible, and at once on return. A failed read keeps the last answer and its
   age on screen. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page.
+- The Decide page (AGT-5395) lives in `pages/decide/`. `DecideListService`
+  reads `GET /api/operator/attention/brief` once for the whole phone view, sets
+  the tab count (questions and stuck cards) and holds the walk; the address of
+  a question is `#/m/decide/<occurrence>`, and `MobileRouteService.replace()`
+  moves to the next one, so Back returns to the list. `DecideQuestionService`
+  reads the detail with `view: "brief"` and sends the answer through the
+  desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
+  `DecisionActionService`, the operator approval and decision record routes,
+  and `continueJob` for a stuck card. A repeat after a lost connection reuses
+  the idempotency key.
+- `ConnectionStatusService` reports an outage only for a live socket that was
+  started. The phone view starts none, so the offline guard does not refuse its
+  writes.
 
 ## Manual task creation
 

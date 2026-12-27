@@ -5,8 +5,9 @@
 //
 // Shared building blocks keep their own markup and get phone styling here:
 // `app-segmented-control` inside `.m-segments` (DR-11), `app-count-badge` in a
-// navigation tab, `app-status-indicator` inside `.m-meta` (DR-5), and the
-// `btn`, `btn--primary` and `btn--ghost` button classes.
+// navigation tab, `app-status-indicator` inside `.m-meta` (DR-5),
+// `app-owner-step-up` in a sheet, and the `btn`, `btn--primary` and
+// `btn--ghost` button classes.
 
 $half: calc(var(--studio-spacing-1) / 2);
 $six: calc(var(--studio-spacing-1) * 1.5);
@@ -255,6 +256,19 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     color: var(--studio-fg-muted);
   }
 
+  // The second factor of any page: one column, touch sized, 16 px input so iOS does not zoom.
+  .m-sheet app-owner-step-up {
+    .factor-controls { display: grid; align-items: stretch; gap: var(--studio-spacing-3); }
+    .factor-controls label { gap: var(--studio-spacing-2); font-size: var(--studio-mobile-small); }
+
+    .factor-controls input,
+    .factor-controls .btn {
+      width: 100%;
+      min-height: var(--studio-mobile-tap);
+      font-size: var(--studio-mobile-body);
+    }
+  }
+
   .m-section {
     margin-top: var(--studio-spacing-2);
     font-size: var(--studio-mobile-small);
@@ -401,6 +415,7 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     border-top: 1px solid var(--studio-border);
     background: var(--studio-bg-surface);
 
+    .btn { width: 100%; justify-content: center; }
     &:empty { display: none; }
   }
 
