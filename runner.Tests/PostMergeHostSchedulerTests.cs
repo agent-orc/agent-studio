@@ -692,9 +692,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                 capabilities: [git]
                 """);
             var prepare = Path.Combine(repository, ".agent-studio", "prepare");
-            File.WriteAllText(prepare, "#!/bin/sh\nexit 0\n");
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(prepare, "#!/bin/sh\nexit 0\n");
             await Git(repository, "add", ".");
             await Git(repository, "commit", "--quiet", "-m", "initial");
             // A later first-parent integration commit is the untested merge window.

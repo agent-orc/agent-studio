@@ -485,9 +485,7 @@ public sealed partial class GitWorkspaceTests : IDisposable
 
     private static async Task WriteHookAsync(string path, string script)
     {
-        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + script);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(path, "#!/bin/sh\n" + script);
     }
 
     private static async Task WaitForFileAsync(string path, CancellationToken ct)
@@ -575,7 +573,7 @@ public sealed partial class GitWorkspaceTests : IDisposable
         await CommitFileAsync(first.RepoPath, "fixture.cs", $"var value = \"{fake}\";\n", "fixture");
         var commit = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
         var hook = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, "#!/bin/sh\ncat >&2 <<'EOF'\n" +
+        ExecutableScript.Write(hook, "#!/bin/sh\ncat >&2 <<'EOF'\n" +
             "error: GH013: Repository rule violations\n" +
             "- GITHUB PUSH PROTECTION\n" +
             "Push cannot contain secrets\n" +
@@ -583,8 +581,6 @@ public sealed partial class GitWorkspaceTests : IDisposable
             $"- commit: {commit}\n" +
             "  path: fixture.cs:1\n" +
             "EOF\nexit 1\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var rejected = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
             first.TeardownAsync("Done", "run_a", CancellationToken.None));
@@ -921,8 +917,8 @@ public sealed partial class GitWorkspaceTests : IDisposable
         var count = Path.Combine(_root, "client-pushes");
         var prePush = Path.Combine(workspace.SharedRepoPath, ".git", "hooks", "pre-push");
         var preReceive = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(prePush, $"#!/bin/sh\necho push >> '{count}'\n");
-        await File.WriteAllTextAsync(preReceive,
+        ExecutableScript.Write(prePush, $"#!/bin/sh\necho push >> '{count}'\n");
+        ExecutableScript.Write(preReceive,
             """
             #!/bin/sh
             read old new ref
@@ -935,8 +931,6 @@ public sealed partial class GitWorkspaceTests : IDisposable
                     exit 1 ;;
             esac
             """);
-        foreach (var hook in new[] { prePush, preReceive })
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var secured = await workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None);
 
@@ -1173,13 +1167,11 @@ public sealed partial class GitWorkspaceTests : IDisposable
 
         await SeedOriginAsync();
         var hook = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, """
+        ExecutableScript.Write(hook, """
             #!/bin/sh
             echo "permission denied by test origin" >&2
             exit 1
             """);
-        File.SetUnixFileMode(hook,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var result = await GitWorkspace.PreflightProjectAsync(
             PreflightOptions(), "PROJ-042", _origin, "main", _ => { }, CancellationToken.None);
@@ -2216,13 +2208,12 @@ public sealed partial class GitWorkspaceTests : IDisposable
         var filter = resultsOnly
             ? "case \"$ref\" in refs/heads/agent-studio/results/*) ;; *) exit 0 ;; esac\n"
             : "";
-        await File.WriteAllTextAsync(hook,
+        ExecutableScript.Write(hook,
             "#!/bin/sh\nread old new ref\n" + filter +
             $"n=0; [ -f '{count}' ] && n=$(cat '{count}')\n" +
             $"n=$((n+1)); echo \"$n\" > '{count}'\n" +
             $"if [ \"$n\" -le {failures} ]; then echo '{message}' >&2; exit 1; fi\n" +
             "exit 0\n");
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return count;
     }
 
@@ -2234,9 +2225,8 @@ public sealed partial class GitWorkspaceTests : IDisposable
     {
         await File.WriteAllTextAsync(flag, "read token\n");
         var hook = Path.Combine(_origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook,
+        ExecutableScript.Write(hook,
             $"#!/bin/sh\nif [ -f '{flag}' ]; then echo 'Write access to repository not granted.' >&2; exit 1; fi\nexit 0\n");
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     private GitWorkspace CreateProjectWorkspace(string? repositoryUrl, Action<string>? log = null)

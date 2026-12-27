@@ -404,11 +404,10 @@ public sealed partial class RemoteReviewWorkspaceBaselineCacheTests : RemoteRevi
             "printf '  Failed Product.Tests.Example [1 ms]\\n'; exit 1",
             reportPassingTest: false);
         var fakeCodex = Path.Combine(_root, "fake-codex.sh");
-        await File.WriteAllTextAsync(fakeCodex, """
+        ExecutableScript.Write(fakeCodex, """
             #!/bin/sh
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed the source.]]"}}'
             """);
-        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var aspect = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
             TimeoutSeconds: 30, ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
             CliType: CliSelection.CodexCli, Model: "gpt-5.4-mini", ThinkingLevel: "high");
