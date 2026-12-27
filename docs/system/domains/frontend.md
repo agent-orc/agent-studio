@@ -1867,13 +1867,13 @@ legacy `4-review` / `1b-needs-human-review` keys) to:
 | `name` | The one display name, on every surface | `Human review` |
 | `sentence` | Prose form for role copy, help text, verdict detail | `Waiting for a human decision.` |
 | `tone` | Tone key resolving to `--studio-lane-<tone>-{fg,bg,border}` | `human-review` |
-| `glyph` | Lane emoji for board headers and settings lists | `👁️` |
+| `icon` | Name of the line icon that `app-icon` draws in board headers and settings lists | `eye` |
 | `docTopic` | Lane-guide concept doc behind the info button | `lane-5-human-review` |
 
 Rules:
 
 - **No component, template, or utility keeps its own lane string.** Import
-  `laneName()` / `laneSentence()` / `laneGlyph()` / `laneTone()`. The board
+  `laneName()` / `laneSentence()` / `laneIcon()` / `laneTone()`. The board
   headers, detail header chip, Overview and Description lane pills, Result tab
   header, verdict signals, decision badge, task-status card, Explorer lane
   counters, cycle-time matrix, project workflow section, and lane pickers all

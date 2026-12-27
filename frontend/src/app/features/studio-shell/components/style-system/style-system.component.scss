@@ -95,6 +95,30 @@ h2 {
   list-style: none;
 }
 
+.style-icon-section {
+  margin-block-end: var(--studio-spacing-5);
+}
+
+.style-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: var(--studio-spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: var(--studio-spacing-2);
+    font-size: var(--studio-font-size-sm);
+  }
+
+  app-icon {
+    font-size: var(--studio-font-size-2xl);
+  }
+}
+
 .style-document-types {
   column-gap: var(--studio-spacing-3);
   font-size: var(--studio-font-size-sm);

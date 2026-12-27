@@ -548,9 +548,9 @@ export class App implements OnInit, OnDestroy {
 
   /** Static option list for the type filter dropdown. */
   readonly typeFilterOptions: readonly TypeFilterOption[] = [
-    { value: 'bug', label: 'Bugs', icon: '🐞', kind: 'bug' },
-    { value: 'feature', label: 'Features', icon: '✨', kind: 'feature' },
-    { value: 'chore', label: 'Chores', icon: '·', kind: 'chore' },
+    { value: 'bug', label: 'Bugs', icon: 'bug', kind: 'bug' },
+    { value: 'feature', label: 'Features', icon: 'sparkles', kind: 'feature' },
+    { value: 'chore', label: 'Chores', icon: 'circle', kind: 'chore' },
   ];
 
   setClientFilter(id: string | null): void {

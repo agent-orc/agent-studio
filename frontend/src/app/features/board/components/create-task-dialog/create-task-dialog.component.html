@@ -119,7 +119,7 @@
               <span class="create-dialog__generate-spinner" aria-hidden="true"></span>
               <span>Enhancing…</span>
             } @else {
-              <span aria-hidden="true">✨</span>
+              <app-icon name="sparkles" />
               <span>Enhance</span>
             }
           </button>
@@ -142,7 +142,7 @@
                   data-testid="create-attach-image"
                   data-roving-item
                   (click)="triggerFilePicker()"
-                  [cacTooltip]="'Attach image (paste or drop also works)'">📎 Image</button>
+                  [cacTooltip]="'Attach image (paste or drop also works)'"><app-icon name="paperclip" /> Image</button>
           <button type="button" class="create-dialog__attach-btn" data-testid="create-card-guide" data-roving-item
                   [attr.aria-expanded]="guideOpen()" [disabled]="!guideProject()" (click)="guideOpen.set(!guideOpen())">
             <app-disclosure-marker [open]="guideOpen()" />
@@ -162,7 +162,7 @@
            data-testid="create-dropzone"
            [class.create-dialog__dropzone--drag]="isDragging()"
            (click)="triggerFilePicker()" tabindex="-1" (keydown.enter)="triggerFilePicker()" (keydown.space)="triggerFilePicker(); $event.preventDefault()">
-        <span class="create-dialog__dropzone-icon" aria-hidden="true">🖼️</span>
+        <app-icon class="create-dialog__dropzone-icon" name="image" />
         <span class="create-dialog__dropzone-text">
           Drag &amp; drop a screenshot, paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or
           <span class="create-dialog__dropzone-link">click to browse</span>
@@ -173,7 +173,7 @@
       }
       @if (enhanceSummary(); as s) {
         <div class="create-dialog__enhance-summary" data-testid="create-enhance-summary">
-          <span class="create-dialog__enhance-summary-icon" aria-hidden="true">✨</span>
+          <app-icon class="create-dialog__enhance-summary-icon" name="sparkles" />
           <div class="create-dialog__enhance-summary-body">
             @if (s.intent) {
               <div class="create-dialog__enhance-summary-row">

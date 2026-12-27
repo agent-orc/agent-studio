@@ -319,6 +319,8 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`check-component-size.mjs`](../frontend/scripts/check-component-size.mjs)
 - [`check-disclosure-markers.mjs`](../frontend/scripts/check-disclosure-markers.mjs)
 - [`check-disclosure-markers.test.mjs`](../frontend/scripts/check-disclosure-markers.test.mjs)
+- [`check-emoji.mjs`](../frontend/scripts/check-emoji.mjs)
+- [`check-emoji.test.mjs`](../frontend/scripts/check-emoji.test.mjs)
 - [`check-explicit-locales.mjs`](../frontend/scripts/check-explicit-locales.mjs)
 - [`check-explicit-locales.test.mjs`](../frontend/scripts/check-explicit-locales.test.mjs)
 - [`check-import-graph.mjs`](../frontend/scripts/check-import-graph.mjs)

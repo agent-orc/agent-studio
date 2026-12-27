@@ -131,7 +131,7 @@
               data-testid="task-card-mode"
               [attr.data-mode]="mb.mode"
               [cacTooltip]="mb.tooltip">
-          <span class="task-card__mode-glyph" aria-hidden="true">{{ mb.icon }}</span> {{ mb.label }}
+          <app-icon class="task-card__mode-glyph" [name]="mb.icon" /> {{ mb.label }}
         </span>
       }
       <app-task-card-decision-chips [job]="job()" />
@@ -342,7 +342,7 @@
                 [attr.data-tag-id]="tg.id"
                 [attr.data-testid]="tg.concern ? 'task-card-concern-chip' : (tg.unparseable ? 'task-card-unparseable-chip' : null)"
                 [style.--tag-color]="tg.color"
-                [cacTooltip]="tg.tooltip">@if (tg.concern) { <span class="task-card__tag-chip-warn" aria-hidden="true">⚠</span> } @else if (tg.unparseable) { <span class="task-card__tag-chip-unparseable-glyph" aria-hidden="true">📝</span> }{{ tg.label }}</span>
+                [cacTooltip]="tg.tooltip">@if (tg.concern) { <app-icon class="task-card__tag-chip-warn" name="alert-triangle" /> } @else if (tg.unparseable) { <app-icon class="task-card__tag-chip-unparseable-glyph" name="file-text" /> }{{ tg.label }}</span>
         }
       </div>
     }
@@ -383,7 +383,7 @@
             <span class="task-card__change-ref-icon"
                   [cacTooltip]="ch.refTooltip"
                   role="img"
-                  [attr.aria-label]="ch.refTooltip">{{ ch.refIcon }}</span>
+                  [attr.aria-label]="ch.refTooltip">@if (ch.kind === 'archive') { <app-icon name="tag" /> } @else { ⎇ }</span>
             @if (ch.value) {
               <span class="task-card__change-ref-value" data-truncatable>{{ ch.value }}</span>
             }

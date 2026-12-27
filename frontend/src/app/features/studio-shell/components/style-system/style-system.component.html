@@ -49,6 +49,15 @@
   </section>
 </div>
 
+<section class="style-icon-section" aria-labelledby="style-icons-title">
+  <h2 id="style-icons-title">Icons</h2>
+  <ul class="style-icons" data-testid="style-icons">
+    @for (icon of iconNames; track icon) {
+      <li><app-icon [name]="icon" /><code>{{ icon }}</code></li>
+    }
+  </ul>
+</section>
+
 <section aria-labelledby="style-audit-title">
   <h2 id="style-audit-title">Hard rules audit (R1–R9)</h2>
   <table class="style-audit" aria-labelledby="style-audit-title">

@@ -39,7 +39,7 @@ describe('buildDependencyChip', () => {
     const chip = buildDependencyChip(status());
     expect(chip).not.toBeNull();
     expect(chip!.tone).toBe('open');
-    expect(chip!.glyph).toBe('⏳');
+    expect(chip!.icon).toBe('hourglass');
     expect(chip!.label).toBe('waits for completion: DEP-1');
     // navigation target comes from the backend-resolved fields
     expect(chip!.targetJobId).toBe('dep-1');
@@ -79,7 +79,7 @@ describe('buildDependencyChip', () => {
       }),
     );
     expect(chip!.tone).toBe('ready');
-    expect(chip!.glyph).toBe('✓');
+    expect(chip!.icon).toBe('check-circle');
     expect(chip!.label).toBe('DEP-1');
   });
 
@@ -126,7 +126,7 @@ describe('buildDependencyChip', () => {
   it('renders a cycle chip (config error) regardless of item states', () => {
     const chip = buildDependencyChip(status({ cycleDetected: true }));
     expect(chip!.tone).toBe('cycle');
-    expect(chip!.glyph).toBe('⚠');
+    expect(chip!.icon).toBe('alert-triangle');
     expect(chip!.label).toBe('dep cycle');
     expect(chip!.tooltip).toContain('cycle');
   });

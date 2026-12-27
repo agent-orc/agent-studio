@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui';
+import { IconComponent } from '../../../../components/icon/icon.component';
+import { ICON_NAMES } from '../../../../components/icon/icon-paths';
 
 @Component({
   selector: 'app-style-system',
-  imports: [StatusIndicatorComponent],
+  imports: [IconComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './style-system.component.html',
   styleUrl: './style-system.component.scss',
@@ -31,6 +33,8 @@ export class StyleSystemComponent {
     { label: 'Escalated / Hold', tone: 'danger' },
     { label: 'Settled / Archive', tone: 'neutral' },
   ];
+
+  protected readonly iconNames = ICON_NAMES;
 
   protected readonly documentTypes = ['Plan', 'Decision', 'Research', 'Guide', 'Story'];
 
