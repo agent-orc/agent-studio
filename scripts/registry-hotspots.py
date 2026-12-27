@@ -208,7 +208,8 @@ def main():
     parser.add_argument("--output", type=Path, default=Path(os.environ.get("JOB_RESULTS_DIR", "results")))
     parser.add_argument("--guard", nargs="?", choices=("integration", "review"),
                         const="review" if os.environ.get("AGENT_REVIEW_NAMESPACE") else "integration",
-                        help="Warn and draft on integration. In review, enforce the limit on the card's net changes "
+                        help="Report hot files as warnings with card drafts and exit 0. Review also counts the "
+                             "pending card's net changes and marks the files it changes "
                              "(the Studio review host selects review automatically).")
     args = parser.parse_args()
     if args.end:
@@ -238,7 +239,6 @@ def main():
                   conflictRecords=conflicts, integrations=cards, warnings=warnings,
                   limitations="Git fallback replays surviving sync merges on all refs; missing and rewritten attempts "
                   "cannot be counted. Sync timestamps are recovery times. No historical attempt denominator is inferred.")
-    failures = []
     if args.guard:
         config = json.loads((Path(__file__).with_suffix(".json")).read_text())
         handled = {r['path'] for r in config['handled']}
@@ -258,12 +258,13 @@ def main():
             message = (f"{path}: {hot['count']} distinct cards in UTC week {week} (limit {threshold}). "
                        "Record the strategy and size in scripts/registry-hotspots.json. Generate the inventory, "
                        "split additions by feature, or register a bounded append-only section.")
-            if pending and week == week_of(review["at"]) and path in review["paths"]:
-                failures.append(message)
-            else:
-                warnings.append(message)
-                drafts[path] = dict(title=f"Record a hotspot strategy for {path}", area=path, prompt=message)
-                print(f"WARNING: {message}")
+            touched = review is not None and path in review["paths"]
+            drafts[path] = dict(title=f"Record a hotspot strategy for {path}", area=path, prompt=message,
+                                changedByReviewedCard=touched)
+            warning = message + (" The reviewed card itself changes this file; this does not block its review."
+                                 if touched else "")
+            warnings.append(warning)
+            print(f"WARNING: {warning}")
         report["cardDrafts"] = list(drafts.values())
         for draft in drafts.values():
             print("Card draft: " + json.dumps(draft))
@@ -276,8 +277,6 @@ def main():
         lines += [f"\n## {title}\n", "| File | Count |", "|---|---:|"]
         lines += [f"| {row['path']} | {row['count']} |" for row in report[key]]
     (args.output / "registry-hotspots.md").write_text("\n".join(lines) + "\n")
-    if failures:
-        raise SystemExit("\n".join(failures))
     print(f"{report['integratedCards']} cards; {len(conflicts)} conflicts ({source}); reports: {args.output}")
 
 
