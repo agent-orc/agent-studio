@@ -25,7 +25,14 @@ public sealed record PostMergeIncidentLogEntry(
 public sealed record TestQuarantineAudit(string Id, string QuarantineId, string Operation, string Actor,
     DateTimeOffset AtUtc, ProjectTestQuarantine? Before, ProjectTestQuarantine After);
 
-/// <summary>RT-5 hold facts, shared with integration and the future dispatcher pick gate.</summary>
+/// <summary>
+/// RT-5 hold facts, shared with integration and the future dispatcher pick gate.
+/// <see cref="SuiteAreas"/> stays on the wire for older readers and is empty since AGT-5392.
+/// </summary>
 public sealed record TestQuarantineHoldFact(string QuarantineId, string Test, string RepairCardId,
     IReadOnlyList<string> CoveringFolders, IReadOnlyList<string> Files, IReadOnlyList<string> SuiteAreas,
-    DateTimeOffset ExpiresAtUtc, string? AttributedRevertCardId, IReadOnlyList<string> OwnerExemptCardIds);
+    DateTimeOffset ExpiresAtUtc, string? AttributedRevertCardId, IReadOnlyList<string> OwnerExemptCardIds)
+{
+    /// <summary>The test has no clear area; the hold covers only its file, its folder and confirmed suspects.</summary>
+    public bool FallbackScope { get; init; }
+}
