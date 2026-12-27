@@ -42,6 +42,15 @@ for browser navigation and `PW_BACKEND_URL` to its backend for REST calls.
 It replaces any previously exported URLs. With no spec or other arguments,
 `npm run e2e` runs the full profile matrix by default.
 
+The test server works on a copy without a remote.
+`scripts/serve-prebuilt-backend.sh` clones the worktree with `git clone --shared`
+into `PW_E2E_CHECKOUT`, checks out the same commit, removes `origin` and keeps
+the local branches `develop` and `main`. The server therefore never fetches from
+GitHub and never writes into the repository of the host. A spec that needs
+published refs calls `addCheckoutOrigin` from
+`frontend/e2e/helpers/checkout-origin.ts`, which adds a bare repository inside
+`PW_E2E_WORKSPACE` as `origin`. Never point the copy at a real remote.
+
 ### Test a manually prepared stack
 
 To inspect a specific workspace in the browser, start the manual stack with
@@ -128,6 +137,7 @@ bash scripts/worktree-test-stack.sh down
 ```sh
 bash scripts/worktree-test-stack.test.sh   # port allocator, proxy, api.sh guards
 bash scripts/api-port-files.test.sh        # independent PID and log files per port
+bash scripts/serve-prebuilt-backend.test.sh # private checkout copy without a remote
 ```
 
 The script exercises the parts that don't require a .NET build. The full
