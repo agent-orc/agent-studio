@@ -35,7 +35,9 @@ public static class ReviewContentClaimPolicy
 
     private static readonly Regex OtherGap = new(
         @"\b(?:security|vulnerab\w*|injection|authoriz\w*|authentic\w*|credentials?|secrets?|crash\w*|throws?|exceptions?"
-        + @"|exit\s+code|fail(?:s|ed|ure)?|wrong|incorrect|race|deadlock)\b",
+        + @"|exit\s+code|fail(?:s|ed|ure)?|wrong|incorrect|race|deadlock"
+        // Absent code is an unmet requirement. No text search can confirm or refute it.
+        + @"|implementation|unimplemented|not\s+implement(?:ed)?)\b",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     public static bool AppliesTo(string? aspect)

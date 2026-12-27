@@ -2161,13 +2161,18 @@ The file is read at the reviewed commit. The monolith reads it from the project
 repository, and it fetches the delivery when the commit is not local. The
 standalone Task Server has no repository. It reads the artifact
 `review-expected-in-<aspect>.txt`, which the runner attaches for a file of up to
-1 MB. The monolith uses the same artifact when its own read fails.
+1 MB. The monolith uses the same artifact when its own read fails. The Task Server
+rejects a report whose artifact does not match its digest as
+`ArtifactEvidenceInvalid` before it grades any verdict.
 
 `wrong-behavior`, `security`, `failed-command` and `other` exclude a block from
 this check. `other` is for a gap that the brief does not spell out, such as a
 changed public contract without its document update. When the reviewer declares no
 reason, the runner infers a content claim from the words of `summary` and
-`missing`.
+`missing`. A block that says an implementation is missing is not a content claim,
+because a text search cannot check it. The report review of planning and research
+cards skips the check and the repetition: its report is under `results/`, not in a
+commit.
 
 A cited content block without items or without a file repeats only its aspect, one
 time, with a request to name them. The runner keeps the first reply as

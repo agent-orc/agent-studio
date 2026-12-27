@@ -3022,11 +3022,12 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
     /// <summary>
     /// AGT-5491: this server has no repository, so it searches the file that the runner attached.
     /// An older runner attaches no file and names no item; its block is judged as before.
+    /// A file that does not match its digest makes the whole report invalid evidence.
     /// </summary>
     [Theory]
     [InlineData("found", "Pass", ReviewContentClaimPolicy.BlockRefuted)]
     [InlineData("missing", "ProductFailure", "ReviewFinding")]
-    [InlineData("tampered", "ProductFailure", "ReviewFinding")]
+    [InlineData("tampered", "ReviewInfra", "ArtifactEvidenceInvalid")]
     [InlineData("older-runner", "ProductFailure", "ReviewFinding")]
     public async Task Content_block_is_checked_against_the_attached_file(
         string delivery, string outcome, string classification)
@@ -3048,6 +3049,7 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
         var passing = PassingReport(claim);
         var request = passing with
         {
+            Workspace = passing.Workspace with { ChangedPaths = ["docs/usage.md"] },
             Outcome = "ProductFailure",
             FailureClassification = "ReviewFinding",
             Verdicts =

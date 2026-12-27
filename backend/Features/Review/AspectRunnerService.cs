@@ -534,7 +534,7 @@ public sealed partial class AspectRunnerService
                     finding = repeated ? ReviewContentClaimPolicy.SettleRepetition(claim.Finding, finding) : claim.Finding;
                     ok = true;
                 }
-                else if (finding is not null && ReviewContentClaimPolicy.NeedsItems(finding))
+                else if (finding is not null && !inputs.IsReportReview && ReviewContentClaimPolicy.NeedsItems(finding))
                 {
                     contentClaim = (finding, response);
                     prompt += ReviewContentClaimPolicy.RepetitionRequest(finding);

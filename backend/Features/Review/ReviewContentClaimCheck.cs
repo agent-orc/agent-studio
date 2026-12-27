@@ -26,9 +26,12 @@ internal static class ReviewContentClaimCheck
         });
     }
 
-    /// <summary>Settles one verdict of the local aspect review.</summary>
+    /// <summary>
+    /// Settles one verdict of the local aspect review. A report under <c>results/</c> is not
+    /// in a commit and answers its brief in its own words, so its verdict is not checked.
+    /// </summary>
     public static ReviewVerdictDto Apply(ReviewVerdictDto verdict, AspectRunInputs inputs)
-        => ReviewContentClaimPolicy.ClaimsContent(verdict)
+        => !inputs.IsReportReview && ReviewContentClaimPolicy.ClaimsContent(verdict)
             ? ReviewContentClaimPolicy.Check(verdict, Brief(inputs.JobFolderPath) ?? inputs.TaskBody, path =>
                 inputs.RepositoryPath is { } repository && inputs.ReviewedResultSha is { } sha
                     ? ReadFile(repository, sha, path)

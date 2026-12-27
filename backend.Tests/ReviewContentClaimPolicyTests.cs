@@ -128,6 +128,8 @@ public sealed class ReviewContentClaimPolicyTests
     [InlineData("missing-content", "Two values.", true)]
     [InlineData("RemoteAspectVerdict", "The missing check throws on an empty list.", false)]
     [InlineData("RemoteAspectVerdict", "The parser returns the first value twice.", false)]
+    [InlineData("RemoteAspectVerdict", "The implementation required by criterion 2 is missing.", false)]
+    [InlineData("RemoteAspectVerdict", "The missing retry is not implemented.", false)]
     public void Only_a_content_claim_without_items_needs_them(string classification, string summary, bool needs)
     {
         var verdict = Block() with { Classification = classification, Summary = summary, Missing = "Criterion 2" };
@@ -163,6 +165,17 @@ public sealed class ReviewContentClaimPolicyTests
         Assert.Contains("Studio could not check it: git timed out.", unreadable.Summary);
         Assert.Equal("block", absent.Status);
         Assert.Contains($"The delivery has no file {Path}.", absent.Summary);
+    }
+
+    [Fact]
+    public void Report_review_is_not_checked_because_its_report_is_not_in_a_commit()
+    {
+        var claim = Block(Keys[0]) with { Aspect = "requirement-fit", ExpectedIn = "results/report.html" };
+        var inputs = new AgentStudio.Review.AspectRunInputs("project", "card", "Research", "no-card-folder", Brief, "", "", "");
+
+        Assert.Same(claim, AgentStudio.Review.ReviewContentClaimCheck.Apply(claim, inputs with { IsReportReview = true }));
+        Assert.Contains("Studio could not check it",
+            AgentStudio.Review.ReviewContentClaimCheck.Apply(claim, inputs).Summary);
     }
 
     [Fact]
