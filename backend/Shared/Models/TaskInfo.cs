@@ -699,7 +699,7 @@ public sealed record TaskLiveQueue
     public string State { get; init; } = TaskLiveQueueStates.Queued;
     /// <summary>Executor holding the review lease; set only while <c>reviewing</c>.</summary>
     public string? ExecutorId { get; init; }
-    /// <summary>UTC instant the review lease was acquired; set only while <c>reviewing</c>.</summary>
+    /// <summary>UTC instant the review lease was acquired (<c>reviewing</c>) or the sign-in wait began (<c>capacity-wait</c>).</summary>
     public DateTime? Since { get; init; }
     /// <summary>Terminal review outcome token (e.g. <c>infrastructureFailure</c>) behind a <c>stalled</c> or retrying review.</summary>
     public string? Outcome { get; init; }
@@ -786,6 +786,8 @@ public static class TaskLiveQueueStates
     public const string Integration = "integration";
     /// <summary>AGT-3690: the review attempt was lost and an automatic retry is due.</summary>
     public const string RetryScheduled = "retry-scheduled";
+    /// <summary>AGT-5481: a claimed run holds its slot but has no provider sign-in yet.</summary>
+    public const string CapacityWait = "capacity-wait";
 }
 
 /// <summary>
@@ -952,6 +954,13 @@ public sealed record RemoteDispatchRejection
     /// current run attempt still owns a pending completion.
     /// </summary>
     public const string CompletionPendingCode = "completion-pending";
+
+    /// <summary>AGT-5481: rejection codes of a claim that skipped a Codex card because its host has no free Codex sign-in.</summary>
+    public const string CodexSignInBusyCode = "codex-sign-in-busy";
+    public const string CodexSignInRequiredCode = "codex-sign-in-required";
+
+    [JsonIgnore]
+    public bool IsSignInWait => Code is CodexSignInBusyCode or CodexSignInRequiredCode;
 
     [JsonIgnore]
     public bool IsCompletionPending => string.Equals(Code, CompletionPendingCode, StringComparison.Ordinal);

@@ -18,6 +18,13 @@ public enum RemoteLeaseReleaseRoute
     /// </summary>
     CardDefinitionInvalid,
 
+    /// <summary>
+    /// AGT-5481: the run waited the full limit for a provider sign-in and never
+    /// started an agent process. The card returns to its old Ready position and
+    /// no failure budget changes.
+    /// </summary>
+    ProviderCapacityWait,
+
     /// <summary>A started detached worker disappeared; the AGT-2870 continuation applies.</summary>
     LostWorker,
 
@@ -47,6 +54,8 @@ public static class RemoteLeaseReleasePolicy
             return RemoteLeaseReleaseRoute.CardDefinitionInvalid;
         if (AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.IsUnavailable(outcome))
             return RemoteLeaseReleaseRoute.ContinuationBaseUnavailable;
+        if (outcome == AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitReasons.Expired)
+            return RemoteLeaseReleaseRoute.ProviderCapacityWait;
         if (outcome is EnvironmentPreparationFailed or SalvageFailed or ResultsHandlingFailed)
             return RemoteLeaseReleaseRoute.PrelaunchInfrastructure;
         return LostWorkerContinuationPolicy.IsLostWorkerRelease(outcome)

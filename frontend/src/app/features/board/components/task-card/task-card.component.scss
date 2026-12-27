@@ -1428,6 +1428,13 @@
         white-space: nowrap;
         text-overflow: ellipsis;
       }
+      /* Aligned with the label behind the 12px icon and its gap. */
+      .task-card__compact-note {
+        margin: 0 0 var(--studio-spacing-1);
+        padding-inline-start: var(--studio-spacing-4);
+        color: var(--studio-fg-muted);
+        font-size: var(--studio-font-size-sm);
+      }
 
       .task-card__meta { margin-bottom: var(--studio-spacing-0); }
     }

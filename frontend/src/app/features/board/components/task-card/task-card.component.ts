@@ -83,7 +83,7 @@ import { taskCardNow } from './task-card-clock';
 import { relativeActivityLabel, remoteRunLocation } from './task-card-run-facts';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { copyTextToClipboard } from '../../../../services/clipboard.util';
-import { deriveStalledTaskState, isTaskRunActive } from '../../../../services/run-activity.util';
+import { deriveStalledTaskState, isCapacityWait, isTaskRunActive } from '../../../../services/run-activity.util';
 import { BoardFiltersService } from '../../state/board-filters.service';
 import { TaskSelectionService } from '../../../task-detail/runtime';
 import { PostProcessingActivityComponent } from '../post-processing-activity/post-processing-activity.component';
@@ -302,6 +302,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
 
   executionBadge() { return buildExecutionBadge(this.job()); }
 
+  readonly capacityWait = computed(() => isCapacityWait(this.job()));
   readonly displayedExecutionLocation = computed(() => remoteRunLocation(this.job()));
 
   readonly reviewBadge = computed(() => buildReviewBadge(this.job().summaryState));

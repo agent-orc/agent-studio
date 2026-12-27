@@ -112,6 +112,23 @@ describe('ExecutionLocationBadgeComponent', () => {
     expect(executionLocationTone(null)).toBe('neutral');
   });
 
+  it('shows a waiting run without a running state and keeps a lost host acute (AGT-5481)', () => {
+    const fixture = TestBed.createComponent(ExecutionLocationBadgeComponent);
+    const tone = () => (fixture.nativeElement as HTMLElement).querySelector('[data-tone]')?.getAttribute('data-tone');
+    fixture.componentRef.setInput('execution', execution('remote-running'));
+    fixture.detectChanges();
+    expect(tone()).toBe('running');
+    fixture.componentRef.setInput('waiting', true);
+    fixture.detectChanges();
+    expect(tone()).toBe('neutral');
+    expect(fixture.nativeElement.textContent).toContain('Host · agent-runner-01');
+    expect(fixture.componentInstance.tooltip()).toContain('Waiting on this host');
+    expect(fixture.componentInstance.tooltip()).not.toMatch(/running/i);
+    fixture.componentRef.setInput('execution', execution('remote-stale'));
+    fixture.detectChanges();
+    expect(tone()).toBe('danger');
+  });
+
   describe('host names for people (AGT-4034)', () => {
     const RAW = 'runner_d9a38223247c41e4bab44778397c0794';
     function render(overrides: Partial<TaskExecutionLocation>, hostNamedElsewhere = false) {

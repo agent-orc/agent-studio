@@ -39,7 +39,10 @@ internal sealed record DetachedJobSpec(
     CodexCaptureRegistration? ModelCallCapture = null,
     FederatedProviderLaunch? ProviderFederation = null,
     bool RequireSessionResume = false,
-    string? CompilationId = null);
+    string? CompilationId = null,
+    // AGT-5481: set on the first worker of a run only. A later worker of the
+    // same run holds work in its worktree and waits without a limit.
+    int? SignInWaitLimitSeconds = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -139,7 +142,8 @@ internal sealed class DurableAgentProcess
         string? statusGuardDirectory = null,
         CodexCaptureRegistration? modelCallCapture = null,
         AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null,
-        FederatedProviderLaunch? providerFederation = null, bool requireSessionResume = false)
+        FederatedProviderLaunch? providerFederation = null, bool requireSessionResume = false,
+        TimeSpan? signInWaitLimit = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -162,6 +166,7 @@ internal sealed class DurableAgentProcess
             ModelCallCapture = modelCallCapture,
             ProviderFederation = providerFederation,
             RequireSessionResume = requireSessionResume,
+            SignInWaitLimitSeconds = (int?)signInWaitLimit?.TotalSeconds,
             CompilationId = OperatingSystem.IsLinux() ? Guid.NewGuid().ToString("N") : null,
         };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));

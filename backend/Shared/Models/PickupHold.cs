@@ -20,6 +20,12 @@ public static class PickupHoldMechanisms
     /// </summary>
     public const string QuotaWait = "quota-wait";
 
+    /// <summary>
+    /// AGT-5481: the last claim skipped the Codex card because its host has no
+    /// free, valid Codex sign-in. The card keeps its queue position.
+    /// </summary>
+    public const string SignInWait = "sign-in-wait";
+
     /// <summary>A named model lacks a required verdict from this host.</summary>
     public const string HostCapabilityMissing = "host-capability-missing";
 

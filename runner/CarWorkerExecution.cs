@@ -220,11 +220,31 @@ internal static class CarWorkerExecution
 
         // A provider probe supplies its own context. Production coding and review
         // workers acquire a sign-in before creating or reopening task state.
-        using var admission = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
-            && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
-            ? await (processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome)).AcquireAsync(cliType, heavy: true,
-                reason => append("system", $"[runner] capacity wait: {reason}"), stopToken)
-            : null;
+        var pool = processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome);
+        DateTime? waitingSince = null;
+        void Waiting(string reason)
+        {
+            append("system", $"[runner] capacity wait: {reason}");
+            waitingSince ??= pool.UtcNow;
+            if (unattendedCoding)
+                ProviderAdmissionState.Write(workerDirectory, new(new RunCapacityWaitDto(reason, waitingSince.Value)));
+        }
+        ProviderProcessLease? acquired;
+        try
+        {
+            acquired = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
+                && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
+                ? await pool.AcquireAsync(cliType, heavy: true,
+                    Waiting, stopToken, maximumWait: spec.SignInWaitLimitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null)
+                : null;
+        }
+        catch (ProviderProcessWaitExpiredException ex)
+        {
+            append("system", $"[runner] {RunCapacityWaitReasons.Expired}: {ex.Message}");
+            return (new ProcessResult(125, "", ex.Message) { RunnerFailureReason = RunCapacityWaitReasons.Expired }, false, true);
+        }
+        using var admission = acquired;
+        if (unattendedCoding) ProviderAdmissionState.Write(workerDirectory, new(Wait: null));
         var sourceHome = cliType == CliSelection.CodexCli ? admission?.SourceHome : null;
         using var processContext = sourceHome is not null && !unattendedCoding
             ? driver.AcquireCleanContext(sourceHome) : null;

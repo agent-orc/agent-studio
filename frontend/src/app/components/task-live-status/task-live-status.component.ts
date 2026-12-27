@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, input, signal } from '@angular/core';
 import { HostAliasService } from '../identity-chip/host-alias.service';
-import type { TaskInfo } from '../../models/task.model';
+import type { TaskInfo, TaskLiveStatus } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 import { NowTickService } from '../../services/now-tick.service';
-import { deriveActiveTaskRun, isTaskRunActive, resolveRunActivityKind } from '../../services/run-activity.util';
+import { deriveActiveTaskRun, isCapacityWait, isTaskRunActive, resolveRunActivityKind } from '../../services/run-activity.util';
 import { PickupHoldComponent } from '../pickup-hold/pickup-hold.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { runnerWaitCode, runnerWaitHeadline } from '../../models/ready-wait-reason';
@@ -18,7 +18,7 @@ import { batchAction, humanReviewAction, nextForHold, nextForTask, postProcessin
   type CauseHold } from './task-live-next';
 import { perTaskGateFor, perTaskGateView } from './task-live-per-task-gate';
 import {
-  activityDetail, cliLabel, clock, dependencyWaitHeadline, elapsed, holdHeadline, idleHeadline, latestActivityAt, stepPrefix, timestamp,
+  activityDetail, capacityWaitHeadline, cliLabel, clock, dependencyWaitHeadline, elapsed, holdHeadline, idleHeadline, latestActivityAt, stepPrefix, timestamp,
 } from './task-live-status.util';
 
 export type TaskLiveStatusVariant = 'card' | 'detail';
@@ -127,6 +127,7 @@ export class TaskLiveStatusComponent {
   }
 
   readonly openHost = openReviewLossHost;
+  readonly capacityWait = computed(() => isCapacityWait(this.task()));
   readonly view = computed<LiveStatusView | null>(() => {
     const task = this.task();
     const status = task.liveStatus;
@@ -146,6 +147,7 @@ export class TaskLiveStatusComponent {
 
     const batchWorkflow = batchAction(this.batchMember());
     const next = nextForTask(task, status, causeHeld, batchWorkflow);
+    if (isCapacityWait(task)) return capacityWaitView(status, next);
     const active = status.activeStep;
     if (active) {
       const startedAt = timestamp(active.startedAt);
@@ -373,6 +375,18 @@ function causeHold(task: TaskInfo): CauseHold | null {
   return {
     causeKey: wait.causeKey,
     summary: wait.summary?.trim() || 'review keeps failing for the same cause',
+  };
+}
+
+/** AGT-5481: the claimed run has no sign-in yet; its reason and start time replace the running state. */
+function capacityWaitView(status: TaskLiveStatus, next: string[]): LiveStatusView {
+  return {
+    tone: 'waiting',
+    headline: capacityWaitHeadline(status.queue?.since),
+    detail: status.queue?.reason ?? null,
+    next,
+    attempt: status.attempt,
+    waitReason: runnerWaitCode(status.queue) ?? undefined,
   };
 }
 

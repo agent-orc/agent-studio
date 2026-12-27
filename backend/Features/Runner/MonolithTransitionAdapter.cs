@@ -271,6 +271,9 @@ public static class MonolithTransitionAdapter
     /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
     public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
 
+    /// <summary>AGT-5481: a Codex card starts only on a host with a free, valid Codex sign-in.</summary>
+    public static CodexSignInDecision CodexSignIn(CodexSignInFacts facts) => CodexSignInAdmissionPolicy.Decide(facts);
+
     public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
         => ProviderFitPolicy.AcceptTable(table, out error);
 

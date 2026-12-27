@@ -88,7 +88,8 @@ public sealed class RunLeaseService
             request.ClientId,
             request.LeaseInstanceId,
             request.BriefVersion,
-            inventory);
+            inventory,
+            request.SignInPool);
 
         return result.Status switch
         {
@@ -134,7 +135,8 @@ public sealed class RunLeaseService
 
         var result = _authority.RenewRun(
             reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew,
-            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory);
+            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory,
+            capacityWait: request.CapacityWait);
         return MapMutation(result, "Renewed");
     }
 

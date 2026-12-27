@@ -42,7 +42,7 @@
         </span>
       }
       @if (executionLocation(); as execution) {
-        <app-execution-location-badge data-testid="studio-execution-location" [execution]="execution" />
+        <app-execution-location-badge data-testid="studio-execution-location" [execution]="execution" [waiting]="capacityWait()" />
       }
       @if (info().attentionHolder; as holder) {
         <span class="td-chip" data-testid="studio-attention-holder">Attention: {{ holder }}</span>
