@@ -32,6 +32,8 @@ export class TaskDefaultsControlComponent implements OnInit {
   readonly cli = signal<CliType>(this.readCli());
   readonly model = signal(this.readModel(this.cli()));
   readonly thinking = signal(this.readThinking(this.cli()));
+  /** "No model" is a fact only once the server has answered; null keeps the selector's own label (AGT-5403). */
+  readonly emptyModelLabel = signal<string | null>('Loading model');
   readonly cliChange = output<CliType>();
   readonly modelChange = output<{ cliType: CliType; model: string; thinkingLevel: string | null }>();
 
@@ -44,9 +46,13 @@ export class TaskDefaultsControlComponent implements OnInit {
           this.model.set(saved.defaultModel ?? '');
           this.thinking.set(saved.defaultThinkingLevel);
         }
+        this.emptyModelLabel.set(null);
         this.saving.set(false);
       },
-      error: () => this.saving.set(false),
+      error: () => {
+        this.emptyModelLabel.set('Model not available');
+        this.saving.set(false);
+      },
     });
   }
 
@@ -63,6 +69,7 @@ export class TaskDefaultsControlComponent implements OnInit {
         this.cli.set(cli);
         this.model.set(model);
         this.thinking.set(thinkingLevel);
+        this.emptyModelLabel.set(null);
         localStorage.setItem(CLI_KEY, cli);
         if (model) localStorage.setItem(MODEL_KEY + cli, model);
         else localStorage.removeItem(MODEL_KEY + cli);

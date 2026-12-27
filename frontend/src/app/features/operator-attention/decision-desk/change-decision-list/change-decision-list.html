@@ -1,7 +1,7 @@
 <section aria-label="Changes" data-testid="decision-changes">
   <h2>Changes</h2>
   @if (failed()) {
-    <p role="alert">Changes could not be loaded.</p>
+    <p role="alert">Changes are not available. <button type="button" class="studio-button studio-button--secondary" (click)="retry.emit()">Try again</button></p>
   } @else if (entries(); as rows) {
     @for (entry of rows; track entry.decisionId) {
       <article>

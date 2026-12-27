@@ -10,7 +10,6 @@
 }
 .sec-panel__title-row { display: flex; align-items: center; gap: var(--studio-spacing-3); flex-wrap: wrap; }
 .sec-panel__title { margin: 0; font-size: var(--studio-compat-type-9); font-weight: 600; color: var(--studio-fg-strong); display: flex; align-items: center; gap: var(--studio-spacing-2); }
-.sec-panel__icon { width: 18px; text-align: center; }
 .sec-panel__sub { margin: var(--studio-compat-space-2) 0 0; color: var(--studio-fg-muted); font-size: var(--studio-compat-type-26); }
 .sec-panel__spacer { flex: 1; }
 .sec-panel__loading { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-13); }

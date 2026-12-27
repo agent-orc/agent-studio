@@ -32,7 +32,7 @@
       @for (row of quotaRows(); track row.cliType) {
         <article class="cud__headroom-card" [attr.data-tone]="row.primaryTone">
           <div class="cud__headroom-main">
-            <span aria-hidden="true">{{ row.icon }}</span>
+            <app-icon [name]="row.icon" />
             <strong>{{ row.label }}</strong>
             <span>{{ row.primaryPct === null ? 'Unknown' : row.primaryPct + '%' }}</span>
           </div>
@@ -107,7 +107,7 @@
       <section class="cud__cli" [attr.data-testid]="'cli-usage-detail-cli-' + row.cliType">
         <header class="cud__cli-head">
           <div>
-            <h4><span aria-hidden="true">{{ row.icon }}</span> {{ row.label }}</h4>
+            <h4><app-icon [name]="row.icon" /> {{ row.label }}</h4>
             <p>
               {{ row.plan ?? 'No plan reported' }}
               @if (row.source) { <span> · {{ row.source }}</span> }

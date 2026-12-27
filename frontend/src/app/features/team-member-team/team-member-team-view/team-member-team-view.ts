@@ -17,11 +17,15 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../../services/auth.service';
 import { InstallationTeamComponent } from '../installation-team/installation-team';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
+import { TeamPoolComponent } from '../team-pool/team-pool';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
+import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
+import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { TeamMemberBudget, TeamMemberEntry, TeamMemberInstance, TeamMemberItem, TeamMemberReport, TeamMemberReportRating, TeamMemberSheet, belongsToTeamMember, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, teamMemberWakeLabels, poolTotals, longMemberName, shortMemberName } from './team-member-team.model';
+import { TeamMemberBudget, TeamMemberEntry, TeamMemberInstance, TeamMemberItem, TeamMemberReport, TeamMemberReportRating, TeamMemberSheet, belongsToTeamMember, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, teamMemberWakeLabels, instanceEntries, poolTotals, longMemberName, shortMemberName } from './team-member-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { GoalsViewComponent } from '../goals-view/goals-view';
@@ -54,7 +58,7 @@ import type { ReviewMember } from '../team-monthly-reviews/team-monthly-reviews'
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamOverviewComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -120,6 +124,10 @@ export class TeamMemberTeamViewComponent {
     action: (path, key, rollback, stepUp, body, method) => this.action(path, key, rollback, undefined, body, stepUp, method) });
   readonly reportRatings = signal<TeamMemberReportRating[]>([]);
   readonly budget = signal<TeamMemberBudget | null>(null);
+  private readonly lookup = inject(ProjectLookupService);
+  private readonly loadStatus = new ReadStatus(() => this.load());
+  /** Whether the team and its budget come from an answer (AGT-5403); before a workspace is known, the registry's. */
+  readonly teamRead = computed<FirstLoadRead>(() => this.workspaceId() ? this.loadStatus : this.lookup.registryRead);
   readonly sheet = signal<TeamMemberSheet | null>(null);
   readonly wakeLabels = teamMemberWakeLabels;
   readonly modelCategories = signal<string[]>([]);
@@ -155,6 +163,10 @@ export class TeamMemberTeamViewComponent {
   readonly cards = computed(() => teamMemberCards(this.entries(), this.budget(), this.items(), this.reports()));
   readonly servingCount = computed(() => this.cards().filter(card => card.entry.activation?.state !== 'retired').length);
   readonly totals = computed(() => poolTotals(this.cards(), this.budget()?.poolTokens ?? 0));
+  readonly memberFigures = computed(() => [
+    { label: 'Used this week', value: this.currentCard()?.used ?? 0 }, { label: 'Allowance', value: this.currentCard()?.allowance ?? 0 },
+    { label: 'Team pool', value: this.totals().pool },
+  ]);
   readonly guardianProjects = computed(() => this.workspaces().find(w => w.id === this.workspaceId())?.projects ?? []);
   readonly current = computed(() => this.entries().find(entry => entry.id === this.teamMemberId() || entry.activation?.instanceId === this.teamMemberId()) ?? null);
   readonly pageTitle = computed(() => {
@@ -225,6 +237,7 @@ export class TeamMemberTeamViewComponent {
 
   load() {
     const id = this.workspaceId(); if (!id) return;
+    if (id !== this.loadedWorkspace()) this.loadStatus.reset();
     this.loading.set(true); this.error.set('');
     const root = `/api/workspaces/${encodeURIComponent(id)}/team-members`;
     return forkJoin({ list: this.http.get<{ teamMembers: TeamMemberEntry[]; instances?: TeamMemberInstance[]; modelCategories?: string[] } & TeamRightsList>(root),
@@ -236,35 +249,17 @@ export class TeamMemberTeamViewComponent {
         this.loadedWorkspace.set(id);
         this.agentRoles.set(data.list.teamMembers);
         this.modelCategories.set(data.list.modelCategories ?? []);
-        this.entries.set(this.instanceEntries(data.list.teamMembers, data.list.instances));
+        this.entries.set(instanceEntries(data.list.teamMembers, data.list.instances));
         this.rights.set(teamRights(data.list, this.reviewMembers()));
         this.budget.set(data.budget);
+        this.loadStatus.succeed();
         this.items.set(data.items); this.reports.set(data.reports); this.loading.set(false);
         this.http.get<TeamMemberReportRating[]>(`${root}/reports/ratings`).subscribe({
           next: rows => this.reportRatings.set(rows), error: () => this.reportRatings.set([]),
         }); },
-      error: () => { if (id === this.workspaceId()) { this.error.set('Team data could not be loaded.'); this.loading.set(false); } },
+      error: () => { if (id === this.workspaceId()) { this.loadStatus.fail(); this.error.set('Team data could not be loaded.'); this.loading.set(false); } },
     });
   }
-  private instanceEntries(roles: TeamMemberEntry[], instances?: TeamMemberInstance[]): TeamMemberEntry[] {
-    if (!instances) return roles;
-    const byRole = new Map(roles.map(role => [role.id, role]));
-    return [...roles.filter(role => !role.activation), ...instances.flatMap(instance => {
-      const role = byRole.get(instance.roleId ?? instance.teamMemberId);
-      if (!role) return [];
-      const primary = role.activation?.instanceId === instance.instanceId;
-      return [{
-        ...role,
-        id: primary ? role.id : instance.instanceId ?? instance.teamMemberId,
-        title: instance.displayName ?? role.title,
-        descriptor: instance.descriptor ?? role.descriptor,
-        adoptableRevision: primary ? role.adoptableRevision
-          : instance.descriptorRevision !== role.revision ? role.revision : null,
-        activation: instance,
-      }];
-    })];
-  }
-
   shortName(entry: TeamMemberEntry): string {
     const member = entry.activation;
     const role = member?.roleId ?? entry.id;

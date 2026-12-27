@@ -60,6 +60,7 @@ import { ClaudeSignInDialogService } from '../../services/claude-sign-in-dialog.
 import { HostCredentialBadgeComponent } from '../../../credentials/host-credential-badge/host-credential-badge.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { hostReadiness, hostReadinessTone } from '../../models/host-readiness';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /** One meter row (RAM / CPU / Disk) resolved for the template. */
 interface Meter {
   key: string;
@@ -80,6 +81,7 @@ interface Meter {
   selector: 'app-remote-host-card',
   standalone: true,
   imports: [
+    IconComponent,
     HostCodingPauseComponent,
     HostNameEditorComponent,
     DatePipe,
@@ -401,16 +403,14 @@ export class RemoteHostCardComponent {
     return badge.history.at(-1) ?? null;
   }
 
-  signInLabel(badge: ProviderAuthBadge): string | null {
-    return providerSignInLabel(badge);
-  }
+  signInLabel(badge: ProviderAuthBadge): string | null { return providerSignInLabel(badge); }
 
   openSignIn(badge: ProviderAuthBadge): void {
     if (badge.provider === 'codex') this.codexSignIn.open({ ...signInTarget(badge, this.host().address), runnerId: this.host().clientId || badge.runnerId });
     else if (badge.provider === 'claude') this.claudeSignIn.open(claudeSignInTarget(badge, this.host().address));
   }
 
-  cliIcon(t: CliType): string { return cliTypeIcon(t); }
+  readonly cliIcon = cliTypeIcon;
   cliLabel(t: CliType): string { return cliTypeLabel(t); }
   quotaTone(pct: number | null): MeterTone { return meterTone(pct); }
 

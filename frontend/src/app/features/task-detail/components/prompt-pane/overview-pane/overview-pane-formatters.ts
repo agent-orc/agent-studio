@@ -2,6 +2,7 @@ import { laneName } from '../../../../../models/lane-presentation';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
 import type { PipelineStepStatus, StepKind } from '../../../../task-pipeline';
 import type { PipelineRowVm } from './pipeline-row.vm';
+import type { IconName } from '../../../../../models/icon-name';
 
 export { stepKindLabel } from '../../../../task-pipeline';
 
@@ -20,18 +21,18 @@ export function stepKindIcon(kind: StepKind): StudioIconName {
   }
 }
 
-export function stepStatusIcon(status: PipelineDisplayStatus): string {
+/** Icon of a current step; null where the plain glyph of `historicalStepStatusIcon` says it. */
+export function stepStatusIcon(status: PipelineDisplayStatus): IconName | null {
   switch (status) {
-    case 'passed':   return '✅';
-    case 'failed':   return '❌';
-    case 'running':  return '▶️';
-    case 'skipped':  return '⏭️';
-    case 'notApplicable': return '−';
-    case 'needsDecision': return '❓';
-    case 'not-run':  return '○';
-    case 'planned':  return '🕓';
-    case 'disabled': return '🚫';
-    default:         return '·';
+    case 'passed':   return 'check-circle';
+    case 'failed':   return 'alert-triangle';
+    case 'running':  return 'play-circle';
+    case 'skipped':  return 'circle-dashed';
+    case 'needsDecision': return 'alert-circle';
+    case 'not-run':  return 'circle';
+    case 'planned':  return 'clock';
+    case 'disabled': return 'ban';
+    default:         return null;
   }
 }
 

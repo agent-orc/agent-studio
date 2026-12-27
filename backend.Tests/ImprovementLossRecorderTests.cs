@@ -13,6 +13,7 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     private readonly IConfiguration _config;
     private readonly ProjectRegistry _projects;
     private readonly ImprovementLossStore _store;
+    private readonly CountingEffects _effects;
 
     public ImprovementLossRecorderTests()
     {
@@ -20,6 +21,7 @@ public sealed class ImprovementLossRecorderTests : IDisposable
         _config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
         _projects = new ProjectRegistry(_config, NullLogger<ProjectRegistry>.Instance);
         _store = new ImprovementLossStore(Path.Combine(_root, "losses"));
+        _effects = new CountingEffects(_store);
     }
 
     public void Dispose()
@@ -93,6 +95,21 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     }
 
     [Fact]
+    public void The_improvement_checks_run_once_after_the_list_of_a_day_is_stored_and_again_after_a_failure()
+    {
+        var project = Project("Open");
+        var recorder = Recorder(new CountingLosses(), "2026-12-27T05:00:00Z");
+        _effects.Complete = false;
+        recorder.Sweep(default);
+        Assert.Equal([(project.Id, new DateOnly(2026, 12, 27))], _effects.Runs);
+
+        _effects.Complete = true;
+        recorder.Sweep(default);
+        recorder.Sweep(default);
+        Assert.Equal(2, _effects.Runs.Count);
+    }
+
+    [Fact]
     public void The_store_deletes_lists_older_than_400_days_and_skips_an_unreadable_one()
     {
         var day = new DateOnly(2026, 12, 27);
@@ -113,7 +130,7 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     private ProjectRecord Project(string name)
         => _projects.EnsureProjectForStorage(Path.Combine(_root, name, "tasks"), name, DefaultWorkspace.Id);
 
-    private ImprovementLossRecorder Recorder(ImprovementLossService losses, string now) => new(losses, _store, _projects,
+    private ImprovementLossRecorder Recorder(ImprovementLossService losses, string now) => new(losses, _store, _effects, _projects,
         new WorkspaceSettingsService(NullLogger<WorkspaceSettingsService>.Instance, _config),
         new FixedTime(DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture)),
         NullLogger<ImprovementLossRecorder>.Instance);
@@ -131,6 +148,21 @@ public sealed class ImprovementLossRecorderTests : IDisposable
             Computed.Add(project.Id);
             if (project.Id == Fails) throw new IOException("unreadable report");
             return List(day);
+        }
+    }
+
+    /// <summary>Records each run with the newest stored list it could see.</summary>
+    private sealed class CountingEffects(ImprovementLossStore store) : ImprovementEffectService(store, null!, null!, null!, null!,
+        NullLogger<ImprovementEffectService>.Instance)
+    {
+        private readonly ImprovementLossStore _lists = store;
+        public List<(string Project, DateOnly? Day)> Runs { get; } = [];
+        public bool Complete { get; set; } = true;
+
+        public override bool Run(ProjectRecord project)
+        {
+            Runs.Add((project.Id, _lists.ReadNewest(project.Id)?.Day));
+            return Complete;
         }
     }
 

@@ -46,13 +46,12 @@ public sealed class TaskLiveStatusProjection(
         // the review queue line stays lock-free and costs one read per call.
         BoardAuthoritySnapshot? authority = null;
         IReadOnlyDictionary<string, ReviewQueueEntry>? reviewQueueEntries = null;
-        if (jobList.Any(job => job.State == TaskStates.AutoReview))
-        {
+        if (jobList.Any(job => job.State is TaskStates.AutoReview or TaskStates.Progress))
             authority = attemptAuthority.ReadBoardAuthoritySnapshot();
+        if (jobList.Any(job => job.State == TaskStates.AutoReview))
             reviewQueueEntries = attemptAuthority.ReadReviewQueue();
-        }
         var nowUtc = (time ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var reviewHost = authority is null ? null : reviewExecutors.LatestReviewHostTelemetry(nowUtc);
+        var reviewHost = reviewQueueEntries is null ? null : reviewExecutors.LatestReviewHostTelemetry(nowUtc);
 
         foreach (var job in jobList)
         {
@@ -149,14 +148,16 @@ public sealed class TaskLiveStatusProjection(
             .DefaultIfEmpty()
             .Max();
         DateTime? latestEvent = latestStepEvent == default ? null : latestStepEvent;
+        // The claim starts the coding step, but a run without a sign-in runs nothing.
+        var waiting = queue?.State == TaskLiveQueueStates.CapacityWait;
         latestEvent = Max(latestEvent, execution?.StartedAt, job.LastActivity == default ? null : job.LastActivity);
 
         return new TaskLiveStatus
         {
             Attempt = Math.Max(1, (execution?.Attempt ?? 1) + (awaitingFreshAttempt ? 1 : 0)),
-            ActiveStep = active,
+            ActiveStep = waiting ? null : active,
             NextSteps = upcoming,
-            Queue = active is null ? queue : null,
+            Queue = active is null || waiting ? queue : null,
             LatestEventAt = latestEvent,
         };
     }
@@ -175,6 +176,16 @@ public sealed class TaskLiveStatusProjection(
             var runnerQueue = RunnerQueueFor(job.Id, project);
             if (runnerQueue is not null) return runnerQueue;
         }
+
+        if (job.State == TaskStates.Progress && CapacityWaitOf(job, authority, nowUtc) is { } wait)
+            return new TaskLiveQueue
+            {
+                Kind = "runner",
+                State = TaskLiveQueueStates.CapacityWait,
+                ReasonCode = wait.Reason,
+                Reason = CapacityWaitSentence(wait.Reason),
+                Since = wait.SinceUtc,
+            };
 
         if (job.State == TaskStates.AutoReview)
         {
@@ -201,6 +212,20 @@ public sealed class TaskLiveStatusProjection(
 
         return null;
     }
+
+    /// <summary>AGT-5481: the sign-in wait the run of a Progress card last reported, while its lease is live.</summary>
+    internal static RunCapacityWaitDto? CapacityWaitOf(TaskInfo job, BoardAuthoritySnapshot? authority, DateTime nowUtc)
+        => authority?.Runs is { } runs && runs.TryGetValue(TaskIdentity.AuthorityKey(job), out var run)
+            && run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt > nowUtc
+            ? run.Lease.CapacityWait : null;
+
+    private static string CapacityWaitSentence(string reason) => reason switch
+    {
+        RunCapacityWaitReasons.CodexSignInBusy => "All Codex sign-ins on this host are in use.",
+        RunCapacityWaitReasons.CodexSignInRequired => "No Codex sign-in on this host is valid.",
+        RunCapacityWaitReasons.ClaudeParallelCap => "The host runs its maximum number of Claude processes.",
+        _ => $"The host has no free sign-in ({reason}).",
+    };
 
     /// <summary>
     /// AGT-4020: a card that sits in the delivery integration queue names its

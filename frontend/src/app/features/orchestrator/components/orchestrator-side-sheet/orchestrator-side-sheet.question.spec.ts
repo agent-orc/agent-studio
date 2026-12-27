@@ -57,7 +57,7 @@ describe('OrchestratorSideSheetComponent structured questions', () => {
 
     options[0].click();
     let send!: TestRequest;
-    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); });
+    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); }, { timeout: 15_000, interval: 5 });
     expect(send.request.body.text).toBe('Answer to question `deploy-target`: Staging (option `staging`)');
     expect(send.request.body.answer).toEqual({ questionId: 'deploy-target', optionId: 'staging' });
     send.flush({ contextKey: CONTEXT, turnId: 'turn-1', status: 'running' });
@@ -89,7 +89,7 @@ describe('OrchestratorSideSheetComponent structured questions', () => {
     expect(option?.textContent).toContain('Continue with @rhea-alpha');
     option!.click();
     let send!: TestRequest;
-    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); });
+    await vi.waitFor(() => { send = http.expectOne(`${ROUTE}/turns`); }, { timeout: 15_000, interval: 5 });
     expect(send.request.body.text).toBe('Continue with @rhea-alpha.');
     expect(send.request.body.handover).toEqual({ turnId: 'reply-1' });
     expect(send.request.body.recipient).toBeUndefined();

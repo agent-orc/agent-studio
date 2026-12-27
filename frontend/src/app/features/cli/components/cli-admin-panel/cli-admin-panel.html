@@ -70,7 +70,7 @@
         @for (cli of cliGroups(); track cli.cliType) {
           <article class="cli-card" [attr.data-cli]="cli.cliType">
             <header class="cli-card__head">
-              <span class="cli-card__icon" aria-hidden="true">{{ icon(cli.cliType) }}</span>
+              <app-icon class="cli-card__icon" [name]="icon(cli.cliType)" />
               <span class="cli-card__name">{{ label(cli.cliType) }}</span>
               @if (cli.plan) {
                 <span class="cli-card__plan">{{ cli.plan }}</span>
