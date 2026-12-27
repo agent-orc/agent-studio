@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using AgentStudio.Diagnostics;
 
 namespace AgentStudio.TestRuns;
 
@@ -17,6 +18,10 @@ internal sealed class TestRunAncestryCache
     private const long BudgetBytes = 160L * 1024 * 1024;
     private readonly ByteBudgetLruCache<Dictionary<string, int>> _distances = new(BudgetBytes);
     private long _computations;
+
+    /// <summary>The distance maps for the memory monitor (AGT-5414).</summary>
+    internal BoundedCacheReading Reading() => BoundedCacheReading.Of(
+        nameof(TestRunAncestryCache), "distances", _distances, "Git (commit graph read and walk)");
 
     internal long Computations => Interlocked.Read(ref _computations);
 
