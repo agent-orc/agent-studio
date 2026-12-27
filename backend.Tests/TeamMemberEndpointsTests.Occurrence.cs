@@ -340,6 +340,65 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Assert.Equal(usedTokens, issue.Trends.Sum(week => week.TokensUsed));
     }
 
+    [Theory]
+    [InlineData(4_000)]
+    [InlineData(60_000)]
+    public async Task Session_size_is_resolved_before_claim_and_source_evidence_is_frozen(int additionLength)
+    {
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        var workspace = project.WorkspaceId;
+        using var owner = await OwnerClientAsync(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var created = await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/team-members/instances",
+            new TeamMemberCreateRequest("quality-lead", new(TeamMemberPlaces.Project, project.Id))));
+        var member = created.Deserialize<TeamMemberActivationV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var receipt = Assert.Single(scheduling.Sweep(workspace, now, null, [member],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+            {
+                [member.InstanceId!] = [new(now, TeamMemberSchedulingService.ManualRunTrigger, "manual")],
+            }, _ => new(WorkspaceQuotaPolicy.Ok, true, ["runner"], true)), row => row.State == TeamMemberOccurrenceStates.Admitted);
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var cards = Enumerable.Range(1, 60).Select(index => new TeamMemberGroundsSourceV1(
+            $"card:{index}", "card", project.DisplayName, index, "test " + new string('!', 295), false) { Area = "tests.gaps" });
+        var omitted = new List<string>();
+        var sources = TeamMemberOccurrenceService.SelectSources(member, cards, 0, omitted);
+        Assert.Equal(60, sources.Count + omitted.Count);
+        var grounds = occurrences.BuildGrounds(receipt, member, now, historySupported: true) with
+        {
+            Sources = sources, OmittedSources = omitted, OmittedSourceCount = omitted.Count,
+        };
+        // Supply the rendered text directly because the project rule loader skips an oversized addition.
+        var guide = services.GetRequiredService<CardWritingGuide>().RenderForAuthor(project.DisplayName) +
+            "\n" + new string('!', additionLength) + "\n\n";
+        var session = occurrences.PrepareForClaim(receipt, member, grounds, new string('!', 5_000), guide, now);
+        if (additionLength == 60_000)
+        {
+            Assert.Null(session);
+            var reopened = new TeamMemberSchedulingService(services.GetRequiredService<IConfiguration>());
+            var failed = Assert.Single(reopened.Receipts(workspace), row => row.Key == receipt.Key);
+            Assert.Equal((TeamMemberOccurrenceStates.Failed, "session-instructions-too-long"), (failed.State, failed.Reason));
+            Assert.Null(failed.ClaimToken);
+            Assert.Null(failed.GroundsDigest);
+            Assert.Null(reopened.Claim(workspace, receipt.Key, "runner", now, "digest", "model"));
+            return;
+        }
+
+        Assert.NotNull(session);
+        var lease = session.CreateLease(member, "claim", "model", "low", false, "session", [], "host", "codex");
+        Assert.NotEmpty(session.Grounds.Sources);
+        Assert.Equal("card:60", session.Grounds.Sources[0].Ref);
+        Assert.True(TeamMemberLeaseProtocol.EstimateInputTokens(lease.Prompt) <= lease.MaxInputTokens);
+        Assert.Equal(session.Instructions + TeamMemberOccurrenceService.PromptGrounds(session.Grounds), lease.Prompt);
+        var dropped = grounds.Sources.Skip(session.Grounds.Sources.Count).Select(source => source.Ref).ToArray();
+        Assert.NotEmpty(dropped);
+        Assert.Equal(dropped.Concat(grounds.OmittedSources), session.Grounds.OmittedSources);
+        Assert.Equal(session.Grounds.OmittedSources.Count, session.Grounds.OmittedSourceCount);
+    }
+
     [Fact]
     public async Task Idle_runner_teamMember_claim_returns_no_content()
     {

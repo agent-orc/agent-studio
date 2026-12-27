@@ -589,6 +589,26 @@ public sealed partial class TeamMemberSchedulingService
         }
     }
 
+    internal void FailOversizedSession(TeamMemberOccurrenceReceipt receipt, DateTime now)
+    {
+        lock (_gate)
+        {
+            var state = Load(receipt.WorkspaceId);
+            var current = state.Receipts.FirstOrDefault(row => row.Key == receipt.Key);
+            if (current != receipt || current.State != TeamMemberOccurrenceStates.Admitted) return;
+            const string reason = "session-instructions-too-long";
+            var failed = current with
+            {
+                State = TeamMemberOccurrenceStates.Failed, Reason = reason,
+                FinishedAtUtc = now, ReservedTokens = 0, HostId = null, LastNoCallAtUtc = now,
+                NoCalls = [.. current.NoCalls, new(now, reason)],
+            };
+            state = AppendRunEvent(state, failed, "run-end", now, reason: failed.Reason);
+            Save(receipt.WorkspaceId, state with
+                { Receipts = state.Receipts.Select(row => row.Key == receipt.Key ? failed : row).ToArray() });
+        }
+    }
+
     internal TeamMemberOccurrenceReceipt? DeclineFleetClaim(TeamMemberOccurrenceReceipt receipt, DateTime now, string reason)
     {
         lock (_gate)
