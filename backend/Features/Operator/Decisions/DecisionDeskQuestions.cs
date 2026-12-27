@@ -141,6 +141,51 @@ internal sealed partial class DecisionDeskReadModel
         };
     }
 
+    /// <summary>
+    /// The open questions of one project's Dossiers that this caller can answer,
+    /// one per decision point. Null when the project's documents cannot be read;
+    /// a single unreadable Dossier lands in <paramref name="unreadable"/>. A GET passes
+    /// <paramref name="published"/> to read the published Wiki snapshot without Git.
+    /// </summary>
+    internal IReadOnlyList<(WorkbenchListItem Workbench, DecisionDeskDetail Detail)>? OpenDossierQuestions(
+        HttpContext context, ProjectRecord project, ICollection<string> unreadable, CancellationToken ct,
+        bool published = false)
+    {
+        Func<string, WorkbenchDocument?> read = id => docs.ReadDecisionWorkbench(project, id);
+        WorkbenchCatalogue? catalogue;
+        if (published)
+        {
+            if (docs.PublishedDecisionWorkbenches(project) is not { } snapshot) return null;
+            (catalogue, read) = snapshot;
+        }
+        else
+        {
+            catalogue = docs.ListDecisionWorkbenches(project);
+        }
+        if (catalogue is null) return null;
+        var questions = new List<(WorkbenchListItem, DecisionDeskDetail)>();
+        foreach (var workbench in catalogue.Items.Where(item => item.Status == "decision-pending" && item.OpenDecisionCount > 0))
+        {
+            ct.ThrowIfCancellationRequested();
+            var document = read(workbench.Id);
+            if (document is null)
+            {
+                unreadable.Add(workbench.Id);
+                continue;
+            }
+            var points = WorkbenchDecisionPointCounter.Points(document.Html, includeDecided: false);
+            IEnumerable<string?> pointIds = points.Count == 0 ? [null] : points.Select(point => point.Id);
+            foreach (var pointId in pointIds)
+            {
+                var detail = ReadDossier(context, new(DossierOccurrence(workbench.Id, pointId), "dossier", workbench.Id,
+                    project.Id, DecisionId: pointId), project, document);
+                if (detail is { DueState: "pending" or "review-due", PermittedActions.Count: > 0 })
+                    questions.Add((workbench, detail));
+            }
+        }
+        return questions;
+    }
+
     private static string? Question(WorkbenchDecisionPoint point) => FirstText(
         point.Element.QuerySelector("[data-decision-question]")?.TextContent,
         point.Element.QuerySelector("legend,h1,h2,h3,h4,h5,h6")?.TextContent,

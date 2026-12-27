@@ -18,7 +18,7 @@ export function availableTaskPanes(info: TaskInfo): readonly TaskDetailPane[] {
  * and phase: a concept that waits for its review (in Human review, owner
  * decision E3) opens on Concept, a live run on Runs, a coding card in Human
  * review on Brief, whose Overview holds the acceptance grounds and next steps
- * the decision rests on, an escalated card or one with a result on Result,
+ * the decision rests on, an escalated card on Review,
  * everything else on Brief.
  */
 export function defaultTaskPane(detail: Pick<TaskDetail, 'info' | 'statusMarkdown'>): TaskDetailPane {
@@ -26,7 +26,7 @@ export function defaultTaskPane(detail: Pick<TaskDetail, 'info' | 'statusMarkdow
   if (awaitsConceptReview(info) || (showsConceptTab(info) && info.state === TaskState.HumanReview)) return 'concept';
   if (info.state === TaskState.Progress) return 'runs';
   if (info.state === TaskState.HumanReview) return 'brief';
-  if (detail.statusMarkdown || info.state === TaskState.Escalated) return 'result';
+  if (info.state === TaskState.Escalated) return 'review';
   return 'brief';
 }
 

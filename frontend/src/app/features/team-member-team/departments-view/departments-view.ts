@@ -8,6 +8,7 @@ import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { teamMemberWakeLabels, type DepartmentStatus, type TeamMemberReport, type TeamMemberWake } from '../team-member-team-view/team-member-team.model';
 import { DepartmentSeriesComponent } from '../department-series/department-series';
+import { teamMemberReasonLabel } from '../team-member-reasons';
 
 export interface DepartmentRow {
   projectId: string;
@@ -38,8 +39,7 @@ export class DepartmentsViewComponent {
   protected readonly wakeLabels = teamMemberWakeLabels;
   protected readonly trendArrows = { up: '↑', flat: '→', down: '↓' } as const;
   protected readonly statusTones = statusTones;
-  protected readonly stubLabel = (reason: string): string => reason === 'workspace-quota-warning'
-    ? 'Workspace quota warning' : reason;
+  protected readonly stubLabel = teamMemberReasonLabel;
   protected readonly rows = signal<Partial<Record<string, WorkspaceRows>>>({});
   protected readonly displayRows = computed(() => this.workspaceRows() ?? this.rows());
   protected readonly projects = computed(() => this.workspaces().flatMap(workspace => {

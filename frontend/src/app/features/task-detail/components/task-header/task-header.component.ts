@@ -5,6 +5,7 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { cardShortVersion } from '../../../../models/card-short-version';
 import type { TaskInfo } from '../../../../models/task.model';
 import { laneTone as laneToneFor } from '../../../../models/lane-presentation';
 import {
@@ -59,6 +60,7 @@ export interface TaskRunControl {
 })
 export class TaskHeaderComponent {
   readonly info = input.required<TaskInfo>();
+  readonly shortVersion = computed(() => cardShortVersion(this.info()));
   /** Pager, lane choice and triage cluster; null renders the identity rows only. */
   readonly toolbar = input<TaskToolbar | null>(null);
   readonly mutationsBlocked = input(false);

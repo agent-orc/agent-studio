@@ -125,9 +125,18 @@ internal static class GatesRegistration
 
         // AGT-3009: a red merge gate is classified (environment, product, integration
         // branch, undecidable) and routed by the delivery-chain reconciler before it may
-        // park. The fingerprint counter is the Task Server store the cause breaker reads.
-        registrations.AddSingleton<IGateFailureFingerprintCounter,
-            TaskServerGateFailureFingerprintCounter>();
+        // park. The fingerprint counter is the Task Server store the cause breaker reads;
+        // without a standalone Task Server it is the local store (AGT-5420).
+        if (TaskServerPlaneProxy.IsConfigured(hostConfiguration))
+            registrations.AddSingleton<IGateFailureFingerprintCounter,
+                TaskServerGateFailureFingerprintCounter>();
+        else
+        {
+            registrations.AddSingleton<FailureFingerprintStore>();
+            registrations.AddSingleton<LocalFailureFingerprints>();
+            registrations.AddSingleton<IGateFailureFingerprintCounter,
+                LocalGateFailureFingerprintCounter>();
+        }
         registrations.AddSingleton<GateFailureRouter>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1140, () => registrations.AddHostedService<GateEnvironmentRetryHostedService>());

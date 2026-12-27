@@ -790,6 +790,15 @@ public class ProjectDocsService
     internal WorkbenchDocument? ReadDecisionWorkbench(ProjectRecord project, string id)
         => _workbenches?.ReadForDecisionDesk(project, id, _wikiContentCache.TryGetPublished(project.Id));
 
+    /// <summary>
+    /// AGT-5395: the Dossiers of the published Wiki snapshot and a reader for their documents. It starts
+    /// no Git and fills no cache, so a GET can use it. Null while the project has no published snapshot.
+    /// </summary>
+    internal (WorkbenchCatalogue Catalogue, Func<string, WorkbenchDocument?> Read)? PublishedDecisionWorkbenches(ProjectRecord project)
+        => _workbenches is { } workbenches && _wikiContentCache.TryGetPublished(project.Id) is { Workbenches: { } catalogue } snapshot
+            ? (catalogue, id => workbenches.ReadFromSource(project.DisplayName, id, snapshot.Source, catalogue, readWorkingTreeStatus: false))
+            : null;
+
     /// <summary>Formats a cache token as a quoted strong HTTP entity tag.</summary>
     // The token can carry arbitrary bytes (the tree source key joins its parts
     // with U+001F); a raw token in the ETag header throws in Kestrel. Hashing

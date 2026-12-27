@@ -9,6 +9,7 @@ import { MOBILE_MENU, type MobileMenu } from '../../kit/mobile-menu';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
+import { DecideListService } from '../../services/decide-list.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { MobileMenuComponent } from '../mobile-menu/mobile-menu';
 
@@ -46,6 +47,8 @@ export class MobileRootComponent implements MobileMenu {
   private shownPath: string | null = null;
 
   constructor() {
+    // The Decide tab shows its count on every page.
+    void inject(DecideListService).load();
     effect(() => {
       const page = this.activePage();
       this.route.route();

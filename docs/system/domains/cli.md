@@ -193,7 +193,10 @@ launches a command is work, including when its script waits internally.
 - In the networked profile, coding and review execution hosts claim a single Task Server
   probe lease per provider subscription and read Claude `/usage` or Codex
   `/status` locally. The host sends only parsed windows and a digest of the
-  account identity. Task Server caches one reading for 600 seconds per digest;
+  account identity. Task Server caches one reading per digest. It counts for
+  admission for 600 seconds, or 2,700 seconds while every window reports less
+  than 70 percent. A failed read keeps the last good reading valid and only adds
+  `probeFailedAt`, `probeError` and `probeFailedHostId`;
   another healthy signed-in host may claim after a failed read, an expired
   probe lease, or the original host's capability becoming stale. Studio imports
   those readings into `QuotaService`, which keeps plausibility, history, alarms,

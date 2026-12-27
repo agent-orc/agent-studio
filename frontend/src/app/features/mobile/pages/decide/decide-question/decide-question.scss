@@ -1,0 +1,77 @@
+// The page fills the scroll area of the phone root.
+:host {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.m-question:focus-visible { outline: none; }
+
+.decide-options {
+  display: grid;
+  gap: var(--studio-spacing-3);
+
+  .m-option {
+    cursor: pointer;
+
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+    &:disabled { cursor: not-allowed; }
+    &:disabled:not([aria-checked='true']) { opacity: 0.55; }
+  }
+}
+
+.decide-instruction {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  font-weight: 600;
+  color: var(--studio-fg-strong);
+
+  textarea {
+    width: 100%;
+    padding: var(--studio-spacing-3);
+    border: 1px solid var(--studio-border-strong);
+    border-radius: var(--studio-mobile-radius);
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg);
+    font: inherit;
+    font-weight: 400;
+    resize: vertical;
+
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+  }
+}
+
+// A row that opens something: the whole row is the control.
+.decide-row {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--studio-fg-muted);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+
+.decide-facts {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  margin: 0;
+
+  dt { font-size: var(--studio-mobile-small); color: var(--studio-fg-muted); }
+  dd { margin: 0; color: var(--studio-fg); overflow-wrap: anywhere; }
+}
+
+.decide-request {
+  margin: 0;
+  padding: var(--studio-spacing-3);
+  max-height: 40dvh;
+  overflow: auto;
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-elevated);
+  font-size: var(--studio-mobile-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

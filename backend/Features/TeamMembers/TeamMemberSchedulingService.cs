@@ -303,7 +303,7 @@ public sealed partial class TeamMemberSchedulingService
         long? workspaceLimit, IReadOnlyList<TeamMemberActivationV1> activations,
         IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> triggers,
         Func<TeamMemberActivationV1, TeamMemberAdmissionFacts> facts,
-        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false)
+        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false, IReadOnlySet<string>? formerLeadSessions = null)
     {
         lock (_gate)
         {
@@ -314,16 +314,19 @@ public sealed partial class TeamMemberSchedulingService
             for (var n = 0; !retryWaitingOnly && n < receipts.Count; n++)
             {
                 var claimed = receipts[n];
+                if (EndsForLeadChange(claimed, formerLeadSessions))
+                {
+                    receipts[n] = EndUnstarted(claimed, TeamMemberClaimSkip.GoalLeadChanged,
+                        TeamMemberClaimSkip.GoalLeadChanged, now);
+                    state = AppendRunEvent(state, receipts[n], TeamMemberClaimSkip.LogKind, now,
+                        reason: TeamMemberClaimSkip.GoalLeadChanged);
+                    changed.Add(receipts[n]);
+                    continue;
+                }
                 if (claimed.State == TeamMemberOccurrenceStates.Admitted &&
                     !CanClaimBefore(claimed, now))
                 {
-                    receipts[n] = claimed with { State = TeamMemberOccurrenceStates.Failed,
-                        Reason = "runner-lease-unclaimed",
-                        ReservedTokens = 0,
-                        UsageMetered = claimed.ReservedTokens > 0 ? null : claimed.UsageMetered,
-                        NoCalls = [.. claimed.NoCalls,
-                            new TeamMemberNoCallAttempt(now, "runner-lease-unclaimed")],
-                        LastNoCallAtUtc = now };
+                    receipts[n] = EndUnclaimed(claimed, now);
                     if (claimed.Reason == "dispatch.recut.text" && claimed.TriggerKinds.Count != 0)
                         state = AppendRunEvent(state, receipts[n], "run-end", now);
                     changed.Add(receipts[n]);

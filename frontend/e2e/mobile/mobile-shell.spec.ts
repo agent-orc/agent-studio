@@ -56,6 +56,7 @@ async function mockBackend(page: Page, options: { networked?: boolean } = {}): P
   await page.route('**/update/status', route => json(route, { phase: 'idle', isRunning: false, behindBy: 0 }));
   await page.route('**/api/**', route => json(route, []));
   await stubMockedStudioSession(page, { auth: !options.networked });
+  await page.route('**/api/operator/attention/brief', route => json(route, { counts: { questions: 0, accept: 0, stuck: 0 }, items: [], unread: 0 }));
   await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
   // The desktop reads these as objects when "Open the full Studio" or "/" starts it.
@@ -114,7 +115,7 @@ for (const phone of PHONES) {
       for (const { id, title } of PAGES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
-        await expect(page.getByText('This page is being built.')).toBeVisible();
+        await expect(page.getByText(id === 'decide' ? 'No question waits for you.' : 'This page is being built.')).toBeVisible();
         await expect(page.getByTestId(`mobile-tab-${id}`)).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('app-shell')).toHaveCount(0);
         await expectNoHorizontalOverflow(page, `#/m/${id}`);

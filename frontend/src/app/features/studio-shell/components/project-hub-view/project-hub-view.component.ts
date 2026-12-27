@@ -72,9 +72,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'workflow',
   'prompts',
   'settings',
-  // Settings tree sub-pages render the same real settings panel.
-  'settings-defaults',
-  'settings-overrides',
   'orchestrator',
   'ownership-routing',
 ]);
@@ -174,13 +171,14 @@ export class ProjectHubViewComponent {
   }
 
   hasCustomPanel(rail: ProjectRailKey): boolean {
+    if (this.isSettingsRail(rail)) return true;
     if (rail === 'project-graph') return true;
     return RAILS_WITH_CUSTOM_PANEL.has(rail);
   }
 
   /** Settings and its tree sub-pages all render the one real settings panel. */
   isSettingsRail(rail: ProjectRailKey): boolean {
-    return rail === 'settings' || rail === 'settings-defaults' || rail === 'settings-overrides';
+    return rail === 'settings' || rail.startsWith('settings/');
   }
 
   setRail(requested: ProjectRailKey): void {

@@ -20,7 +20,8 @@ export const STATUS_TONE_ICONS: Readonly<Record<StatusTone, StudioIconName>> = {
  * tinted from the `--studio-status-*` tokens. The icon is decorative
  * (`aria-hidden`); the label is the accessible text. An optional `detail`
  * becomes a tooltip and makes the indicator focusable so keyboard users can
- * read it too. `compact` drops the tinted chip for dense rows and tables.
+ * read it too. Without `wrap` the label stays on one line; when it is cut off,
+ * the tooltip shows the full text. `compact` drops the tinted chip for dense rows and tables.
  *
  *   <app-status-indicator tone="success" label="Connected" />
  *

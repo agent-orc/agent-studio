@@ -8,7 +8,7 @@ import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
-import { briefFindingLines, checkedSummary, readAttempts } from './card-ops.mjs';
+import { briefFindingLines, checkedShortVersion, checkedSummary, readAttempts } from './card-ops.mjs';
 import { cardLink } from './card-link.mjs';
 
 const enc = encodeURIComponent;
@@ -321,7 +321,7 @@ const CREATE_RETRIES = 2;
 const CREATION_SOURCE = 'operator-agent';
 const RELATIONS = ['dependsOn', 'relatedTo'];
 // The fields of a card in a create file; any other name is refused before the first card exists.
-const CARD_FIELDS = new Set(['id', 'title', 'project', 'mode', 'type', 'level', 'cli', 'model', 'prompt', 'summary', ...RELATIONS]);
+const CARD_FIELDS = new Set(['id', 'title', 'project', 'mode', 'type', 'level', 'cli', 'model', 'prompt', 'summary', 'shortVersion', ...RELATIONS]);
 
 function validateCards(input) {
   const cards = Array.isArray(input) ? input : input?.cards;
@@ -346,6 +346,7 @@ function validateCards(input) {
     for (const relation of RELATIONS)
       if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
         throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
+    if (card.shortVersion !== undefined) card.shortVersion = checkedShortVersion(card.shortVersion);
     if (card.summary !== undefined) {
       if (typeof card.summary !== 'string') throw usage('invalid-summary', `${card.localId}: summary must be a string.`);
       card.summary = checkedSummary(card.summary);
@@ -439,7 +440,7 @@ async function postCard(ctx, body, project, taken) {
 function createBody(fields, watchPath, targetState) {
   return {
     id: fields.id, title: fields.title, watchPath, targetState, mode: fields.mode, taskType: fields.type ?? 'chore',
-    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary,
+    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary, shortVersion: fields.shortVersion,
     ...(fields.cli ? { agent: fields.cli, cliType: fields.cli } : {}),
     creationSource: CREATION_SOURCE, createdBy: 'studio-op',
   };
@@ -500,7 +501,8 @@ async function createOne(ctx, options) {
   // card goes to the readable project's resolved watch path. A card with dependencies reaches
   // Ready only after its edges exist.
   const made = await postCard(ctx, createBody({ id: options.id, title, type: options.type, cli: options.cli, mode: options.mode,
-    model: options.model, level: options.thinking, prompt, summary: shortSummary }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
+    model: options.model, level: options.thinking, prompt, summary: shortSummary,
+    shortVersion: options.shortVersion === undefined ? undefined : checkedShortVersion(options.shortVersion) }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
   try {
     if (dependsOn.length) {
       await dependencies(ctx, made.key, dependsOn, target.name);
@@ -583,6 +585,12 @@ async function whyReview(ctx, key, card) {
     observedAt: item.observedAt, reason: item.placement.detail,
   }));
   reasons.push(...placements);
+  // AGT-5431: a machine that waits for memory refuses every queued review alike.
+  if (card.phase !== 'integrating' && !['reviewing', 'integration'].includes(card.liveStatus?.queue?.state)) {
+    const holds = (queue.lastEmptyReviewClaims ?? []).filter(item => item.reason === 'host-start-memory' && item.detail)
+      .map(item => ({ class: 'admission', code: item.reason, executorId: item.executorId, observedAt: item.observedAt, reason: item.detail }));
+    reasons.push(...holds.filter((hold, index) => holds.findIndex(other => other.reason === hold.reason) === index));
+  }
   if (queue.unclaimableReason && sameKey(queue.oldestPendingTaskKey, keyOf(card)))
     reasons.push({ class: 'unclaimable', code: queue.unclaimableReason, attemptId: queue.oldestPendingAttemptId,
       reason: (queue.unclaimableMissingCapabilities ?? []).join(', ') || queue.unclaimableReason });
@@ -850,13 +858,13 @@ export function workingSetCommands(existing) {
       const answer = await cardWrite(ctx, key, options.project, 'POST', '/move', { targetState: '6-completed', operatorOverride: true, reason });
       return result({ key, answer }, `Accepted ${key}: ${reason}`);
     }, { project: 'string' }),
-    create: command('Create a card (--project, --title; in Ready with --ready; --summary sets its short summary), or every card of a JSON file: create FILE.',
+    create: command('Create a card (--project, --title; in Ready with --ready; --summary and --short-version set reader text), or every card of a JSON file: create FILE.',
       (ctx, args, options) => {
         if (!args.length) return createOne(ctx, options);
         if (args.length !== 1) throw usage('unexpected-argument', 'create FILE');
         return createCards(ctx, args[0]);
       }, { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string' }),
+        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string', shortVersion: 'string' }),
     quota: command('Subscription usage percent and reset times.', async ctx => {
       const { quota = [] } = await ctx.client.request('GET', '/api/operator/capacity');
       const subscriptions = quota.flatMap(item => {

@@ -42,13 +42,35 @@ public sealed record PostMergeTrainEntry
     public required int Position { get; init; }
     public required IReadOnlyList<string> Members { get; init; }
     public required string BaseSha { get; init; }
-    /// <summary>The tree this card's own integration merge must reproduce to reuse <see cref="CompiledSha"/>.</summary>
+    /// <summary>
+    /// The tree <see cref="CompiledSha"/> proves for this card. Its own merge reuses the
+    /// compile when it has this tree or differs from it only in added or modified documents.
+    /// </summary>
     public string? MergedTreeSha { get; init; }
     /// <summary>The train tip whose green compile covers this card.</summary>
     public string? CompiledSha { get; init; }
     public string Reason { get; init; } = "";
+    /// <summary>Compiles the train ran; 0 when it changed only documents and ran none.</summary>
     public int CompileCount { get; init; }
     public DateTimeOffset PlannedAtUtc { get; init; }
+}
+
+/// <summary>Whether a train entry proves a tree, and why.</summary>
+/// <param name="DocumentsChanged">Documents that differ from the planned tree; 0 when the trees are equal.</param>
+public sealed record PostMergeTrainProof(bool Proven, string Reason, int DocumentsChanged)
+{
+    public static PostMergeTrainProof No(string reason) => new(false, reason, 0);
+
+    /// <summary>
+    /// The number of changed files when every one is an added or modified
+    /// document, otherwise null. A deleted document counts as code because some
+    /// documents are embedded in assemblies. An unknown or empty change set is
+    /// never documents only.
+    /// </summary>
+    public static int? DocumentsOnly(IReadOnlyList<GitPathChange>? changes)
+        => changes is { Count: > 0 }
+            && changes.All(change => change.Status is "A" or "M" && DocsOnlyDeliveryPolicy.IsDocsPath(change.Path))
+            ? changes.Count : null;
 }
 
 /// <summary>The outcome of one train: an entry per member and every compile it ran.</summary>

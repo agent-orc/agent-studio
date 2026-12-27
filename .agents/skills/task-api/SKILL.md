@@ -306,7 +306,8 @@ Notes:
 - The call is reversible and idempotent in effect; each call appends one
   `task_released` timeline event with the acting `X-Client-Id`, so send a real
   identity rather than a shared one when the audit trail matters.
-- Operators do not need this endpoint: the task detail's References section has
+- Operators do not need this endpoint: Needs you lists every pending release
+  with a **Release** button, the task detail's References section has
   a **Release for dependents** action on the target and an inline **Release**
   on the dependent, and the board filter panel has a **Waiting for release**
   facet. Use the API for scripted release steps and bulk work.

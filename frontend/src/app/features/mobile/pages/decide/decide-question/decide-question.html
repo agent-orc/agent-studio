@@ -1,0 +1,109 @@
+<div class="m-page" data-testid="decide-question">
+  <div class="m-top">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="back()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span data-testid="decide-place">{{ place() }}</span>
+    <button type="button" class="m-icon-button" aria-label="More" aria-haspopup="dialog" data-testid="mobile-menu-button" (click)="menu?.open()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="m-icon-dots" d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+    </button>
+  </div>
+  @if (steps().length > 0) {
+    <div class="m-steps" aria-hidden="true">@for (step of steps(); track step.id) { <i [class.done]="step.done"></i> }</div>
+  }
+
+  @switch (state()) {
+    @case ('ready') {
+      @if (question(); as question) {
+        @if (notice(); as notice) { <p class="m-card m-card--warning" role="alert" data-testid="decide-notice">{{ notice }}</p> }
+        <h1 #heading class="m-question" tabindex="-1" data-testid="decide-title">{{ question.title }}</h1>
+        @if (question.text) { <p data-testid="decide-text">{{ question.text }}</p> }
+        <p class="m-meta" data-testid="decide-meta">{{ meta() }}</p>
+        @if (question.kind === 'delivery') { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
+        @if (blocked(); as blocked) { <p class="m-card m-card--warning" data-testid="decide-blocked">{{ blocked }}</p> }
+        @if (question.options.length > 0) {
+          <div class="decide-options" [attr.role]="question.multiple ? 'group' : 'radiogroup'" aria-label="Your answer" appRovingFocus>
+            @for (option of question.options; track option.id) {
+              <button type="button" class="m-option" data-roving-item [attr.role]="question.multiple ? 'checkbox' : 'radio'"
+                      [attr.aria-checked]="selected().includes(option.id)" [disabled]="option.disabled || busy() || !!undo()"
+                      [attr.data-testid]="'decide-option-' + option.id" (click)="choose(option)">
+                <span class="ring" aria-hidden="true"></span><b>{{ option.label }}</b>
+                @if (option.recommended || option.text) {
+                  <p>@if (option.recommended) { <em>Recommended.</em> } {{ option.text }}</p>
+                }
+              </button>
+            }
+          </div>
+        }
+        @if (asksInstruction()) {
+          <label class="decide-instruction">What should happen next?
+            <textarea rows="4" maxlength="4000" data-testid="decide-instruction" [value]="instruction()" [disabled]="busy() || !!undo()"
+                      (input)="instruction.set($any($event.target).value)"></textarea>
+          </label>
+        }
+        <div class="m-list">
+          <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-details" (click)="detailsOpen.set(true)">
+            <div><h3>More details</h3></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </button>
+          @if (question.fileCount > 0) {
+            <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-proof" (click)="proofOpen.set(true)">
+              <div><h3>Proof</h3></div><p>{{ proofText(question) }}</p>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </button>
+          }
+        </div>
+      }
+    }
+    @case ('gone') { <app-mobile-state kind="empty" message="This question is already answered." /> }
+    @default { <app-mobile-state [kind]="$any(state())" (retry)="reload()" /> }
+  }
+</div>
+
+@if (undo(); as undo) {
+  <app-mobile-undo [message]="undo.message" [send]="undo.send" (undone)="this.undo.set(null)" />
+} @else if (state() === 'ready') {
+  <div class="m-actions">
+    @if (question()?.kind === 'elsewhere') {
+      <a class="btn btn--primary" href="#/decisions" data-testid="decide-full-studio">Open in the full Studio</a>
+    } @else {
+      <button type="button" class="btn btn--primary" data-testid="decide-answer" [disabled]="!canAnswer()"
+              [appPendingButton]="busy()" pendingLabel="Sending…" (click)="answer()">{{ action() }}</button>
+    }
+    <button type="button" class="btn btn--ghost" data-testid="decide-later" [disabled]="busy()" (click)="later()">Later</button>
+  </div>
+} @else if (state() === 'gone') {
+  <div class="m-actions"><button type="button" class="btn btn--primary" data-testid="decide-next" (click)="later()">Next</button></div>
+}
+
+<app-mobile-sheet label="More details" [(open)]="detailsOpen">
+  <h2 class="m-question">More details</h2>
+  <dl class="decide-facts" data-testid="decide-facts">
+    @for (fact of question()?.facts ?? []; track fact.label) { <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
+  </dl>
+  @if (question()?.request; as request) { <pre class="decide-request" tabindex="0" aria-label="The exact request">{{ request }}</pre> }
+  <button type="button" class="btn" (click)="detailsOpen.set(false)">Close</button>
+</app-mobile-sheet>
+
+<app-mobile-sheet label="Proof" [(open)]="proofOpen">
+  <h2 class="m-question">Proof</h2>
+  <div class="m-list" data-testid="decide-files">
+    @for (file of question()?.files ?? []; track file.href) {
+      <a class="m-row decide-row" [href]="file.href" target="_blank" rel="noopener">
+        <div><h3>{{ file.name }}</h3></div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </a>
+    }
+  </div>
+  @if ((question()?.fileCount ?? 0) > (question()?.files ?? []).length) {
+    <p class="m-meta">The full Studio shows all {{ question()?.fileCount }} files.</p>
+  }
+</app-mobile-sheet>
+
+<app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
+  @if (factor()) {
+    <h2 class="m-question">Confirm it is you</h2>
+    <p>This answer needs your second factor. It is sent right after that.</p>
+    <app-owner-step-up class="decide-factor" codeLabel="Confirm" inputTestId="decide-factor-code" (verified)="verified()" />
+  }
+</app-mobile-sheet>

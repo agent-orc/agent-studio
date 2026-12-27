@@ -5,6 +5,7 @@ let nextTooltipId = 0;
 
 @Directive({
   selector: '[appTooltip]',
+  exportAs: 'appTooltip',
   standalone: true,
   host: {
     '(mouseenter)': 'scheduleShow()',
@@ -18,6 +19,8 @@ export class AppTooltipDirective implements OnDestroy {
   readonly appTooltip = input<string | null>(null);
   readonly appTooltipTestId = input<string | null>(null);
   readonly appTooltipDelay = input(300);
+  /** Element whose text the tooltip shows first while that text is cut off. */
+  readonly appTooltipOverflow = input<HTMLElement | null>(null);
   readonly appTooltipLinks = input<readonly { label: string; href: string }[]>([]);
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -30,7 +33,7 @@ export class AppTooltipDirective implements OnDestroy {
   scheduleShow(): void {
     this.cancelShow();
     this.cancelHide();
-    if (!this.appTooltip()?.trim()) return;
+    if (!this.content()) return;
     const delay = Math.max(0, this.appTooltipDelay());
     if (delay === 0) {
       this.show();
@@ -59,9 +62,16 @@ export class AppTooltipDirective implements OnDestroy {
     this.hide();
   }
 
+  /** Measured on demand, so a label needs no observer to follow its width. */
+  private content(): string {
+    const label = this.appTooltipOverflow();
+    const cutOff = label && label.scrollWidth > label.clientWidth ? label.textContent?.trim() : '';
+    return [cutOff, this.appTooltip()?.trim()].filter(Boolean).join('\n');
+  }
+
   private show(): void {
     this.showTimer = null;
-    const content = this.appTooltip()?.trim();
+    const content = this.content();
     if (!content || this.overlay) return;
 
     const overlay = this.document.createElement('div');
