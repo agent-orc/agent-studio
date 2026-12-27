@@ -31,10 +31,20 @@ describe('MobileSheetComponent', () => {
     vi.restoreAllMocks();
   });
 
+  async function waitForSheet(expectState: () => void): Promise<void> {
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expectState();
+    }, { timeout: 10_000 });
+  }
+
+  /** Opens the sheet and waits until it has taken the focus, its last step. */
   async function openSheet(): Promise<void> {
     fixture.componentInstance.open.set(true);
-    await fixture.whenStable();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await waitForSheet(() => {
+      expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+      expect(document.activeElement?.id).toBe('first');
+    });
   }
 
   it('opens as a dialog with a history entry and focuses its first control', async () => {
@@ -49,8 +59,10 @@ describe('MobileSheetComponent', () => {
     await openSheet();
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
     root.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await fixture.whenStable();
-    expect(fixture.componentInstance.open()).toBe(false);
+    await waitForSheet(() => {
+      expect(fixture.componentInstance.open()).toBe(false);
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+    });
     expect(back).toHaveBeenCalledOnce();
   });
 
@@ -58,16 +70,20 @@ describe('MobileSheetComponent', () => {
     await openSheet();
     vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
     root.querySelector<HTMLButtonElement>('[data-testid="mobile-sheet-backdrop"]')!.click();
-    await fixture.whenStable();
-    expect(fixture.componentInstance.open()).toBe(false);
+    await waitForSheet(() => {
+      expect(fixture.componentInstance.open()).toBe(false);
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+    });
   });
 
   it('closes when the browser goes back', async () => {
     await openSheet();
     window.history.replaceState(null, '', window.location.href);
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await fixture.whenStable();
-    expect(fixture.componentInstance.open()).toBe(false);
+    await waitForSheet(() => {
+      expect(fixture.componentInstance.open()).toBe(false);
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+    });
   });
 
   it('keeps the focus inside', async () => {
