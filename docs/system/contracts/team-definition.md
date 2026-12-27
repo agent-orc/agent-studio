@@ -224,8 +224,20 @@ Failed build/test or batch gates, missing integration of a code delivery,
 and owner-kept kinds exclude the card. The same conditions are checked
 again before an effect, together with the delivery revision and current
 published delegation. Both verdicts are required, even if a member rates
-the decision as routine. A split or unavailable verdict stays with the
-Owner, irrespective of the team's ordinary dispute relations.
+the decision as routine. A split stays with the Owner, irrespective of the
+team's ordinary dispute relations, and nobody is asked again.
+
+A missing verdict keeps the decision open. The next pass of the acceptance
+rail asks only for the missing verdict. A verdict already given stays and
+is not shown to the other member. A refusal for capacity or quota does not
+count as an attempt. A failed call, a timeout or an invalid answer counts.
+After three of them for one member the decision goes to the Owner with the
+last reason. The card timeline and the decision record name the member,
+the reason and the time, for example "Jordan: no verdict yet, no Claude
+account with a current usage reading". Passes with the same reason update
+the time on the record entry and add no card timeline row. A new delivery
+revision closes the open decision and starts a new one. Decisions already
+closed for a missing verdict before this rule stay with the Owner.
 
 In Act, agreement on accept applies the existing completion admission with
 a written reason and actor `team-member:<instanceId>`. Agreement on reject
