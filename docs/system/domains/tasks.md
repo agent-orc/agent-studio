@@ -2515,8 +2515,9 @@ a blocker clears belong to AGT-5160.
 
 #### Pending releases (AGT-5389)
 
-A dependency with `releaseGate: true` stays closed until a person releases the
-finished card. Needs you shows one `release.pending` item for each card that is
+A dependency with `releaseGate: true` stays closed until the finished card is
+released, by a person or by the [green deploy rule](#release-after-a-green-deploy-agt-5469)
+where the Owner switched it on. Needs you shows one `release.pending` item for each card that is
 in Completed or Archive, is not released, and holds back at least one open card.
 Completion still releases nothing, and who may release has not changed.
 
@@ -2539,6 +2540,9 @@ the start of the longest wait as `observedAt`, and `pendingRelease` with:
   release frees directly, and those in Ready. They include left-out cards.
 - `canRelease`: whether the reader may release. It is always false for tokens.
   The release route checks the right again.
+- `policyHold`: one sentence that names the condition the green deploy rule still
+  misses, or `null` while the project setting is off. Needs you shows it as
+  **Not released automatically**.
 
 A wait starts at the later of two times: when the waiting card entered its lane,
 or when the finished card was completed. For an archived card the completion
@@ -2554,6 +2558,68 @@ reopened or when no open card waits for the release any more.
 A waiting card in Ready names the finished card, and **Show release of KEY**
 opens the item. If the session has no such item, the finished card opens
 instead. The release controls in the Relations tab are unchanged.
+
+##### Release after a green deploy (AGT-5469)
+
+The project setting **Release finished cards after a green deploy** is off by
+default. It stands beside Automatic acceptance under Settings, Review and
+integration. `GET /api/projects/{projectName}/green-deploy-release` returns
+`enabled` and `canEdit`; `PUT` with `{ "enabled": true }` changes it. Only a
+signed-in Owner changes it, in either direction, and each change consumes one
+second factor verified in the last five minutes. Any other person and any token
+gets `403`; an Owner without the factor gets `403 step-up-required`. Each change
+is recorded in the control-plane audit as `project.green-deploy-release.set`.
+
+While it is on, the server releases a card when all of these hold:
+
+- The card is in Completed or Archive, is not released, and at least one open
+  card waits for it through `releaseGate: true`.
+- Production runs the current delivery of the card. The current delivery is the
+  result commit of the review subject, or the verified integration commit of a
+  card that has none. That commit, or the integration commit verified to carry
+  it, must be an ancestor of the production commit. An older delivery of the
+  same card does not count.
+- The latest production deploy finished with outcome `succeeded`. An attempt that
+  stopped before the switch is ignored, because production kept its commit.
+- A full check of exactly the production commit is recorded as green, and no
+  source records a red or unreadable one.
+
+The production commit comes from the
+[deploy records](../../operations/deploy-records.md). For the source project of
+the installation these are the records of the installation itself, and the
+running build must match the last one. For another project they are the records
+of its declared production environments. When a project has several production
+environments or tenants with a record, the card must meet the conditions in each.
+
+These records count as the full check:
+
+| Check in the timeline | Record |
+|---|---|
+| `deploy verification` | The verification step of the installation's deploy chain. A red run the operator accepted stays red. |
+| `nightly post-merge run`, `post-merge run` | A [post-merge receipt](pipeline.md). A run that omitted a suite counts only when it is red. |
+| `batch gate` | The final base verdict of the whole routine suite on that commit. |
+| `pre-main test gate` | The exact-commit receipt of the gate before main, with the full selection. |
+| `release suite` | The verdict of the release suite on the Task Server. |
+
+Anything missing, unreadable, unfinished or red releases nothing. The item in
+Needs you stays, and `policyHold` names the first condition that is not met.
+
+The release goes through the same write as the manual one. Its `task_released`
+row has the actor `policy:green-deploy-release` and the details `policy`,
+`commit`, `check` and `delivery`. If that row cannot be written, the release is
+undone and the next pass tries again.
+
+A person can take the release back as before. Every `task_released` row names the
+current delivery, and the rule decides at most once for each delivery: it stays
+silent until a new delivery of the card is live. A withdrawal from before the
+rows named a delivery holds until the card finishes again.
+
+The rule runs in the sweep that publishes the decision stream, at once after a
+deploy record is written and otherwise at the sweep interval. Recorded checks are
+read again at most once a minute. `GreenDeployReleasePolicy` in the
+[decision library](../contracts/orchestration-decisions.md) decides, and
+`GreenDeployReleases` collects the facts. The rule does not change who may
+release by hand, approves no deploy and starts none.
 
 #### Acceptance candidates (AGT-4290)
 
@@ -3330,13 +3396,15 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   An edge may use `{ "key": "AGT-2050", "releaseGate": true }` to require an
   explicit target-card release after terminal completion. Operators and
   dedicated release steps set that independent flag through
-  `PUT /api/tasks/{id}/release`. Ordinary string edges open when the predecessor
+  `PUT /api/tasks/{id}/release`, and the
+  [green deploy rule](#release-after-a-green-deploy-agt-5469) sets it where the
+  Owner switched it on. Ordinary string edges open when the predecessor
   completes or its current delivery is contained in the successor's target
   branch. A newer pending delivery closes the edge again. Use
   `{ "key": "AGT-2050", "requiresCompletion": true }` to retain the completion
   rule on one edge. Concept and research predecessors use that rule by default.
 - The release flag has an operator affordance on both ends of a gated edge
-  (AGT-2709), because nothing in the lifecycle sets it and a card would
+  (AGT-2709), because completion never sets it and a card would
   otherwise wait for a release screen that did not exist. The detail-view
   References section shows a **Release** row on a terminal (`6-completed` /
   `7-archive`) task that at least one dependent gates on: it renders the current
@@ -3349,7 +3417,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   they are waiting for. Needs you lists every pending release with its waiting
   cards; see [Pending releases](#pending-releases-agt-5389).
 - Every release decision appends one `task_released` timeline event carrying the
-  deciding actor, the new flag value, and the release-gated dependents it moves.
+  deciding actor, the new flag value, the release-gated dependents it moves, and
+  the current delivery of the card.
   Withdrawing a release writes its own row rather than rewriting the grant.
 - Rendered task references resolve through `POST /api/tasks/reference-status`.
   Send `{ "keys": ["AGT-2050", "CAR-2"] }`; keys are trimmed, uppercased,

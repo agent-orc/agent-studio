@@ -2204,36 +2204,68 @@ public partial class TaskMutationService
         return Updated(folderPath);
     }
 
+    private readonly object _releaseGate = new();
+
     /// <summary>
     /// Sets the explicit content-release approval consumed by release-gated
     /// dependsOn edges. Terminal lane movement intentionally does not call this
-    /// method: approval must come from an operator or a dedicated release step.
+    /// method: approval must come from an operator, a dedicated release step, or
+    /// the green-deploy policy the Owner switched on for the project.
     ///
     /// <para>AGT-2709: because nothing else in the lifecycle produces this
     /// decision, it gets its own <c>task_released</c> timeline row carrying the
     /// actor and the release-gated dependents it unblocks. <paramref name="actor"/>
     /// is a <see cref="TimelineActors"/> value; callers that are not an operator
     /// leave it null and the row is attributed to the system.</para>
+    ///
+    /// <para>AGT-5469: every row names the current delivery, so a release that a
+    /// person takes back stays back for that delivery. The green-deploy policy
+    /// passes <paramref name="policy"/>. It writes nothing when the card, its
+    /// delivery or its last release decision changed since the policy decided,
+    /// and it keeps no release that the timeline does not name.</para>
     /// </summary>
-    public bool SetJobReleased(string jobId, bool released, string? watchPath = null, string? actor = null)
+    public bool SetJobReleased(string jobId, bool released, string? watchPath = null, string? actor = null,
+        PolicyRelease? policy = null)
+    {
+        lock (_releaseGate) return WriteReleased(jobId, released, watchPath, actor, policy);
+    }
+
+    private bool WriteReleased(string jobId, bool released, string? watchPath, string? actor, PolicyRelease? policy)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
+        var delivery = CurrentDelivery.Read(info.FolderPath)?.Sha;
+        if (policy is not null && (_timeline is null || info.Released || !WaitsOnEvaluator.IsFulfilledState(info.State)
+                || delivery != policy.Delivery || ReleaseDecision.Last(_timeline, info.FolderPath)?.At != policy.LastDecisionAt))
+            return false;
         if (!TaskJsonFile.UpdateField(info.FolderPath, "released", released, _logger))
             return false;
         var dependents = ReleaseGatedDependentKeys(info);
-        _timeline?.Append(
+        var details = new Dictionary<string, string>
+        {
+            ["released"] = released ? "true" : "false",
+            ["dependents"] = string.Join(", ", dependents),
+        };
+        if (delivery is not null) details["delivery"] = delivery;
+        if (policy is not null)
+        {
+            details["policy"] = AiOperatorDeciders.GreenDeployRelease;
+            details["commit"] = policy.Commit;
+            details["check"] = policy.Check;
+        }
+        var recorded = _timeline?.Append(
             info.FolderPath,
             TimelineEventKinds.TaskReleased,
             string.IsNullOrWhiteSpace(actor) ? TimelineActors.System : actor,
-            summary: released
-                ? "Released for release-gated dependents"
+            summary: policy is not null ? $"Released by the green deploy policy. {policy.Reason}"
+                : released ? "Released for release-gated dependents"
                 : "Release withdrawn from release-gated dependents",
-            details: new()
-            {
-                ["released"] = released ? "true" : "false",
-                ["dependents"] = string.Join(", ", dependents),
-            });
+            details: details) ?? false;
+        if (policy is not null && !recorded)
+        {
+            TaskJsonFile.UpdateField(info.FolderPath, "released", false, _logger);
+            return false;
+        }
         _logger.LogInformation(
             "task-release-set job={JobId} released={Released} dependents={Dependents}",
             jobId, released, dependents.Count);

@@ -190,6 +190,8 @@ public static class TimelineActors
     /// filter chips can tell externally produced results from runner activity.
     /// </summary>
     public const string External = "external";
+    /// <summary>AGT-5469: the project rule that releases a finished card after a green production deploy.</summary>
+    public const string GreenDeployPolicy = "policy:green-deploy-release";
     public static string Human(string email) => string.IsNullOrWhiteSpace(email) ? "human"
         // A caller that passes the request's client id for an operator session
         // already holds the session actor; it never becomes a person.

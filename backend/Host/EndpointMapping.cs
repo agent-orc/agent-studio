@@ -153,6 +153,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
+        app.MapGreenDeployReleaseSettingEndpoints();
         app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();

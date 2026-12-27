@@ -19,7 +19,7 @@ const blocks = {
   repository: ['app-project-basics-card', 'app-project-repository-card', 'app-server-checkout-notice'],
   agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
-  review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
+  review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-green-deploy-release-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
   deploy: ['app-deploy-class-settings', 'app-incident-webhook-settings', 'app-workload-trust-settings', 'app-project-urls-panel'],
 } as const;
 let slug: string;
@@ -221,6 +221,71 @@ test('Owner changes the automatic acceptance setting and daily cap', async ({ pa
   await expect(section).toContainText('You need permission');
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('Owner switches the release after a green deploy on with a second factor', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  let setting = { enabled: false, canEdit: true };
+  let verified = false;
+  const writes: unknown[] = [];
+  await page.route(/\/api\/(?:v1\/studio\/)?auth\/step-up$/, route => {
+    verified = true;
+    return route.fulfill({ json: { verified: true } });
+  });
+  await page.route(/\/api\/projects\/[^/]+\/green-deploy-release$/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+      verified = false;
+      setting = { ...route.request().postDataJSON(), canEdit: true };
+    }
+    await route.fulfill({ json: setting });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/projects/${slug}/settings/review`);
+  const section = page.getByTestId('green-deploy-release-settings');
+  const toggle = section.getByRole('switch', { name: 'Release finished cards after a green deploy' });
+  await expect(toggle).not.toBeChecked();
+  await expect(section.getByTestId('green-deploy-release-save')).toBeDisabled();
+  // The setting stands next to the automatic acceptance.
+  await expect(page.locator('app-acceptance-rail-settings + app-green-deploy-release-settings')).toHaveCount(1);
+  fs.mkdirSync(results, { recursive: true });
+  const capture = async (name: string) => {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+        const box = await section.boundingBox();
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+        await section.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: path.join(results, `${name}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await capture('green-deploy-release-off');
+
+  await toggle.check();
+  await section.getByTestId('green-deploy-release-save').click();
+  await expect(section).toContainText('Verify a second factor to save this change.');
+  expect(setting.enabled).toBe(false);
+  await capture('green-deploy-release-second-factor');
+  await section.getByTestId('green-deploy-release-code').fill('123456');
+  await section.getByRole('button', { name: 'Verify and save' }).click();
+  await expect(section.getByRole('status')).toHaveText('Release setting saved.');
+  await expect(toggle).toBeChecked();
+  expect(writes).toEqual([{ enabled: true }, { enabled: true }]);
+  await capture('green-deploy-release-on');
+
+  setting = { ...setting, canEdit: false };
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeDisabled();
+  await expect(section.getByTestId('green-deploy-release-refusal')).toHaveText('Only the Owner can change this setting, with a verified second factor.');
+  await expect(section.getByRole('button')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });
 
 test('workspace edits are reflected as inherited values on the project', async ({ page }) => {

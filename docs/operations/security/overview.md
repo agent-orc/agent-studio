@@ -168,6 +168,16 @@ that is already allowed to edit that project's checkout.
   authenticator code, recovery code, or passkey assertion. Verification grants
   one session administration action and expires after five minutes. Sign-in
   itself does not grant step-up authority.
+- The project setting **Release finished cards after a green deploy**
+  (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
+  person's release decision, so only an active Owner's Studio session changes
+  it, and every change in either direction consumes one fresh step-up. A
+  project maintainer, an operator agent and every API token are refused with
+  403 `owner-required` or a permission error; an Owner without a step-up gets
+  403 `step-up-required`. The IAM audit records each change as
+  `project.green-deploy-release.set`. The
+  [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
+  describes what the setting releases.
   Disabling a person asks for confirmation and revokes open sessions immediately.
   A correct-password sign-in to a disabled account explains its state. A signed-in
   person with no project access sees a single instruction to ask the owner.
