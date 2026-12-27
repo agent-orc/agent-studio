@@ -57,7 +57,7 @@ This area covers the surfaces an operator works in every day: the board with its
 
 ### Phone view
 
-On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide is ready; Read, Team and Now are being built (AGT-5396 to AGT-5398); the design is in the [phone Dossier](../../mobile-app/index.html).
+On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide and Read are ready; Team and Now are being built (AGT-5397, AGT-5398). The design is in the [phone Dossier](../../mobile-app/index.html).
 
 | Element | Behaviour |
 |---|---|
@@ -69,6 +69,10 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Decide, one question | The question, its short text, how long it waits and what it holds, and the choices with the recommended one first and selected. "More details" and "Proof" open as panels. "Later" goes to the next item |
 | Answering | The answer waits five seconds behind "Undo", is then sent, and the next question follows. Leaving the page sends it at once; if the server refuses it, the list says so. A changed question loads again and is not answered. An answer that needs the second factor asks for it in a panel |
 | Accepting on the phone | Finished work shows review, tests and result pictures. "Accept" is active only when the server permits it; otherwise one sentence says what is missing. "Send back" and a stuck card ask for one instruction |
+| Read, list | Search over titles and first sentences, "Continue reading" with the progress, documents with questions for you, new documents of the last seven days with release pages and reports of team members, then the rest by kind. Older documents appear only in the search |
+| Read, document | "Short" shows the summary and the open questions, "Full" the whole document in one column, "Contents" the headings. Text size in three steps, a progress line and the minutes left. Wide tables and pictures scroll inside themselves |
+| Read, questions | Choose an option and tap "Send 1 answer"; the answer is recorded in the document like on the desktop. A recommendation is only sent when you choose it. A question without options is answered in the full Studio |
+| Read, memory | Place, text size and read marks stay on this device per document; signing out deletes them. An answer that is not sent yet stays on the device too |
 | Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
@@ -126,6 +130,7 @@ Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation
 | `GET /api/tasks/{id}/timeline` | Task timeline events |
 | `POST /api/tasks/{id}/move`, `POST /api/tasks/reorder`, `POST /api/tasks/{id}/move-to-top`, `POST /api/tasks/batch-move` | Lane moves and ordering |
 | `GET /api/tasks/ready-queue` | Ready in dispatch order |
+| `GET /api/workbenches?view=brief` | The small document list of the phone's Read page |
 
 No `scripts/*.sh` targets this area directly; frontend checks run through `scripts/agent-check.sh`.
 

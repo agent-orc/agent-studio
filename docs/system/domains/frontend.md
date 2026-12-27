@@ -366,9 +366,31 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
-- `ConnectionStatusService` reports an outage only for a live socket that was
-  started. The phone view starts none, so the offline guard does not refuse its
-  writes.
+- `ConnectionStatusService` reports an outage only for a live connection that
+  was started and then lost. The phone view starts none, so the offline guard
+  lets its writes through.
+
+#### Read page (AGT-5396)
+
+`pages/read/` shows the list and, at `#/m/read/<project>/<document>`, one
+document. Release pages open at `#/m/read/releases/<project>/<version>`, reports
+of team members at `#/m/read/reports/<workspace>/<report>`.
+
+- `ReadingListStore` reads `GET /api/workbenches?view=brief`, then the release
+  pages of each project and the published reports of the last seven days
+  through their existing routes. A source the person may not read adds nothing.
+- The reader shows the full text in `DossierReportFrameComponent` with its
+  `reading` input: the same sandbox and policy, plus one text size, a 16 px
+  margin, and boxes in which wide tables and pictures scroll
+  (`services/sandboxed-html-reading.ts`). Frame and page exchange messages only:
+  text size and start place in, progress out. Markdown uses `cac-markdown`.
+- Answers go through `DossierDecisionStateStore`, as on the desktop: a draft in
+  the browser, then prepare and confirm with `record-only`. After a conflict the
+  document is read again and the answer stays chosen.
+- `ReadingMemoryStore` keeps segment, place, text size and read mark per document
+  under `atp.studio.mobile.reading.v1`, at most 300 documents.
+  `AuthService.logout` deletes the key; an expired session does not.
+- `frontend/e2e/mobile/mobile-read.spec.ts` covers the page at 390x844 and 360x740.
 
 ## Manual task creation
 

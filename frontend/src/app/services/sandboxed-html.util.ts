@@ -1,4 +1,5 @@
 import type { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
+import { ISOLATED_HTML_READING_CSS, identifyHeadings, isolatedHtmlReadingScript } from './sandboxed-html-reading';
 import { isWorkAppHtml } from './work-app-reference';
 
 /**
@@ -91,6 +92,8 @@ export function buildIsolatedHtmlSrcdoc(
      * Alt+clicks an element, instead of following the click (AGT-5168).
      */
     elementReferences?: boolean;
+    /** Reading mode of the phone reader (AGT-5396), see `sandboxed-html-reading.ts`. */
+    reading?: boolean;
   } = {},
 ): string {
   if (!html) return '';
@@ -139,6 +142,13 @@ export function buildIsolatedHtmlSrcdoc(
     wrapper.head.append(wrapper.importNode(node, true));
   for (const node of Array.from(artifact.body.childNodes))
     wrapper.body.append(wrapper.importNode(node, true));
+
+  if (options.reading) {
+    identifyHeadings(wrapper.body);
+    const style = wrapper.createElement('style');
+    style.textContent = ISOLATED_HTML_READING_CSS;
+    wrapper.body.append(style);
+  }
 
   if (options.colorScheme) {
     wrapper.documentElement.style.colorScheme = options.colorScheme;
@@ -268,6 +278,13 @@ export function buildIsolatedHtmlSrcdoc(
     const decisions = wrapper.createElement('script');
     decisions.textContent = workbenchDecisionBridgeScript();
     wrapper.body.append(decisions);
+  }
+
+  // Last, so it measures the page after the decision controls are in place.
+  if (options.reading) {
+    const reading = wrapper.createElement('script');
+    reading.textContent = isolatedHtmlReadingScript();
+    wrapper.body.append(reading);
   }
 
   return `<!doctype html>${wrapper.documentElement.outerHTML}`;

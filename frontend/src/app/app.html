@@ -4,6 +4,7 @@
     <app-recovery-sign-in-notice />
     <app-public-demo-banner />
     @defer (on immediate) { <app-mobile-root /> }
+    @defer (when confirmDialog.active() !== null) { <app-confirm-dialog /> }
   </div>
 } @else if (auth.studioAllowed() && !noProjectAccess()) {
     <app-recovery-sign-in-notice />
