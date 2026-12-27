@@ -584,7 +584,9 @@ list. These are the groups `questions` and `stuck` of the route above;
 finished work that waits for acceptance sends nothing. The routes need
 `project.read`, like the attention list, and reach only the person's own
 phones. A Viewer can use them. The Product role cannot, because it cannot read
-the attention list. Tokens and runners get `403 person-required`.
+the attention list. Tokens and runners get `403 person-required`. One write can
+end another person's registration: see
+[one registration per endpoint](#one-registration-per-endpoint).
 
 | Route | What it does |
 | --- | --- |
@@ -607,6 +609,20 @@ The first registration needs `endpoint`, `p256dh`, `auth` and `timeZone` (an
 IANA name). `name` defaults to "Phone", `mode` to `question` and `quietTime` to
 22:00 to 07:00, switched on. A later call can send only the fields that change;
 a new endpoint needs its two keys. A person can register ten phones.
+
+<a id="one-registration-per-endpoint"></a>
+**One registration per endpoint.** An endpoint belongs to one browser, so the
+last registration wins. When `PUT .../devices/current` sends an endpoint that
+another session has registered, the server deletes that registration in the same
+write, also when it belongs to another person. The call succeeds as usual and
+does not report the replacement.
+
+- The earlier person gets no more messages on this phone. It is missing from
+  that person's `devices`, and its old `id` answers `404 push-device-not-found`.
+- Nothing moves to the new registration. A session without a phone gets a new
+  `id`, the defaults above for fields it does not send, and a new first
+  comparison. A session that already has a phone keeps its own `id` and settings.
+- The replaced registration does not count toward the ten phones.
 
 A phone in an answer has `id`, `name`, `mode`, `quietTime`, `timeZone`,
 `current` (the phone of this session), `lastSuccess` and `lastError`. The

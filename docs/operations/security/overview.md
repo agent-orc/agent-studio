@@ -1972,9 +1972,12 @@ screen; mode `number` shows only numbers.
 
 **Who gets a message.** The service builds each list with the current role
 bindings of the person, by the same code as the attention list. A registration
-belongs to one browser session. Before each comparison the service deletes the
-registrations whose session or permission ended. `Push:Enabled=false` stops the
-service and answers the routes with 404, and the public demo never has them.
+belongs to one browser session, and an endpoint has one registration: when
+another account registers the same endpoint, the
+[earlier registration is deleted](../operator-api.md#one-registration-per-endpoint).
+Before each comparison the service deletes the registrations whose session or
+permission ended. `Push:Enabled=false` stops the service and answers the
+routes with 404, and the public demo never has them.
 
 ### Operator CLI studio-op (operator agent level OP-8)
 
