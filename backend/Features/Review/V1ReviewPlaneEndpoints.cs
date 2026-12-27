@@ -2673,6 +2673,17 @@ public static class V1ReviewPlaneEndpoints
         api.MapGet("/runs/{runId}/result-handoff", (
             [FromServices] GetRunResultHandoffHandler handler,
             string runId) => handler.Handle(runId));
+
+        api.MapGet("/runs/{runId}/artifacts", (
+            [FromServices] ListRunArtifactsHandler handler,
+            HttpContext context,
+            string runId) => handler.Handle(context, runId));
+
+        api.MapGet("/runs/{runId}/artifacts/{artifactId}/content", (
+            [FromServices] GetRunArtifactContentHandler handler,
+            HttpContext context,
+            string runId,
+            string artifactId) => handler.Handle(context, runId, artifactId));
     }
 
     private static RemoteDeliverySettlementRecord? AdvanceDeliverySettlement(

@@ -203,6 +203,9 @@ case "${PW_E2E_PROFILE:-standard}" in
       export DOTNET_ENVIRONMENT=Testing
       export ASPNETCORE_ENVIRONMENT=Testing
       node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}" --owner-day --state-root "${XDG_DATA_HOME}"
+    elif [[ "${PW_E2E_PROFILE}" == demo ]]; then
+      # AGT-5103: the live second-opinion spec needs three members on Demo Platform.
+      node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}" --opinion-team
     else
       node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}"
     fi

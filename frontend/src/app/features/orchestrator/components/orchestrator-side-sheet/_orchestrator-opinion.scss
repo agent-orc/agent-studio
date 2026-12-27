@@ -1,0 +1,16 @@
+/* AGT-5103: Studio's rules on the library's opinion group (DR-1, DR-23): no
+   coloured left bar and no pill badge. */
+:host ::ng-deep .sheet__conversation .opinion {
+  border-left-width: 1px;
+  border-radius: var(--studio-compat-radius-5);
+}
+
+:host ::ng-deep .sheet__conversation .opinion__badge {
+  border-radius: var(--studio-compat-radius-6);
+}
+
+/* The composer footer holds one more action, so a narrow sheet moves the model
+   selector and Send to a second line instead of past its edge. */
+:host ::ng-deep .sheet__composer .chat__composer-foot {
+  flex-wrap: wrap;
+}

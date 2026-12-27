@@ -168,6 +168,10 @@ public sealed class ChatHandoverTests
         Assert.Equal("This handover offer is no longer open.",
             ChatHandovers.Accept(Card, [From, docs], [user, reply], new("other")).Refusal);
 
+        // AGT-5103: a second opinion runs beside the conversation, so the offer stays open after it.
+        var opinion = later with { Opinion = new(ChatOpinionLink.SecondOpinion, user.Id) };
+        Assert.Equal(offer, ChatHandovers.Accept(Card, [From, docs], [user, reply, opinion], new(reply.Id)).Handover);
+
         var paused = docs with { State = TeamMemberStates.Paused };
         Assert.Equal("@dana-alpha can no longer take over this conversation.",
             ChatHandovers.Accept(Card, [From, paused], [user, reply], new(reply.Id)).Refusal);

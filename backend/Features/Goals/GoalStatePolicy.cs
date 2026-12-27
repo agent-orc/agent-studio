@@ -168,6 +168,19 @@ public static class GoalStatePolicy
             holding.FirstOrDefault(item => item.ContinuesWhen is not null).ContinuesWhen);
     }
 
+    /// <summary>
+    /// The start of the computed state (AGT-5397): the longest open wait, the last progress before a stall, or
+    /// the last change of the stored state. Null while the goal is at risk, because no fact dates that.
+    /// </summary>
+    internal static DateTime? Since(string state, GoalStateFacts facts, DateTime? changedAtUtc, DateTime? waitingSinceUtc) => state switch
+    {
+        GoalSteeringStates.WaitingForOwner => waitingSinceUtc,
+        GoalSteeringStates.AtRisk => null,
+        GoalSteeringStates.Stalled => facts.GoalCards.SelectMany(Progress).Select(step => (DateTime?)step.At)
+            .Append(facts.LastTeamLeadRunAtUtc).Append(changedAtUtc).Where(at => at <= facts.NowUtc).Max(),
+        _ => changedAtUtc,
+    };
+
     /// <summary>Q2: an open decision names the goal or holds a goal card, or a goal card waits for acceptance.</summary>
     private static (GoalStateReason, string?)? WaitingForOwner(GoalStateFacts facts)
     {

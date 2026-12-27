@@ -374,6 +374,17 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
+- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
+  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
+  two details for the workspace selected on this device, else the first one with
+  members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
+  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  `ChatComposerHandoffService.address()` and opens the member's project in the
+  full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
+  dock open until its composer took the text.
+- `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
+  share, lets the link of a card or row cover all of it.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
   lets its writes through.

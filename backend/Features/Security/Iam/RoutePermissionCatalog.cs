@@ -457,7 +457,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy/quota-distribution");
         Add("W", IamPermissions.WorkspaceOperate, "/api/model-selection/policy/provider-preference");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/quota-distribution/moves", "/api/quota-distribution/moves/{}/undo",
-            "/api/quota-distribution/rounds/{}/undo");
+            "/api/quota-distribution/step-moves/{}/undo", "/api/quota-distribution/rounds/{}/undo");
         Add("R", IamPermissions.WorkspaceOperate, "/api/quota-distribution/active",
             "/api/quota-distribution/step-moves", "/api/quota-distribution/allowances", "/api/quota-distribution/rounds",
             "/api/quota-distribution/fit-outcomes");
@@ -544,6 +544,9 @@ public static class RoutePermissionCatalog
             "/api/runner/workbench:{}/{}/orchestrator-chat/proposals/**",
             "/api/runner/project:{}/orchestrator-chat/actions", "/api/runner/task:{}/{}/orchestrator-chat/actions",
             "/api/runner/workbench:{}/{}/orchestrator-chat/actions",
+            // AGT-5103: second opinions; the override also checks for the Owner in its handler.
+            "/api/runner/project:{}/orchestrator-chat/opinions/**", "/api/runner/task:{}/{}/orchestrator-chat/opinions/**",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/opinions/**",
             "/api/orchestrator/**");
 
         // --- Cards ---------------------------------------------------------
