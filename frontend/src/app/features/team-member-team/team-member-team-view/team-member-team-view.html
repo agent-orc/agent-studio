@@ -211,7 +211,7 @@
                 <dt>Punctuality</dt><dd>@if (stats.punctuality.percent === null) { too few decisions } @else { {{ stats.punctuality.percent }}% } ({{ stats.punctuality.numerator }} / {{ stats.punctuality.denominator }} reports due)</dd>
                 <dt>Calibration</dt><dd>{{ stats.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ stats.misses }} recorded</dd></dl>
             </ng-template>
-            <h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
+            <app-team-member-sessions [sessions]="record.sessions ?? []" /><h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
               <article class="team-sheet-window"><h4>{{ window.window }}</h4>
                 <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: window }" />
               </article>

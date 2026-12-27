@@ -50,6 +50,14 @@ public static class TeamMemberRunReasons
         ["team-member-grant-or-activation-changed"] = "The permission or the settings of this member changed.",
         ["workspace-unavailable"] = "The workspace is not available.",
 
+        // A claim or the sweep ended the session before it started (AGT-5416).
+        [TeamMemberClaimSkip.MemberVersionChanged] = "The member has a newer version than this session.",
+        [TeamMemberClaimSkip.NoProjectInScope] = "No project is left in the scope of this member.",
+        [TeamMemberClaimSkip.InvestigationNotAllowed] = "This member may not investigate.",
+        [TeamMemberClaimSkip.GoalNotOpen] = "The goal is gone, paused or finished.",
+        [TeamMemberClaimSkip.GoalLeadChanged] = "The goal has a new lead.",
+        ["session-instructions-too-long"] = "The instructions for the session were too long.",
+
         // The start of the session.
         [OperatorPolicyReasons.GrantRequired] = NoPermission,
         ["owner-required"] = "The owner who activated this member is no longer active.",

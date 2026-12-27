@@ -48,6 +48,8 @@ public static class OperatorDecisionTypes
     public const string CapacityUnderused = "capacity.underused";
     /// <summary>AGT-5229: an escalated or parked card has held a Ready card through a dependency for over 24 hours.</summary>
     public const string ChainHeadHolding = "chain-head.holding-ready";
+    /// <summary>AGT-5389: a finished card whose missing explicit release holds back open cards.</summary>
+    public const string ReleasePending = "release.pending";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
     public const string WardenHandoff = "operations-warden.handoff";
@@ -59,7 +61,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
-        CapacityUnderused, ChainHeadHolding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
+        CapacityUnderused, ChainHeadHolding, ReleasePending, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -133,6 +135,8 @@ public static class OperatorOperations
         OperatorDecisionTypes.CapacityUnderused => [CapacityRead, CardInspect],
         // Studio does not act on the head (AGT-5229); the owner takes the step the head needs.
         OperatorDecisionTypes.ChainHeadHolding => [CardInspect, CapacityRead],
+        // The release stays with a person who holds the release permission; no operator token has it (AGT-5389).
+        OperatorDecisionTypes.ReleasePending => [CardInspect, OwnerDecide],
         OperatorDecisionTypes.OverlapStarved => [RunAnyway, CardInspect],
         OperatorDecisionTypes.DeployCompleted => [CardInspect],
         OperatorDecisionTypes.WatcherHeartbeat => [WatcherStatus],
@@ -168,6 +172,8 @@ public sealed record OperatorDecisionFact(
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
     /// <summary>AGT-5229: the kind of step a held chain head needs (<see cref="ChainHeadStepCategories"/>).</summary>
     public string? StepCategory { get; init; }
+    /// <summary>AGT-5389: the cards a pending release holds back.</summary>
+    public PendingRelease? PendingRelease { get; init; }
 }
 
 /// <summary>

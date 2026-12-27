@@ -163,17 +163,17 @@ public sealed partial class TestRunServiceTests(ITestOutputHelper output) : IDis
         Assert.True(initial[exact.TaskKey].AwaitingEvidence);
         Assert.Equal("before", initial[newer.TaskKey].Direction);
         Assert.Equal(1, initial[newer.TaskKey].Distance);
-        Assert.Equal(3, stack.Service.AncestryComputations);
+        Assert.Equal(2, stack.Service.AncestryComputations);
 
         var afterStateChange = stack.Service.BuildLookup([exact with { State = TaskStates.Progress }, newer]);
         Assert.False(afterStateChange[exact.TaskKey].AwaitingEvidence);
-        Assert.Equal(3, stack.Service.AncestryComputations);
+        Assert.Equal(2, stack.Service.AncestryComputations);
 
         Commit(stack.Repo, "tip.txt", "tip", "Move develop");
         var afterRefChange = stack.Service.BuildLookup([exact with { State = TaskStates.Progress }, newer]);
         Assert.NotSame(afterStateChange[newer.TaskKey], afterRefChange[newer.TaskKey]);
         Assert.Equal(1, afterRefChange[newer.TaskKey].Distance);
-        Assert.Equal(3, stack.Service.AncestryComputations);
+        Assert.Equal(2, stack.Service.AncestryComputations);
 
         var newTip = Task("new-tip", stack.Storage, RevParse(stack.Repo, "HEAD"));
         var afterNewAnchor = stack.Service.BuildLookup([exact, newer, newTip]);
@@ -750,6 +750,33 @@ public sealed partial class TestRunServiceTests(ITestOutputHelper output) : IDis
         Assert.Equal(testedCommit, evidence.Commit);
         Assert.Equal(1, evidence.DistanceToHead);
         Assert.Equal("head-ahead", evidence.HeadDirection);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Deployment_ReusesPairAnswers_InBothDirections()
+    {
+        var stack = BuildStack();
+        var older = RevParse(stack.Repo, "HEAD");
+        Commit(stack.Repo, "tested.txt", "tested", "Tested revision");
+        var tested = RevParse(stack.Repo, "HEAD");
+        stack.Service.Create("Demo", Request(tested, "completed", "passed"));
+
+        var behind = stack.Service.LastGreenForDeployment("Demo", older)!;
+        Assert.Equal((1, "head-behind"), (behind.DistanceToHead, behind.HeadDirection));
+        var walks = stack.Service.AncestryComputations;
+        Assert.Equal(2, walks);
+
+        Assert.Equal("head-behind", stack.Service.LastGreenForDeployment("Demo", older)!.HeadDirection);
+        Assert.Equal(walks, stack.Service.AncestryComputations);
+        Assert.Equal((null, "diverged"), Head(new string('f', 40)));
+        Assert.Equal((null, "unknown"), Head(null));
+
+        (int?, string) Head(string? head)
+        {
+            var evidence = stack.Service.LastGreenForDeployment("Demo", head)!;
+            return (evidence.DistanceToHead, evidence.HeadDirection);
+        }
     }
 
     private Stack BuildStack()

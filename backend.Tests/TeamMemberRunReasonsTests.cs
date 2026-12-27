@@ -43,6 +43,19 @@ public sealed partial class TeamMemberRunReasonsTests
         Assert.Empty(reasons.Where(reason => !TeamMemberRunReasons.Describes(reason)));
     }
 
+    /// <summary>These codes reach the receipt through a constant, so the source scan above does not see them.</summary>
+    [Fact]
+    public void Every_reason_that_ends_an_unstarted_session_has_a_sentence()
+    {
+        var ending = typeof(TeamMemberClaimSkip)
+            .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            .Where(field => field.IsLiteral).Select(field => (string)field.GetRawConstantValue()!)
+            .Where(TeamMemberClaimSkip.EndsSession).Append("session-instructions-too-long").ToArray();
+
+        Assert.Contains("goal-lead-changed", ending);
+        Assert.All(ending, reason => Assert.True(TeamMemberRunReasons.Describes(reason), reason));
+    }
+
     [Fact]
     public void A_reason_without_an_entry_never_shows_its_code()
     {

@@ -487,7 +487,7 @@ public sealed class OrchestratorContextDigestService
         {
             var flags = snapshot.Suspicious
                 ? $" suspicious={Compact(snapshot.SuspiciousReason, 80)}"
-                : string.IsNullOrWhiteSpace(snapshot.Error) ? "" : $" error={Compact(snapshot.Error, 80)}";
+                : (snapshot.Error ?? snapshot.ProbeError) is { Length: > 0 } error ? $" error={Compact(error, 80)}" : "";
             if (snapshot.Windows.Count == 0)
             {
                 sb.AppendLf($"- {snapshot.CliType}: no windows; fetched={Iso(snapshot.FetchedAt)}{flags}");

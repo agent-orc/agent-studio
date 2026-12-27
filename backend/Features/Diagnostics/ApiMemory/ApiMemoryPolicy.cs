@@ -63,7 +63,8 @@ public sealed record ApiMemoryChurnCrossing(
 /// Wire shape of <c>GET /api/diagnostics/api-memory</c>. <see cref="Caches"/>
 /// lists the byte-budgeted caches (AGT-4798); <see cref="BoundedCaches"/>
 /// lists the bounded caches of the singletons created so far (AGT-4799);
-/// <see cref="FileWatches"/> the directories the file watchers cover (AGT-4800).
+/// <see cref="FileWatches"/> the directories the file watchers cover (AGT-4800);
+/// <see cref="CacheFindings"/> the open findings of caches without effect (AGT-5414).
 /// </summary>
 public sealed record ApiMemorySnapshot(
     string Status,
@@ -95,7 +96,8 @@ public sealed record ApiMemorySnapshot(
     ApiMemoryChurnCrossing? LastChurnCrossing,
     ApiMemoryCaches Caches,
     IReadOnlyList<BoundedCacheReading> BoundedCaches,
-    ApiFileWatchSummary FileWatches);
+    ApiFileWatchSummary FileWatches,
+    IReadOnlyList<ApiCacheFinding> CacheFindings);
 
 /// <summary>
 /// Directories the API's file watchers cover (AGT-4800). On Linux each one is
@@ -228,6 +230,44 @@ public static class ApiMemoryPolicy
     public const string Ok = "ok";
     public const string Warning = "warning";
     public const string Critical = "critical";
+
+    /// <summary>Fewer requests than this in the last hour say nothing about a cache (AGT-5414).</summary>
+    public const long CacheMinimumRequestsPerHour = 1_000;
+
+    /// <summary>A cache whose hit rate is below this can be without effect.</summary>
+    public const double CacheMinimumHitRatePercent = 20;
+
+    /// <summary>Evictions per hour, as a multiple of the current entries, above which the values turn over too fast.</summary>
+    public const long CacheMaximumEvictionsPerEntry = 1;
+
+    /// <summary>An open finding ends when the hit rate over a full hour is above this.</summary>
+    public const double CacheRecoveredHitRatePercent = 40;
+
+    /// <summary>Checks in a row that must find a cache without effect before it becomes a finding.</summary>
+    public const int CacheChecksBeforeFinding = 2;
+
+    /// <summary>Time between two checks of the cache counters.</summary>
+    public static readonly TimeSpan CacheCheckInterval = TimeSpan.FromMinutes(5);
+
+    /// <summary>The time the cache activity covers.</summary>
+    public static readonly TimeSpan CacheWindow = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Whether a cache dropped its values faster than it used them: enough
+    /// requests to judge, few hits, and more evictions than it holds entries.
+    /// A cache that is still filling evicts nothing and is never without effect.
+    /// </summary>
+    public static bool CacheIsWithoutEffect(ApiCacheActivity activity, long entries)
+        => activity.Requests >= CacheMinimumRequestsPerHour
+            && activity.HitRatePercent < CacheMinimumHitRatePercent
+            && activity.EvictionsPerHour > entries * CacheMaximumEvictionsPerEntry;
+
+    /// <summary>
+    /// Whether the activity ends a finding: a full window with a high enough
+    /// hit rate. A shorter time or an hour without a request does not.
+    /// </summary>
+    public static bool CacheHasEffectAgain(ApiCacheActivity activity, bool coversFullWindow)
+        => coversFullWindow && activity.HitRatePercent > CacheRecoveredHitRatePercent;
 
     public static double Percent(long used, long limit)
         => limit <= 0 ? 0 : Math.Round(used * 100.0 / limit, 1);

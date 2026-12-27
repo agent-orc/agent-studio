@@ -62,7 +62,7 @@ public sealed class RemoteBuildTestGateRunner(
     TaskGateCancellationRegistry? cancellationRegistry = null,
     GateHostOutageMonitor? hostHealth = null, SshGateHostProbe? diskMonitor = null,
     PostMergeModeService? postMergeMode = null, IConfiguration? configuration = null,
-    ILoggerFactory? loggers = null) : IBuildTestGateRunner
+    ILoggerFactory? loggers = null, LocalFailureFingerprints? fingerprints = null) : IBuildTestGateRunner
 {
     internal Func<string, IRemoteGateTransport>? RelocationTransportFactory { get; init; }
 
@@ -97,6 +97,9 @@ public sealed class RemoteBuildTestGateRunner(
             return Failure(request, BuildTestGateFailureKind.Environment,
                 $"The relocation destination {relocation.Section} no longer names the reserved host.");
         if (relocation is not null) request = request with { DisableVerdictCache = true };
+        // AGT-5420: the worker process has no failure history of its own.
+        if (fingerprints is not null && !string.IsNullOrWhiteSpace(request.JobId))
+            request = request with { FailureHistory = fingerprints.ReadForGate(request.JobId) };
         using var gateCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var registration = cancellationRegistry?.Register(request.Project, request.JobId, gateCancellation,
             cancelOnIntegration: !request.DeliveryIntegratedAtStart);
@@ -172,6 +175,7 @@ public sealed class RemoteBuildTestGateRunner(
                         request.GateId, request.ExpectedSha, attempt);
                     continue;
                 }
+                if (!transportFailure) RecordFailure(request, result);
                 // AGT-3792: a gate whose host never answered judged nothing. Every
                 // gate path (batch, per-card, pre-main full suite) reads the kind,
                 // so the transport is a gate environment failure on all of them.
@@ -215,6 +219,17 @@ public sealed class RemoteBuildTestGateRunner(
             }
         }
         throw new InvalidOperationException("The bounded transport retry loop did not return a verdict.");
+    }
+
+    /// <summary>Records a completed diagnosis; a diagnosis the run deadline cut measured nothing.</summary>
+    private void RecordFailure(BuildTestGateRequest request, BuildTestGateResult result)
+    {
+        if (fingerprints is null || string.IsNullOrWhiteSpace(request.JobId)
+            || result is not { Verdict: BuildTestGateVerdict.Fail, Diagnosis: not null, FailureFingerprint: { } fingerprint }
+            || result.RunDeadline?.DiagnosisCut is not null)
+            return;
+        fingerprints.RecordGate(request.JobId, request.Executor, fingerprint,
+            BuildTestGateRunner.FailureReportKey(request, result));
     }
 
     /// <summary>

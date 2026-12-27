@@ -381,7 +381,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         if (advertiseModel)
         {
             Assert.Equal("quota-evidence-missing", rejection.Code);
-            Assert.StartsWith("Recovery required: No current codex account quota evidence.", rejection.Reason);
+            Assert.StartsWith("Recovery required: There is no Codex quota reading yet.", rejection.Reason);
             Assert.Null(rejection.Capability);
             Assert.Equal(PickupHoldMechanisms.DispatchRejection, held.Hold.Mechanism);
             Assert.DoesNotContain(held.Hold.Resolutions, resolution =>

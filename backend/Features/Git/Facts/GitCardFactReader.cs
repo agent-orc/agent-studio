@@ -236,8 +236,8 @@ public sealed class GitRepositoryFactCatalog
     internal GitDiffObject? MemoryObject(string objectId)
         => _memoryObjects.TryGet(objectId, Always, out var diff) ? diff : null;
 
-    /// <summary>Entries, estimated bytes, limits and the read of an evicted entry per kind, for the memory monitor.</summary>
-    internal IEnumerable<(string Cache, int Entries, long Bytes, long? LimitBytes, long? LimitEntries, string OnMiss)> Usage()
+    /// <summary>Entries, estimated bytes, limits, counters and the read of an evicted entry per kind, for the memory monitor.</summary>
+    internal IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> Usage()
     {
         var store = _readCommit is null ? "Git (producer pass)" : "git facts store";
         yield return Usage("commits", _commits, store);
@@ -247,16 +247,13 @@ public sealed class GitRepositoryFactCatalog
         yield return Usage("manifests", _manifests, "git facts store");
         yield return Usage("memory-diff-objects", _memoryObjects, "rebuilt by the producer");
         yield return Usage("store-misses", _absentFromStore, "git facts store");
-        yield return ("missing", _missing.Count, _missing.Count * SmallEntryBytes, null, _limits.SmallEntries,
-            "Git (producer pass)");
+        yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog), "missing",
+            _missing.Count, _missing.Count * SmallEntryBytes, null, _limits.SmallEntries, "Git (producer pass)");
     }
 
-    private static (string, int, long, long?, long?, string) Usage<T>(string cache, ByteBudgetLruCache<T> values,
+    private static AgentStudio.Diagnostics.BoundedCacheReading Usage<T>(string cache, ByteBudgetLruCache<T> values,
         string onMiss) where T : class
-    {
-        var (entries, bytes) = values.Usage();
-        return (cache, entries, bytes, values.BudgetBytes, null, onMiss);
-    }
+        => AgentStudio.Diagnostics.BoundedCacheReading.Of(nameof(GitRepositoryFactCatalog), cache, values, onMiss);
 
     private static bool Always<T>(T _) => true;
 
@@ -446,9 +443,8 @@ public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwn
         foreach (var slot in _repos.Values)
         {
             if (Volatile.Read(ref slot.Facts) is not { } facts || !seen.Add(facts.Catalog)) continue;
-            foreach (var (cache, entries, bytes, limitBytes, limitEntries, onMiss) in facts.Catalog.Usage())
-                yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog),
-                    $"{facts.RepoId}:{cache}", entries, bytes, limitBytes, limitEntries, onMiss);
+            foreach (var reading in facts.Catalog.Usage())
+                yield return reading with { Cache = $"{facts.RepoId}:{reading.Cache}" };
         }
     }
 

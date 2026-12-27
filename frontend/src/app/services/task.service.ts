@@ -2404,6 +2404,8 @@ export class TaskService {
     modeOverride?: string,
     reason?: string,
     baseRef?: string,
+    /** Names the card's project for a caller without its watch path. */
+    projectId?: string,
   ) {
     const body: {
       prompt: string;
@@ -2424,7 +2426,7 @@ export class TaskService {
     // AGT-3483: one of the card's own result refs; the backend refuses any other.
     if (baseRef) body.baseRef = baseRef;
     return this.http.post<ContinueTaskResponse>(
-      `${this.taskV1Url(jobId)}/continue`,
+      `${this.taskV1Url(jobId, projectId)}/continue`,
       body,
       this.withWatchPath(watchPath),
     );

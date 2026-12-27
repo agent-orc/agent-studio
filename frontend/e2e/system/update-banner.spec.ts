@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /**
  * Update surface contract (phase 2): version badge in the header, an
@@ -8,6 +8,12 @@ import { expect, test } from '@playwright/test';
  * Skips when the standalone UpdateService is not reachable so a CI run
  * without the sibling process does not turn red.
  */
+/** AGT-5402: an operator's desktop header keeps the badge inside the live state panel. */
+async function revealBadge(page: Page): Promise<void> {
+  const live = page.getByTestId('studio-live-deploy');
+  if (await live.isVisible()) await live.click();
+}
+
 test.describe('update surface', () => {
   test.beforeEach(async ({ page, baseURL }) => {
     const url = new URL(baseURL ?? 'http://localhost:4011');
@@ -18,6 +24,7 @@ test.describe('update surface', () => {
   test('version badge renders the product version + short SHA', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
+    await revealBadge(page);
 
     const badge = page.locator('[data-testid="version-badge"]').first();
     await expect(badge).toBeVisible();
@@ -30,6 +37,7 @@ test.describe('update surface', () => {
   test('update center drawer opens and closes', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
+    await revealBadge(page);
 
     await page.locator('[data-testid="version-badge"]').first().click();
     const center = page.locator('[data-testid="update-center"]');
@@ -42,6 +50,7 @@ test.describe('update surface', () => {
   test('manual trigger from update center surfaces the block modal', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
+    await revealBadge(page);
 
     await page.locator('[data-testid="version-badge"]').first().click();
     await expect(page.locator('[data-testid="update-center"]')).toBeVisible();

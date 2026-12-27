@@ -97,7 +97,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/author-checks/attempts/{}/source", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
         new("POST", "/api/v1/author-checks/attempts/{}/settle", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
         new("POST", "/api/v1/author-checks/attempts/{}/contained", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
-        new("GET,POST", "/api/v1/failure-fingerprints", Monolith.Optional, "Fingerprint history and cross-host aggregation require the standalone failure ledger."),
+        new("GET,POST", "/api/v1/failure-fingerprints", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/containment", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/gates/attempts/{}/phase", Monolith.RunnerScope),

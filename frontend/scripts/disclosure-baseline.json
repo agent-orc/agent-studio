@@ -81,7 +81,11 @@
     },
     "src/app/features/shell/components/account-control/account-control.html": {
       "kind": "popup-trigger",
-      "reason": "The account control opens a text-only overlay menu for sign-out; it does not expand content in the titlebar."
+      "reason": "The account control opens a text-only overlay menu for theme, Sessions and sign-out; it does not expand content in the titlebar."
+    },
+    "src/app/features/studio-shell/components/live-state-control/live-state-control.html": {
+      "kind": "popup-trigger",
+      "reason": "The live state button opens an anchored panel below the header with version, commit and develop; nothing expands in the titlebar."
     },
     "src/app/components/cli-model-selector/cli-model-selector.component.html": {
       "kind": "popup-trigger",

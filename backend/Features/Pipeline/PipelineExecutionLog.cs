@@ -76,9 +76,8 @@ public sealed class PipelineExecutionLog : IBoundedCacheOwner
 
     public IEnumerable<BoundedCacheReading> BoundedCaches()
     {
-        var (entries, bytes) = _readCache.Usage();
-        yield return new BoundedCacheReading(nameof(PipelineExecutionLog), "records", entries, bytes,
-            _readCache.BudgetBytes, null, "<job folder>/" + FileName);
+        yield return BoundedCacheReading.Of(nameof(PipelineExecutionLog), "records", _readCache,
+            "<job folder>/" + FileName);
     }
 
     /// <summary>Counters of the read cache, for tests.</summary>

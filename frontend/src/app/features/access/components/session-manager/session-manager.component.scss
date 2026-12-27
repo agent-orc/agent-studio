@@ -80,3 +80,14 @@
   .session-manager__panel header { flex-wrap: wrap; }
   .session-manager__panel button { white-space: normal; }
 }
+
+// Opened from the desktop account menu (AGT-5402): no toggle to anchor to, so
+// the panel drops from the header's right edge.
+.session-manager--menu .session-manager__panel,
+:host-context(app-account-control) .session-manager--menu .session-manager__panel {
+  position: fixed;
+  top: calc(var(--studio-topbar-h) + var(--studio-spacing-1));
+  right: var(--studio-spacing-2);
+}
+.session-manager--menu .session-manager__panel header { justify-content: flex-start; }
+.session-manager--menu .session-manager__panel h3 { margin-inline-end: auto; }
