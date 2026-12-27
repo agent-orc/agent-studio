@@ -386,7 +386,8 @@ public sealed class RemoteProjectChatRunner
             _options, work.WorkId, cliType, contextPrompt, checkout.RepoPath, work.Model,
             work.ThinkingLevel, "agent-chat-car", "project-chat", processId => _processId = processId,
             _log, timeoutToken, shutdown, capture: capture, observeOutput: observeOutput, streamChat: true,
-            artifactScratch: artifactScratch);
+            artifactScratch: artifactScratch,
+            isHeavy: () => InteractiveChatAdmission.IsHeavy(_startedAt, DateTime.UtcNow, IsCpuHeavy));
 
     /// <summary>Scratch folders of artifact turns, beside the project caches and outside every checkout.</summary>
     internal string ArtifactScratchRoot => Path.Combine(_options.WorkDir, "chat-artifacts");
