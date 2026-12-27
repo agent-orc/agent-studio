@@ -387,9 +387,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         bool includeResultEnvelope,
         string taskKey = TaskKey,
         Contract.ReviewPlanDto? plan = null,
-        string seed = "")
+        string seed = "",
+        string resultSha = "589c462f589c462f589c462f589c462f589c462f")
     {
-        const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
         const string baseSha = "4136f00d4136f00d4136f00d4136f00d4136f00d";
         const string repositoryUrl = "https://example.invalid/agent-studio.git";
         var repositoryId = Contract.RepositoryIdentityContract.FromUrl(repositoryUrl)!;

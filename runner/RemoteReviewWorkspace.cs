@@ -1067,6 +1067,41 @@ public sealed partial class RemoteReviewWorkspace
                 }
             }
 
+            ReviewVerdictDto? contentClaim = null;
+            if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                && execution.Process.Success
+                && ParseVerdict(command, execution.Process) is var claim
+                && ReviewContentClaimPolicy.NeedsItems(claim))
+            {
+                _log($"review aspect '{command.StepId}' claims missing content without the text and file; repeating that aspect once");
+                var repetition = await _agentCommands.RunAsync(
+                    command with { Prompt = command.Prompt + ReviewContentClaimPolicy.RepetitionRequest(claim) },
+                    ReviewAspectLaunch.Plain with { TechnicalRetry = true }, ct);
+                retryPerformed = true;
+                if (repetition.Process.Success && repetition.Signal is null && repetition.CheckoutReadFailure is null)
+                {
+                    // The command evidence holds the reply that decides; keep the first one readable too.
+                    artifacts.Add(await WriteArtifactAsync(
+                        $"review-first-reply-{SafeSegment(command.StepId)}.txt", execution.Process.StdOut, includeContent: true, ct));
+                    contentClaim = claim;
+                    execution = repetition with
+                    {
+                        StartedAt = execution.StartedAt,
+                        AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, repetition.AgentUsage),
+                    };
+                }
+                else
+                {
+                    // A reviewer that could not run named nothing and withdrew nothing.
+                    _log($"review aspect '{command.StepId}' could not be repeated: exit={repetition.Process.ExitCode} " +
+                         $"signal={repetition.Signal ?? "none"}; its first verdict stands");
+                    execution = execution with
+                    {
+                        AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, repetition.AgentUsage),
+                    };
+                }
+            }
+
             string? setupChangeReason = null;
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Signal is null
@@ -1564,6 +1599,13 @@ public sealed partial class RemoteReviewWorkspace
                     ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
                         $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
                     : ParseVerdict(command, execution.Process);
+            if (contentClaim is not null)
+                verdict = ReviewContentClaimPolicy.SettleRepetition(contentClaim,
+                    verdict.Classification == ReviewCommandVerdictPolicy.UnparseableClassification ? null : verdict);
+            if (ReviewContentClaimPolicy.FileToCheck(verdict) is { } expectedIn
+                && await DeliveredFileAsync(expectedIn, ct) is { } deliveredFile)
+                artifacts.Add(await WriteArtifactAsync(
+                    ReviewContentClaimPolicy.FileArtifactName(command.Aspect), deliveredFile, includeContent: true, ct));
             if (ConceptRemoteReviewPolicy.IsMaterialUnavailable(verdict))
                 throw await InfrastructureFailureAsync(
                     ConceptRemoteReviewPolicy.MaterialUnavailable, ConceptRemoteReviewPolicy.MaterialFailureSummary(verdict),
@@ -2815,6 +2857,18 @@ public sealed partial class RemoteReviewWorkspace
             TestRun = process.ReviewTestRun,
             VerifyReceipt = verifyReceipt ?? ExecutedVerifyReceipt(phase, workspaceRole, plannedCommand, process),
         };
+    }
+
+    /// <summary>
+    /// The file at the reviewed commit that a content claim names. Report admission
+    /// searches it on a server that has no repository. Null leaves the claim unchecked there.
+    /// </summary>
+    private async Task<string?> DeliveredFileAsync(string path, CancellationToken ct)
+    {
+        var file = await ProcessRunner.RunAsync("git", ["cat-file", "blob", $"{_subject.ExpectedResultSha}:{path}"],
+            RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+        return file.Success && Encoding.UTF8.GetByteCount(file.StdOut) <= ReviewContentClaimPolicy.MaximumFileBytes
+            ? file.StdOut : null;
     }
 
     private async Task<ReviewArtifactEvidenceDto> WriteArtifactAsync(
@@ -5567,6 +5621,22 @@ internal sealed record RemoteAgentUsage(
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }
     public IReadOnlyList<ReviewModelUsageDto>? ModelUsage { get; init; }
+
+    /// <summary>The usage of two calls that produced one command result.</summary>
+    public static RemoteAgentUsage? Sum(RemoteAgentUsage? first, RemoteAgentUsage? second)
+        => first is null || second is null ? first ?? second : second with
+        {
+            Model = first.Model == second.Model ? second.Model : null,
+            InputTokens = first.InputTokens + second.InputTokens,
+            OutputTokens = first.OutputTokens + second.OutputTokens,
+            CacheReadTokens = first.CacheReadTokens + second.CacheReadTokens,
+            CacheCreationTokens = first.CacheCreationTokens + second.CacheCreationTokens,
+            InputIncludesCached = first.InputIncludesCached == second.InputIncludesCached ? second.InputIncludesCached : null,
+            ModelMismatch = first.ModelMismatch || second.ModelMismatch,
+            ModelSource = first.ModelSource == second.ModelSource ? second.ModelSource : "per-model",
+            ModelUsage = first.ModelUsage is null && second.ModelUsage is null ? null
+                : [.. first.ModelUsage ?? [], .. second.ModelUsage ?? []],
+        };
 }
 
 internal sealed record BaselineComparison(

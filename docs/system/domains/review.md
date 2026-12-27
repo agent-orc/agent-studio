@@ -2097,9 +2097,19 @@ the reviewer used. `missing` names the exact absent file, acceptance item,
 branch, or contract for a block; pass and concern verdicts use `none` when there
 is no missing gap.
 
+`documentation-impact` and `requirement-fit` (also in its documentation-only
+form) supply three more fields, which the
+[content claim check](#content-claim-check) below reads:
+
+```text
+classification=<missing-content|wrong-behavior|security|failed-command|other, or none>; expected=["<exact text of the brief>"]; expected_in=<path>
+```
+
 `contracts/TaskServer.Contracts/AspectVerdictMarker.cs` is the parser contract
 shared by the runner and backend. It accepts wrapped markers and reads status,
-summary, evidence checked, missing, and classification. The last complete
+summary, evidence checked, missing, classification, `expected`, and
+`expected_in`. `expected` is a JSON string array, so an item can contain `;` or
+`]]`. The last complete
 marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
@@ -2124,6 +2134,55 @@ grades as Pass with concerns and the acceptance rail does not reissue or
 escalate on the uncited refusal. `orchestrator-engine/CouncilLoop` still records
 that verdict in its finding count but explicitly excludes the
 `block-without-citation` classification from its blocker count.
+
+### Content claim check
+
+A block of `documentation-impact` or `requirement-fit` that claims missing or
+different content names the exact text in `expected` (the prompt allows up to 10
+items) and the file that should contain it in `expected_in`. The prompts tell the
+reviewer to open that file and search for each item first.
+`contracts/TaskServer.Contracts/ReviewContentClaimPolicy.cs` owns the check. Both
+servers run it at report admission, after the replay check and before the report
+is graded. The local aspect review runs it before it stores the verdict.
+
+| Result for the items | Verdict |
+|---|---|
+| The brief does not contain an item | The item is ignored and named in the summary |
+| Every other item is in the file, or none is left | `concerns` with `block-refuted`; the summary keeps the claim and says at which line each item is |
+| At least one item is not in the file | `block`; `missing`, `expected` and the summary name only the missing items |
+| The file could not be read | `block`; the summary says that Studio could not check it |
+
+The comparison ignores white space, quotation marks and Markdown emphasis. It
+respects case, and an item that is only a part of a longer word does not count as
+found. The brief is `prompt.md` without the reviewer findings that earlier rounds
+appended, so a finding cannot confirm itself.
+
+The file is read at the reviewed commit. The monolith reads it from the project
+repository, and it fetches the delivery when the commit is not local. The
+standalone Task Server has no repository. It reads the artifact
+`review-expected-in-<aspect>.txt`, which the runner attaches for a file of up to
+1 MB. The monolith uses the same artifact when its own read fails.
+
+`wrong-behavior`, `security`, `failed-command` and `other` exclude a block from
+this check. `other` is for a gap that the brief does not spell out, such as a
+changed public contract without its document update. When the reviewer declares no
+reason, the runner infers a content claim from the words of `summary` and
+`missing`.
+
+A cited content block without items or without a file repeats only its aspect, one
+time, with a request to name them. The runner keeps the first reply as
+`review-first-reply-<step>.txt`. A second reply without items or without a verdict
+becomes `concerns` with `block-without-citation`. When the reviewer cannot run the
+second time, its first verdict stands.
+
+`block-refuted` is not a finding. It charges no review round, opens no fix round,
+and creates no follow-up card. The review passes when nothing else blocks. The
+review evidence of the card still shows the claim and the refutation.
+
+A runner without these fields sends no item. Its verdicts are judged by the
+citation policy alone, and the server asks for no repetition.
+
+### Code quality citations
 
 The current code-quality prompt requires `quality-confirmed` for a blocker.
 The summary describes the condition and observable shipping consequence,
@@ -2888,6 +2947,10 @@ park deadlines. The fact clears when the retries start or their schedules end.
   aspect templates, CLI, model, thinking level, and integration ref.
 - `contracts/TaskServer.Contracts/ReviewContracts.cs`: verdict wire shape and
   shared citation policy.
+- `contracts/TaskServer.Contracts/ReviewContentClaimPolicy.cs` and
+  `backend/Features/Review/ReviewContentClaimCheck.cs`: the content claim check
+  and the file reads of the monolith, covered by
+  `backend.Tests/ReviewContentClaimPolicyTests.cs`.
 - `task-server/TaskServerReviewStore.cs` and
   `backend/Features/Runner/V1ReviewPlaneEndpoints.cs`: authoritative report
   admission and acceptance-rail protection.

@@ -490,6 +490,8 @@ public sealed partial class AspectRunnerService
             // A second non-empty but malformed reply is surfaced as
             // review:unparseable; a second empty/dead reply is infrastructure.
             var envRetries = 0;
+            // One repetition asks a content block for the text and file it did not name.
+            (ReviewVerdictDto Finding, string Response)? contentClaim = null;
             // A verdict retry is a second paid call; the step row carries the
             // sum of every call so the ledger does not drop the first one.
             long spentInput = 0, spentOutput = 0, spentCacheRead = 0, spentCacheCreation = 0;
@@ -523,10 +525,24 @@ public sealed partial class AspectRunnerService
                     });
                 }
 
-                var parsedVerdict = TryBuildVerdict(def, response, prompt, inputs.ChangedPaths);
-                if (parsedVerdict is not null)
+                var finding = TryReadFinding(def, response, prompt, inputs.ChangedPaths);
+                if (contentClaim is { } claim)
                 {
-                    verdict = parsedVerdict;
+                    // A reviewer that could not run named nothing and withdrew nothing: its first verdict stands.
+                    var repeated = ok && !string.IsNullOrWhiteSpace(response);
+                    response = $"{claim.Response}\n\n---\n\nRepeated because the block named no exact text and file:\n\n{response}";
+                    finding = repeated ? ReviewContentClaimPolicy.SettleRepetition(claim.Finding, finding) : claim.Finding;
+                    ok = true;
+                }
+                else if (finding is not null && ReviewContentClaimPolicy.NeedsItems(finding))
+                {
+                    contentClaim = (finding, response);
+                    prompt += ReviewContentClaimPolicy.RepetitionRequest(finding);
+                    continue;
+                }
+                if (finding is not null)
+                {
+                    verdict = BuildVerdict(def, response, ReviewContentClaimCheck.Apply(finding, inputs));
                     break;
                 }
 
@@ -954,29 +970,41 @@ public sealed partial class AspectRunnerService
         };
     }
 
-    private static AspectVerdict? TryBuildVerdict(
+    private const string DefaultClassification = "local-aspect";
+
+    private static ReviewVerdictDto? TryReadFinding(
         AspectDefinition def, string response, string prompt, IReadOnlyList<string>? changedPaths)
     {
         var parsed = AspectVerdictParsing.ParseVerdict(response, out var marker);
         if (parsed is null) return null;
 
         var (status, summary) = parsed.Value;
-        const string defaultClassification = "local-aspect";
-        var quality = CodeQualityReviewPolicy.IsCodeQuality(def.Id);
+        var declares = CodeQualityReviewPolicy.IsCodeQuality(def.Id) || ReviewContentClaimPolicy.AppliesTo(def.Id);
         var finding = new ReviewVerdictDto(
             def.Id, AspectVerdictParsing.StatusToken(status),
-            (quality ? marker?.Classification : null) ?? defaultClassification,
+            (declares ? marker?.Classification : null) ?? DefaultClassification,
             summary, marker?.EvidenceChecked, marker?.Missing)
         {
             PreviousEvidenceChecked = marker?.PreviousEvidenceChecked,
             PreviousRecheck = marker?.PreviousRecheck,
+            Expected = marker?.Expected,
+            ExpectedIn = marker?.ExpectedIn,
         };
         finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
         finding = NormalizeLocalCitation(finding, changedPaths);
         if (finding.Classification == ReviewDiffEvidencePolicy.ConcernClassification)
             finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
+        return finding;
+    }
 
-        if (ReviewGradingPolicy.IsConcernToken(finding.Status)) status = AspectStatus.Concerns;
+    private static AspectVerdict BuildVerdict(AspectDefinition def, string response, ReviewVerdictDto finding)
+    {
+        var status = AspectVerdictParsing.ParseStatusToken(finding.Status) ?? AspectStatus.Concerns;
+        // Only code quality stores the reason a reviewer declares. The other
+        // aspects store the classification that Studio itself assigned.
+        var stored = CodeQualityReviewPolicy.IsCodeQuality(def.Id)
+            || finding.Classification is ReviewVerdictCitationPolicy.BlockWithoutCitation
+                or ReviewContentClaimPolicy.BlockRefuted;
         return new AspectVerdict(
             Aspect: def.Id,
             Status: status,
@@ -986,8 +1014,7 @@ public sealed partial class AspectRunnerService
         {
             EvidenceChecked = finding.EvidenceChecked,
             Missing = finding.Missing,
-            ReviewClassification = quality || finding.Classification != defaultClassification
-                ? finding.Classification : null,
+            ReviewClassification = stored ? finding.Classification : null,
         };
     }
 

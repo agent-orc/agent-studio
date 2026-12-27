@@ -446,7 +446,7 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var promptCapture = Path.Combine(_root, "aspect-prompt.txt");
         var fakeCodex = Path.Combine(_root, "capture-codex.sh");
         var verdict = blocking
-            ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field]]"
+            ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field; classification=missing-content; expected=[\\\"response field\\\"]; expected_in=docs/system/domains/review.md]]"
             : "[[ASPECT_VERDICT: status=pass; summary=Verified the delivery.]]";
         ExecutableScript.Write(
             fakeCodex,

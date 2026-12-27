@@ -3872,7 +3872,7 @@ public partial class TaskMutationService
         if (info == null) return false;
 
         var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-        var block = $"\n\n---\n\n## Continuous Session Note - {timestamp}\n\n{followupPrompt.TrimEnd()}\n";
+        var block = $"\n\n---\n\n{AgentStudio.TaskServer.Contracts.ReviewFindingRoundPrompt.ContinuationNoteHeading}{timestamp}\n\n{followupPrompt.TrimEnd()}\n";
 
         AppendWithLeadingNewline(Path.Combine(info.FolderPath, "prompt.md"), block);
         return true;

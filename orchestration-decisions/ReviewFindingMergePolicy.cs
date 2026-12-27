@@ -28,7 +28,7 @@ public static class ReviewFindingMergePolicy
     public static IReadOnlyList<string> BlockingFingerprints(IEnumerable<ReviewFollowUpFinding> findings)
         => Merge(findings)
             .Where(item => ReviewGradingPolicy.IsBlockingToken(item.Status)
-                && !ReviewRoundBudgetPolicy.IsUncitedBlock(item.Classification))
+                && !ReviewRoundBudgetPolicy.IsUnsupportedBlock(item.Classification))
             .Select(Fingerprint).Distinct(StringComparer.Ordinal).ToArray();
 
     public static IReadOnlyList<ReviewFollowUpFinding> Merge(IEnumerable<ReviewFollowUpFinding> findings)

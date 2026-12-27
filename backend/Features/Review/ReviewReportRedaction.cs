@@ -82,6 +82,8 @@ internal static class ReviewReportRedaction
             Summary = CredentialRedactor.Redact(verdict.Summary),
             EvidenceChecked = Text(verdict.EvidenceChecked),
             Missing = Text(verdict.Missing),
+            Expected = TextList(verdict.Expected),
+            ExpectedIn = Text(verdict.ExpectedIn),
             Diagnosis = RedactDiagnosis(verdict.Diagnosis),
             FindingClaims = verdict.FindingClaims?.Where(item => item is not null).Select(item => item with
             {
