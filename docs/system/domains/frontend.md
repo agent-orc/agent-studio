@@ -127,7 +127,11 @@ their `vsCodeLayout` flag) with the shell of prototype Increment 3
 
 `StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
 there is no tab strip. The retired sidebar panels became pages or panels: the
-Explorer tree is the Projects page (`#/projects`). Chat opens the workspace at
+Explorer tree became the Projects page (`#/projects`), which AGT-5388 reduced
+to the header and the project portfolio table; a project's destinations open
+from its hub, and Workspace settings > Workspaces creates, renames, orders and
+deletes workspaces and adds, renames, moves, archives and deletes projects.
+The removed tree's stored preferences are cleared on boot. Chat opens the workspace at
 `#/chat`. Overview's Chat sessions page (`#/chats`) remains the destination
 for older `#/chat-history` links. The board's Filters toolbar button and
 the `/` shortcut open the Filters panel. The former Agents / CLI panel is
@@ -766,8 +770,8 @@ does not open the generic error dialog. The limited status bar identifies the
 board without showing a fabricated local runner state. The server remains the
 authority for every request.
 
-For restricted sessions, the project directory groups projects returned by the
-authorized `/api/projects` list under Projects headings. The public demo
+For restricted sessions, the Projects portfolio lists only the projects returned
+by the authorized `/api/projects` list. The public demo
 banner skips its environment flag read for restricted signed-in roles. The DEV
 favicon check waits for operator access before reading that endpoint.
 
@@ -1809,8 +1813,10 @@ occur. It is not a claim about tunnel transfer time.
 - `frontend/src/app/features/shell/components/onboard-project-dialog/`: the
   project onboarding workflow. Its roomy, scrollable form groups project
   identity, repository paths/URL, and execution defaults without a source-type
-  selector. It calls `POST /api/projects`, then refreshes the registry-backed
-  workspace tree so the new project appears immediately. Required-field,
+  selector. It opens from a workspace's "Add project" action in Workspace settings >
+  Workspaces (or the first-run checklist) with that workspace preselected,
+  calls `POST /api/projects`, then refreshes the registry so the new project
+  appears immediately in the portfolio and the Workspaces list. Required-field,
   short-code, absolute-path, and HTTP(S)-URL errors stay visible without
   discarding the values already entered.
 

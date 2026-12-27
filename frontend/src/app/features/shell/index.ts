@@ -5,4 +5,3 @@ export { AccountControlComponent } from './components/account-control/account-co
 export { WorkspaceBannerComponent } from './components/workspace-banner/workspace-banner';
 export { WorkspaceOverlaysHostComponent } from './components/workspace-overlays-host/workspace-overlays-host.component';
 export { FirstRunLaunchService } from './state/first-run-launch.service';
-export { ProjectDragDropService } from './state/project-drag-drop.service';

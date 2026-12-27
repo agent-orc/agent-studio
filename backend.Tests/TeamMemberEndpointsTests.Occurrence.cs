@@ -340,6 +340,65 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Assert.Equal(usedTokens, issue.Trends.Sum(week => week.TokensUsed));
     }
 
+    [Theory]
+    [InlineData(4_000)]
+    [InlineData(60_000)]
+    public async Task Session_size_is_resolved_before_claim_and_source_evidence_is_frozen(int additionLength)
+    {
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        var workspace = project.WorkspaceId;
+        using var owner = await OwnerClientAsync(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var created = await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/team-members/instances",
+            new TeamMemberCreateRequest("quality-lead", new(TeamMemberPlaces.Project, project.Id))));
+        var member = created.Deserialize<TeamMemberActivationV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var receipt = Assert.Single(scheduling.Sweep(workspace, now, null, [member],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+            {
+                [member.InstanceId!] = [new(now, TeamMemberSchedulingService.ManualRunTrigger, "manual")],
+            }, _ => new(WorkspaceQuotaPolicy.Ok, true, ["runner"], true)), row => row.State == TeamMemberOccurrenceStates.Admitted);
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var cards = Enumerable.Range(1, 60).Select(index => new TeamMemberGroundsSourceV1(
+            $"card:{index}", "card", project.DisplayName, index, "test " + new string('!', 295), false) { Area = "tests.gaps" });
+        var omitted = new List<string>();
+        var sources = TeamMemberOccurrenceService.SelectSources(member, cards, 0, omitted);
+        Assert.Equal(60, sources.Count + omitted.Count);
+        var grounds = occurrences.BuildGrounds(receipt, member, now, historySupported: true) with
+        {
+            Sources = sources, OmittedSources = omitted, OmittedSourceCount = omitted.Count,
+        };
+        // Supply the rendered text directly because the project rule loader skips an oversized addition.
+        var guide = services.GetRequiredService<CardWritingGuide>().RenderForAuthor(project.DisplayName) +
+            "\n" + new string('!', additionLength) + "\n\n";
+        var session = occurrences.PrepareForClaim(receipt, member, grounds, new string('!', 5_000), guide, now);
+        if (additionLength == 60_000)
+        {
+            Assert.Null(session);
+            var reopened = new TeamMemberSchedulingService(services.GetRequiredService<IConfiguration>());
+            var failed = Assert.Single(reopened.Receipts(workspace), row => row.Key == receipt.Key);
+            Assert.Equal((TeamMemberOccurrenceStates.Failed, "session-instructions-too-long"), (failed.State, failed.Reason));
+            Assert.Null(failed.ClaimToken);
+            Assert.Null(failed.GroundsDigest);
+            Assert.Null(reopened.Claim(workspace, receipt.Key, "runner", now, "digest", "model"));
+            return;
+        }
+
+        Assert.NotNull(session);
+        var lease = session.CreateLease(member, "claim", "model", "low", false, "session", [], "host", "codex");
+        Assert.NotEmpty(session.Grounds.Sources);
+        Assert.Equal("card:60", session.Grounds.Sources[0].Ref);
+        Assert.True(TeamMemberLeaseProtocol.EstimateInputTokens(lease.Prompt) <= lease.MaxInputTokens);
+        Assert.Equal(session.Instructions + TeamMemberOccurrenceService.PromptGrounds(session.Grounds), lease.Prompt);
+        var dropped = grounds.Sources.Skip(session.Grounds.Sources.Count).Select(source => source.Ref).ToArray();
+        Assert.NotEmpty(dropped);
+        Assert.Equal(dropped.Concat(grounds.OmittedSources), session.Grounds.OmittedSources);
+        Assert.Equal(session.Grounds.OmittedSources.Count, session.Grounds.OmittedSourceCount);
+    }
+
     [Fact]
     public async Task Idle_runner_teamMember_claim_returns_no_content()
     {
@@ -669,8 +728,8 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Advertise("2.1.293", "unavailable", 3);
         using (var refused = await client.PostAsJsonAsync(claimPath, new { runnerId, instanceId }))
             Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
-        Assert.Equal(TeamMemberOccurrenceStates.Admitted,
-            Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key).State);
+        var skipped = Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key);
+        Assert.Equal((TeamMemberOccurrenceStates.Admitted, "no-model-route"), (skipped.State, skipped.NoCalls[^1].Reason));
 
         Advertise("2.1.293", "ready", 4);
         using (var stale = await client.PostAsJsonAsync(claimPath,
@@ -735,6 +794,33 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         File.Delete(reportPath);
         var (legacy, _, _, _, _) = FleetStores(factory, workspace);
         Assert.Equal((false, "stale-team-member-lease"), await legacy.CompleteAsync(completion, now.AddMinutes(7), default));
+    }
+
+    [Fact]
+    public async Task Fleet_session_on_a_host_without_diagnosis_stays_admitted_without_a_report()
+    {
+        using var factory = BuildFactory();
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var (occurrences, scheduling, reports, _, _) = FleetStores(factory, workspace);
+        const string instance = "fleet-instance";
+        factory.Services.GetRequiredService<V1ReviewExecutorRegistry>().Register("runner", new RegisterRunnerRequest(
+            "runner", "host-a", instance, "test", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var admitted = ScheduleFleet(scheduling, workspace, activation, now);
+
+        Assert.Null(await occurrences.ClaimAsync(new("runner", instance), now, default));
+        await occurrences.PublishRefusalsAsync([], now, default);
+
+        var skipped = Assert.Single(scheduling.Receipts(workspace));
+        Assert.Equal((admitted.Key, TeamMemberOccurrenceStates.Admitted, admitted.ReservedTokens, "fleet-diagnosis-not-supported"),
+            (skipped.Key, skipped.State, skipped.ReservedTokens, Assert.Single(skipped.NoCalls).Reason));
+        Assert.Empty(reports.List(workspace));
+
+        // Nobody took it: the reservation is free and the stub names the condition.
+        var failed = Assert.Single(scheduling.Sweep(workspace, now.AddMinutes(30), null, [activation],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new(WorkspaceQuotaPolicy.Ok, true, ["runner"], true)));
+        Assert.Equal(("runner-lease-unclaimed", 0), (failed.Reason, failed.ReservedTokens));
+        await occurrences.PublishRefusalsAsync([failed], now.AddMinutes(30), default);
+        Assert.Equal("fleet-diagnosis-not-supported", Assert.Single(reports.List(workspace)).Reason);
     }
 
     [Fact]

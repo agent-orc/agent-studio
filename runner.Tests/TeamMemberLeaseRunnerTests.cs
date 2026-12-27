@@ -1,3 +1,5 @@
+using AgentStudio.TeamMembers;
+using AgentStudio.Runner;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
 using System.Net;
@@ -19,6 +21,38 @@ public sealed class TeamMemberLeaseRunnerTests
         using var client = new TaskServerClient(http, "runner-idle");
 
         Assert.Null(await client.ClaimTeamMemberAsync("runner-idle", CancellationToken.None));
+    }
+
+    [Fact]
+    public void Every_shipped_session_with_full_sources_and_the_project_guide_passes_runner_admission()
+    {
+        var guide = new CardWritingGuide().RenderForAuthor(null);
+        Assert.Contains("Writing a card", guide);
+        var addition = new string('p', 4_000);
+        var roles = new TeamMemberCatalogue().Entries.Where(entry => entry.Descriptor.Id != "fleet-operator");
+        Assert.NotEmpty(roles);
+        foreach (var entry in roles)
+        {
+            var role = entry.Descriptor;
+            var member = new TeamMemberActivationV1(role.Id, TeamMemberSources.Catalogue, TeamMemberStates.Active, 1,
+                role.Revision, entry.Digest, role, new(null, null, null), role.Attributes, role.Budget, role.Scope,
+                role.Operations, DateTime.UnixEpoch, "owner", DateTime.UnixEpoch, null, null, []) { RoleId = role.Id };
+            var cards = Enumerable.Range(1, 60).Select(i => new TeamMemberGroundsSourceV1(
+                $"card:{i}", "card", "Alpha", 0, new string('a', 300), false) { Area = role.Scope.Areas.FirstOrDefault() });
+            var omitted = new List<string>();
+            var sources = TeamMemberOccurrenceService.SelectSources(member, cards, 0, omitted);
+            Assert.True(sources.Count > 0 && omitted.Count > 0, role.Id);
+            var grounds = new TeamMemberGroundsV1(1, "key", role.Id, role.Id, "workspace", role.Revision, entry.Digest,
+                sources, []) { ReportTemplate = role.Report.Template, OmittedSourceCount = omitted.Count };
+            var session = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", guide + "\n" + addition + "\n\n");
+            Assert.True(session is not null, role.Id);
+            var lease = session.CreateLease(member, "claim", "model", "low", false, "session", [], "host", "codex");
+            var wire = JsonSerializer.Deserialize<TeamMemberLeaseWire>(
+                JsonSerializer.Serialize(lease, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!;
+            Assert.Contains(addition, wire.Prompt);
+            Assert.Equal((24_000, 2_500), (wire.MaxInputTokens, wire.MaxOutputTokens));
+            Assert.False(TeamMemberLeaseRunner.ExceedsLimits(wire), role.Id);
+        }
     }
 
     [Fact]
@@ -81,10 +115,11 @@ public sealed class TeamMemberLeaseRunnerTests
 
     // clock-independent: The fake provider emits a fixed history query that the test only checks on the wire.
     [Theory]
-    [InlineData(false, false)]
+    [InlineData(false, false, 24_000)]
+    [InlineData(false, false, 24_001)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory, bool cardPlanning)
+    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory, bool cardPlanning, int inputLimit = 6_000)
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("team-member-runner-fixture-");
@@ -115,13 +150,20 @@ public sealed class TeamMemberLeaseRunnerTests
                 StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
             };
             await new TeamMemberLeaseRunner(options, client, _ => { }).RunAsync(new("role-key", Guid.NewGuid().ToString("N"),
-                "workspace", "team-member", "role", readsHistory ? "Read my series." : "Report evidence.", "gpt-6-sol", "low", 10,
-                cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : 6_000,
-                cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 1_000,
+                "workspace", "team-member", "role", readsHistory ? "Read my series." : new string('a', 30_000), "gpt-6-sol", "low", 10,
+                cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : inputLimit,
+                cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500,
                 Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: !readsHistory && !cardPlanning,
                 CliType: "codex", HistorySupported: readsHistory, CardPlanning: cardPlanning), CancellationToken.None);
 
             var completion = Assert.IsType<TeamMemberLeaseCompletionWire>(handler.Completion);
+            if (inputLimit == 24_001)
+            {
+                Assert.False(completion.Success);
+                Assert.Equal("team-member-ground-cap-exceeded", completion.Error);
+                Assert.Equal(0, completion.InputTokens);
+                return;
+            }
             Assert.True(completion.Success, completion.Error);
             Assert.Equal(readsHistory || cardPlanning ? null : true, completion.UsageMetered);
             Assert.Equal(readsHistory ? (12L, 6L, 8L, 0L) : (6L, 3L, 4L, 0L),

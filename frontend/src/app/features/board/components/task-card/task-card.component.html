@@ -80,6 +80,7 @@
     } @else if (job().state === '4-auto-review') {
       <app-post-processing-activity [job]="job()" />
     }
+    <app-release-wait-link [task]="job()" />
   } @else {
     @if (job().summary; as summary) {
       <p class="task-card__summary" data-testid="task-card-summary"
@@ -92,6 +93,7 @@
         || (!job().waitingReason && (job().waitsOn?.blocked || job().pickupHold || job().liveStatus?.queue?.reasonCode))) {
       <app-task-live-status [task]="job()" [dense]="compact()" />
     }
+    <app-release-wait-link [task]="job()" />
     @if (job().betterCandidates; as note) {
       <app-better-candidate-lines class="task-card__better-candidates" [note]="note" prefix="" />
     }

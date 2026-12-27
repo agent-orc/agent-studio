@@ -385,6 +385,12 @@ intended action. The reader supplies the latest 20 journal entries, with
 excerpts for long texts when the occurrence input grows large. The report's
 UTC time supplies the computed state policy's last team-lead run.
 
+When a goal gets a new lead, the next sweep ends the waiting and admitted goal
+sessions of the former lead as `failed` with the reason `goal-lead-changed`.
+They do not count for the hourly debounce, so the new lead starts in the same
+sweep. A session that already runs is not stopped. While a goal has no
+resolved lead, nothing is ended.
+
 #### Goal session limits
 
 Goal occurrences (`goal.daily` and `goal.event`, AGT-5407) do not count

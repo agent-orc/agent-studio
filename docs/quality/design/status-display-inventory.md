@@ -47,6 +47,10 @@ after AGT-3402" cover displays built after the first inventory. Seven
 status-bar usage rows are marked removed: develop deleted the header quota
 hover and the per-CLI usage modal while this card was open.
 
+AGT-5388 later deleted the Projects page workspace tree, so the rows of the
+"Explorer" and "Explorer tree" surface groups below describe displays that no
+longer exist. They stay as the historical record of this inventory.
+
 | Surface group | Rows |
 |---|---|
 | Activity bar | 1 |

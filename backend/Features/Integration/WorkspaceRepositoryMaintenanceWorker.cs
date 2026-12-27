@@ -93,6 +93,8 @@ public sealed class WorkspaceRepositoryMaintenanceService
         "/.metadata/attempt-authority*",
         // AGT-5318: pending lane-move follow-ups are runtime state.
         "/.metadata/move-follow-ups/",
+        // AGT-5420: failure events of the last 30 days are runtime state.
+        "/.metadata/failure-fingerprints/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,
         AgentStudio.Magazine.MagazineStorePathPolicy.IgnorePattern,

@@ -163,5 +163,14 @@
       "promptMarkdown": "## Goal\n\nProvide an AGT project-scoped measured list of unresolved dated documentation findings and the oldest verified age for the weekly Guardrail check.\n\n## Why\n\nAGT-5235 (21 December 2026), D8, retains 14 days. The note docs/.drift/system-architecture-bus-agent-message-bus-md.md D1 was first evaluated 22 June and its stale source link persists in docs/system/architecture/bus/agent-message-bus.md. DriftReport.cs supports optional FirstSeenAt and finding status, but the dated note is not a measured occurrence ground and report coverage can be incomplete.\n\n## Do\n\n1. Reuse the drift report read path in backend/Features/Drift/DriftReportEndpoints.cs and DriftReport.cs. Read only documentation-related findings with stable evidence identity, original verified firstSeenAt, current status and evidence refs. Reconcile later observations by identity; resolved/ignored findings are excluded only with recorded disposition. A missing firstSeenAt or unstructured/incomplete report must remain a coverage gap, not an age of zero.\n2. Allow a revalidated historic finding with a dated reference and current verification to enter the same existing report contract, using D1 as a test case and preserving its original date. Do not treat all legacy note text as currently open. Return observed UTC, count over the selected D8 bound, oldest verified age and coverage.\n3. Expose a scoped measured docs.drift ground to documentation-editor through backend/Features/TeamMembers/TeamMemberOccurrence.cs and TeamMemberGroundsPolicy. A verified overdue finding can establish breach despite incomplete inventory.\n4. Test D1 with age 182 calendar days, an exact 14-day boundary, resolved and unknown-date cases, duplicate later observations and scope filtering. Document how to publish a verified historic finding and read the measured source.\n\n## Not in this card\n\n- Editing the drifted documents, new drift analysis jobs, changing goal governance, activating team members or manually creating breach cards.\n\n## Acceptance\n\n- [ ] A dated open finding has a stable evidence reference and a measured age; a repeat observation does not reset first seen.\n- [ ] Unknown age and coverage are explicit, while a known overdue finding remains reportable.\n- [ ] Focused tests pass through scripts/agent-check.sh.\n"
     }
   ],
-  "key": "AGT-W3506"
+  "key": "AGT-W3506",
+  "tags": [
+    "security",
+    "decision",
+    "evidence",
+    "operations",
+    "observability",
+    "reliability"
+  ],
+  "taggingStatus": "tagged"
 }
