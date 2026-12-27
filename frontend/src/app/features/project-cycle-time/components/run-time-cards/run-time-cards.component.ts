@@ -160,7 +160,7 @@ function waitParts(): { key: string; label: string; fill: string }[] {
   return RUN_TIME_CARD_WAIT_KEYS.map(k => ({
     key: `wait:${k}`,
     label: RUN_TIME_CARD_WAIT_LABELS[k],
-    fill: k === 'integration' ? 'integrationWait' : k,
+    fill: k,
   }));
 }
 

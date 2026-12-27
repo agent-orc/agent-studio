@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
-import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { selectWorkspaceSettingsSection, openProjectsPage, openWorkspaceSettings } from '../helpers/studio-nav';
 import { openPaneTab } from '../helpers/task-panes';
 
 // AGT-3564: on 9 November 2026 the Human Review lane held 41 cards and the
@@ -462,10 +462,11 @@ test.describe('Human Review acceptance readiness', () => {
     await dismissDevErrorDialog(page);
     await page.screenshot({ path: path.join(RESULTS_DIR, 'archived-project-open-human-review--light--1024.png') });
 
-    // The project directory lists no row and no register hint for it.
-    const directory = await openProjectDirectory(page);
-    await expect(directory.getByTestId('studio-explorer-project-row-Readiness fixture')).toHaveCount(0);
-    await expect(directory.getByTestId('studio-explorer-project-register-hint-Readiness fixture')).toHaveCount(0);
+    // The Projects page portfolio lists no row for it.
+    const directory = await openProjectsPage(page);
+    await expect(directory.getByTestId('work-projects-meta')).toBeVisible();
+    await expect(directory.locator('[data-testid="work-project-row"][data-project="Readiness fixture"]')).toHaveCount(0);
+    await expect(directory.getByRole('button', { name: 'Open project Readiness fixture', exact: true })).toHaveCount(0);
 
     await page.goto('/#/projects/readiness-fixture/board');
     await expect(page.getByText('This project is unavailable or archived.', { exact: false })).toBeVisible();

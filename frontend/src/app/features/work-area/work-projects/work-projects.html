@@ -132,14 +132,4 @@
       </table>
     </div>
   </section>
-  <section class="work-projects__panel work-projects__lanes">
-    <button type="button" class="portfolio__disclosure" data-testid="work-project-lanes-toggle"
-            [attr.aria-expanded]="showLanes()" (click)="showLanes.set(!showLanes())">
-      <app-disclosure-marker [open]="showLanes()" />
-      Lane counts by project
-    </button>
-    @if (showLanes()) {
-      <app-work-project-table [table]="table()" mode="lanes" (openProject)="openProject.emit($event)" />
-    }
-  </section>
 </section>

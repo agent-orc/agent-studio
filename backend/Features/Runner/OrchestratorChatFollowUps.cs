@@ -223,7 +223,8 @@ internal static class OrchestratorChatFollowUpPrompt
     /// One send body for the queued messages, oldest first: the texts joined
     /// by blank lines, every attachment, and the latest message's model,
     /// thinking level, navigation context and context envelope. The latest
-    /// question answer (CH-9) is kept, so a queued option click still records it.
+    /// question answer (CH-9) and handover confirmation (AGT-5102) are kept,
+    /// so a queued option click still records it.
     /// </summary>
     internal static SendOrchestratorChatRequest Combine(IReadOnlyList<OrchestratorChatFollowUp> items)
     {
@@ -233,6 +234,7 @@ internal static class OrchestratorChatFollowUpPrompt
             Text = string.Join("\n\n", items.Select(item => item.Request.Text.Trim())),
             Attachments = CombinedAttachments(items),
             Answer = LatestAnswer(items),
+            Handover = items.Select(item => item.Request.Handover).LastOrDefault(handover => handover is not null),
         };
     }
 
@@ -276,6 +278,7 @@ internal static class OrchestratorChatFollowUpPrompt
             Text = string.Join("\n", lines),
             Attachments = CombinedAttachments(all),
             Answer = LatestAnswer(all),
+            Handover = all.Select(item => item.Request.Handover).LastOrDefault(handover => handover is not null),
         };
     }
 

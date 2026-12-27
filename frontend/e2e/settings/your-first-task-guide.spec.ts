@@ -5,6 +5,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { setTheme, type Theme } from '../helpers/theme';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 // Walks the surfaces that docs/operations/setup/your-first-task.md describes,
 // against the isolated real backend. PW_DOC_SCREENSHOTS=1 refreshes the
@@ -102,7 +103,10 @@ test.describe('your first task guide', () => {
     });
 
     await page.goto('/');
-    const addProject = page.getByTestId('studio-workspace-ws-default-add-project');
+    // AGT-5388: a project joins a workspace from Settings > Workspaces.
+    const management = await openWorkspaceManagement(page);
+    const addProject = management.locator('[data-testid="settings-workspace-row"][data-workspace-id="ws-default"]')
+      .getByTestId('settings-workspace-add-project');
     await expect(addProject).toBeVisible();
     await addProject.click();
     const dialog = page.getByTestId('onboard-project-dialog');

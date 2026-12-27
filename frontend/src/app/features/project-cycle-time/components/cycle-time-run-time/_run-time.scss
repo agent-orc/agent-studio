@@ -14,6 +14,7 @@
   // Waits read as time nobody worked on the card: neutral steps, a human wait tinted apart.
   --rt-wait-coding-slot: color-mix(in srgb, var(--studio-fg-dim) 72%, var(--studio-bg-elevated));
   --rt-wait-review-slot: color-mix(in srgb, var(--studio-fg-dim) 50%, var(--studio-bg-elevated));
+  --rt-wait-gate-queue: color-mix(in srgb, var(--studio-fg-dim) 40%, var(--studio-bg-elevated));
   --rt-wait-integration: color-mix(in srgb, var(--studio-fg-dim) 30%, var(--studio-bg-elevated));
   --rt-wait-human: color-mix(in srgb, var(--studio-accent-teal) 55%, var(--studio-bg-elevated));
 }
@@ -30,6 +31,8 @@ $fills: (
   integration: integration,
   codingSlot: wait-coding-slot,
   reviewSlot: wait-review-slot,
+  gateQueue: wait-gate-queue,
+  integrationLane: wait-integration,
   integrationWait: wait-integration,
   human: wait-human,
 );

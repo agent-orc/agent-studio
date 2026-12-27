@@ -23,7 +23,7 @@
   // Reset native button chrome inside the studio shell so our class-based
   // rules drive the look. `.studio button` has specificity (0,1,1); a
   // modifier that needs its own padding must bump specificity (for example
-  // `.studio .studio-tree-row--child`).
+  // `.studio .studio-button`).
   button {
     font-family: inherit;
     color: inherit;
@@ -371,32 +371,7 @@
   }
 }
 
-// Project directory and chat sessions views (sidebar Projects, Overview).
-.studio-projects {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-2);
-  padding: var(--studio-spacing-3) var(--studio-spacing-4);
-
-  // AGT-5020: the Increment 3 Projects list sits above the directory.
-  &__title {
-    margin: 0;
-    color: var(--studio-fg-strong);
-    font-size: var(--studio-font-size-lg);
-    font-weight: 650;
-  }
-
-  &__actions {
-    display: flex;
-    gap: var(--studio-spacing-1);
-  }
-
-  // A tree row stays readable instead of stretching its count across the view.
-  app-explorer-workspace-tree {
-    max-width: var(--studio-measure-tabular-compact);
-  }
-}
-
+// Chat sessions view (Overview).
 .studio-chats {
   display: block;
   padding: var(--studio-spacing-2) var(--studio-spacing-4);
@@ -578,144 +553,6 @@
 // Sidebar section heads (group heads + count pills) moved to the shared
 // app-section-header / app-count-badge components. The legacy
 // .studio-explorer__group-head / __chev / __count rules lived here.
-
-.studio-tree-project {
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  // Subtle nesting indent: shifts the project row AND its lane children one
-  // small step right of the workspace folder header, so the tree reads
-  // Workspace -> Project -> Lanes at a glance. Padding (not margin) keeps the
-  // wrapper full-width as a drag/drop hit area; because both the row and the
-  // lanes live inside it, the existing lane-under-project alignment is
-  // preserved.
-  padding-left: var(--studio-explorer-project-indent);
-
-  // Drag source: fade the row so the user can read the highlighted
-  // drop targets without the source pulling the eye.
-  &--dragging {
-    opacity: 0.45;
-  }
-
-  // Valid drop target: solid accent border + hairline tinted background
-  // so the user sees "yes, dropping here will land the project on this
-  // workspace". Uses position: relative on the wrapper so the inner
-  // tree-row's own active outline does not collide.
-  &--drop-target {
-    background: color-mix(in srgb, var(--studio-accent) 14%, transparent);
-    outline: 2px solid var(--studio-accent);
-    outline-offset: -2px;
-    border-radius: var(--studio-compat-radius-6);
-  }
-
-  // Non-drop targets while another project is being dragged stay legible
-  // but receive a subtle reduction so the valid target reads as the
-  // selected one. Skipped on the source row (which already fades via
-  // --dragging).
-  &--drop-invalid:not(&--dragging) {
-    opacity: 0.7;
-  }
-
-  // While the change-project fan-out is in flight, mark the source row
-  // with a slow pulse so the user knows the move is still running.
-  &--moving {
-    animation: studio-project-moving-pulse 1.1s ease-in-out infinite;
-  }
-}
-
-@keyframes studio-project-moving-pulse {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .studio-tree-project--moving { animation-duration: 2.4s; }
-}
-
-.studio-explorer__move-error {
-  margin: var(--studio-compat-space-2) var(--studio-spacing-2) var(--studio-spacing-0);
-  padding: var(--studio-compat-space-2) var(--studio-spacing-2);
-  border-radius: var(--studio-compat-radius-6);
-  background: color-mix(in srgb, var(--studio-accent-6) 16%, transparent);
-  color: var(--studio-fg-strong);
-  border: 1px solid color-mix(in srgb, var(--studio-accent-6) 50%, transparent);
-  font-size: var(--studio-compat-type-6);
-  line-height: 1.4;
-}
-
-.studio-tree-children {
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  // The vertical hierarchy line was creating a "ghost stripe" through
-  // the lane sub-icons because it sat at the same x as the icon
-  // column. Drop it — the lanes are now visibly indented and read as
-  // children without a guide line. (Reference shell renders no guide
-  // line either, per .reference-layout/styles.css.)
-}
-
-.studio-tree-row {
-  &__chev {
-    display: inline-grid;
-    place-items: center;
-    width: 14px;
-    height: 14px;
-    color: var(--studio-fg-muted);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: color 120ms ease;
-
-    &:hover {
-      color: var(--studio-fg);
-    }
-  }
-
-  &__sub-icon {
-    display: inline-grid;
-    place-items: center;
-    width: 14px;
-    color: var(--studio-fg-muted);
-    flex-shrink: 0;
-  }
-
-  &__hub-link {
-    width: 18px;
-    height: 18px;
-    display: inline-grid;
-    place-items: center;
-    border: 0;
-    background: transparent;
-    color: var(--studio-fg-muted);
-    border-radius: var(--studio-compat-radius-9);
-    opacity: 0;
-    transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
-    cursor: pointer;
-    padding: var(--studio-spacing-0);
-
-    &:hover {
-      background: var(--studio-bg-hover);
-      color: var(--studio-link-ink);
-    }
-  }
-
-  &--project:hover &__hub-link {
-    opacity: 1;
-  }
-
-  // Specificity bump: `.studio button` (0,1,1) was beating bare
-  // single-class `.studio-tree-row--*` modifiers and clobbering their
-  // padding-left. Scoping the modifiers to `.studio` raises them to
-  // (0,2,0) so they outrank the universal button reset.
-}
-.studio .studio-tree-row--project {
-  padding-left: var(--studio-explorer-row-pad);
-}
-.studio .studio-tree-row--child {
-  // Reference paddingLeft is 44 — aligns the lane sub-icon under
-  // the project glyph so children visibly nest below their parent.
-  padding-left: calc(var(--studio-spacing-1) * 11);
-  font-size: var(--studio-font-size-sm);
-}
-
 
 .studio .studio-button {
   margin: var(--studio-spacing-1) var(--studio-spacing-3);
@@ -1392,7 +1229,8 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
       justify-content: flex-start;
     }
 
-    .studio &__theme {
+    .studio &__theme,
+    .studio &__phone {
       width: auto;
       gap: var(--studio-spacing-1);
       padding-inline: var(--studio-spacing-2);

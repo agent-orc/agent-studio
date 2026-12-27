@@ -1,0 +1,10 @@
+@if (rest(); as total) {
+  <p class="list-count" data-testid="decision-list-count">
+    <span>{{ shown() | number }} of {{ total | number }} {{ noun() }}</span>
+    <button type="button" class="btn" [appPendingButton]="loading()" pendingLabel="Loading…" (click)="request()">
+      Show all {{ total | number }} {{ noun() }}
+    </button>
+  </p>
+} @else if (requested()) {
+  <p #complete class="list-count" role="status" tabindex="-1">All {{ shown() | number }} {{ noun() }} shown</p>
+}

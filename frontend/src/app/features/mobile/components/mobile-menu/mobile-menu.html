@@ -1,0 +1,19 @@
+<app-mobile-sheet label="Menu" [(open)]="open">
+  <div class="m-menu" data-testid="mobile-menu">
+    <h2 class="m-menu__title">Agent Studio</h2>
+    @if (account(); as account) { <p class="m-meta">Signed in as {{ account }}</p> }
+    <div class="m-menu__group">
+      <span class="m-section">Theme</span>
+      <div class="m-segments">
+        <app-segmented-control ariaLabel="Theme" [options]="themeOptions" [value]="themePreference()"
+                               (valueChange)="setTheme($event)" />
+      </div>
+    </div>
+    <div class="m-menu__actions">
+      <button type="button" class="btn" data-testid="mobile-open-full-studio" (click)="openFullStudio()">Open the full Studio</button>
+      @if (signedIn()) {
+        <button type="button" class="btn btn--ghost" data-testid="mobile-sign-out" (click)="signOut()">Sign out</button>
+      }
+    </div>
+  </div>
+</app-mobile-sheet>

@@ -96,6 +96,12 @@ public sealed class ClaudeFolderTrustTests
     [InlineData("Choose the text style", false)]
     [InlineData("Try the new fullscreen renderer?", false)]
     [InlineData("Select login method", false)]
+    [InlineData("What's new\r\n? for shortcuts", true)]
+    [InlineData("What's new\r\n────────────────────\r\n❯ Try a task\r\n────────────────────", true)]
+    [InlineData("What's new", false)]
+    [InlineData("What's new\r\n❯ Try it\r\n  Not now", false)]
+    [InlineData("What's new\r\n❯ 1. Try it\r\n? for shortcuts", false)]
+    [InlineData("What's new\r\n? for shortcuts\r\nEnter to confirm", false)]
     public void FallbackRequiresNoStartupDialog(string screen, bool expected)
     {
         Assert.Equal(expected, ClaudeInteractiveStartup.CanSendCommand(screen));

@@ -56,6 +56,7 @@ internal sealed class TestRunAncestryCache
     /// <summary>Number of history walks since the start of the process.</summary>
     internal long Computations => Interlocked.Read(ref _computations);
 
+    /// <summary>The pair answers with their counters for the memory monitor (AGT-5414).</summary>
     public IEnumerable<BoundedCacheReading> BoundedCaches()
     {
         yield return Reading("review-ancestry-pairs", _reviewPairs);
@@ -186,12 +187,8 @@ internal sealed class TestRunAncestryCache
         return graph.Walk(start, targets, children);
     }
 
-    private static BoundedCacheReading Reading(string name, ByteBudgetLruCache<PairAnswer> cache)
-    {
-        var (entries, bytes) = cache.Usage();
-        return new BoundedCacheReading(nameof(TestRunService), name, entries, bytes,
-            cache.BudgetBytes, null, "Git commit graph");
-    }
+    private static BoundedCacheReading Reading(string name, ByteBudgetLruCache<PairAnswer> cache) =>
+        BoundedCacheReading.Of(nameof(TestRunService), name, cache, "Git (commit graph read and walk)");
 
     private static bool IsPresent(string commit) => !string.IsNullOrWhiteSpace(commit);
 

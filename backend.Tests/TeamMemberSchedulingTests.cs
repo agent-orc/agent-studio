@@ -7,7 +7,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class TeamMemberSchedulingTests : IDisposable
+public sealed partial class TeamMemberSchedulingTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "team-member-scheduling-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTime Now = new(2026, 11, 9, 10, 30, 0, DateTimeKind.Utc);

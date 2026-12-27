@@ -89,7 +89,7 @@ export function runTimeCardsFixture(): ProjectRunTimeCardsResponse {
     reviewBuilds: 2 + (index % 2),
     integrationChecks: 1,
     runSeconds: { build: 2_400 + index * 60, tests: 1_500, lintGuards: 900, e2e: 0, model: 700, other: 60, integration: 430 },
-    waitSeconds: { codingSlot: 1_800, reviewSlot: 21_240 + index * 120, integration: 900, human: index % 4 === 0 ? 3_600 : 0 },
+    waitSeconds: { codingSlot: 1_800, reviewSlot: 21_240 + index * 120, gateQueue: 300, integrationLane: 600, human: index % 4 === 0 ? 3_600 : 0 },
     highLoadCheckSeconds: 2_000,
     measuredCheckSeconds: 4_800,
     machineCycleSeconds: 32_000,
@@ -121,7 +121,7 @@ export function runTimeCardsFixture(): ProjectRunTimeCardsResponse {
       day: `${day}T00:00:00Z`,
       cards: 50 + index,
       runSeconds: { build: 140_000, tests: 80_000, lintGuards: 50_000, e2e: 8_000, model: 40_000, other: 3_000, integration: 23_000 },
-      waitSeconds: { codingSlot: 90_000, reviewSlot: 1_100_000 + index * 50_000, integration: 45_000, human: 150_000 },
+      waitSeconds: { codingSlot: 90_000, reviewSlot: 1_100_000 + index * 50_000, gateQueue: 15_000, integrationLane: 30_000, human: 150_000 },
     })),
     rows,
   };

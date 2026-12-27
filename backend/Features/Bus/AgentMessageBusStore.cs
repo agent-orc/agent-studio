@@ -94,9 +94,8 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
                 "window:" + key.Project, messages, bytes, null,
                 _windowMessages, "older day files under logs/bus/<project>/");
         }
-        var (days, historyBytes) = _history.Usage();
-        yield return new BoundedCacheReading(nameof(AgentMessageBusStore), "older-days", days, historyBytes,
-            _history.BudgetBytes, null, "logs/bus/<project>/<yyyy-mm-dd>.jsonl");
+        yield return BoundedCacheReading.Of(nameof(AgentMessageBusStore), "older-days", _history,
+            "logs/bus/<project>/<yyyy-mm-dd>.jsonl");
     }
 
     /// <summary>

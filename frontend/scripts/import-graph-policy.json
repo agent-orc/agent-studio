@@ -117,6 +117,10 @@
     "studio-releases": [
       "features/studio-releases/index.ts"
     ],
+    "mobile": [
+      "features/mobile/index.ts",
+      "features/mobile/lazy.ts"
+    ],
     "studio-shell": [
       "features/studio-shell/index.ts"
     ],

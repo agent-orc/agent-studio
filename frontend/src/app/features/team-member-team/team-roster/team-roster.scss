@@ -116,6 +116,7 @@ small { display: block; font-size: var(--studio-font-size-sm); }
 .facts dt { color: var(--studio-text-muted); }
 .facts dd, .node-meta, .number, .context-key { font-variant-numeric: tabular-nums; }
 .facts meter { display: block; width: 100%; }
+.goal-budget { display: grid; overflow-wrap: anywhere; }
 .context-bar {
   display: flex;
   gap: var(--studio-spacing-1);

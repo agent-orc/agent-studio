@@ -59,9 +59,13 @@ public static class ChatActionParser
         return text == reply ? new(reply, []) : new(Tidy(text), actions);
     }
 
-    /// <summary>The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too.</summary>
+    /// <summary>
+    /// The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too,
+    /// and on a member turn the notes and handover blocks.
+    /// </summary>
     public static string StripForDisplay(string? reply, bool memberTurn = false)
-        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(reply, memberTurn), memberTurn).Text).Text;
+        => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(
+            ChatHandoverParser.StripForDisplay(reply, memberTurn), memberTurn), memberTurn).Text).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

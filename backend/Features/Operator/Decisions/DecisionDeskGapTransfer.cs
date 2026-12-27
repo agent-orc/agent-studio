@@ -30,8 +30,10 @@ internal sealed class DecisionDeskGapTransfer(TaskScannerService scanner, TaskMu
 
     internal DeskGapTransfer? Describe(TaskInfo source, ProjectRecord project, ReviewAttempt? review,
         CompletionContentFacts? content, string? resultSha, OperatorEvidenceLink? report,
-        IReadOnlyList<ReviewEvidenceEntry> evidence, Func<string, string> taskUrl, bool canOverride)
+        IReadOnlyList<ReviewEvidenceEntry> evidence, Func<string, string> taskUrl, bool canOverride, int targetLimit,
+        out int targetTotal)
     {
+        targetTotal = 0;
         if (review is null || content is null || content.Settlement is not null || content.MissingReport is not null
             || content.ContentStatus is null || content.RunAttemptId is not { Length: > 0 } run
             || string.IsNullOrWhiteSpace(review.AttemptId) || report is null
@@ -107,9 +109,10 @@ internal sealed class DecisionDeskGapTransfer(TaskScannerService scanner, TaskMu
         if (findings.Count == 0) return null;
         var targets = scanner.ScanAllAutomationJobs()
             .Where(task => CanTarget(source, task) && Queued(task.State))
-            .OrderBy(task => task.Title, StringComparer.OrdinalIgnoreCase)
-            .Select(task => Target(project, task)).ToArray();
-        return new(findings.DistinctBy(finding => finding.Id).ToArray(), targets);
+            .OrderBy(task => task.Title, StringComparer.OrdinalIgnoreCase).ToArray();
+        targetTotal = targets.Length;
+        return new(findings.DistinctBy(finding => finding.Id).ToArray(),
+            targets.Take(targetLimit).Select(task => Target(project, task)).ToArray());
     }
 
     internal IResult? Validate(TaskInfo source, ProjectRecord project, DeskGapFinding finding, DeskGapRequest request,

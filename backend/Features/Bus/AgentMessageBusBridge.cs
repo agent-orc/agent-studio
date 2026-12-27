@@ -909,6 +909,18 @@ public sealed class AgentMessageBusBridge
             tags: ["api-memory", "installation", .. crossing.Reasons.Select(reason => "churn:" + reason)]), ct);
     }
 
+    /// <summary>
+    /// AGT-5414: a bounded cache dropped its values faster than it used them.
+    /// The event belongs to the installation; the monitor raises one event per
+    /// finding and sends it again while the append fails.
+    /// </summary>
+    public Task<bool> EmitApiMemoryCacheWithoutEffectAsync(AgentStudio.Diagnostics.ApiCacheFinding finding, CancellationToken ct = default)
+        => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system",
+            kind: "observation", severity: "Warn",
+            project: null, jobId: null, topic: "api_memory_cache_without_effect",
+            summary: TruncateSummary(finding.Describe()), payload: finding,
+            tags: ["api-memory", "installation"]), ct);
+
     internal Task<bool> EmitGitMaintenanceWarningAsync(GitMaintenanceWarning warning, CancellationToken ct)
         => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
             severity: "Warn", project: null, topic: "git_maintenance_failed",
