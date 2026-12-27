@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed class GitWorkspaceTests : IDisposable
+public sealed partial class GitWorkspaceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "agent-runner-git-" + Guid.NewGuid().ToString("N"));
     private readonly string _origin;
@@ -2268,7 +2268,9 @@ public sealed class GitWorkspaceTests : IDisposable
 
     private async Task CommitFileAsync(string repo, string path, string content, string message)
     {
-        await File.WriteAllTextAsync(Path.Combine(repo, path), content);
+        var file = Path.Combine(repo, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, content);
         await GitAsync(repo, "add", "--all");
         await GitAsync(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-m", message);

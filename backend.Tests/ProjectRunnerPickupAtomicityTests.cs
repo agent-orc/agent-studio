@@ -91,6 +91,56 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fast_forwarded_frontend_files_extend_the_run_only_when_it_changed_one_itself(bool ownFrontendChange)
+    {
+        const string job = "skill-fast-forward";
+        const string foreign = "frontend/src/foreign.scss";
+        // The integration branch the worktree knows is one commit ahead of the run base.
+        RunGit("checkout", "-q", "-b", "newer");
+        Directory.CreateDirectory(Path.Combine(_watchPath, "frontend", "src"));
+        File.WriteAllText(Path.Combine(_watchPath, foreign), ".foreign { display: grid; }");
+        RunGit("add", foreign);
+        RunGit("commit", "-q", "-m", "foreign card");
+        RunGit("update-ref", "refs/remotes/origin/develop", "newer");
+        RunGit("checkout", "-q", "develop");
+        WriteJob(TaskStates.Ready, job);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.Ready, job, "prompt.md"),
+            "Update backend/Tasks/Delivery.cs and verify the result.");
+        var prompts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var fastForwarded = false;
+        var cli = new ImmediateFinishCliService(finishedStatus: RunStatuses.Completed)
+        {
+            CapturedSession = "5b0f1c52-8f0e-4b0c-9f0e-0d6f3c1f7a11",
+            BeforeFinish = (prompt, cwd, _, resume) =>
+            {
+                prompts.Enqueue(prompt);
+                if (resume) return;
+                RunGit("-C", cwd, "merge", "-q", "--ff-only", "refs/remotes/origin/develop");
+                fastForwarded = File.Exists(Path.Combine(cwd, foreign));
+                Directory.CreateDirectory(Path.Combine(cwd, "backend"));
+                File.WriteAllText(Path.Combine(cwd, "backend", "Delivery.cs"), "// own");
+                if (ownFrontendChange) File.WriteAllText(Path.Combine(cwd, foreign), ".own { display: grid; }");
+            },
+        };
+        cli.AllowStartReturn.TrySetResult();
+        var runner = BuildRunner(cli, promptEnrichment: new PromptEnrichmentService(TokenTestServices.Pricing(),
+            NullLogger<PromptEnrichmentService>.Instance));
+
+        var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
+        Assert.NotNull(outcome.Execution);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        while (prompts.IsEmpty || runner.GetStatus().ActiveJobId is not null)
+            await Task.Delay(20, deadline.Token);
+
+        Assert.True(fastForwarded);
+        Assert.Equal(ownFrontendChange ? 2 : 1, prompts.Count);
+        Assert.Equal(ownFrontendChange, prompts.Last().Contains("TASKBOARD-SKILL-STUDIO-ANGULAR", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("manual", TaskModes.Coding)]
     [InlineData("continue", TaskModes.Coding)]
     [InlineData("auto", TaskModes.Coding)]

@@ -68,7 +68,12 @@ public partial class ProjectRunner
             return (false, null, execution);
 
         IReadOnlyList<string> paths;
-        try { paths = _git.ReadSkillDeliveryPaths(directory, skillRun.BaseSha); }
+        try
+        {
+            var integrationBranch = TaskIntegrationBranch.Name(_git.ResolveIntegrationBranch(
+                run.RepositoryRoot ?? directory, _projectSettings.Get(ConfiguredName).IntegrationBranch));
+            paths = _git.ReadSkillDeliveryPaths(directory, skillRun.BaseSha, integrationBranch);
+        }
         catch (IOException ex)
         {
             _logger.LogWarning(ex, "Developer skill delivery diff could not be read for {JobId}", task.Id);

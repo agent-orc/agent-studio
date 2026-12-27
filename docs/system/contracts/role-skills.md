@@ -186,6 +186,15 @@ skill.
 Before review, the runner compares changed repository paths with the same
 mode and triggers of skills declared by the role. Fitting missing skills add
 one turn in the original CLI session with an instruction to check the diff.
+Only paths the run itself changed count, for remote and local runs. A tracked
+path counts when the worktree differs from the run base and from the merge base
+of `HEAD` with `refs/remotes/origin/<integration branch>`. During an uncommitted
+merge it must also differ from `MERGE_HEAD` when the integration branch contains
+that commit. Files that arrived from a newer integration branch therefore do not
+count, while a file changed on both sides counts when its content differs from
+the integrated version. Untracked files always count. The check reads the
+tracking ref as the worktree knows it and does not fetch. Without that ref or a
+merge base, the run base alone decides.
 Optional omissions alone write a revised receipt and allow delivery without a
 session extension. The runner uses the captured provider session from the
 durable worker log when the result stdout tail no longer contains it. If the
