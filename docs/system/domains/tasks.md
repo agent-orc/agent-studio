@@ -1719,7 +1719,8 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   file outside `docs/` are never documentation-only, and a shortened or
   unknown path list fails closed. `DocsOnlyAcceptanceClassifier` and
   `DocsOnlyAcceptancePolicy` own the rule. The ordinary acceptance paths
-  apply it: `studio-op accept` reads it from
+  apply it: `studio-op accept` reads it through the
+  [acceptance hint](#acceptance-hint-and-the-owners-group-agt-5490) of
   `GET /api/tasks/{id}/review-projection` as `acceptanceEvidence`
   (`evidenceClass`, `satisfied`, `reason`, `reviewId`, `integrationSha`;
   only that route fills it) and accepts in place of build and test evidence
@@ -2570,6 +2571,70 @@ reopened or when no open card waits for the release any more.
 A waiting card in Ready names the finished card, and **Show release of KEY**
 opens the item. If the session has no such item, the finished card opens
 instead. The release controls in the Relations tab are unchanged.
+
+#### Acceptance hint and the Owner's group (AGT-5490)
+
+`AcceptanceHintPolicy` is the server's one place for the rule which cards can
+be accepted without the Owner. It reads the card and its review projection. The
+hint has `acceptable`, `reasons[]` (`code`, `detail`, and `facts[]` with
+`source`, `detail` and the review's own words as `finding`) and `evidence`, the
+review attempt it read. `acceptable` is true only without a reason. The codes
+are those of [`studio-op accept`](../../operations/setup/studio-op.md#accept).
+The hint grants nothing: every acceptance route keeps its own permission,
+evidence and second factor checks, and the hint changes no card.
+
+`GET /api/tasks/{id}/review-projection` returns it as `acceptanceHint` for a
+card in Human Review, and the decision detail as `delivery.review.acceptanceHint`.
+The review projection on board and task reads has no hint. `studio-op accept`
+uses the hint of the server and keeps its codes and exit codes. For a server
+without the hint it applies the same rule itself. The server and the CLI run
+the same cases in `tools/studio-op/test/accept-policy-fixtures.json`.
+
+Decisions shows the group **Finished, only you can accept** in Human Review. It
+holds each card whose delivery is integrated and whose hint names a reason, the
+longest wait first. Concept reviews keep their own group. Only a reader who may
+accept against open evidence receives the group: `GET /api/operator/attention`
+then returns `ownerAcceptance` on the item. An operator token or an operator
+session never receives it.
+
+| Field | Meaning |
+|---|---|
+| `codes` | The reason codes of the hint. |
+| `sentence` | Why the card waits, in one sentence, see below. |
+| `selectable` | False while the card has an open question. Then the row only offers **Open card**. |
+| `shortVersion` | The short version of the card. Absent when it says no more than the title. |
+| `laterCheck` | `sentence`, `runId`, `tipSha`, `finishedAtUtc` and `href` of a later green full check. Absent when there is none. |
+
+| Cause | Sentence |
+|---|---|
+| Open decision | "The card still has an open question." |
+| Another finding of the last review | "The last review found a problem: ..." with the first sentence of the finding |
+| Develop was red | "The review failed because develop was red at that time, not because of this card." |
+| No evidence | "There is no proof that build and tests passed for this delivery." |
+
+When several causes apply, the first one in this table counts.
+
+A later full check is a green after-merge run that left out no test suite,
+whose tested commit contains the delivery, and that ended after the last review
+of the card. When the time of that review is unknown, the row says nothing; a
+card without any review needs only the first two. The row links to that run on the Operations page of the project.
+Without such a run the row says nothing about it. The check is information
+only; it does not change the hint.
+
+A row opens in place and shows the result, the pictures and the full finding.
+**Accept** on a row and **Accept N selected** open one confirmation with every
+card, its reason sentence and an editable written reason. Each card is then
+sent on its own through
+`POST /api/operator/attention/{project}/cards/{cardKey}/{action}`, with the
+revision the confirmation has read: `accept` when the server permits it,
+otherwise `accept-with-reason`. A refused or changed card does not stop the
+others, and each card shows its own outcome. A missing second factor holds the
+open cards until it is given. These cards are not part of the routine group
+answer of `POST /api/tasks/batch-move/preview`.
+
+The phone page Decide shows the same cards first under Accept and goes through
+them one after the other. Its list reads them as `ownerReason` from
+`GET /api/operator/attention/brief`.
 
 #### Acceptance candidates (AGT-4290)
 

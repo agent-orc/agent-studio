@@ -11,7 +11,7 @@ import { MOBILE_MENU } from '../../../kit/mobile-menu';
 import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
-import { heldText, sentenceStart, waitingText } from '../../../models/decide-item';
+import { OWNER_CHECK_TEXT, heldText, sentenceStart, waitingText } from '../../../models/decide-item';
 import { proofText, type DecideOption, type DecideQuestion, type DecideReply } from '../../../models/decide-question';
 import { DecideListService } from '../../../services/decide-list.service';
 import { DecideQuestionService } from '../../../services/decide-question.service';
@@ -80,6 +80,7 @@ export class DecideQuestionComponent {
   protected readonly proofOpen = signal(false);
   protected readonly factor = signal<Answer | null>(null);
   protected readonly proofText = proofText;
+  protected readonly checkText = OWNER_CHECK_TEXT;
   protected readonly detailsLabel = computed(() => this.question()?.kind === 'approval' ? 'Show the request' : 'More details');
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;
@@ -189,7 +190,7 @@ export class DecideQuestionComponent {
       if (!this.list.find(id)) await this.list.load();
       const item = this.list.find(id);
       if (!item && this.list.state() !== 'ready') throw new Error('The list is not loaded.');
-      if (item && !this.list.walk().includes(id)) this.list.startWalk(item.group);
+      if (item && !this.list.walk().includes(id)) this.list.startWalk(item);
       const question = item ? await this.questions.load(item) : null;
       if (read !== this.reads || this.destroyRef.destroyed) return;
       this.question.set(question);

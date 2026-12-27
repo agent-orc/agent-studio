@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, input, output, viewChildren, type ElementRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChildren, type ElementRef } from '@angular/core';
 import { FirstLoadComponent } from '../../../../components/first-load/first-load';
 import { TaskState } from '../../../../models/task.model';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
@@ -6,11 +6,12 @@ import { TaskReferenceNavigationService } from '../../../../services/task-refere
 import { attentionAge } from '../../models/operator-attention.model';
 import type { FirstLoadRead } from '../../../../utils/first-load';
 import type { DecisionQueueRow } from '../decision-queue';
+import { DecisionOwnerReasonComponent } from '../decision-owner-reason/decision-owner-reason';
 import type { decisionWaitingGroups, WaitingRow } from '../decision-waiting';
 
 @Component({
   selector: 'app-decision-waiting-list',
-  imports: [FirstLoadComponent],
+  imports: [DecisionOwnerReasonComponent, FirstLoadComponent],
   templateUrl: './decision-waiting-list.html',
   styleUrl: './decision-waiting-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,11 +24,25 @@ export class DecisionWaitingListComponent {
   readonly inspectRequested = output<string>();
   readonly selectionRequested = output<string>();
   readonly roundRequested = output<WaitingRow>();
+  /** AGT-5490: the Owner asks to accept these cards; the desk opens the confirmation. */
+  readonly acceptRequested = output<readonly WaitingRow[]>();
   protected readonly humanReview = TaskState.HumanReview;
   readonly decisions = input.required<readonly DecisionQueueRow[]>();
   private readonly buttons = viewChildren<ElementRef<HTMLButtonElement>>('decisionRow');
   private readonly references = inject(TaskReferenceNavigationService);
   private readonly projects = inject(ProjectLookupService);
+
+  private readonly picks = signal<ReadonlySet<string>>(new Set());
+  protected readonly selectableRows = computed(() => this.panels().flatMap(panel => panel.groups)
+    .flatMap(group => group.owner ? group.rows : []).filter(row => row.decision?.item.ownerAcceptance?.selectable));
+  /** Only what the group still shows counts: an accepted card leaves the selection with its row. */
+  protected readonly picked = computed(() => this.selectableRows().filter(row => this.picks().has(row.id)));
+
+  protected pick(rows: readonly WaitingRow[], selected: boolean): void {
+    const ids = new Set(rows.map(row => row.id));
+    const others = this.picked().map(row => row.id).filter(id => !ids.has(id));
+    this.picks.set(new Set(selected ? [...others, ...ids] : others));
+  }
 
   protected age(at: string): string {
     return attentionAge(at, Date.now());

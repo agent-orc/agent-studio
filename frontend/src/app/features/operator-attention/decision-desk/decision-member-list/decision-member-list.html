@@ -1,0 +1,37 @@
+<ul class="member-list">
+  @for (row of rows(); track row.id; let index = $index) {
+    @if (row.outcome; as outcome) {
+      <li data-testid="decision-batch-outcome" [attr.data-outcome]="outcome">
+        <app-status-indicator [tone]="outcomeTone[outcome]" [label]="outcomeLabel[outcome]" [compact]="true" />
+        <span class="member">
+          <strong>{{ row.key }} · {{ row.title }}</strong>
+          @if (row.note) { <small>{{ row.note }}</small> }
+          @if (row.cause) { <span class="member-cause">{{ row.cause }}</span> }
+          @else if (row.selected) { <small>{{ row.reason }}</small> }
+        </span>
+      </li>
+    } @else {
+      <li data-testid="decision-batch-member" [class.batch-stale]="row.stale">
+        @if (selectable()) {
+          <label class="member-check">
+            <input type="checkbox" [checked]="row.selected" [disabled]="disabled()"
+                   (change)="selectedChange.emit({ index, selected: $any($event.target).checked })" />
+            <span class="sr-only">Include {{ row.key }}</span>
+          </label>
+        }
+        <span class="member">
+          <strong>{{ row.key }} · {{ row.title }}</strong>
+          @if (row.note) { <small>{{ row.note }}</small> }
+          @if (!editable()) {
+            <small>{{ row.reason }}</small>
+          } @else if (row.selected) {
+            <label class="member-reason">Reason for {{ row.key }}
+              <input type="text" [value]="row.reason" maxlength="2000" [disabled]="disabled()"
+                     (input)="reasonChange.emit({ index, reason: $any($event.target).value })" />
+            </label>
+          }
+        </span>
+      </li>
+    }
+  }
+</ul>

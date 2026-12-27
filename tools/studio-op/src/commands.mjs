@@ -1,7 +1,7 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { evaluateAcceptance } from './accept-policy.mjs';
+import { acceptanceVerdict } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
 import { ARTICLE_KINDS, MAX_BODY_BYTES, articlePath, parseArticle, parseSource, scopeOf, slugOf } from './magazine.mjs';
@@ -408,7 +408,7 @@ export const COMMANDS = {
       // The dedicated route reads the review artifacts fresh, not the board's cached projection.
       const projection = await ctx.client.request('GET', cardPath(card, '/review-projection'),
         { query: { project: options.project ?? subject.projectName } });
-      const verdict = evaluateAcceptance(subject, projection);
+      const verdict = acceptanceVerdict(subject, projection);
       if (!verdict.acceptable)
         throw new OperationError('accept-refused',
           `${card} stays with the Owner: ${verdict.reasons.map(reason => reason.code).join(', ')}.`,

@@ -52,7 +52,8 @@
             <thead><tr><th scope="col">Started</th><th scope="col">Run</th><th scope="col">Status</th><th scope="col">Tip</th><th scope="col">Host</th></tr></thead>
             <tbody>
               @for (run of afterMergeRuns(); track run.id) {
-                <tr><td>{{ run.startedAtUtc | date:'medium' }}</td><td>{{ run.kind === 'window' ? 'Merge window' : 'Nightly' }}</td>
+                <tr [attr.data-run]="run.id" [attr.aria-current]="run.id === linkedRun() ? 'true' : null">
+                  <td>{{ run.startedAtUtc | date:'medium' }}</td><td>{{ run.kind === 'window' ? 'Merge window' : 'Nightly' }}</td>
                   <td>{{ run.status }}</td><td><code [title]="run.tipSha">{{ run.tipSha.slice(0, 12) }}</code></td>
                   <td>{{ run.executionHost ?? 'Unknown' }}</td></tr>
               }

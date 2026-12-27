@@ -1,5 +1,6 @@
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
+using AgentStudio.Review;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
@@ -8,7 +9,8 @@ namespace AgentStudio.Operator;
 
 internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
     TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
-    DecisionDeskPersonSteps personSteps, AccessSecurityStore access, OperatorDecisionLog? decisionLog = null)
+    DecisionDeskPersonSteps personSteps, AccessSecurityStore access,
+    AcceptanceHintReader hints, OperatorDecisionLog? decisionLog = null)
 {
     public Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
         => Read(context, installation: false, ct);
@@ -34,15 +36,43 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
         var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(context, projects),
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
-        var visible = open.Items.Where(item => !hidden.Contains(item.Id))
+        var shown = open.Items.Where(item => !hidden.Contains(item.Id)).ToArray();
+        var acceptances = installation || board is null ? null : OwnerAcceptances(context, shown, board);
+        var visible = shown
             .Select(item => item with
             {
+                OwnerAcceptance = acceptances?.GetValueOrDefault(item.Id),
                 CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project),
                 DecisionId = decisionLog?.FindDecisionId(item.Id),
                 PendingRelease = item.PendingRelease is { } release
                     ? release with { CanRelease = !installation && CanRelease(context, item.Project) } : null,
             });
         return WithEnrollments(context, visible, installation);
+    }
+
+    // AGT-5490: only a reader who may override an acceptance gets the group. An operator
+    // token holds that right for one approved request at most, so its list has no such row.
+    private Dictionary<string, OwnerAcceptance> OwnerAcceptances(HttpContext context,
+        IEnumerable<OperatorAttentionItem> items, OperatorAttentionBoard board)
+    {
+        var allowed = new Dictionary<string, ProjectRecord?>(StringComparer.OrdinalIgnoreCase);
+        ProjectRecord? Allowed(string project)
+        {
+            if (!allowed.TryGetValue(project, out var record))
+                allowed[project] = record = projects.FindByIdOrDisplayName(project) is { } known
+                    && ProjectAccessAuthorization.HoldsCardOverride(context, known.Id) ? known : null;
+            return record;
+        }
+        var waiting = new List<(string Item, TaskInfo Card, ProjectRecord Project)>();
+        foreach (var item in items.Where(item => item.Type == OperatorDecisionTypes.HumanReviewReady))
+            if (item.Project is not null && Allowed(item.Project) is { } project && board.Card(item.Project, item.CardKey) is { } card)
+                waiting.Add((item.Id, card, project));
+        var facts = hints.ReadPublished(waiting.Select(row => row.Card).ToArray());
+        var result = new Dictionary<string, OwnerAcceptance>(StringComparer.Ordinal);
+        foreach (var (item, card, project) in waiting)
+            if (facts.TryGetValue(card.TaskKey, out var known) && OwnerAcceptancePolicy.Describe(card, known, project.Id) is { } row)
+                result[item] = row;
+        return result;
     }
 
     private OperatorAttentionResponse WithEnrollments(HttpContext context, IEnumerable<OperatorAttentionItem> visible, bool installation)

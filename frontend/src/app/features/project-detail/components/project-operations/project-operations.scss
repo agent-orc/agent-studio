@@ -15,6 +15,7 @@
 .project-operations__trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--studio-spacing-3); }
 .project-operations__table-wrap { overflow-x: auto; }
 .project-operations table { border-collapse: collapse; width: 100%; }
+.project-operations tr[aria-current] { background: var(--studio-nav-active-bg); color: var(--studio-nav-active-fg); }
 .project-operations th, .project-operations td { text-align: left; padding: var(--studio-spacing-2); border-bottom: 1px solid var(--studio-border); }
 .project-operations__metrics > div { display: grid; gap: var(--studio-spacing-1); }
 .project-operations dd { margin: var(--studio-spacing-0); font-weight: 650; }

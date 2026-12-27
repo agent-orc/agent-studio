@@ -69,6 +69,10 @@ export function decisionBatchGroups(members: readonly DecisionBatchMember[]): De
 /** One selected or deselected member and what actually happened to it. */
 export type DecisionBatchOutcome = 'applied' | 'skipped' | 'failed' | 'pending' | 'not-run' | 'deselected';
 
+export const OUTCOME_LABEL: Record<DecisionBatchOutcome, string> = {
+  applied: 'Applied', skipped: 'Skipped', failed: 'Refused', pending: 'Waiting', 'not-run': 'Not run', deselected: 'Deselected',
+};
+
 export interface DecisionBatchEntry {
   member: DecisionBatchMember;
   selected: boolean;

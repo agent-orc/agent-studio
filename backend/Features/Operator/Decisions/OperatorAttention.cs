@@ -41,6 +41,9 @@ public sealed record OperatorAttentionItem(
     /// <summary>AGT-5389: what a pending release holds back; null for other types.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public PendingRelease? PendingRelease { get; init; }
+    /// <summary>AGT-5490: a finished, integrated card that only this reader's override can accept; null otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public OwnerAcceptance? OwnerAcceptance { get; init; }
 }
 
 /// <summary>

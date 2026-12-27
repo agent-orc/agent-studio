@@ -535,6 +535,7 @@ AgentStudio.Registry.WorkspaceRegistry | Singleton | AgentStudio.Registry.Worksp
 AgentStudio.Registry.WorkspaceSettingsService | Singleton | AgentStudio.Registry.WorkspaceSettingsService
 AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport>
 AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport>
+AgentStudio.Review.AcceptanceHintReader | Singleton | AgentStudio.Review.AcceptanceHintReader
 AgentStudio.Review.AspectRunnerService | Singleton | AgentStudio.Review.AspectRunnerService
 AgentStudio.Review.AttemptAuthorityService | Singleton | AgentStudio.Review.AttemptAuthorityService
 AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentStudio.Review.CheckReviewProtocolCompatibilityHandler

@@ -74,7 +74,12 @@
     <div class="desk-grid">
       <app-decision-waiting-list [panels]="panels()" [read]="panelsRead()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
         (inspectRequested)="inspect($event)" (selectionRequested)="select($event)"
-        (roundRequested)="round.set($event)" />
+        (roundRequested)="round.set($event)" (acceptRequested)="accepting.set($event)" />
+      @defer (when accepting()) {
+        @if (accepting(); as rows) {
+          <app-decision-owner-confirm [rows]="rows" (dismissed)="accepting.set(null)" (settled)="refresh()" />
+        }
+      }
       @if (round(); as row) {
         <app-decision-round [row]="row" [current]="roundCurrent()" (dismissed)="round.set(null)" (settled)="refresh()" />
       }

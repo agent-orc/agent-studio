@@ -2957,6 +2957,14 @@ export interface ReviewProjectionView {
   blockingAspects: ReviewProjectionBlockingAspect[];
   delivery: ReviewDeliveryState;
   decisionRequired: ReviewDecisionRequired;
+  /** Whether a Human Review card can be accepted without the Owner; absent on the projection of a board card. */
+  acceptanceHint?: ReviewAcceptanceHint | null;
+}
+
+/** The server's answer of the one acceptance rule for operators. It admits nothing by itself. */
+interface ReviewAcceptanceHint {
+  acceptable: boolean;
+  reasons: { code: string; detail: string; facts: { source: string; detail: string; finding?: string | null }[] }[];
 }
 
 export interface CrashRecoveryPending {
