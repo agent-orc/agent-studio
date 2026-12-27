@@ -111,7 +111,7 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     const issueId = teamMemberId === 'magazine' && workspaceId ? nonBlank(query.get('issue')) : null;
     const reportId = teamMemberId ? nonBlank(query.get('report')) : null;
     const memberSection = teamMemberId && query.get('section') === 'notes' ? 'notes' as const : null;
-    const tab = !teamMemberId && query.get('tab') === 'manage' ? 'manage' as const : null;
+    const tab = teamMemberId ? undefined : (['people', 'manage'] as const).find(name => name === query.get('tab'));
     const goalKey = teamMemberId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
     const skillId = teamMemberId === 'skills' ? nonBlank(query.get('skill')) : null;
     return { kind: 'team', teamMemberId, ...(tab ? { tab } : {}), ...(goalKey ? { goalKey } : {}), ...(skillId ? { skillId } : {}), ...(reportId ? { reportId } : {}), ...(memberSection ? { memberSection } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };

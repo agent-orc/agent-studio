@@ -2269,7 +2269,8 @@ new owner mutation routes are introduced.
 
 ## Team page (AGT-5417)
 
-The Team page (`#/workspace/team`) has two tabs. **People** is the start: the
+The Team page (`#/workspace/team`) has three tabs. **Work** is the
+start (AGT-5418, next section). **People** (`?tab=people`) shows the
 chart, the member list, the departments, the team changes and the hiring flow.
 **Manage** (`?tab=manage`, `app-team-manage`) lists the settings in four groups:
 permission, members and roles, regular reviews, and budget. A row names the
@@ -2298,6 +2299,25 @@ member that would cross a card is not drawn; it stands in the member panel. On
 a phone there are no lines and the cards take the full width. All cards have
 one size. The project stands on a card only when the members work for
 different projects; model and version stand in the member panel and the list.
+
+### Tab Work (AGT-5418)
+
+`app-team-work` reads `GET /api/workspaces/{id}/team-members/brief?view=work`
+([fields](../../operations/operator-api.md#read-how-the-team-works)) and shows
+four blocks, each its own component below `team-work/`: the state, the goals,
+what the team did, and what runs now and next. It only reads and shows; links
+lead to the pages that change something. `work-sentence.ts` builds the state
+sentence and the notice as pure functions. When the team stands still, or its
+permission ends within 24 hours, the state becomes a notice. Its renewal is the
+action of Manage with the same second factor; a person who may not renew sees
+the notice without the button. **Partly working** counts the members that can
+work.
+
+The tab reads again when the hub announces changed work, when the connection
+comes back, after an action on the page and every 60 seconds while the page is
+visible, because no hub event names a member session. A failed refresh keeps
+the last answer and says from when it is. The wire types of the brief live in
+`domain/team/team-brief.ts` and are shared with the phone.
 
 ## Line guardian weekly review (RT-9)
 

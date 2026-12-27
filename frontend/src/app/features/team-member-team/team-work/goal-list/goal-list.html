@@ -1,0 +1,22 @@
+<section aria-labelledby="work-goals">
+  <header><h2 id="work-goals">Goals</h2>@if (rows().length) { <a [href]="goalsHref()">All goals</a> }</header>
+  @for (goal of rows(); track goal.id) {
+    <article class="goal" data-testid="work-goal">
+      <div class="head">
+        <h3><a class="link" [href]="goal.href">{{ goal.title }}</a></h3>
+        <sui-status-indicator [tone]="goal.state.tone" [label]="goal.state.label" testId="work-goal-state" />
+      </div>
+      <p class="people"><span class="avatar" aria-hidden="true">{{ goal.initial }}</span>{{ goal.people }}</p>
+      @if (goal.steps.length) {
+        <ol class="steps" aria-label="Steps">
+          @for (step of goal.steps; track step.index) {
+            <li [attr.data-step]="step.mark"><i aria-hidden="true"></i><span class="hidden">{{ step.text }}: </span><strong>{{ step.title }}</strong><span class="date">{{ step.date }}</span></li>
+          }
+        </ol>
+      }
+      <div class="report"><p>{{ goal.report }}</p>@if (goal.foot) { <p class="foot">{{ goal.foot }}</p> }</div>
+    </article>
+  } @empty {
+    <p class="goal empty" data-testid="work-goals-empty">There is no goal yet. A goal gives the team its direction. <a [href]="goalsHref()">Open goals</a></p>
+  }
+</section>

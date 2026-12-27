@@ -1,76 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import { countText, sentenceStart } from './decide-item';
-
-/** Why a member or the team does not work; the server names the reason as a code. */
-type TeamStopReason =
-  'permission-ended' | 'permission-paused' | 'permission-missing' | 'paused' | 'not-onboarded' | 'operator-stop' | 'no-members';
-
-/** How long a renewal lasts, as the server names it. */
-type TeamPermissionDuration = '7-days' | '30-days' | '90-days' | 'until-ended';
-
-export interface TeamFacts {
-  readonly state: 'working' | 'partly-working' | 'standing-still';
-  readonly since?: string;
-  readonly reason?: TeamStopReason;
-  readonly permissionEndsAt?: string;
-  /** Absent when no member needs a permission, or when nobody works and no permission ended. */
-  readonly permission?: 'valid' | 'ending' | 'ended';
-  /** What a renewal gives; an older server leaves it out. */
-  readonly permissionDuration?: TeamPermissionDuration;
-  readonly canRenew: boolean;
-  readonly members: number;
-  readonly workingMembers: number;
-}
-
-export interface TeamGoal {
-  readonly project: string;
-  readonly projectName: string;
-  readonly key: string;
-  readonly title: string;
-  readonly kind: 'goal' | 'limit';
-  readonly state: string;
-  readonly steps?: number;
-  readonly stepsDone?: number;
-  readonly next?: string;
-  readonly waitsFor?: string;
-  readonly since?: string;
-  readonly check?: string;
-  readonly threshold?: string;
-  readonly trend?: string;
-}
-
-export interface TeamMember {
-  readonly id: string;
-  readonly name: string;
-  readonly role: string;
-  readonly department: string;
-  readonly state: 'working' | TeamStopReason;
-  readonly lastRun?: { readonly at: string; readonly text: string };
-  readonly nextRunAt?: string;
-}
-
-export interface TeamTarget {
-  readonly kind: 'card' | 'document' | 'goal';
-  readonly title: string;
-  readonly project: string;
-  readonly key: string;
-}
-
-export interface TeamResult {
-  readonly at: string;
-  /** Id of the member. */
-  readonly member: string;
-  readonly text: string;
-  readonly target?: TeamTarget;
-}
-
-/** `GET /api/workspaces/{id}/team-members/brief`. */
-export interface TeamBrief {
-  readonly team: TeamFacts;
-  readonly goals: readonly TeamGoal[];
-  readonly members: readonly TeamMember[];
-  readonly activity: readonly TeamResult[];
-}
+export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
+export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
 export interface TeamStep {
   readonly title: string;
@@ -140,31 +72,6 @@ export function renewalTexts(duration: TeamPermissionDuration | undefined): Rene
     renewed: 'The permission is renewed.',
     sheet: 'The members get their permission again. This needs your second factor.',
   };
-}
-
-/** The answer of the server, or null when it is not a team. */
-export function readTeamBrief(value: unknown): TeamBrief | null {
-  const brief = value as Partial<TeamBrief> | null;
-  return brief?.team && Array.isArray(brief.goals) && Array.isArray(brief.members) && Array.isArray(brief.activity)
-    ? brief as TeamBrief : null;
-}
-
-/** "23 December", with the year when it is not this one. A calendar date without a time stays that date everywhere. */
-function dateText(iso: string, now: Date): string {
-  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00` : iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const year = date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' as const };
-  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
-}
-
-/** "today 07:00", "yesterday 18:30", "tomorrow 07:00" or "23 December". */
-export function momentText(iso: string, now: Date): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return '';
-  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
-  const day = days === 0 ? 'today' : days === -1 ? 'yesterday' : days === 1 ? 'tomorrow' : null;
-  return day ? `${day} ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : dateText(iso, now);
 }
 
 function sinceText(iso: string | undefined, now: Date): string {
@@ -284,10 +191,6 @@ export function memberState(member: TeamMember): StateText {
 export function memberTitle(member: TeamMember): string {
   const role = member.role.toLowerCase();
   return member.name.toLowerCase().includes(role) ? member.name : `${member.name}, ${role}`;
-}
-
-export function initial(name: string): string {
-  return (Array.from(name.trim())[0] ?? '?').toUpperCase();
 }
 
 export function lastRunText(member: TeamMember, now: Date): string {

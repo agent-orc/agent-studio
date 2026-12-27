@@ -263,7 +263,7 @@
         }
         @if (tab.kind === 'team') {
           @if (teamComponent(); as component) {
-            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'people', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
+            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'work', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
         @if (tab.kind === 'goal') {
