@@ -46,8 +46,17 @@ public partial class TaskMutationService
     private bool WriteRoutingFields(TaskInfo card, Dictionary<string, object> fields)
     {
         fields["routingRevision"] = Guid.NewGuid();
-        return TaskJsonFile.UpdateFields(card.FolderPath, fields, _logger, _keyFileWriter);
+        var obsolete = RejectionIsObsolete(card,
+            fields.TryGetValue("cliType", out var cli) ? cli as string : card.CliType,
+            fields.TryGetValue("model", out var model) ? model as string : card.Model);
+        return TaskJsonFile.UpdateFields(card.FolderPath, fields, _logger, _keyFileWriter,
+            removeField: obsolete ? RemoteDispatchRejectionStore.FieldName : null);
     }
+
+    /// <summary>AGT-5515: every stored route change drops an obsolete refusal in the same write.</summary>
+    private static bool RejectionIsObsolete(TaskInfo card, string? cli, string? model)
+        => card.State == TaskStates.Ready && DispatchRejectionRoutePolicy.IsObsolete(
+            card.RemoteDispatchRejection, card.CliType, card.Model, cli, model);
 
     internal CardRouteSnapshot? PreviewCardRoute(string card, string watchPath)
     {
@@ -84,6 +93,10 @@ public partial class TaskMutationService
             foreach (var field in RoutingFields) fields.Remove(field);
             var tuple = operation == "undo" ? before.Tuple : ProposedTuple(request.Route, before);
             foreach (var field in tuple) fields[field.Key] = field.Value;
+            string? Written(string field) => tuple.TryGetValue(field, out var value)
+                && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            if (RejectionIsObsolete(current, Written("cliType"), Written("model")))
+                fields.Remove(RemoteDispatchRejectionStore.FieldName);
             fields["routingRevision"] = JsonSerializer.SerializeToElement(
                 operation == "undo" ? Guid.NewGuid().ToString("N") : request.Id.ToString("N"));
             fields[marker] = JsonSerializer.SerializeToElement(true);
