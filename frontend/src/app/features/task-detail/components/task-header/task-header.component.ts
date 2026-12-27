@@ -14,6 +14,7 @@ import {
 import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskService } from '../../../../services/task.service';
 import { projectIdentity } from '../../../../services/project-identity.util';
+import { isCapacityWait } from '../../../../services/run-activity.util';
 import { buildThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { CopyableTaskKeyComponent } from '../../../../components/copyable-task-key/copyable-task-key.component';
 import { DecisionFocusDirective } from '../../../../components/decision-focus/decision-focus.directive';
@@ -94,6 +95,8 @@ export class TaskHeaderComponent {
     const execution = this.info().executionLocation;
     return !execution || execution.state === 'no-active-execution' ? null : execution;
   });
+
+  readonly capacityWait = computed(() => isCapacityWait(this.info()));
 
   /** Planning, research and concept cards carry a mode badge; coding cards stay quiet. */
   readonly modeBadge = computed(() => {

@@ -113,7 +113,7 @@ export declare function toolbarDockTop(root: ParentNode, viewportHeight: number)
 ## components/async-feedback/loading-surface/loading-surface.component.d.ts
 
 ```ts
-export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list';
+export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list' | 'rows';
 /** Skeleton feedback that stays hidden for fast (<200 ms) loads. */
 export declare class LoadingSurfaceComponent {
     readonly kind: import("@angular/core").InputSignal<LoadingSurfaceKind>;
@@ -837,6 +837,8 @@ export interface PaneTabDef {
     readonly emoji?: string;
     /** Numeric badge shown after the label (e.g. evidence count). */
     readonly badge?: number | string | null;
+    /** Keeps the badge's room while its number is not known, so the next tabs do not move when it appears. */
+    readonly badgeSlot?: boolean;
     /** Disables the button but keeps it in the strip. */
     readonly disabled?: boolean;
     /** Stable test hook; falls back to no `data-testid`. */
@@ -855,6 +857,8 @@ export interface PaneTabDef {
     readonly modifier?: string;
 }
 export type PaneTabsVariant = 'header' | 'pill';
+/** What a header strip does with tabs that do not fit: collect them in a menu, or scroll inside itself. */
+export type PaneTabsOverflow = 'menu' | 'scroll';
 /**
  * Shared tab control used by panes that surface multiple sub-views in a
  * single header. Two visual variants:
@@ -886,6 +890,8 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     readonly panelId: import("@angular/core").InputSignal<string>;
     /** Minimum readable width reserved for each inline tab. */
     readonly minimumTabWidth: import("@angular/core").InputSignal<number>;
+    /** Handling of header tabs that do not fit the strip. */
+    readonly overflow: import("@angular/core").InputSignal<PaneTabsOverflow>;
     readonly tabChange: import("@angular/core").OutputEmitterRef<string>;
     readonly overflowOpen: import("@angular/core").WritableSignal<boolean>;
     readonly overflowAnchor: import("@angular/core").WritableSignal<HTMLElement | null>;
@@ -903,6 +909,8 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     ngOnDestroy(): void;
     private scheduleMeasurement;
     private measureTabs;
+    /** Bring the active tab into the scrolling strip without moving any outer scroller. */
+    private revealActiveTab;
     trackTab(_index: number, tab: PaneTabDef): string;
     tabClass(tab: PaneTabDef): Record<string, boolean>;
     onClick(tab: PaneTabDef): void;
@@ -1178,6 +1186,43 @@ export declare class SegmentedControlComponent<T extends string | number = strin
     readonly valueChange: import("@angular/core").OutputEmitterRef<T>;
     trackOption(_index: number, option: SegmentedOption<T>): string | number;
     select(option: SegmentedOption<T>): void;
+}
+```
+
+## components/setting-group/setting-group.component.d.ts
+
+```ts
+/**
+ * AGT-5459: one group of the project settings, a heading and one card below it.
+ * The card holds `<sui-setting-row>` elements with a thin line between them.
+ * An element marked `settingGroupAside` sits at the end of the heading line.
+ */
+export declare class SettingGroupComponent {
+    readonly heading: import("@angular/core").InputSignal<string>;
+    /** One sentence for the whole group; a single setting explains itself in its row. */
+    readonly description: import("@angular/core").InputSignal<string>;
+    readonly headingId: string;
+}
+```
+
+## components/setting-row/setting-row.component.d.ts
+
+```ts
+/**
+ * AGT-5459: one row in the card of a `<sui-setting-group>`. The label and one
+ * muted sentence stand left, the projected control right; below 768 px the
+ * control follows the sentence over the full width. `block` keeps the content
+ * below the label at every width, for tables, code and lists. Text that needs
+ * markup or a live region goes into an element marked `settingHint`.
+ */
+export declare class SettingRowComponent {
+    readonly label: import("@angular/core").InputSignal<string>;
+    readonly hint: import("@angular/core").InputSignal<string>;
+    /** Id of the projected control; the label then names it. */
+    readonly controlId: import("@angular/core").InputSignal<string>;
+    /** Where an inherited value comes from. */
+    readonly source: import("@angular/core").InputSignal<string>;
+    readonly block: import("@angular/core").InputSignal<boolean>;
 }
 ```
 
@@ -1728,6 +1773,8 @@ export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';
 export * from './components/segmented-control/segmented-control.component';
+export * from './components/setting-group/setting-group.component';
+export * from './components/setting-row/setting-row.component';
 export * from './components/sidesheet/sidesheet.component';
 export * from './components/status-indicator/status-indicator.component';
 export * from './components/studio-icon/studio-icon.component';

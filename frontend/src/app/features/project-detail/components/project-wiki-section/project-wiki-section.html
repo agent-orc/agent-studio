@@ -22,6 +22,7 @@
   </div>
 </ng-template>
 
+@let hasPages = docCount() > 0 && !tree()?.source?.error;
 <section class="pwiki" data-testid="project-wiki-section">
   <header class="pwiki__head" data-testid="project-wiki-header">
     @if (tree()) {
@@ -57,7 +58,7 @@
     @if (busy()) {
       <app-status-indicator tone="running" label="Saving..." [compact]="true" testId="project-wiki-saving" />
     }
-    @if (tree()?.exists && !tree()?.source?.error && docCount()) {
+    @if (tree()?.exists && hasPages) {
       <label class="pwiki__filter-wrap pwiki__toolbar-search">
         <app-studio-icon name="search" [size]="13"></app-studio-icon>
         <input class="pwiki__filter"
@@ -125,12 +126,6 @@
     <p class="studio-empty">Loading...</p>
   } @else if (!tree()) {
     <p class="studio-empty">No data.</p>
-  } @else if (tree()!.source?.error; as sourceError) {
-    <p class="studio-empty" data-testid="project-wiki-source-error">{{ sourceError }}</p>
-  } @else if (docCount() === 0) {
-    <p class="studio-empty">
-      No pages under <code>{{ tree()!.baseDir }}</code> yet.
-    </p>
   } @else {
     <div class="pwiki__body"
          [class.pwiki__body--nav-collapsed]="navCollapsed()"
@@ -142,44 +137,47 @@
           <span>{{ rootFolderLabel() }}/ Tree</span>
           <span>{{ docCount() }} pages</span>
         </div>
-        <app-wiki-tag-controls [projectName]="projectName()" (openGlossaries)="openGlossaries()" />
+        @if (hasPages) { <app-wiki-tag-controls [projectName]="projectName()" (openGlossaries)="openGlossaries()" /> }
         <div class="pwiki__root-strip" data-testid="project-wiki-root-path">
           <app-studio-icon name="folder" [size]="13"></app-studio-icon>
           <span>Root folder</span>
           <code>{{ rootFolderLabel() }}</code>
-          <button class="pwiki__tree-tool"
-                  type="button"
-                  data-testid="project-wiki-filter-toggle"
-                  [class.pwiki__tree-tool--active]="filterOpen() || filter()"
-                  cacTooltip="Show page filter"
-                  (click)="toggleFilter()">
-            <app-studio-icon name="search" [size]="13"></app-studio-icon>
-          </button>
+          @if (hasPages) {
+            <button class="pwiki__tree-tool"
+                    type="button"
+                    data-testid="project-wiki-filter-toggle"
+                    [class.pwiki__tree-tool--active]="filterOpen() || filter()"
+                    cacTooltip="Show page filter"
+                    (click)="toggleFilter()">
+              <app-studio-icon name="search" [size]="13"></app-studio-icon>
+            </button>
+          }
         </div>
-        @if (filterOpen() || filter()) {
-          <label class="pwiki__filter-wrap">
-            <app-studio-icon name="search" [size]="13"></app-studio-icon>
-            <input class="pwiki__filter"
-                   type="search"
-                   [ngModel]="filter()"
-                   (ngModelChange)="filter.set($event)"
-                   placeholder="Filter pages..."
-                   data-testid="project-wiki-filter">
-          </label>
+        @if (hasPages) {
+          @if (filterOpen() || filter()) {
+            <label class="pwiki__filter-wrap">
+              <app-studio-icon name="search" [size]="13"></app-studio-icon>
+              <input class="pwiki__filter"
+                     type="search"
+                     [ngModel]="filter()"
+                     (ngModelChange)="filter.set($event)"
+                     placeholder="Filter pages..."
+                     data-testid="project-wiki-filter">
+            </label>
+          }
+          <app-wiki-stewardship-filters [roots]="roots()" [states]="pageStates.states()" [(filter)]="stewardshipFilter" />
+          <button class="pwiki__overview-node"
+                  type="button"
+                  data-testid="project-wiki-overview-node"
+                  [class.pwiki__overview-node--active]="overviewActive()"
+                  [attr.aria-pressed]="overviewActive()"
+                  cacTooltip="Open the knowledge dashboard"
+                  (click)="openOverview()">
+            <span class="pwiki__chevron-spacer"></span>
+            <app-studio-icon name="layout" [size]="13"></app-studio-icon>
+            <span class="pwiki__overview-label">Overview</span>
+          </button>
         }
-        <app-wiki-stewardship-filters [roots]="roots()" [states]="pageStates.states()" [(filter)]="stewardshipFilter" />
-
-        <button class="pwiki__overview-node"
-                type="button"
-                data-testid="project-wiki-overview-node"
-                [class.pwiki__overview-node--active]="overviewActive()"
-                [attr.aria-pressed]="overviewActive()"
-                cacTooltip="Open the knowledge dashboard"
-                (click)="openOverview()">
-          <span class="pwiki__chevron-spacer"></span>
-          <app-studio-icon name="layout" [size]="13"></app-studio-icon>
-          <span class="pwiki__overview-label">Overview</span>
-        </button>
         <button class="pwiki__overview-node" type="button" data-testid="project-wiki-artifacts-node"
                 [class.pwiki__overview-node--active]="asidePane() === 'artifacts'" [attr.aria-pressed]="asidePane() === 'artifacts'"
                 cacTooltip="Prototypes, work apps and reports from the chat" (click)="asidePane.set('artifacts')">
@@ -187,131 +185,135 @@
           <app-studio-icon name="grid" [size]="13"></app-studio-icon>
           <span class="pwiki__overview-label">Artifacts</span>
         </button>
-        <div class="pwiki__rows"
-             role="tree"
-             aria-label="Knowledge document tree">
-          @for (row of rows(); track nodeId(row.node); let index = $index) {
-            <div class="pwiki__row"
-                 role="treeitem"
-                 [attr.tabindex]="rowTabIndex(row, index)"
-                 [class.pwiki__row--group]="row.node.type === 'folder'"
-                 [class.pwiki__row--doc]="row.node.type !== 'folder'"
-                 [class.pwiki__row--active]="openedRel() === row.node.relPath || selectedFolderRel() === row.node.relPath"
-                 [class.pwiki__row--drop]="dropTargetId() === nodeId(row.node)"
-                 [style.padding-left.px]="rowPad(row.depth)"
-                 [attr.aria-level]="row.depth + 1"
-                 [attr.aria-expanded]="treeItemExpanded(row)"
-                 [attr.aria-selected]="openedRel() === row.node.relPath ? 'true' : null"
-                 [attr.data-testid]="'project-wiki-node-' + nodeId(row.node)"
-                 [attr.data-wiki-row-id]="nodeId(row.node)"
-                 [draggable]="wikiWritable()"
-                 (focusin)="focusTreeRow(row.node)"
-                 (click)="focusTreeRowElement($event, row.node)"
-                 (keydown)="onTreeKeydown($event)"
-                 (dragstart)="onNodeDragStart($event, row.node)"
-                 (dragend)="onDragEnd()"
-                 (dragover)="onNodeDragOver($event, row.node)"
-                 (dragleave)="onNodeDragLeave(row.node)"
-                 (drop)="onNodeDrop($event, row.node)"
-                 (contextmenu)="onContextMenu($event, row.node)">
-              @if (row.node.type === 'folder' && row.hasChildren) {
-                <button class="pwiki__chevron" type="button"
-                        tabindex="-1"
-                        (click)="toggleExpand(nodeId(row.node))"
-                        [attr.aria-label]="row.expanded ? 'Collapse' : 'Expand'"
-                        [attr.data-testid]="'project-wiki-chevron-' + nodeId(row.node)">
-                  <app-studio-icon [name]="row.expanded ? 'chevronDown' : 'chevronRight'" [size]="11"></app-studio-icon>
-                </button>
-              } @else {
-                <span class="pwiki__chevron-spacer"></span>
-              }
-              @if (renamingId() === nodeId(row.node)) {
-                <input class="pwiki__rename-input"
-                       type="text"
-                       [ngModel]="renameValue()"
-                       (ngModelChange)="renameValue.set($event)"
-                       (keydown.enter)="commitRename()"
-                       (keydown.escape)="cancelRename()"
-                       (blur)="commitRename()"
-                       [attr.data-testid]="'project-wiki-rename-' + nodeId(row.node)">
-              } @else if (row.node.type === 'folder') {
-                <button class="pwiki__label pwiki__label--group" type="button"
-                        tabindex="-1"
-                        [attr.data-testid]="'project-wiki-folder-label-' + nodeId(row.node)"
-                        (click)="openTreeTarget($event, row.node)"
-                        (auxclick)="openTreeTarget($event, row.node)">
-                  <app-studio-icon name="folder" [size]="13"></app-studio-icon>
-                  <span class="pwiki__label-copy">
-                    <span class="pwiki__label-text">{{ row.node.title }}</span>
-                  </span>
-                  <span class="pwiki__group-count">{{ row.node.children.length }}</span>
-                </button>
-              } @else {
-                <div class="pwiki__label pwiki__label--doc"
-                     role="button"
-                     tabindex="-1"
-                     (click)="openTreeTarget($event, row.node)"
-                     (auxclick)="openTreeTarget($event, row.node)"
-                     [appTooltip]="row.node.relPath"
-                     [attr.data-testid]="'project-wiki-file-' + row.node.relPath">
-                  <span class="pwiki__file-type"
-                        [attr.aria-label]="fileTypeLabel(row.node)"
-                        [attr.data-file-type]="row.node.type"
-                        [attr.data-page-type]="pageType(row.node)">
-                    <app-studio-icon [name]="pageIcon(row.node)" [size]="13"></app-studio-icon>
-                  </span>
-                  <span class="pwiki__label-copy">
-                    <span class="pwiki__label-text">{{ row.node.title }}</span>
-                    <span class="pwiki__row-details">
-                      <app-wiki-page-stewardship [stewardship]="row.node.stewardship" [productState]="pageStates.stateOf(row.node.relPath)" [compact]="true" [testId]="'project-wiki-stewardship-' + row.node.relPath" />
-                      <app-tag-chips [ids]="row.node.tags ?? []" [projectName]="projectName()" />
-                      <app-tag-proposals [projectName]="projectName()" subjectKind="wiki" [subjectId]="row.node.relPath ?? ''" [taggingStatus]="row.node.taggingStatus ?? null" />
-                      <span class="pwiki__metric-strip"
-                            [attr.data-testid]="'project-wiki-ratings-' + row.node.relPath">
-                        @for (chip of documentMetricChips(row.node); track chip.key) {
-                          <button class="pwiki__metric"
-                                  type="button"
-                                  [disabled]="!chip.reportAnchor"
-                                  [attr.data-tone]="chip.tone"
-                                  [attr.data-kind]="chip.key"
-                                  [attr.data-testid]="'project-wiki-metric-' + row.node.relPath + '-' + chip.key"
-                                  [attr.aria-label]="chip.label"
-                                  [cacTooltip]="chip.tooltip"
-                                  (click)="openReportSection($event, row.node, chip.reportAnchor)">
-                            <span class="pwiki__metric-value">
-                              <app-studio-icon [name]="chip.icon" [size]="10"></app-studio-icon>
-                              <span>{{ chip.display }}</span>
-                            </span>
-                          </button>
-                        }
-                      </span>
-                      @if (classificationBadges(row.node.classification).length || row.node.taggingStatus === 'tagged') {
-                        <span class="pwiki__class-strip" [attr.data-testid]="'project-wiki-class-' + row.node.relPath">
-                          @if (row.node.taggingStatus === 'tagged') {
-                            <app-status-indicator tone="neutral" label="Tagged" [compact]="true" detail="Auto-tagged article" [testId]="'project-wiki-tagging-' + row.node.relPath" />
-                          }
-                          @for (badge of classificationBadges(row.node.classification); track badge.key) {
-                            @if (badge.key === 'status') {
-                              <app-status-indicator [tone]="classificationStatusTone(badge.tone)" [label]="badge.label"
-                                                    [compact]="true" [detail]="badge.tooltip" [testId]="'project-wiki-class-' + row.node.relPath + '-' + badge.key" />
-                            } @else {
-                              <span class="pwiki__class-chip" [attr.data-kind]="badge.key" [attr.data-tone]="badge.tone"
-                                    [attr.data-testid]="'project-wiki-class-' + row.node.relPath + '-' + badge.key"
-                                    [cacTooltip]="badge.tooltip">{{ badge.label }}</span>
-                            }
+        @if (hasPages) {
+          <div class="pwiki__rows"
+               role="tree"
+               aria-label="Knowledge document tree">
+            @for (row of rows(); track nodeId(row.node); let index = $index) {
+              <div class="pwiki__row"
+                   role="treeitem"
+                   [attr.tabindex]="rowTabIndex(row, index)"
+                   [class.pwiki__row--group]="row.node.type === 'folder'"
+                   [class.pwiki__row--doc]="row.node.type !== 'folder'"
+                   [class.pwiki__row--active]="openedRel() === row.node.relPath || selectedFolderRel() === row.node.relPath"
+                   [class.pwiki__row--drop]="dropTargetId() === nodeId(row.node)"
+                   [style.padding-left.px]="rowPad(row.depth)"
+                   [attr.aria-level]="row.depth + 1"
+                   [attr.aria-expanded]="treeItemExpanded(row)"
+                   [attr.aria-selected]="openedRel() === row.node.relPath ? 'true' : null"
+                   [attr.data-testid]="'project-wiki-node-' + nodeId(row.node)"
+                   [attr.data-wiki-row-id]="nodeId(row.node)"
+                   [draggable]="wikiWritable()"
+                   (focusin)="focusTreeRow(row.node)"
+                   (click)="focusTreeRowElement($event, row.node)"
+                   (keydown)="onTreeKeydown($event)"
+                   (dragstart)="onNodeDragStart($event, row.node)"
+                   (dragend)="onDragEnd()"
+                   (dragover)="onNodeDragOver($event, row.node)"
+                   (dragleave)="onNodeDragLeave(row.node)"
+                   (drop)="onNodeDrop($event, row.node)"
+                   (contextmenu)="onContextMenu($event, row.node)">
+                @if (row.node.type === 'folder' && row.hasChildren) {
+                  <button class="pwiki__chevron" type="button"
+                          tabindex="-1"
+                          (click)="toggleExpand(nodeId(row.node))"
+                          [attr.aria-label]="row.expanded ? 'Collapse' : 'Expand'"
+                          [attr.data-testid]="'project-wiki-chevron-' + nodeId(row.node)">
+                    <app-studio-icon [name]="row.expanded ? 'chevronDown' : 'chevronRight'" [size]="11"></app-studio-icon>
+                  </button>
+                } @else {
+                  <span class="pwiki__chevron-spacer"></span>
+                }
+                @if (renamingId() === nodeId(row.node)) {
+                  <input class="pwiki__rename-input"
+                         type="text"
+                         [ngModel]="renameValue()"
+                         (ngModelChange)="renameValue.set($event)"
+                         (keydown.enter)="commitRename()"
+                         (keydown.escape)="cancelRename()"
+                         (blur)="commitRename()"
+                         [attr.data-testid]="'project-wiki-rename-' + nodeId(row.node)">
+                } @else if (row.node.type === 'folder') {
+                  <button class="pwiki__label pwiki__label--group" type="button"
+                          tabindex="-1"
+                          [attr.data-testid]="'project-wiki-folder-label-' + nodeId(row.node)"
+                          (click)="openTreeTarget($event, row.node)"
+                          (auxclick)="openTreeTarget($event, row.node)">
+                    <app-studio-icon name="folder" [size]="13"></app-studio-icon>
+                    <span class="pwiki__label-copy">
+                      <span class="pwiki__label-text">{{ row.node.title }}</span>
+                    </span>
+                    <span class="pwiki__group-count">{{ row.node.children.length }}</span>
+                  </button>
+                } @else {
+                  <div class="pwiki__label pwiki__label--doc"
+                       role="button"
+                       tabindex="-1"
+                       (click)="openTreeTarget($event, row.node)"
+                       (auxclick)="openTreeTarget($event, row.node)"
+                       [appTooltip]="row.node.relPath"
+                       [attr.data-testid]="'project-wiki-file-' + row.node.relPath">
+                    <span class="pwiki__file-type"
+                          [attr.aria-label]="fileTypeLabel(row.node)"
+                          [attr.data-file-type]="row.node.type"
+                          [attr.data-page-type]="pageType(row.node)">
+                      <app-studio-icon [name]="pageIcon(row.node)" [size]="13"></app-studio-icon>
+                    </span>
+                    <span class="pwiki__label-copy">
+                      <span class="pwiki__label-text">{{ row.node.title }}</span>
+                      <span class="pwiki__row-details">
+                        <app-wiki-page-stewardship [stewardship]="row.node.stewardship" [productState]="pageStates.stateOf(row.node.relPath)" [compact]="true" [testId]="'project-wiki-stewardship-' + row.node.relPath" />
+                        <app-tag-chips [ids]="row.node.tags ?? []" [projectName]="projectName()" />
+                        <app-tag-proposals [projectName]="projectName()" subjectKind="wiki" [subjectId]="row.node.relPath ?? ''" [taggingStatus]="row.node.taggingStatus ?? null" />
+                        <span class="pwiki__metric-strip"
+                              [attr.data-testid]="'project-wiki-ratings-' + row.node.relPath">
+                          @for (chip of documentMetricChips(row.node); track chip.key) {
+                            <button class="pwiki__metric"
+                                    type="button"
+                                    [disabled]="!chip.reportAnchor"
+                                    [attr.data-tone]="chip.tone"
+                                    [attr.data-kind]="chip.key"
+                                    [attr.data-testid]="'project-wiki-metric-' + row.node.relPath + '-' + chip.key"
+                                    [attr.aria-label]="chip.label"
+                                    [cacTooltip]="chip.tooltip"
+                                    (click)="openReportSection($event, row.node, chip.reportAnchor)">
+                              <span class="pwiki__metric-value">
+                                <app-studio-icon [name]="chip.icon" [size]="10"></app-studio-icon>
+                                <span>{{ chip.display }}</span>
+                              </span>
+                            </button>
                           }
                         </span>
-                      }
+                        @if (classificationBadges(row.node.classification).length || row.node.taggingStatus === 'tagged') {
+                          <span class="pwiki__class-strip" [attr.data-testid]="'project-wiki-class-' + row.node.relPath">
+                            @if (row.node.taggingStatus === 'tagged') {
+                              <app-status-indicator tone="neutral" label="Tagged" [compact]="true" detail="Auto-tagged article" [testId]="'project-wiki-tagging-' + row.node.relPath" />
+                            }
+                            @for (badge of classificationBadges(row.node.classification); track badge.key) {
+                              @if (badge.key === 'status') {
+                                <app-status-indicator [tone]="classificationStatusTone(badge.tone)" [label]="badge.label"
+                                                      [compact]="true" [detail]="badge.tooltip" [testId]="'project-wiki-class-' + row.node.relPath + '-' + badge.key" />
+                              } @else {
+                                <span class="pwiki__class-chip" [attr.data-kind]="badge.key" [attr.data-tone]="badge.tone"
+                                      [attr.data-testid]="'project-wiki-class-' + row.node.relPath + '-' + badge.key"
+                                      [cacTooltip]="badge.tooltip">{{ badge.label }}</span>
+                              }
+                            }
+                          </span>
+                        }
+                      </span>
                     </span>
-                  </span>
-                </div>
-              }
-            </div>
-          }
-          @if (rows().length === 0) {
-            <p class="studio-empty" data-testid="project-wiki-no-match">{{ filter().trim() ? 'No pages match "' + filter() + '".' : 'No pages match the selected filters.' }}</p>
-          }
-        </div>
+                  </div>
+                }
+              </div>
+            }
+            @if (rows().length === 0) {
+              <p class="studio-empty" data-testid="project-wiki-no-match">{{ filter().trim() ? 'No pages match "' + filter() + '".' : 'No pages match the selected filters.' }}</p>
+            }
+          </div>
+        } @else {
+          <app-wiki-no-pages data-testid="project-wiki-nav-empty" [tree]="tree()!" />
+        }
       </nav>
       <div class="pwiki__splitter pwiki__splitter--nav"
            role="separator"
@@ -334,8 +336,12 @@
       </div>
       }
       <div class="pwiki__viewer">
-        @if (asidePane() === 'glossary') { <app-area-glossary [projectName]="projectName()" [roots]="roots()" (openPage)="openGlossaryPage($event)" (openDossier)="openWorkbench.emit($event)" /> } @else if (asidePane() === 'artifacts') {
+        @if (asidePane() === 'artifacts') {
           <app-wiki-artifacts [projectName]="projectName()" />
+        } @else if (!hasPages) {
+          <app-wiki-no-pages [attr.data-testid]="tree()!.source?.error ? 'project-wiki-source-error' : 'project-wiki-no-pages'" [tree]="tree()!" />
+        } @else if (asidePane() === 'glossary') {
+          <app-area-glossary [projectName]="projectName()" [roots]="roots()" (openPage)="openGlossaryPage($event)" (openDossier)="openWorkbench.emit($event)" />
         } @else if (searchActive()) {
           <app-wiki-search-results
               [projectName]="projectName()"

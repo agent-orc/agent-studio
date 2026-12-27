@@ -11,17 +11,17 @@
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {
   @if (pinnedTeamEntries().length && view() === 'open') {
-    <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" />
+    <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" [read]="teamRead" />
   }
   @if (view() === 'changes') {
     <app-change-decision-list class="desk-history"
-      [entries]="lists.changes.hasValue() ? lists.changes.value() : null" [failed]="!!lists.changes.error()" />
+      [entries]="lists.changes.hasValue() ? lists.changes.value() : null" [failed]="!!lists.changes.error()" (retry)="lists.changes.reload()" />
   }
   @else if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
       @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
-      @defer (on immediate) { <app-decision-history [entries]="lists.logEntries()" [error]="!!lists.log.error()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
+      @defer (on immediate) { <app-decision-history [entries]="lists.logEntries()" [error]="!!lists.log.error()" (retry)="lists.log.reload()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
       @if (history(); as entries) {
         @for (entry of entries; track entry.project + ':' + entry.occurrenceId) {
           @if (value(entry.recordedChoice); as choice) {
@@ -63,7 +63,7 @@
       <button type="button" class="disclosure" [attr.aria-expanded]="teamOpen()" aria-controls="desk-team-changes"
         (click)="teamOpen.set(!teamOpen())"><app-disclosure-marker [open]="teamOpen()" /> Team changes</button>
       <div id="desk-team-changes" [hidden]="!teamOpen()">
-        <app-team-decision-list title="Team changes" [entries]="teamEntries()" [failed]="teamEntriesError()" />
+        <app-team-decision-list title="Team changes" [entries]="teamEntries()" [read]="teamRead" />
       </div>
     </section>
   } @else {
@@ -72,7 +72,7 @@
     }
     @defer (when batchable() || batchPending()) { <app-decision-batch [rows]="queue()" (settled)="refresh()" (kept)="batchPending.set($event)" /> }
     <div class="desk-grid">
-      <app-decision-waiting-list [panels]="panels()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
+      <app-decision-waiting-list [panels]="panels()" [read]="panelsRead()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
         (inspectRequested)="inspect($event)" (selectionRequested)="select($event)"
         (roundRequested)="round.set($event)" />
       @if (round(); as row) {
@@ -101,9 +101,13 @@
           } @else if (row.item.pendingRelease; as release) {
             <app-pending-release [item]="row.item" [release]="release" (released)="refresh()" />
           } @else if (data) {
-            <p class="question-context">{{ data.plainReason ?? data.whyNow }}</p>
-            <app-technical-details class="question-details" [stored]="data.whyNow" [shown]="data.plainReason" />
-            @if (data.personStep; as step) {
+            @if (!approvalId()) {
+              <p class="question-context">{{ data.plainReason ?? data.whyNow }}</p>
+              <app-technical-details class="question-details" [stored]="data.whyNow" [shown]="data.plainReason" />
+            }
+            @if (approvalId(); as approval) {
+              <app-approval-decision [approvalId]="approval" [headline]="false" (decided)="refresh()" />
+            } @else if (data.personStep; as step) {
               <app-person-required-step [step]="step" (recheck)="refresh()" />
             } @else {
               <section class="desk-recommendation" aria-labelledby="desk-recommendation">
@@ -224,19 +228,23 @@
         <button type="button" class="disclosure" data-testid="decision-notices-toggle" [attr.aria-expanded]="noticesOpen()"
                 aria-controls="desk-notices" (click)="noticesOpen.set(!noticesOpen())">
           <app-disclosure-marker [open]="noticesOpen()" />
-          Notices <sui-count-badge variant="pane-tab" [value]="notices().length" />
-          <span class="muted">No decision needed</span>
+          Notices <sui-count-badge variant="pane-tab" [value]="attention.noticesRead.loadedAt() === null ? null : notices().length" />
+          @if (attention.noticesRead.loadedAt() !== null) { <span class="muted">No decision needed</span> }
         </button>
-        <ul id="desk-notices" class="notice-list" [hidden]="!noticesOpen()">
-          @for (row of notices(); track row.item.id) {
-            <li>
-              <strong>{{ row.title }}</strong>
-              <p>{{ row.item.plainReason ?? row.item.reason }}</p>
-              <app-technical-details [stored]="row.item.reason" [shown]="row.item.plainReason" />
-              <button type="button" class="btn" (click)="openOwner.emit(row)">{{ actionLabel(row.item, row.spec) }}</button>
-            </li>
-          } @empty { <li>No current notices.</li> }
-        </ul>
+        <div id="desk-notices" [hidden]="!noticesOpen()">
+        <app-first-load [read]="attention.noticesRead" kind="list" label="notices">
+          <ul class="notice-list">
+            @for (row of notices(); track row.item.id) {
+              <li>
+                <strong>{{ row.title }}</strong>
+                <p>{{ row.item.plainReason ?? row.item.reason }}</p>
+                <app-technical-details [stored]="row.item.reason" [shown]="row.item.plainReason" />
+                <button type="button" class="btn" (click)="openOwner.emit(row)">{{ actionLabel(row.item, row.spec) }}</button>
+              </li>
+            } @empty { <li>No current notices.</li> }
+          </ul>
+        </app-first-load>
+        </div>
       </section>
     </div>
   }

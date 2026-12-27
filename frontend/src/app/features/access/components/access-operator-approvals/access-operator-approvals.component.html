@@ -45,31 +45,16 @@
         <li class="approvals__request" [attr.data-testid]="'access-approval-' + approval.id" [attr.data-approval-id]="approval.id" [attr.data-focused]="approval.id === focused() ? 'true' : null">
           <header class="approvals__head">
             <input type="checkbox" class="approvals__check" [attr.data-testid]="'access-approval-select-' + approval.id"
-                   [attr.aria-label]="'Select ' + approval.operationTitle + ' by ' + (approval.principalName ?? approval.principalId)"
+                   [attr.aria-label]="'Select ' + approval.explanation.sentence + ', asked by ' + (approval.principalName ?? approval.principalId)"
                    [checked]="selected().has(approval.id)" [disabled]="!!active" (change)="toggle(approval, $any($event.target).checked)" />
-            <span class="access-badge" data-tier="T2">{{ tierText(approval.tier) }}</span>
-            <span class="access-badge" [attr.data-level]="approval.level ?? 'second-factor'" [attr.data-testid]="'access-approval-level-' + approval.id">{{ levelText(approval.level) }}</span>
-            <strong>{{ approval.operationTitle }}</strong>
-            <span class="approvals__meta">{{ approval.principalName ?? approval.principalId }}</span>
-            <span class="approvals__meta access-numeric" [attr.data-testid]="'access-approval-expires-' + approval.id">Expires {{ time(approval.expiresAt) }}</span>
+            <strong [attr.data-testid]="'access-approval-sentence-' + approval.id">{{ approval.explanation.sentence }}</strong>
           </header>
-          <dl class="approvals__facts">
-            <dt>Request</dt><dd><code [attr.data-testid]="'access-approval-request-' + approval.id">{{ line(approval) }}</code></dd>
-            <dt>Parameters</dt>
-            <dd>
-              @if (approval.parameters; as parameters) { <pre class="approvals__parameters" [attr.data-testid]="'access-approval-parameters-' + approval.id">{{ parameters }}</pre> }
-              @else { <span class="access-hint">No body</span> }
-            </dd>
-            <dt>Parameter digest</dt><dd><code class="approvals__digest" [attr.data-testid]="'access-approval-digest-' + approval.id">{{ approval.parameterDigest }}</code></dd>
-            <dt>Target</dt><dd>{{ approval.target ?? 'Workspace' }}</dd>
-            <dt>Session</dt><dd><code>{{ approval.actor }}</code></dd>
-            <dt>Instruction source</dt>
-            <dd>
-              <span class="access-badge" [attr.data-tone]="untrusted(approval.instructionSource) ? 'untrusted' : null" [attr.data-testid]="'access-approval-source-' + approval.id">{{ sourceText(approval.instructionSource) }}</span>
-              @if (untrusted(approval.instructionSource)) { <span class="access-hint"> Content the agent read can propose an action, never authorize it.</span> }
-            </dd>
-            <dt>Agent's reason</dt><dd [attr.data-testid]="'access-approval-reason-' + approval.id">{{ approval.reason ?? 'Not stated' }}</dd>
-          </dl>
+          <app-approval-explanation [approval]="approval" />
+          <p class="approvals__meta">
+            Asked by {{ approval.principalName ?? approval.principalId }} · Level
+            <span class="access-badge" [attr.data-level]="approval.level ?? 'second-factor'" [attr.data-testid]="'access-approval-level-' + approval.id">{{ levelText(approval.level) }}</span>
+            · <span class="access-numeric" [attr.data-testid]="'access-approval-expires-' + approval.id">Expires {{ time(approval.expiresAt) }}</span>
+          </p>
           @if (errors[approval.id]; as reason) {
             <p class="access-error" role="alert">{{ reason }}</p>
             <p class="access-hint" aria-live="polite">
@@ -81,6 +66,9 @@
                 Refresh approval requests to check the current state before confirming again.
               }
             </p>
+          }
+          @if (approval.explanation.contentNotice; as notice) {
+            <p class="approvals__notice" [attr.data-testid]="'access-approval-notice-' + approval.id">{{ notice }}</p>
           }
           <div class="access-row">
             <label class="approvals__note">Note (optional)

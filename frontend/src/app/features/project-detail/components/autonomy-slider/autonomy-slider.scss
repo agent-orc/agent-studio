@@ -1,12 +1,10 @@
-@use '../../../../../styles/mixins' as m;
+/* The row sits in the card of the caller, so its line comes from this host. */
+:host {
+  display: block;
+  border-top: 1px solid var(--studio-border);
+}
 
-:host { display: block; }
-.autonomy { @include m.deck-panel; }
-.autonomy header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--studio-spacing-2); }
-.autonomy h3 { margin: 0; font-size: var(--studio-compat-type-26); color: var(--studio-fg-strong); text-transform: uppercase; letter-spacing: 0.04em; }
-.autonomy__current { color: var(--studio-accent-4-strong); font-size: var(--studio-compat-type-26); font-weight: 600; }
-.autonomy__range { width: 100%; }
-.autonomy__stops { display: grid; grid-template-columns: repeat(5, 1fr); font-size: var(--studio-compat-type-18); color: var(--studio-fg-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: var(--studio-spacing-1); }
-.autonomy__stops span { text-align: center; cursor: help; }
-.autonomy__stop--active { color: var(--studio-accent-4-strong); font-weight: 600; }
-.autonomy__desc { color: var(--studio-fg-dim); font-size: var(--studio-compat-type-13); margin: var(--studio-spacing-2) 0 0; line-height: 1.4; }
+.autonomy__current {
+  color: var(--studio-fg-strong);
+  font-weight: 500;
+}

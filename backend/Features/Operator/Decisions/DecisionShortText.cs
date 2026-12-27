@@ -29,6 +29,12 @@ internal static partial class DecisionShortText
         return body.Length > 0 ? body : Plain(text);
     }
 
+    /// <summary>The first sentence of the text (AGT-5397: a result in the team view); empty when no text remains.</summary>
+    internal static string Sentence(string? text, int limit)
+    {
+        return Cut(Sentences(Body(text), 1), limit);
+    }
+
     /// <summary>The text on one line, without markup and machine identifiers.</summary>
     internal static string Plain(string? text)
     {
@@ -102,6 +108,6 @@ internal static partial class DecisionShortText
     private static partial Regex SpaceBeforeMark();
 
     // An abbreviation or an ordinal such as "e.g. the", "z. B. Caches" or "28. Dezember" does not end a sentence.
-    [GeneratedRegex(@"(?<=[\p{L}\p{N})\]%”][.!?])(?<!\b(?:\p{Ll}|z\. ?B|e\.g|i\.e|Nr|bzw|ca|vs|ggf|evtl|inkl|usw)\.)\s+(?=[\p{Lu}\p{N}""“(…])(?<!\b\d{1,2}\.\s+(?=(?:Jan|Feb|März|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)))|(?<=[。！？])")]
+    [GeneratedRegex(@"(?<=[\p{L}\p{N})\]%”""][.!?])(?<!\b(?:\p{Ll}|z\. ?B|e\.g|i\.e|Nr|bzw|ca|vs|ggf|evtl|inkl|usw)\.)\s+(?=[\p{Lu}\p{N}""“(…])(?<!\b\d{1,2}\.\s+(?=(?:Jan|Feb|März|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez)))|(?<=[。！？])")]
     private static partial Regex SentenceEnd();
 }

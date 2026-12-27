@@ -10,6 +10,7 @@ import { StudioTabStateService } from '../../../../core/navigation/studio-tab-st
 import type { OperatorAttentionItem } from '../../../operator-attention';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { TaskService } from '../../../../services/task.service';
 import { AttentionControlComponent } from './attention-control';
 import { CredentialInventoryService } from '../../../credentials/credential-inventory.service';
 
@@ -42,8 +43,14 @@ describe('AttentionControlComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     const tabs = TestBed.inject(StudioTabStateService);
     const openTab = vi.spyOn(tabs, 'open').mockImplementation(() => undefined);
+    TestBed.inject(TaskService).boardRead.succeed();
+    TestBed.inject(ProjectLookupService).setWorkspaces([]);
     const fixture = TestBed.createComponent(AttentionControlComponent);
     fixture.detectChanges();
+    const button = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="studio-attention-trigger"]')!;
+    // AGT-5403: no counter says 0 before its sources answered.
+    expect(button.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('');
+    expect(button.getAttribute('aria-label')).not.toMatch(/\d/);
     http.expectOne('/api/workbenches').flush({ items: dossierCount ? [{ projectName: 'alpha', workbench: {
       id: 'dossier-1', key: 'DOC-1', title: 'Concept Dossier', status: 'decision-pending',
       openDecisionCount: dossierCount, updatedAtUtc: '2026-11-09T09:00:00Z',
@@ -99,6 +106,21 @@ describe('AttentionControlComponent', () => {
     expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace-settings' });
     expect(openReferenceOrNotify).not.toHaveBeenCalled();
     expect(fixture.componentInstance.open()).toBe(false);
+  });
+
+  it('opens the settings of the team whose rights end', async () => {
+    const item: OperatorAttentionItem = { id: 'team-rights.ending|ws-2|2026-12-30', type: 'team-rights.ending', project: null,
+      cardKey: null, cards: [], title: 'Team rights end on 30 December', reason: 'The rights of 8 team members end.',
+      observedAt: '2026-12-27T09:00:00Z', suggestedOperations: ['owner.decide'],
+      evidence: [{ label: 'Team page', href: '/workspace/team?tab=manage&workspace=ws-2' }] };
+    const { fixture, http, openTab } = await setup('ok', 0, [item]);
+    fixture.componentInstance.toggle();
+    http.expectOne('/api/operator/attention').flush({ items: [item], count: 1 });
+    http.expectOne('/api/operator/backups').flush({ state: 'ok', stale: false,
+      generatedAt: '2026-12-27T09:00:00Z', warnings: [], backups: [], offHost: {} });
+    await fixture.whenStable();
+    document.querySelector<HTMLButtonElement>('[data-testid="attention-row"] button')!.click();
+    expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws-2' });
   });
 
   it('updates policy recommendations without changing the owner-item identity', async () => {

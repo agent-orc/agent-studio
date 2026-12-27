@@ -10,8 +10,8 @@
     @switch (page.page) {
       @case ('development') {
         @switch (page.view) {
-          @case ('hosts') { <app-run-hosts [usage]="usage()" [usageFailed]="usageFailed()" /> }
-          @case ('usage') { <app-run-usage [usage]="usage()" [usageFailed]="usageFailed()" /> }
+          @case ('hosts') { <app-run-hosts [usage]="usage()" [usageRead]="usageRead()" /> }
+          @case ('usage') { <app-run-usage [usage]="usage()" [usageRead]="usageRead()" /> }
           @default { <app-run-development [view]="page.view === 'completed' ? 'completed' : 'overview'" /> }
         }
       }
@@ -26,7 +26,7 @@
         } @else if (page.view === 'distribution') {
           <app-run-distribution />
         } @else {
-          <app-run-operations [view]="page.view === 'backups' ? 'recovery' : page.view" [usage]="usage()" />
+          <app-run-operations [view]="page.view === 'backups' ? 'recovery' : page.view" [usage]="usage()" [usageRead]="usageRead()" />
         }
       }
     }

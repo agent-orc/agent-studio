@@ -47,6 +47,14 @@ describe('environment attention', () => {
     expect(both).toMatchObject({ count: 2, hostId: 'runner-a' });
     expect(both?.statement).toContain('2 hosts not claiming');
   });
+  it('names a host that is paused after failed preparations', () => {
+    const paused: RemoteHost = { ...host('runner-a', ''), codingPause: { host: 'runner-a', state: 'paused',
+      reason: '3 different cards failed in the environment preparation on runner-a.', startedAt: '2026-11-02T10:07:00Z',
+      endsAt: '2026-11-02T10:17:00Z', durationMinutes: 10, cards: [] } };
+    expect(buildEnvironmentAttention({ hosts: [paused], stalls: [], identities: [], failures: [], review: null, now: 0 })
+      .find(cause => cause.id === 'coding-pause:runner-a')).toMatchObject({ count: 1, since: '2026-11-02T10:07:00Z',
+      statement: 'runner-a is paused for new coding work: 3 different cards failed in the environment preparation on runner-a.' });
+  });
   it('keeps unrecognised causes separate', () => {
     const causes = buildEnvironmentAttention({ hosts: [], stalls: [
       { id: 'a', project: 'p', subject: 'host:a', severity: 'warn', lastSummary: 'Unusual failure', affectedCards: [] },

@@ -13,6 +13,9 @@ public sealed class ResultPushJournal
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan IncidentWindow = TimeSpan.FromMinutes(10);
     private readonly object _gate = new();
+    // One projection per project journal, valid while the file is unchanged (AGT-5413).
+    private readonly Dictionary<string, (long Length, long WriteTicks, ResultPushProjection Projection)> _projections =
+        new(FileSystemPathComparer.Instance);
 
     internal void Record(string watchPath, string taskKey, ResultPushReceipt receipt, long? cursor = null)
     {
@@ -47,7 +50,21 @@ public sealed class ResultPushJournal
 
     internal ResultPushProjection Project(string watchPath)
     {
-        lock (_gate) return Project(Read(watchPath));
+        lock (_gate)
+        {
+            var file = new FileInfo(PathFor(watchPath));
+            if (!file.Exists)
+            {
+                _projections.Remove(watchPath);
+                return new([], []);
+            }
+            var (length, writeTicks) = (file.Length, file.LastWriteTimeUtc.Ticks);
+            if (_projections.TryGetValue(watchPath, out var known) && known.Length == length && known.WriteTicks == writeTicks)
+                return known.Projection;
+            var projection = Project(Read(watchPath));
+            _projections[watchPath] = (length, writeTicks, projection);
+            return projection;
+        }
     }
 
     private static ResultPushProjection Project(IReadOnlyList<JournalEntry> rows)

@@ -13,7 +13,7 @@ Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quo
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, `from`, `to`, `taskKey`, `eventId`, `since`, `until`, `cursor` | `{ "events": [ModelSelectionEvent], "nextCursor": string \| null }` |
 | `GET /api/model-selection/active` | None | `ModelSelectionEvent[]` for open fallbacks and unexpired health marks |
 | `GET /api/model-selection` or `GET /api/model-selection/effective` | Optional `project`, `pipelineType` | `{ "project": string \| null, "pipelineType": string \| null, "routes": [EffectiveModelSelection], "teamMemberCategories": [string] }` |
-| `GET /api/model-selection/policy` | None | Full `ModelSelectionPolicy`, including `shortStepReservePoints` and migration counts. The first read initializes policy and migrates legacy settings. |
+| `GET /api/model-selection/policy` | None | Full `ModelSelectionPolicy`, including `shortStepReservePoints`, `claudeParallel` (the [shared Claude limit](../../operations/operator-api.md#shared-claude-limit)) and migration counts. The first read initializes policy and migrates legacy settings. |
 | `GET /api/model-selection/drill` | Optional `project`, `pipelineType` | `RoutingDrillReport` described below. Uses fake quota snapshots without dispatching a CLI or writing selection receipts. |
 
 The events route sorts by `at` descending, then `id` descending. Pages contain up to 100 events. Pass `nextCursor` as the next request's `cursor`; an unknown cursor returns an empty page. Filters use case-insensitive exact matches: `provider` matches either `from.cliType` or `to.cliType`, while `from` and `to` match their respective model IDs. `taskKey` and `eventId` match the card key and event ID. `since` and `until` are inclusive ISO timestamp bounds on `at`. The other filters match the event fields of the same name. The cursor is an event ID, not a timestamp.
@@ -277,7 +277,20 @@ Apply, restore, supersede and failure append operator feed entries with topic
 id `<topic>:<id>:<apply|restored|superseded|failed>`, and failures are alerts.
 `GET /api/quota-distribution/step-moves` and
 `GET /api/quota-distribution/allowances` (`workspace.operate`) return all
-records of each kind.
+records of each kind, ended ones included. A step move also carries `from`
+(`cliType`, `model`, `thinkingLevel`), the route the step had when the move
+was set, and `stepName`, its display name. Both are null in records written
+before AGT-5440.
+
+`POST /api/quota-distribution/step-moves/{id}/undo` (`workspace.operate`,
+operator operation `routing.distribution.apply`, no body) ends one step move
+before `until` (AGT-5440). It returns the step move record with HTTP 200:
+status `restored` with `endReason` `undone`, `superseded` when a later write
+changed the step and stays in place, or `failed` when the route change is no
+longer known. A move that has already ended is returned unchanged with HTTP
+200, so a repeated undo gives the same answer. An unknown ID returns HTTP 404.
+The Operations Distribution view lists the `active` records under
+"Review steps" and offers this undo.
 
 ## Distribution rounds and the mode switch (AGT-5246)
 

@@ -37,6 +37,8 @@ export interface PaneTabDef {
   readonly emoji?: string;
   /** Numeric badge shown after the label (e.g. evidence count). */
   readonly badge?: number | string | null;
+  /** Keeps the badge's room while its number is not known, so the next tabs do not move when it appears. */
+  readonly badgeSlot?: boolean;
   /** Disables the button but keeps it in the strip. */
   readonly disabled?: boolean;
   /** Stable test hook; falls back to no `data-testid`. */
@@ -56,6 +58,9 @@ export interface PaneTabDef {
 }
 
 export type PaneTabsVariant = 'header' | 'pill';
+
+/** What a header strip does with tabs that do not fit: collect them in a menu, or scroll inside itself. */
+export type PaneTabsOverflow = 'menu' | 'scroll';
 
 /**
  * Shared tab control used by panes that surface multiple sub-views in a
@@ -78,6 +83,7 @@ export type PaneTabsVariant = 'header' | 'pill';
   encapsulation: ViewEncapsulation.None,
   host: {
     '[class.pane-tabs-host--header]': 'variant() === "header"',
+    '[class.pane-tabs-host--scroll]': 'variant() === "header" && overflow() === "scroll"',
   },
   imports: [NgClass, StudioIconComponent, CountBadgeComponent, MenuComponent],
   templateUrl: './pane-tabs.component.html',
@@ -101,6 +107,8 @@ export class PaneTabsComponent implements AfterViewInit, OnDestroy {
   readonly panelId = input.required<string>();
   /** Minimum readable width reserved for each inline tab. */
   readonly minimumTabWidth = input<number>(72);
+  /** Handling of header tabs that do not fit the strip. */
+  readonly overflow = input<PaneTabsOverflow>('menu');
 
   readonly tabChange = output<string>();
   readonly overflowOpen = signal(false);
@@ -115,6 +123,7 @@ export class PaneTabsComponent implements AfterViewInit, OnDestroy {
       this.tabs();
       this.activeTabId();
       this.minimumTabWidth();
+      this.overflow();
       if (this.viewReady) this.scheduleMeasurement();
     },
     { manualCleanup: true },
@@ -122,7 +131,7 @@ export class PaneTabsComponent implements AfterViewInit, OnDestroy {
 
   readonly inlineTabs = computed<readonly PaneTabDef[]>(() => {
     const tabs = this.tabs();
-    if (this.variant() !== 'header') return tabs;
+    if (this.variant() !== 'header' || this.overflow() === 'scroll') return tabs;
     const width = this.availableWidth();
     const tabWidths = this.measuredTabWidths();
     if (width === null || width <= 0 || tabs.some(tab => !tabWidths[tab.id])) return tabs;
@@ -222,6 +231,18 @@ export class PaneTabsComponent implements AfterViewInit, OnDestroy {
     this.measuredTabWidths.set(widths);
     this.measuredOverflowWidth.set(overflowMeasure?.getBoundingClientRect().width ?? 0);
     if (this.overflowTabs().length === 0) this.closeOverflow();
+    if (this.overflow() === 'scroll') this.revealActiveTab();
+  }
+
+  /** Bring the active tab into the scrolling strip without moving any outer scroller. */
+  private revealActiveTab(): void {
+    const strip = this.host.nativeElement.querySelector<HTMLElement>('[role="tablist"]');
+    const active = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!strip || !active) return;
+    const view = strip.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    if (tab.left < view.left) strip.scrollLeft -= view.left - tab.left;
+    else if (tab.right > view.right) strip.scrollLeft += tab.right - view.right;
   }
 
   trackTab(_index: number, tab: PaneTabDef): string {
@@ -234,6 +255,7 @@ export class PaneTabsComponent implements AfterViewInit, OnDestroy {
       'pane-tab': true,
       'pane-tab--active': active,
     };
+    if (tab.badgeSlot) classes['pane-tab--badge-slot'] = true;
     if (tab.modifier) {
       classes[`pane-tab--${tab.modifier}`] = true;
     }

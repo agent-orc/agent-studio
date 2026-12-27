@@ -1,0 +1,26 @@
+@if (known()) {
+  <ng-content />
+  @if (failed() && kind() !== 'line') {
+    <span class="first-load__stale" [class.first-load__stale--list]="kind() === 'list'" data-testid="first-load-stale">
+      As of <time [attr.datetime]="asOf()">{{ asOf()!.slice(11, 16) }} UTC</time>
+      <ng-container [ngTemplateOutlet]="again" />
+    </span>
+  }
+} @else if (failed()) {
+  <span class="first-load__failed" [class.first-load__failed--list]="kind() === 'list'" role="status" data-testid="first-load-failed">
+    <span class="first-load__message">Not available</span>
+    @if (kind() !== 'line') { <ng-container [ngTemplateOutlet]="again" /> }
+  </span>
+} @else if (kind() === 'list') {
+  <app-loading-surface class="first-load__rows" kind="rows" [label]="'Loading ' + label() + '…'" data-testid="first-load-skeleton" />
+} @else {
+  <span class="first-load__skeleton" [class.first-load__skeleton--line]="kind() === 'line'" role="status"
+        [attr.aria-label]="'Loading ' + label()" data-testid="first-load-skeleton">
+    <span class="first-load__bar" aria-hidden="true"></span>
+    @if (kind() === 'value') { <span class="first-load__bar first-load__bar--sub" aria-hidden="true"></span> }
+  </span>
+}
+<ng-template #again>
+  <button type="button" class="first-load__again" [attr.aria-label]="'Try again: ' + label()" data-testid="first-load-retry"
+          (click)="retry($event)">Try again</button>
+</ng-template>

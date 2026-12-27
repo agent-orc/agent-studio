@@ -169,6 +169,11 @@ public static class PickupHoldPolicy
                     "Clears the recorded quota wait so the next claim evaluates the card again; the wait is recorded again while quota admission still answers Wait.",
                     Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
 
+        // AGT-5481: a busy sign-in becomes free when a run ends, so nothing is offered to repair.
+        if (facts.Rejection is { IsSignInWait: true } signIn)
+            return Hold(PickupHoldMechanisms.SignInWait, signIn.Reason, signIn.RejectedAtUtc, facts.NowUtc,
+                unsatisfiable: false);
+
         if (facts.Rejection is { Code: ClaudeParallelCap.Code } capped)
             return Hold(
                 PickupHoldMechanisms.ClaudeParallelCap,

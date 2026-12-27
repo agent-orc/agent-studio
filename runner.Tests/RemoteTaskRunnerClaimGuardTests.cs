@@ -19,7 +19,7 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         Directory.CreateDirectory(_workDir);
         var agy = Path.Combine(_workDir, "agy");
-        await File.WriteAllTextAsync(agy, """
+        ExecutableScript.Write(agy, """
             #!/bin/sh
             [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 91
             if [ "$1" = --version ]; then
@@ -29,7 +29,6 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
             printf '%s\n' "$@" >> "$0.calls"
             printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"UNAVAILABLE"}}'
             """);
-        File.SetUnixFileMode(agy, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var handler = new RecordingHandler();
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
         using var client = new TaskServerClient(http, "runner-test");

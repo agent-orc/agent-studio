@@ -2,20 +2,17 @@
      the coverage note live in the Attention shortcuts panel. Incomplete data shows a warning
      icon whose tooltip names the missing source; the phone header keeps its coverage label. -->
 <button type="button" class="attention-control__trigger" data-testid="studio-attention-trigger"
-        [attr.aria-current]="deskActive() ? 'page' : null" [class.attention-control__trigger--active]="count() > 0 || otherCount() > 0 || !attention.complete()"
+        [attr.aria-current]="deskActive() ? 'page' : null" [class.attention-control__trigger--active]="needsOperator()"
         [attr.aria-label]="accessibleName()" [appTooltip]="triggerLabel()" (click)="openDecisions()">
   <app-studio-icon name="bell" [size]="14" />
   <span class="attention-control__label">Needs you </span>
-  <strong class="attention-control__count" data-testid="studio-attention-count">{{ count() }}</strong>
-  @if (!attention.complete()) {
-    <app-status-indicator class="attention-control__phone" [tone]="partial() ? 'warning' : 'running'"
-                          [label]="partial() ? 'Partial' : 'Checking'"
+  <strong class="attention-control__count" data-testid="studio-attention-count">{{ countKnown() ? count() : '' }}</strong>
+  @if (partial()) {
+    <app-status-indicator class="attention-control__phone" tone="warning" label="Partial"
                           [compact]="true" testId="attention-trigger-coverage" />
-    @if (partial()) {
-      <span class="attention-control__incomplete" data-testid="attention-trigger-incomplete">
-        <app-studio-icon name="warn" [size]="13" />
-      </span>
-    }
+    <span class="attention-control__incomplete" data-testid="attention-trigger-incomplete">
+      <app-studio-icon name="warn" [size]="13" />
+    </span>
   }
 </button>
 
@@ -24,11 +21,11 @@
               (closeRequest)="close()" (backdropClick)="close()">
     <div class="attention-list" data-testid="attention-list-body">
       <dl class="attention-list__summary" data-testid="attention-list-summary">
-        <div><dt>Needs you</dt><dd><sui-count-badge [value]="count()" /></dd></div>
-        @if (otherCount() > 0) {
+        <div><dt>Needs you</dt><dd><sui-count-badge [value]="countKnown() ? count() : null" /></dd></div>
+        @if (otherKnown() && otherCount() > 0) {
           <div><dt>Other decisions</dt><dd><sui-count-badge [value]="otherCount()" data-testid="studio-attention-other-count" /></dd></div>
         }
-        <div><dt>Notices</dt><dd><sui-count-badge [value]="attention.noticeCount()" data-testid="studio-attention-notice-count" /></dd></div>
+        <div><dt>Notices</dt><dd><sui-count-badge [value]="noticesKnown() ? attention.noticeCount() : null" data-testid="studio-attention-notice-count" /></dd></div>
         @if (reviewHostDrift()) {
           <div><dt>Review host</dt><dd class="attention-list__drift" data-testid="review-host-drift-cue">Differs from Stable</dd></div>
         }

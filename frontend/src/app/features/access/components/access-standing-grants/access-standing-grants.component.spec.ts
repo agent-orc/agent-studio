@@ -61,6 +61,15 @@ describe('AccessStandingGrantsComponent', () => {
     fixture.detectChanges();
   }
 
+  it('names a paused team grant without an end date and offers no renewal here', () => {
+    grants.grants.set([standingGrant({ id: 'sgr_team', state: 'paused', untilEnded: true })]);
+    fixture.detectChanges();
+    const row = byTestId('access-grant-sgr_team')!;
+    expect(row.textContent).toContain('Until ended');
+    expect(row.textContent).toContain('Paused');
+    expect(row.querySelector('button')).toBeNull();
+  });
+
   it('lists the catalogue by tier and only T1 operations as grantable', () => {
     expect(byTestId('access-catalogue-T0')?.textContent).toContain('T0 observe');
     expect(byTestId('access-catalogue-T2')?.textContent).toContain('Change secrets');

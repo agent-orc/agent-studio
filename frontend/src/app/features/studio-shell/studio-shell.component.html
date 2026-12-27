@@ -27,7 +27,7 @@
   <div class="studio-main" data-testid="studio-body">
     <!-- ============ Header ============ -->
     <ng-template #autoToggle>
-      @if (headerCockpit.shellAccess.operator() && activeProjectName(); as name) {
+      @if (headerCockpit.shellAccess.operator() && autoToggleProject(); as name) {
         <button type="button" class="studio-auto-toggle studio-auto-toggle--inline"
                 [class.studio-auto-toggle--on]="autoModeFor(name) !== 'manual' && autoModeFor(name) !== 'paused'"
                 data-testid="studio-titlebar-auto-toggle"
@@ -87,7 +87,7 @@
                 @if (archivedProjectNames().has(name)) {
                   <app-status-indicator tone="neutral" label="Archived" [compact]="true" />
                 }
-                <span class="studio-pill__count" aria-label="open tasks">{{ activeProjectTotalJobs() }}</span>
+                <span class="studio-pill__count" aria-label="open tasks">{{ boardKnown() ? activeProjectTotalJobs() : '' }}</span>
               } @else {
                 <span class="studio-pill__glyph studio-pill__glyph--all" aria-hidden="true">
                   <app-studio-icon name="grid" [size]="11"></app-studio-icon>
@@ -209,15 +209,17 @@
         <app-count-badge [value]="r3.counts().activeDocsCount + ' active'" data-testid="documents-active-count" />
       }
       @if (activeNavItem().id === 'decisions' && navLocation().view === 'needs' && headerCockpit.shellAccess.operator()) {
-        <span class="studio-viewbar__decision-sum" data-testid="decisions-lane-sum">{{ decisionLaneSum() }}</span>
+        <span class="studio-viewbar__decision-sum" data-testid="decisions-lane-sum">{{ decisionLaneSum() ?? '' }}</span>
       }
       @if (areaViews().length > 1) {
         <app-pane-tabs class="studio-viewbar__tabs"
                        variant="header"
+                       [class.studio-viewbar__tabs--settings]="settingsTopic()"
+                       [overflow]="settingsTopic() ? 'scroll' : 'menu'"
                        [tabs]="areaViews()"
-                       [activeTabId]="navLocation().view ?? ''"
+                       [activeTabId]="settingsTopic() ?? navLocation().view ?? ''"
                        panelId="studio-main"
-                       [ariaLabel]="activeNavItem().label + ' views'"
+                       [ariaLabel]="settingsTopic() ? 'Project settings topics' : activeNavItem().label + ' views'"
                        (tabChange)="onAreaView($event)" />
       }
       <div class="studio-viewbar__actions" data-testid="studio-tab-actions">
@@ -336,7 +338,7 @@
       }
       @if (runPage(); as run) {
         @defer (on immediate) { <app-run-area [tab]="run" [allowed]="headerCockpit.shellAccess.operator()"
-                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()"
+                                         [usage]="headerCockpit.usage.snapshot()" [usageRead]="headerCockpit.usage.read"
                                          [securityContent]="runSecurityContent()" [infrastructureContent]="runInfrastructureContent()" /> }
       }
       @if (progressVisible()) {

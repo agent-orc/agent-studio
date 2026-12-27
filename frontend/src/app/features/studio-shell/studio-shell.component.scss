@@ -306,6 +306,8 @@
   }
 
   &__decision-sum {
+    // Room for the sentence, so the tabs beside it do not move when it arrives.
+    min-width: 34ch;
     color: var(--studio-fg-muted);
     font-size: var(--studio-font-size-sm);
     font-variant-numeric: tabular-nums;
@@ -1198,6 +1200,11 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 }
 
 @media (width < 768px) {
+  // The settings page shows its topic select field instead (AGT-5459).
+  .studio-viewbar > .studio-viewbar__tabs--settings {
+    display: none;
+  }
+
   .studio-viewbar--decisions > .studio-viewbar__tabs {
     flex-basis: 100%;
   }

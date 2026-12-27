@@ -589,6 +589,10 @@ public record TaskInfo
     /// </summary>
     public ExclusiveMark? Exclusive { get; init; }
 
+    /// <summary>AGT-5422: the loss this card should reduce, its target and the measured effect; null when not set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskImprovement? Improvement { get; init; }
+
     /// <summary>
     /// AGT-2818 - read-time projection of why a card sitting in a pickup lane
     /// cannot be picked: the mechanism, the specific reason, when it started,
@@ -706,7 +710,7 @@ public sealed record TaskLiveQueue
     public string State { get; init; } = TaskLiveQueueStates.Queued;
     /// <summary>Executor holding the review lease; set only while <c>reviewing</c>.</summary>
     public string? ExecutorId { get; init; }
-    /// <summary>UTC instant the review lease was acquired; set only while <c>reviewing</c>.</summary>
+    /// <summary>UTC instant the review lease was acquired (<c>reviewing</c>) or the sign-in wait began (<c>capacity-wait</c>).</summary>
     public DateTime? Since { get; init; }
     /// <summary>Terminal review outcome token (e.g. <c>infrastructureFailure</c>) behind a <c>stalled</c> or retrying review.</summary>
     public string? Outcome { get; init; }
@@ -793,6 +797,8 @@ public static class TaskLiveQueueStates
     public const string Integration = "integration";
     /// <summary>AGT-3690: the review attempt was lost and an automatic retry is due.</summary>
     public const string RetryScheduled = "retry-scheduled";
+    /// <summary>AGT-5481: a claimed run holds its slot but has no provider sign-in yet.</summary>
+    public const string CapacityWait = "capacity-wait";
 }
 
 /// <summary>
@@ -889,7 +895,12 @@ public record TaskExecutionLocation
     /// disconnected or stale remote run. Null while the run is live.
     /// </summary>
     public string? LastRunnerEvent { get; init; }
+    /// <summary>The result files a live remote run has sent so far; null while it sends none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskResultUpload? ResultUpload { get; init; }
 }
+
+public sealed record TaskResultUpload(int Sent, int Total);
 
 /// <summary>
 /// AGT-4782: why and by whom an operator took a card out of dispatch without
@@ -959,6 +970,13 @@ public sealed record RemoteDispatchRejection
     /// current run attempt still owns a pending completion.
     /// </summary>
     public const string CompletionPendingCode = "completion-pending";
+
+    /// <summary>AGT-5481: rejection codes of a claim that skipped a Codex card because its host has no free Codex sign-in.</summary>
+    public const string CodexSignInBusyCode = "codex-sign-in-busy";
+    public const string CodexSignInRequiredCode = "codex-sign-in-required";
+
+    [JsonIgnore]
+    public bool IsSignInWait => Code is CodexSignInBusyCode or CodexSignInRequiredCode;
 
     [JsonIgnore]
     public bool IsCompletionPending => string.Equals(Code, CompletionPendingCode, StringComparison.Ordinal);

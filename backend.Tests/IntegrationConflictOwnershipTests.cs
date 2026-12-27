@@ -546,6 +546,44 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(ownership.ForDelivery(_repair, "develop")!.Candidate);
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Fast_resolution_of_a_document_conflict_keeps_the_gate_its_publication_needs()
+    {
+        var (delivery, target) = CreateConflict("docs/shared.md");
+        Link(delivery, target);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var lease = Claim(leases, _repair).Lease!;
+        var resolution = ResolveConflict(lease, "docs/shared.md");
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        Assert.True(ownership.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
+        ReviewSubjectStore.Write(_repair.FolderPath, delivery with
+        {
+            TaskKey = _repair.TaskKey, RunAttemptId = resolution.AttemptId, FencingToken = lease.FencingToken,
+            ImmutableResultRef = resolution.Ref, ResultSha = resolution.CommitSha,
+        });
+        Git(_root, $"push origin HEAD:{resolution.Ref}");
+        Git(_root, $"reset --hard {target}");
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, _configuration);
+        settings.SetBuildProfile("Fixture", new BuildProfile { BuildCmds = ["cd ."] });
+        settings.SetTestingStrategy("Fixture", TestingStrategies.Fast);
+        var runner = new MergeIntoDevelopRunner(git,
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<MergeIntoDevelopRunner>.Instance, taskScanner: _scanner, pushQueue: new IntegrationPushQueue(),
+            projectSettings: settings, preDevelopBuildGate: new PreDevelopBuildGate(new RepairGate()),
+            postMergeMode: new PostMergeModeService());
+
+        var result = await runner.RunAsync("Fixture", _repair.Id, _repair.FolderPath, _root,
+            "develop", CancellationToken.None, publicationFence: publish => { publish(); return true; },
+            reviewedResultSha: resolution.CommitSha);
+
+        Assert.True(result.Outcome.IsSuccessfulIntegration(), result.Error);
+        Assert.Null(result.GateSkipReason);
+        var conflict = ownership.ForDelivery(_repair, "develop")!;
+        Assert.Equal("repair-gate", (conflict.Publication ?? conflict.Candidate)?.GateId);
+    }
+
     [Theory, Trait("Category", "MachineBound")]
     [InlineData(true, TaskStates.Ready, false)]
     [InlineData(true, TaskStates.Backlog, false)]
@@ -747,7 +785,7 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Equal(verdict == BuildTestGateVerdict.Ok ? resolution.CommitSha : null, shared?.Sha);
     }
 
-    private (ReviewSubjectRecord Delivery, string Target) CreateConflict()
+    private (ReviewSubjectRecord Delivery, string Target) CreateConflict(string path = "shared.txt")
     {
         var origin = Path.Combine(_root, "remote.git");
         Git(_root, $"init --bare \"{origin}\"");
@@ -756,13 +794,15 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Git(_root, "config user.name Conflict");
         Git(_root, "commit --allow-empty -m initial");
         Git(_root, "checkout -b delivery");
-        File.WriteAllText(Path.Combine(_root, "shared.txt"), "delivery\n");
-        Git(_root, "add shared.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_root, path))!);
+        File.WriteAllText(Path.Combine(_root, path), "delivery\n");
+        Git(_root, $"add {path}");
         Git(_root, "commit -m delivery");
         var delivery = _delivery with { ResultSha = Git(_root, "rev-parse HEAD") };
         Git(_root, "checkout develop");
-        File.WriteAllText(Path.Combine(_root, "shared.txt"), "target\n");
-        Git(_root, "add shared.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_root, path))!);
+        File.WriteAllText(Path.Combine(_root, path), "target\n");
+        Git(_root, $"add {path}");
         Git(_root, "commit -m target");
         var target = Git(_root, "rev-parse HEAD");
         Git(_root, $"remote add origin \"{origin}\"");

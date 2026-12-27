@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
@@ -36,6 +37,39 @@ describe('TeamMemberTeamViewComponent', () => {
     fixture.componentRef.setInput('memberSection', null);
     fixture.componentRef.setInput('teamMemberId', 'member-2');
     expect(view.sections.selection()).toBe('feed');
+  });
+
+  it('knows the team budget only from an answer, per workspace (AGT-5403)', () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const lookup = TestBed.inject(ProjectLookupService);
+    expect(view.teamRead().state()).toBe('not-loaded');
+    lookup.registryRead.fail();
+    expect(view.teamRead().state()).toBe('failed');
+    const answer = (fail: boolean) => {
+      for (const [path, body] of [['', { teamMembers: [] }], ['/budget', { poolTokens: 9, teamMembers: [] }], ['/items', []], ['/reports', []]] as const) {
+        const request = http.expectOne('/api/workspaces/one/team-members' + path);
+        if (request.cancelled) continue;
+        if (fail) request.flush({}, { status: 500, statusText: 'Server Error' });
+        else request.flush(body);
+      }
+    };
+    view.workspaceId.set('one');
+    expect(view.teamRead().state()).toBe('not-loaded');
+    view.load();
+    answer(true);
+    expect([view.teamRead().state(), view.teamRead().loadedAt()]).toEqual(['failed', null]);
+    view.teamRead().retry();
+    answer(false);
+    expect([view.teamRead().state(), view.totals().pool]).toEqual(['loaded', 9]);
+    view.workspaceId.set('two');
+    view.load();
+    expect(view.teamRead().state()).toBe('not-loaded');
   });
 
   it('uses the current session for each activation until the server asks for another factor', async () => {
@@ -99,6 +133,35 @@ describe('TeamMemberTeamViewComponent', () => {
     expect(view.manage.renewal()).toBeNull();
     http.expectOne('/api/workspaces/team/team-members/stop-all').flush({});
     await stopped;
+    http.verify();
+  });
+
+  it('keeps a chosen duration visible until its second factor is verified and saves it once', async () => {
+    TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: {} },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] });
+    const view = TestBed.createComponent(TeamMemberTeamViewComponent).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/workspaces/team/team-members/grant-duration';
+    view.workspaceId.set('team');
+    const load = vi.spyOn(view, 'load').mockImplementation(() => undefined);
+
+    const refused = view.manage.saveDuration('until-ended');
+    http.expectOne(url).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await refused;
+    expect([view.manage.pending(), view.manage.verifying(), view.manage.chosenDuration(), view.error()]).toEqual([null, 'duration', 'until-ended', '']);
+
+    const saved = view.manage.saveDuration('until-ended');
+    const request = http.expectOne(url);
+    expect([request.request.method, request.request.body]).toEqual(['PUT', { duration: 'until-ended' }]);
+    const grants = [{ principalId: 'a', expiresAt: '2027-01-26T10:40:00Z', untilEnded: true }];
+    request.flush({ duration: 'until-ended', grants, skipped: [] });
+    await saved;
+    expect([view.manage.verifying(), view.manage.chosenDuration()]).toEqual([null, null]);
+    expect(view.manage.renewal()).toEqual({ workspaceId: 'team', grants, skipped: [] });
+    expect(load).toHaveBeenCalledOnce();
     http.verify();
   });
 

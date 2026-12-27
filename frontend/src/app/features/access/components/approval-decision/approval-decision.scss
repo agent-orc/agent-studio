@@ -1,0 +1,42 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: block;
+  min-width: 0;
+}
+
+section {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  padding-block: var(--studio-spacing-3);
+  overflow-wrap: anywhere;
+}
+
+h3, p { margin: 0; }
+
+h3 {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.notice {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-radius: var(--studio-compat-radius-6);
+  background: color-mix(in srgb, var(--studio-warn) 18%, transparent);
+  color: var(--studio-fg-strong);
+}
+
+.hint { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+@media (max-width: 760px) {
+  .btn { min-height: var(--studio-target-coarse-min); }
+}

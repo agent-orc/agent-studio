@@ -35,7 +35,8 @@ public static class ClientEndpoints
         clients.MapGet("/", (
             ClientIdentityStore store,
             ProjectRegistry registry,
-            ProjectSettingsService projectSettings) =>
+            ProjectSettingsService projectSettings,
+            HostPreparationPauses pauses) =>
         {
             var projects = registry.List();
             var now = DateTime.UtcNow;
@@ -48,6 +49,7 @@ public static class ClientEndpoints
                         projects,
                         projectSettings,
                         now),
+                    CodingPause = pauses.Of(record.Id),
                 };
                 return summary;
             }).ToList();
@@ -122,6 +124,7 @@ public static class ClientEndpoints
             ClientIdentityStore store,
             AgentStudio.Review.AttemptAuthorityService authority,
             AgentStudio.Review.V1ReviewExecutorRegistry registry,
+            HostPreparationPauses pauses,
             TimeProvider clock) =>
         {
             var record = store.Find(id);
@@ -129,6 +132,7 @@ public static class ClientEndpoints
             return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)) with
             {
                 ClaimHold = registry.CurrentClaimHold(record.Id, clock.GetUtcNow().UtcDateTime),
+                CodingPause = pauses.Of(record.Id),
             });
         });
 
@@ -175,12 +179,18 @@ public static class ClientEndpoints
                 : Results.Ok(ClientSummary.From(updated));
         });
 
-        clients.MapPost("/{id}/resume", (string id, ClientIdentityStore store) =>
+        // The one resume action lifts a drain and ends a pause after failed
+        // environment preparations (AGT-5478).
+        clients.MapPost("/{id}/resume", (string id, ClientIdentityStore store, HostPreparationPauses pauses,
+            HttpContext context) =>
         {
             var updated = store.ResumeDrain(id);
-            return updated is null
-                ? Results.NotFound(new { error = "client-not-found-retired-or-retiring" })
-                : Results.Ok(ClientSummary.From(updated));
+            if (updated is null)
+                return Results.NotFound(new { error = "client-not-found-retired-or-retiring" });
+            pauses.EndEarly(id, OperatorActorScope.Current?.Actor
+                ?? (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.DisplayName
+                ?? "The operator");
+            return Results.Ok(ClientSummary.From(updated));
         });
 
         clients.MapPost("/{id}/revive", (string id, ClientIdentityStore store) =>
@@ -560,7 +570,8 @@ public sealed record ClientDrainStatus(
     int ReportedActiveSlots,
     IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> Running,
     DateTime? SwitchStartedAt = null,
-    RunnerClaimHoldDto? ClaimHold = null)
+    RunnerClaimHoldDto? ClaimHold = null,
+    HostCodingPause? CodingPause = null)
 {
     public static ClientDrainStatus From(
         ClientIdentity record, IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> running)

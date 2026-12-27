@@ -290,6 +290,9 @@ public static class MonolithTransitionAdapter
     /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
     public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
 
+    /// <summary>AGT-5481: a Codex card starts only on a host with a free, valid Codex sign-in.</summary>
+    public static CodexSignInDecision CodexSignIn(CodexSignInFacts facts) => CodexSignInAdmissionPolicy.Decide(facts);
+
     public static ProviderFitTable ProviderFitTableOrFallback(ProviderFitTable? table, out string? error)
         => ProviderFitPolicy.AcceptTable(table, out error);
 
@@ -942,4 +945,14 @@ public static class MonolithTransitionAdapter
     public static string? TransitionDecisionPolicyTargetLane(TransitionAction? action, string? sourcePayloadTarget, OrchestrationAction stageAction)
         => TransitionDecisionPolicy.TargetLane(action, sourcePayloadTarget, stageAction);
 
+    // AGT-5478: when a host is paused after failed environment preparations.
+    internal static IReadOnlyList<int> FailuresThatPauseHost(
+        IReadOnlyList<HostPreparationResult> results, HostPreparationPauseSettings settings, DateTime now)
+        => HostPreparationPausePolicy.FailuresThatPause(results, settings, now);
+    internal static TimeSpan NextHostPause(TimeSpan previous, HostPreparationPauseSettings settings)
+        => HostPreparationPausePolicy.NextPause(previous, settings);
+    internal static HostPreparationAdmission AdmitPausedHost(DateTime? pauseEndsAt, bool cardIsPreparing, DateTime now)
+        => HostPreparationPausePolicy.Admit(pauseEndsAt, cardIsPreparing, now);
+    internal static int AttemptsWithoutHostPause(int recorded, int causedByHost)
+        => HostPreparationPausePolicy.RemainingAttempts(recorded, causedByHost);
 }

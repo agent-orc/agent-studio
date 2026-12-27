@@ -191,6 +191,15 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal("waiting-for-owner", item.GetProperty("computedState").GetString());
         Assert.Equal(0, item.GetProperty("problemCount").GetInt32());
 
+        // AGT-5397: the team view names the question only for a person who may read the decision.
+        var goals = factory.Services.GetRequiredService<GoalService>().List("Project")!.Items;
+        foreach (var (mayRead, question) in new[] { (true, "Which host serves Stage?"), (false, null) })
+        {
+            var standing = factory.Services.GetRequiredService<GoalStateService>().Standings("Project", goals, _ => mayRead)[key];
+            Assert.Equal(("waiting-for-owner", DateTime.UnixEpoch), (standing.State, standing.SinceUtc));
+            Assert.Equal(question, Assert.Single(standing.Waits).Title);
+        }
+
         using var health = await client.PutAsJsonAsync($"/api/projects/Project/goals/{key}", new { health = "at-risk" });
         Assert.Equal(HttpStatusCode.BadRequest, health.StatusCode);
         var refusal = (await health.Content.ReadFromJsonAsync<GoalWriteResult>())!;

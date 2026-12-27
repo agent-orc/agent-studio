@@ -80,6 +80,7 @@ export class DecideQuestionComponent {
   protected readonly proofOpen = signal(false);
   protected readonly factor = signal<Answer | null>(null);
   protected readonly proofText = proofText;
+  protected readonly detailsLabel = computed(() => this.question()?.kind === 'approval' ? 'Show the request' : 'More details');
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;
 

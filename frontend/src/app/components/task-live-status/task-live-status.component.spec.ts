@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import type { TaskInfo } from '../../models/task.model';
 import { TaskLiveStatusComponent, liveIndicatorTone } from './task-live-status.component';
+import { clock } from './task-live-status.util';
 import { RemoteHostsService } from '../../features/remote-hosts';
 import { TaskReferenceNavigationService } from '../../services/task-reference-navigation.service';
 import { TaskService } from '../../services/task.service';
@@ -103,6 +104,25 @@ describe('TaskLiveStatusComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="task-live-current"]').textContent)
       .toContain('Per-task gate queued (2 of 4) after batch batch-1 paused: fresh gate verdict required');
+  });
+
+  it('shows the reason and the start of a sign-in wait instead of a running state', () => {
+    const since = '2026-12-27T08:15:00Z';
+    fixture.componentRef.setInput('task', task({
+      state: '3-progress',
+      execution: { status: 'running' } as TaskInfo['execution'],
+      liveStatus: { attempt: 1, activeStep: null, nextSteps: [], queue: {
+        kind: 'runner', state: 'capacity-wait', reasonCode: 'codex-sign-in-busy',
+        reason: 'All Codex sign-ins on runner-berlin are in use.', since } },
+    }));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const current = root.querySelector('[data-testid="task-live-current"]')?.textContent;
+    expect(current).toContain(`Waiting for a free sign-in since ${clock(Date.parse(since))}`);
+    expect(root.textContent).toContain('All Codex sign-ins on runner-berlin are in use.');
+    expect(root.textContent).not.toMatch(/running/i);
+    expect(root.querySelector('[data-testid="task-live-status"]')?.getAttribute('data-wait-reason'))
+      .toBe('codex-sign-in-busy');
   });
 
   it('shows a Ready pickup hold without a previous live run', () => {
@@ -798,6 +818,48 @@ describe('TaskLiveStatusComponent', () => {
     const root = fixture.nativeElement.querySelector('[data-testid="task-live-status"]') as HTMLElement;
     expect(root.textContent).toContain('No active run');
     expect(root.dataset['liveTone']).toBe('stalled');
+  });
+
+  it('counts the sent result files while the upload runs and stops when the run ends', () => {
+    const now = Date.now();
+    const location = {
+      state: 'remote-running' as const,
+      executionKind: 'remote' as const,
+      runnerId: 'agent-runner-01@linux-host',
+      hostDisplayName: 'agent-runner-01',
+      startedAt: new Date(now - 125_000).toISOString(),
+      connectionState: 'connected' as const,
+      leaseState: 'active' as const,
+      trustReason: 'Fresh fenced lease heartbeat.',
+      resultUpload: { sent: 120, total: 397 },
+    };
+    const uploading = {
+      state: '3-progress' as const,
+      runActivity: { kind: 'no-active-run' as const, attempt: 0 },
+      executionLocation: location,
+      liveStatus: {
+        attempt: 1,
+        activeStep: { stepId: 'core-agent-run', displayName: 'Agent run', kind: 'agent', startedAt: location.startedAt },
+        nextSteps: [],
+        queue: null,
+        latestEventAt: new Date(now).toISOString(),
+      },
+    };
+    fixture.componentRef.setInput('task', task(uploading as never));
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement.querySelector('[data-testid="task-live-status"]') as HTMLElement;
+    expect(root.textContent).toContain('Sending results: 120 of 397 files');
+    expect(root.textContent).toContain('on agent-runner-01');
+    expect(root.dataset['liveTone']).toBe('active');
+
+    fixture.componentRef.setInput('task', task({
+      ...uploading,
+      executionLocation: { ...location, state: 'recovering', connectionState: 'recovering' },
+      liveStatus: { ...uploading.liveStatus, activeStep: null },
+    } as never));
+    fixture.detectChanges();
+    expect(root.textContent).not.toContain('Sending results');
   });
 
   it('shows a fresh remote lease as the current run when no local execution or pipeline step exists', () => {

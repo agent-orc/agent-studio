@@ -230,6 +230,12 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
+dated team rights end within three days. It is installation-wide, suggests
+`owner.decide` and links to the team page. A renewal or a longer duration clears
+it. See
+[Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
 is installation-wide, suggests `owner.decide`, and names the machines, the time
@@ -248,6 +254,36 @@ event carries the provider, window and reset in `reason`, with a link to
 `/api/cli/quota/outlook`. A provider window raises at most one of them per
 hour, and a new event starts a distribution round at once. See
 [Distribution rounds](../system/contracts/model-selection-api.md#distribution-rounds-and-the-mode-switch-agt-5246).
+
+## Shared Claude limit
+
+`/api/cli/quota/claude-parallel-limit` (AGT-5482) holds how many heavy Claude
+attempts may hold a lease at the same time per Claude sign-in. The limit counts
+coding runs and reviews on all hosts together.
+
+| Route | Right | Body |
+|---|---|---|
+| `GET` | `workspace.read` | None |
+| `PUT` | `workspace.settings.write`, as for `PUT /api/cli/quota/caps` | `{ "limit": 12 }`, or `{ "limit": null }` for no shared limit |
+
+Both answer with:
+
+| Field | Content |
+|---|---|
+| `limit` | The value in force. `null` means no shared limit. Without a stored value it is 6. |
+| `activeAttempts` | Coding and review leases on Claude that are live now, over all hosts and sign-ins. |
+| `defaultLimit`, `minLimit`, `maxLimit` | 6, 1 and 40. |
+| `canChange` | Whether the caller may use `PUT`. |
+
+`PUT` accepts a whole number from 1 to 40 or an explicit `null`. Any other
+value, and a body without `limit`, answers 400 with the allowed range in `error`
+and leaves the stored value as it is. A caller without the right gets 403. A
+change applies to the next claim and ends no run: after a lower value, new
+claims wait until the count is below it. Each change writes one
+`claude-parallel-limit-set` entry with the actor, `previous` and `limit` to the
+control-plane audit log; without that entry the change is taken back. Saving the
+value in force again writes nothing. The limit inside each host is separate, see
+[Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
 
 ## Now
 
@@ -366,6 +402,16 @@ like the rest of the installation-wide runner facts. The answer is
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
   health drain Studio holds reads `unavailable`.
+
+- `codingPause`: the pause of the host after failed environment preparations,
+  or null. It has `host`, `state` (`paused`; `awaits-card` when the time is over
+  and the next claim gets one card; `tests-card` while that card prepares),
+  `reason` in one sentence, `startedAt`, `endsAt`, `durationMinutes`, `cards[]`
+  (`taskKey`, `failedAt`, `reason`) and `testCard`. See
+  [Pause of a host after failed preparations](remote-hosts.md#pause-of-a-host-after-failed-preparations).
+
+`GET /api/clients` and `GET /api/clients/{id}/drain-status` return the same
+`codingPause`; `POST /api/clients/{id}/resume` ends it.
 
 The same optional `claimHold` is returned by
 `GET /api/clients/{id}/drain-status`. It is independent of the drain flags
@@ -555,6 +601,63 @@ for the Owner, the open team decisions. Notices are not part of it.
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
 
+### Read how the team works
+
+`GET /api/workspaces/{id}/team-members/brief` answers whether the team works,
+how far the goals are and who did what, in plain text. The phone page Team
+reads it. It needs `workspace.read`, as every read of the team members, and
+lists only goals of projects the person can read. It starts no Git process.
+
+```json
+{
+  "team": { "state": "standing-still", "since": "2026-12-23T08:00:00Z",
+    "reason": "permission-ended", "permissionEndsAt": "2026-12-23T08:00:00Z",
+    "permission": "ended", "canRenew": true, "members": 4, "workingMembers": 0 },
+  "goals": [
+    { "project": "PROJ-1", "projectName": "Agent Studio", "key": "ALPHA-G1",
+      "title": "A new version every day", "kind": "goal", "state": "running",
+      "steps": 5, "stepsDone": 3, "next": "The check takes 20 minutes",
+      "since": "2026-12-10T08:00:00Z" }
+  ],
+  "members": [
+    { "id": "prs_0123", "name": "Quinn", "role": "Product manager",
+      "department": "product", "state": "permission-ended",
+      "lastRun": { "at": "2026-12-23T07:00:00Z", "text": "One goal has no next step." } }
+  ],
+  "activity": [
+    { "at": "2026-12-23T07:00:00Z", "member": "prs_0123",
+      "text": "One goal has no next step.",
+      "target": { "kind": "goal", "title": "A new version every day",
+        "project": "PROJ-1", "key": "ALPHA-G1" } }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `team.state` | `working`, `partly-working` or `standing-still`. A member that is still being hired does not count. |
+| `team.reason` | Absent while the whole team works. Else `permission-ended`, `permission-missing`, `paused`, `not-onboarded`, `operator-stop` or `no-members`; the ended permission and the operator stop come first when members stopped for several reasons. |
+| `team.since` | Start of the state: the moment the last member stopped when the team stands still. Absent when it is not recorded. |
+| `team.permission`, `team.permissionEndsAt` | `valid`, `ending` (within 24 hours) or `ended`. The time is the first end among the working members, or the last end when none works. Absent when no member needs a permission. |
+| `team.canRenew` | The person is the Owner. The renewal itself is `POST .../team-members/renew-grants` with a second factor. |
+| `goals[].kind` | `goal` has `steps`, `stepsDone`, `next` and `waitsFor` (the open question or the card in review). `limit` has `check`, `threshold` and `trend`. Drafts and finished goals are not listed. |
+| `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
+| `members[].state` | `working` or a code of `team.reason`. `nextRunAt` is present only for a member that works; a time in the past means that the run waits for a free place. |
+| `lastRun`, `activity` | Results only: completed reports, entries of goal sessions, checked cards and proposed milestones. A planned run that did not happen is not a result. `activity` holds the last 20. |
+
+The answer stays below 40 KB with 30 members and 20 goals: with many entries it
+shortens the texts together and never drops one.
+
+`GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
+with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
+entries and `documents`. It also answers for a finished goal; an unknown,
+unreadable or drafted goal is 404 `goal-not-found`.
+`GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,
+the last five `results`, `budget` (`used` and `allowance` in tokens for this
+week) and `chat` (`handle` and `projectName`), which is absent while the member
+cannot answer; an unknown or former member is 404 `team-member-not-found`.
+Both need `workspace.read`.
+
 ### Read one decision
 
 Send `POST /api/operator/attention/detail` with `occurrenceId`,
@@ -734,6 +837,12 @@ workspace operation scope can record independent passing proof at
 `POST /api/projects/{project}/operator-candidate-verifications`. The response
 reports whether proof was recorded for each named card. A covering pass
 restores the delivery to the normal acceptance authority.
+
+A waiting operator approval has `personStep.kind` `approval` and no
+`surface` link. Its title is the plain sentence of the approval, and the
+Owner approves or rejects it in the desk through the routes under
+[Owner approval with step-up](security/overview.md#owner-approval-with-step-up-sm-5).
+Other people see that the Owner can act.
 
 For a combined networked Studio, configure `DecisionDesk:TeamMemberActivations`
 with `Project` (the registered project ID), `Card` (the escalated card key)

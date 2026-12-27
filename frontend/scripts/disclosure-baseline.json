@@ -10,6 +10,7 @@
   ],
   "enforced": [
     "src/app/components/technical-details/technical-details.html",
+    "src/app/features/access/components/approval-explanation/approval-explanation.html",
     "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",

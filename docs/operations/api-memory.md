@@ -526,6 +526,12 @@ whole journal only when that tail holds fewer entries than requested:
 | Duplicate checks before an append (`PipelineHealthService.BatchAdmissionFailed`, `DecisionReminderSweep`, `AutoTaggingService`, the engine admission and applier checks, receipt replays in `OrchestratorLog.Append`) | Whole journal |
 | `BetterCandidateUsageReportService` (admissions of every job in a date range) | Whole journal |
 
+The workspace feed also keeps its finished parts between requests: the card
+order and the owner rows of each card timeline, and the steering feedback of a
+card until its attempts, stop receipts or settlement files change. The feedback
+cache holds at most 16 MiB. Every part is shared between users; the projects a
+user may read are applied afterwards, for each request.
+
 The whole-journal readers keep the full journal in the cache, so the bounded
 readers are served from it without reading; the bounded tail matters when the
 cache holds no whole read, for example after a restart or an eviction.
@@ -546,6 +552,7 @@ read path for an entry it dropped:
 | `AgentMessageBusStore` projection per project (K7) | The newest 7 days of day files, whole oldest days dropped above 50,000 messages; older day files parsed on demand in a 32 MiB cache. An append adds to an immutable list instead of copying it. | `logs/bus/<project>/<yyyy-mm-dd>.jsonl` ([bus query surface](../system/architecture/bus/agent-message-bus.md#9a-http-query-surface)). |
 | `GitRepositoryFactCatalog` per repository (K8) | Commits 64 MiB, ranges and open run windows 16 MiB each, diff manifests 16 MiB, in-memory diff objects 64 MiB, all least recently used first; abbreviations, store misses and missing SHAs at most 16,384 entries each. | Commits (also by abbreviation) and ranges: the Git fact store, an indexed read without Git; a store miss is remembered until the producer adds the fact. Manifests: the fact store through `GitCardFactReader.DiffObject` and the producer. Open windows, in-memory diff objects and missing SHAs: the producer's next pass, from Git. |
 | `TestRunService` ancestry answers per pair of commits (AGT-5410) | 16 MiB estimated in two shares, least recently used first: `review-ancestry-pairs` 4 MiB, `run-ancestry-pairs` 12 MiB. | One walk over the Git commit graph per source commit ([test evidence pair answers](api-stalls.md#test-evidence-pair-answers-agt-5410)). |
+| `SteeringFeedbackProjection` feedback histories of the workspace feed, per card (`feed-histories`, AGT-5413) | 16 MiB estimated, least recently used first. | Attempt authority, stop receipts and the settlement files in the card folder. A hit requires unchanged versions of the first two and the same length and write time of the files. |
 
 `TaskScannerService` reports `publication-blockers` (AGT-5411): one short
 result per accepted or delivery-lane card, "no blocker" for nearly all of

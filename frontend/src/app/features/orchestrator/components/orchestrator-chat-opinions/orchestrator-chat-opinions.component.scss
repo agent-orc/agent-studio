@@ -1,0 +1,75 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host {
+  display: block;
+}
+
+.opinions,
+.exchange,
+.confirm,
+.override {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.opinions {
+  padding: var(--studio-spacing-2) 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-6);
+}
+
+.exchange,
+.confirm {
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-1);
+  background: var(--studio-bg-elevated);
+}
+
+.line {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.line--dim {
+  color: var(--studio-fg-dim);
+}
+
+.line--error {
+  color: var(--studio-error);
+}
+
+.link {
+  color: var(--studio-link-ink);
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.field {
+  @include m.form-field;
+}
+
+.control {
+  @include m.form-control;
+}
+
+.control--text {
+  height: auto;
+  padding: var(--studio-spacing-2);
+  resize: vertical;
+}
+
+.control--answer {
+  flex: 1 1 12rem;
+}
