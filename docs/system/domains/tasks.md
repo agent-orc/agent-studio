@@ -241,7 +241,10 @@ The digest covers the brief, result, waiting reason, title, summary and installa
 setting `Cards:ReaderLanguage` (English by default). A new input uses one
 low-thinking call through the existing summary service. When the model cannot
 answer, stale generated text clears so readers see the first sentence of the
-planning summary. Unavailable calls retry on later scans. A manual write takes precedence, including during a call.
+planning summary. Unavailable calls retry on later scans. If the model answers
+with blank or invalid text, Studio stores the input hash with null text and
+leaves the generated flag false. It calls again only when the input changes.
+A manual write takes precedence, including during a call.
 Completed and archived cards skip generation. The short version is for readers.
 The brief check reads only the existing summary and brief.
 

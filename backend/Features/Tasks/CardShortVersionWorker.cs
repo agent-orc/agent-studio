@@ -50,12 +50,10 @@ internal sealed class CardShortVersionWorker(
         var input = CardShortVersion.Input(card, language);
         var hash = CardShortVersion.Digest(input);
         if (hash == card.ShortVersionHash) return;
-        var text = await generate(card, input, ct);
+        var answer = await generate(card, input, ct);
         ct.ThrowIfCancellationRequested();
-        if (CardShortVersion.Normalize(text) is { } normalized && CardShortVersion.Valid(normalized))
-            publish(card, language, hash, normalized);
-        else if (card.ShortVersionGenerated)
-            // The old answer may now ask the reader to do the wrong thing.
-            publish(card, language, hash, null);
+        // An unavailable model only needs a write to clear stale text.
+        if (answer is not null || card.ShortVersion is not null)
+            publish(card, language, hash, answer);
     }
 }

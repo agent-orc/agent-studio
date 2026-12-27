@@ -342,7 +342,7 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         await CardShortVersionWorker.RefreshAsync(empty, "French", (_, _, _) => Task.FromResult<string?>(null),
             host.Mutations.PublishShortVersion, CancellationToken.None);
         Assert.Null(Read().ShortVersion);
-        await Refresh(empty);
+        await Refresh(Read());
         Assert.True(Read().ShortVersionGenerated);
         await Refresh(Read());
         Assert.Equal(1, calls);
@@ -369,6 +369,50 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         Assert.Equal("My own words.", Read().ShortVersion);
         Assert.False(Read().ShortVersionGenerated);
         Assert.Equal(request.Summary, Read().Summary);
+    }
+
+    [Theory]
+    [InlineData("One. Two. Three. Four.")]
+    [InlineData("   ")]
+    public async Task Rejected_short_version_waits_for_changed_input_before_calling_again(string answer)
+    {
+        using var client = host.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest
+        {
+            Title = "Rejected answer", WatchPath = host.WatchPath, Summary = "First. Second.",
+            PromptMarkdown = "Original brief.",
+        });
+        response.EnsureSuccessStatusCode();
+        using var body = await ReadResponse(response);
+        var id = body.RootElement.GetProperty("id").GetString()!;
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        TaskInfo Read() => scanner.FindJob(id, host.WatchPath)!;
+        var calls = 0;
+        Task Refresh(string result) => CardShortVersionWorker.RefreshAsync(Read(), "English", (_, _, _) =>
+        {
+            calls++;
+            return Task.FromResult<string?>(result);
+        }, host.Mutations.PublishShortVersion, CancellationToken.None);
+
+        await Refresh(answer);
+        await Refresh(answer);
+        Assert.Equal(1, calls);
+        Assert.Null(Read().ShortVersion);
+        Assert.False(Read().ShortVersionGenerated);
+        Assert.Equal("First. Second.", Read().Summary);
+
+        File.WriteAllText(Path.Combine(Read().FolderPath, "prompt.md"), "Updated brief.");
+        await Refresh("People can now see the receipt.");
+        await Refresh(answer);
+        Assert.Equal(2, calls);
+        Assert.True(Read().ShortVersionGenerated);
+
+        File.WriteAllText(Path.Combine(Read().FolderPath, "status.md"), "Updated result.");
+        await Refresh(answer);
+        await Refresh(answer);
+        Assert.Equal(3, calls);
+        Assert.Null(Read().ShortVersion);
+        Assert.False(Read().ShortVersionGenerated);
     }
 
     [Fact]
