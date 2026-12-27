@@ -183,6 +183,9 @@ deleted file only loses the history. Writers use
 `POST /api/v1/failure-fingerprints`; see
 [the API](../domains/tasks.md#without-a-standalone-task-server).
 
+`<TaskRepository>/.metadata/morning-rounds/` holds the texts of the morning
+round; see [Morning rounds](#morning-rounds-agt-5543).
+
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
 repair. It lists both marked commits and ambiguous cards left untouched. The
@@ -199,6 +202,84 @@ for all six verification classes. Task rows remain limited to
 evidence and is never overwritten. Related `task.json.integrationRecords[]`
 rows are append-only and use stable versioned ids, so an interrupted or repeated
 sweep cannot duplicate card bookkeeping.
+
+### Morning rounds (AGT-5543)
+
+`<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/<yyyy-MM-dd>.json`
+holds what the team members wrote for the round of one project and one day in
+the time zone of the workspace. The files are runtime state: workspace commits
+exclude the directory. A round is kept for 90 days, its own day included. An
+older round is no longer served, and the next write of any project deletes its
+file, at most two days later than the local expiry. A file that is not valid
+JSON or has another `schemaVersion` is reported and never replaced.
+
+```json
+{
+  "schemaVersion": 1, "workspaceId": "ws-default", "projectId": "PROJ-001", "date": "2026-12-28",
+  "members": [
+    { "roleId": "cost-controller", "instanceId": null, "state": "not-staffed", "changedAtUtc": "2026-12-28T06:00:00Z", "reason": null, "text": null },
+    { "roleId": "quality-lead", "instanceId": "quality-lead-agt", "state": "written", "changedAtUtc": "2026-12-28T06:05:00Z", "reason": null, "text": { } }
+  ]
+}
+```
+
+The state of a member is `written` (with `text`), `running`, `failed` (with
+`reason`) or `not-staffed` (without `instanceId`). A written text stands for the
+day: a later run, failure or vacancy does not remove it, and the same member may
+only replace it with another checked text.
+
+`text` is a `RoundTextV1`:
+
+| Field | Content |
+|---|---|
+| `schemaVersion` | `1` |
+| `instanceId`, `roleId`, `date`, `occurrenceKey` | Who wrote it, for which day, in which session |
+| `writtenAtUtc`, `factsDigest`, `facts` | Set by Studio when it stores the text: the time, the SHA-256 digest of all facts of the session, and each used fact as `{id, kind, ref, value, form}` with its value at that time |
+| `greeting`, `bubble`, `say` | At most 120, 110 and 160 characters |
+| `mark`, `sources` | How certain `say` and `details` are, and where they come from |
+| `details` | At most 4 texts of 240 characters |
+| `questions` | 2 to 4 of `{question, answer, mark, sources}`; at most 160 and 400 characters |
+| `decisionNotes` | At most 10 of `{subjectKey, optionId, consequence}`; at most 240 characters |
+| `objection` | `{toInstanceId, text, sources}` or null; at most 240 characters |
+
+A mark is `proven`, `derived` or `unknown`. A source is `{kind, ref}` with kind
+`card`, `goal`, `deploy`, `report` or `figure`. The reference of a card is its
+key. The file holds no field for a card title or lane; the page reads both live.
+
+A number in a text is a placeholder `{f:<fact id>}`. It counts with the length of
+its value. The only digits written out are a date, a time or a version of the
+facts (`form` is `date`, `time` or `version`) and the key of a card among the
+facts. A date may be written as `2026-11-02`, `2 November 2026` or
+`November 2, 2026`, with a short month and without the year. A version or
+key that is only digits needs a placeholder; a version may also carry a `v`.
+
+`RoundTextValidator` checks every text before `MorningRoundStore` stores it. A
+refusal has a code, a field and a message, and a refused text is not stored:
+
+| Code | Refused |
+|---|---|
+| `unsupported-version` | `schemaVersion` is not 1 |
+| `invalid-id` | A missing identifier, or one with `<` or `>` |
+| `missing-text` | An empty text or list entry |
+| `text-too-long` | A text over its limit |
+| `wrong-count` | Too many or too few details, questions or decision notes |
+| `markup` | `<` or `>` in a text |
+| `typed-number` | Any other digit |
+| `malformed-placeholder` | A brace that is not part of `{f:<fact id>}` |
+| `unknown-fact` | A placeholder for a fact the session did not have |
+| `fact-without-value` | A placeholder for a card, or for a fact without a value |
+| `unknown-mark` | A mark other than the three |
+| `missing-source` | A `proven` or `derived` text, or an objection, without a source |
+| `unknown-source` | A source that is not among the facts of the session |
+| `self-objection` | An objection to the member's own text |
+
+`GET /api/projects/{projectName}/morning-round?date=yyyy-MM-dd` returns
+`{projectId, date, members}` with the member entries above. Without `date` it
+returns the newest round. When no round is stored, `date` is null and `members`
+is empty. The route needs the Owner role (`workspace.administer`); any other
+signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
+`invalid-date`, and an unreadable file 500 `round-unreadable`. No route writes a
+round; the sessions of the members do that inside Studio.
 
 ## Operational Boundary
 
