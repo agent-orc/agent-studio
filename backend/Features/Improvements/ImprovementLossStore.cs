@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 
@@ -7,12 +8,14 @@ namespace AgentStudio.Improvements;
 /// One JSON file per project and day (<c>&lt;root&gt;/&lt;project id&gt;/yyyy-MM-dd.json</c>)
 /// under the installation's local state root. A file appears complete or not at all.
 /// </summary>
-public sealed class ImprovementLossStore(string root)
+public sealed class ImprovementLossStore(string root, ILogger<ImprovementLossStore> logger)
 {
     public const int RetentionDays = 400;
     private const string DayFormat = "yyyy-MM-dd";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IAtomicJsonFileWriter _writer = new AtomicJsonFileWriter();
+    /// <summary>Unreadable files that are already in the log of this process.</summary>
+    private readonly ConcurrentDictionary<string, byte> _reported = new(StringComparer.Ordinal);
 
     public string Root => root;
 
@@ -27,15 +30,23 @@ public sealed class ImprovementLossStore(string root)
         DeleteBefore(day.AddDays(-RetentionDays));
     }
 
-    public ImprovementLossList? Read(string projectId, DateOnly day) => ReadFile(PathFor(projectId, day));
+    public ImprovementLossList? Read(string projectId, DateOnly day) => ReadFile(PathFor(projectId, day), out _);
+
+    /// <summary>
+    /// True when the day has no list that a write could destroy: no file, or one
+    /// with broken content. A file that cannot be opened may hold a good list.
+    /// </summary>
+    public bool CanWrite(string projectId, DateOnly day)
+        => ReadFile(PathFor(projectId, day), out var inaccessible) is null && !inaccessible;
 
     /// <summary>The newest readable list, or null when the project has none.</summary>
     public ImprovementLossList? ReadNewest(string projectId)
         => Files(Path.Combine(root, projectId)).OrderByDescending(f => f.Day)
-            .Select(f => ReadFile(f.Path)).FirstOrDefault(list => list is not null);
+            .Select(f => ReadFile(f.Path, out _)).FirstOrDefault(list => list is not null);
 
-    private static ImprovementLossList? ReadFile(string path)
+    private ImprovementLossList? ReadFile(string path, out bool inaccessible)
     {
+        inaccessible = false;
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -48,9 +59,21 @@ public sealed class ImprovementLossStore(string root)
         }
         catch (JsonException ex)
         {
-            SilentCatch.Warn(ex, $"ImprovementLossStore: unreadable list {path}; it counts as missing.");
+            ReportOnce(path, ex);
             return null;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            inaccessible = true;
+            ReportOnce(path, ex);
+            return null;
+        }
+    }
+
+    private void ReportOnce(string path, Exception ex)
+    {
+        if (_reported.TryAdd(path, 0))
+            logger.LogWarning(ex, "improvement-losses-unreadable path={Path} reason={Reason}; the list counts as missing", path, ex.Message);
     }
 
     private void DeleteBefore(DateOnly oldest)

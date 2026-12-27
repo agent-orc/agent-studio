@@ -13,13 +13,14 @@ public sealed class ImprovementLossRecorderTests : IDisposable
     private readonly IConfiguration _config;
     private readonly ProjectRegistry _projects;
     private readonly ImprovementLossStore _store;
+    private readonly CapturingLogger<ImprovementLossStore> _storeLog = new();
 
     public ImprovementLossRecorderTests()
     {
         Directory.CreateDirectory(_root);
         _config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
         _projects = new ProjectRegistry(_config, NullLogger<ProjectRegistry>.Instance);
-        _store = new ImprovementLossStore(Path.Combine(_root, "losses"));
+        _store = new ImprovementLossStore(Path.Combine(_root, "losses"), _storeLog);
     }
 
     public void Dispose()
@@ -109,6 +110,65 @@ public sealed class ImprovementLossRecorderTests : IDisposable
         Assert.Null(_store.Read("PROJ-002", day));
         Assert.Equal(day.AddDays(-400), _store.ReadNewest("PROJ-002")!.Day);
     }
+
+    [Fact]
+    public void An_unreadable_file_of_the_due_day_stays_unchanged_and_is_looked_at_again()
+    {
+        var project = Project("Open");
+        var day = new DateOnly(2026, 12, 27);
+        var path = Path.Combine(_store.Root, project.Id, "2026-12-27.json");
+        _store.Write(project.Id, List(day));
+        // The marker shows a rewrite, also one with the same list.
+        File.AppendAllText(path, "\n\n");
+        var content = File.ReadAllBytes(path);
+        var losses = new CountingLosses();
+        var recorder = Recorder(losses, "2026-12-27T05:00:00Z");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(0, recorder.Sweep(default));
+            Assert.Equal(0, recorder.Sweep(default));
+        }
+        Assert.Empty(losses.Computed);
+        Assert.Equal(content, File.ReadAllBytes(path));
+        Assert.Contains(path, Assert.Single(UnreadableLogs()));
+
+        // The next look finds the day free again and stores its list.
+        File.Delete(path);
+        Assert.Equal(1, recorder.Sweep(default));
+        Assert.Equal(day, _store.Read(project.Id, day)!.Day);
+    }
+
+    [Fact]
+    public void A_file_without_access_counts_as_missing_and_is_logged_once()
+    {
+        // Opening a directory as a file is refused for every user, also for root.
+        var path = Path.Combine(_store.Root, "PROJ-001", "2026-12-27.json");
+        Directory.CreateDirectory(path);
+        var day = new DateOnly(2026, 12, 27);
+
+        Assert.Null(_store.Read("PROJ-001", day));
+        Assert.Null(_store.Read("PROJ-001", day));
+        Assert.False(_store.CanWrite("PROJ-001", day));
+        Assert.Contains(path, Assert.Single(UnreadableLogs()));
+    }
+
+    [Fact]
+    public void A_broken_file_of_the_due_day_is_replaced()
+    {
+        var project = Project("Open");
+        var day = new DateOnly(2026, 12, 27);
+        _store.Write(project.Id, List(day));
+        File.WriteAllText(Path.Combine(_store.Root, project.Id, "2026-12-27.json"), "{\"day\":");
+
+        Assert.Equal(1, Recorder(new CountingLosses(), "2026-12-27T05:00:00Z").Sweep(default));
+        Assert.Equal(day, _store.Read(project.Id, day)!.Day);
+    }
+
+    private IEnumerable<string> UnreadableLogs() => _storeLog.Entries
+        .Select(entry => entry.ToDictionary(field => field.Key, field => field.Value))
+        .Where(entry => ((string)entry["{OriginalFormat}"]!).StartsWith("improvement-losses-unreadable", StringComparison.Ordinal))
+        .Select(entry => (string)entry["Path"]!);
 
     private ProjectRecord Project(string name)
         => _projects.EnsureProjectForStorage(Path.Combine(_root, name, "tasks"), name, DefaultWorkspace.Id);

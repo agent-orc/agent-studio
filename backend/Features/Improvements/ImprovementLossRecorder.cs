@@ -6,7 +6,8 @@ namespace AgentStudio.Improvements;
 /// Stores the list of each project once per day, one project after the other,
 /// from 04:00 in the time zone of the project's workspace. Every sweep asks the
 /// store what is missing, so a restart or a failed project is caught up and a
-/// stored day is never computed again.
+/// stored day is never computed again. A file that cannot be opened is left
+/// alone; the store logs it and the next sweep looks again.
 /// </summary>
 public sealed class ImprovementLossRecorder(
     ImprovementLossService losses,
@@ -47,7 +48,7 @@ public sealed class ImprovementLossRecorder(
             {
                 var now = clock.GetUtcNow();
                 if (DueDay(now, TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId)) is not { } day
-                    || store.Read(project.Id, day) is not null
+                    || !store.CanWrite(project.Id, day)
                     || losses.Compute(project, day) is not { } list)
                     continue;
                 store.Write(project.Id, list);

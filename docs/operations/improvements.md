@@ -14,10 +14,14 @@ stored file and computes nothing.
 
 | Answer | When |
 |---|---|
-| `200` with the list | The day, or without `day` any day, has a stored list. |
-| `200` with `day: null` and `losses: []` | The project has no list, or none for the selected day. |
+| `200` with the list | The day, or without `day` any day, has a readable stored list. |
+| `200` with `day: null` and `losses: []` | The project has no readable list, or none for the selected day. |
 | `400` with `{ "error": "Invalid day '<value>'. Use YYYY-MM-DD." }` | `day` is not a calendar date in this format. |
 | `404` with `{ "error": "Unknown project '<value>'" }` | The project is unknown. |
+
+A list file that is locked, not accessible or broken counts as missing: without
+`day` the route returns the next older readable list. The server logs each such
+file once per process as `improvement-losses-unreadable` with path and reason.
 
 ```json
 {
@@ -123,7 +127,10 @@ none is set). Its `day` is the UTC date at that moment, so the window has
 always ended; in time zones east of UTC+4 that is the day before the local
 date.
 
-A stored list is never computed again. After a restart the recorder stores the
+A stored list is never computed again. The recorder does not overwrite a file
+of the due day that is locked or not accessible, because it can hold a good
+list; it looks again five minutes later. A file with broken content is computed
+again and replaced. After a restart the recorder stores the
 list that is due if it is missing, but no list of earlier days. A project that
 fails is logged as `improvement-losses-failed` and tried again five minutes
 later. The recorder does not run in the public demo profile.
