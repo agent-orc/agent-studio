@@ -7,6 +7,7 @@ using AgentStudio.Deploy;
 using AgentStudio.GitHubApp;
 using AgentStudio.Projects.HostedGit;
 using AgentStudio.Management;
+using AgentStudio.Improvements;
 using AgentStudio.Integration;
 using AgentStudio.Search;
 using AgentStudio.Design;
@@ -215,6 +216,7 @@ public static class EndpointMapping
         if (app.Configuration.GetValue<bool?>("Telemetry:Enabled") != false)
             app.MapTelemetryEndpoints();
         app.MapProjectCycleTimeEndpoints();
+        app.MapImprovementLossEndpoints();
         app.MapProjectBugsEndpoints();
         app.MapTestRunEndpoints();
         app.MapProjectGraphEndpoints();
