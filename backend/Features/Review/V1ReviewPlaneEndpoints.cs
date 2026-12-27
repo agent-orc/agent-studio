@@ -949,12 +949,13 @@ public static class V1ReviewPlaneEndpoints
                     "A target merge conflict report requires a clean delivery proof, the integration tip and the conflicted files."));
             if (currentReview.Subject.Plan is { } immutablePlan
                 && immutablePlan.Commands.Any(command => command.LibraryStep is not null)
-                && !Contract.ReviewLibraryStepPolicy.ValidReport(
-                    immutablePlan, request.Commands, request.Outcome))
+                && Contract.ReviewLibraryStepPolicy.FirstMismatch(
+                    immutablePlan, request.Commands, request.Outcome) is { } mismatch)
             {
                 return Results.Conflict(new Contract.ApiError(
                     "review-step-digest-mismatch",
-                    "Review command evidence does not match the leased library step digest."));
+                    "Review command evidence does not match the leased library step digest.",
+                    mismatch));
             }
 
             if (!Contract.ReviewCheckoutReadPolicy.IsFailure(request)

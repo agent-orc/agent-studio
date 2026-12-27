@@ -1920,8 +1920,10 @@ green results of identical commands and runs the rest
 Agent aspects always run again. The per-host `.verify-cache` store is gone.
 Workspace retention still removes old directories of it. Dependency
 preparation keeps its separate cache contract, and is skipped only when every
-pending tool step is reused. Reattachment within the same live attempt keeps
-its checkpoint.
+pending tool step is reused. The report then carries no preparation evidence
+and may still end as `Pass`
+([rule](../contracts/review-plane.md#verification-receipts-agt-4753)).
+Reattachment within the same live attempt keeps its checkpoint.
 
 Before that per-card retry runs, the fleet-wide cause breaker
 (`backend/Features/Runner/CauseBreaker/`, AGT-W57) counts the failure by its
