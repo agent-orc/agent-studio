@@ -29,7 +29,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     ClientIdentityStore clients, V1ReviewExecutorRegistry executors, QuotaService quota,
     IModelSelectionService selection, OverlapDispatchGuard dispatch, CapacityIdleTracker idle,
     TaskListGitProjectionCache gitProjection, ProjectRegistry? registry = null, RunLeaseService? leases = null,
-    CodingCapacityWaitReader? waitReader = null)
+    CodingCapacityWaitReader? waitReader = null, HostStartAdmission? hostStarts = null)
     : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.CapacityUnderused, OperatorDecisionTypes.ChainHeadHolding];
@@ -56,7 +56,8 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             .Where(row => row is { State: "active", Lease: not null }).Select(row => row!.Lease!).ToArray();
         var hosts = Hosts(now, identities, snapshots, id => publishedLeases.Count(lease =>
             string.Equals(lease.RunnerId, id, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)));
+                || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)))
+            .Select(HoldForStartMemory).ToArray();
         var integration = gitProjection.ReadDependencyIntegration(board.Live);
         var occupancy = ProjectExecutionPolicy.ProjectOccupancy(board.Live);
         // The comparison set depends on the project only, so build it once per
@@ -148,6 +149,15 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
         var subscriptions = includeQuota ? CodingCapacityProjection.Subscriptions(quota.GetCached(), now) : [];
         return new(fleet, rows, subscriptions);
     }
+
+    /// <summary>AGT-5431: names the memory reservation the claim endpoint would refuse this host with.</summary>
+    private CapacityHost HoldForStartMemory(CapacityHost host)
+        => host.IsLocal || hostStarts?.Decide(host.Id, host.HostId) is not { Admitted: false } hold ? host : host with
+        {
+            AdmissionBlocks = [.. host.AdmissionBlocks, new("admission", $"{hold.ReasonCode}: {hold.Detail}")],
+            AdmissibleSlots = 0,
+            SharedAdmissibleSlots = 0,
+        };
 
     public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
     {

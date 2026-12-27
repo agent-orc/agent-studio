@@ -107,10 +107,10 @@ DR-18 (R7), DR-19 (R8) and DR-6 (R9).
 ### DR-6: One name and one tone per lane, from one source
 
 - Kind: hard
-- Statement: A workflow lane's display name, role sentence, glyph, tone and
+- Statement: A workflow lane's display name, role sentence, icon, tone and
   help topic live only in `frontend/src/app/models/lane-presentation.ts` and
   the `--studio-lane-*` tokens. Surfaces call `laneName()`, `laneSentence()`,
-  `laneGlyph()` and `laneTone()`, bind `[attr.data-lane-tone]` and include the
+  `laneIcon()` and `laneTone()`, bind `[attr.data-lane-tone]` and include the
   `lane-tone.vars` mixin instead of writing a per-lane label or colour rule.
 - Example: `{{ laneName(state) }}` instead of the literal `Human review`.
 - Check: `lint:structure` (`frontend/scripts/check-lane-strings.mjs`)

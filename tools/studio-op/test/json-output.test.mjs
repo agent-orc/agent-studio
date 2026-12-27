@@ -254,6 +254,7 @@ function cases({ prompt, file, article: articleFile }) {
     put: { studio: 'board', success: ['/api/tasks/DEMO-1/model', '{"model":"one"}'], failure: ['/api/tasks/DEMO-404/model', '{"model":"one"}'] },
     attempts: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
     brief: { studio: 'fake', success: ['DEMO-4', '--file', prompt], failure: ['DEMO-404'] },
+    'short-version': { studio: 'fake', success: ['DEMO-4', 'Read the receipt.'], failure: [] },
     summary: { studio: 'fake', success: ['DEMO-4', 'Holds the review finding.'], failure: ['DEMO-4'] },
     park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
     unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },

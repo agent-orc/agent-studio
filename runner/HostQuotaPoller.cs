@@ -8,10 +8,14 @@ using Porta.Pty;
 namespace AgentRunner;
 
 /// <summary>Claims the Task Server's single subscription probe lease, then reads locally.</summary>
-public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions options, Action<string> log,
-    TimeProvider? timeProvider = null)
+internal sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions options, Action<string> log,
+    TimeProvider? timeProvider = null, RunnerModelAcceptanceProbe? modelProbe = null)
 {
+    internal const string NoUsageAnswer = "The usage request got no answer.";
+    internal static readonly TimeSpan UsageRequestLimit = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan BusyRetry = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
+    private readonly RunnerModelAcceptanceProbe _modelProbe = modelProbe ?? RunnerModelAcceptanceProbe.Shared;
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
 
     public Task PollAsync(CancellationToken ct)
@@ -38,7 +42,8 @@ public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions optio
                 if (!claim.Granted) nextAt = claim.NextAt;
                 else if (claim.ProbeId is { } probeId)
                 {
-                    var reading = await HostQuotaReader.ReadAsync(provider, binary, ct, log);
+                    var reading = (provider == "claude" ? await RequestClaudeUsageAsync(ct) : null)
+                        ?? await HostQuotaReader.ReadAsync(provider, binary, ct, log);
                     var current = HostQuotaIdentity.Observe(provider);
                     if (account.Digest == current.Digest && account.IsAlias == current.IsAlias
                         && (account.Digest is not null || account.Generation == current.Generation))
@@ -53,7 +58,7 @@ public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions optio
 
                 void Observe(DateTime at, IReadOnlyList<HostQuotaWindowDto> windows)
                 {
-                    if (RunnerModelAcceptanceProbe.Shared.ObserveUsage(provider, key, at, windows))
+                    if (_modelProbe.ObserveUsage(provider, key, at, windows))
                         ProviderAuthProbe.Shared.UsageWindowChanged(binary, at);
                 }
             }
@@ -72,6 +77,56 @@ public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions optio
             try { await Task.Delay(delay, _clock, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
         }
+    }
+
+    /// <summary>
+    /// Reads the usage from the answer to one short request. Null means that only
+    /// the <c>/usage</c> window can tell: no Claude model is configured, or the
+    /// request succeeded without usage numbers.
+    /// </summary>
+    private async Task<HostQuotaRead?> RequestClaudeUsageAsync(CancellationToken ct)
+    {
+        if (UsageModel(_modelProbe.ConfiguredModels) is not { } model) return null;
+        var result = await SendUsageRequestAsync(model, ct);
+        var observed = _clock.GetUtcNow().UtcDateTime;
+        // A request refused at the limit fails but still carries the usage line.
+        var windows = ClaudeUsageMessage.Read(result.StdOut).Select(window => new HostQuotaWindowDto(
+            window.Label, window.UsedPct, window.ResetAt, window.ResetLabel)).ToArray();
+        if (windows.Length == 0 && result.Success) return null;
+        var version = ClaudeUsageMessage.ReadCliVersion(result.StdOut);
+        var error = windows.Length == 0 ? NoUsageAnswer : null;
+        log($"host quota claude (CLI {version ?? "unknown"}): {error ?? HostQuotaText.Windows(windows)}");
+        return new(observed, version, null, windows, error, TimeZoneInfo.Local.Id);
+    }
+
+    private async Task<ProcessResult> SendUsageRequestAsync(string model, CancellationToken ct)
+    {
+        using var limit = new CancellationTokenSource(UsageRequestLimit, _clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        try
+        {
+            while (true)
+            {
+                var result = await _modelProbe.SendRequestAsync(CliSelection.ClaudeCli, model, deadline.Token);
+                if (result.Success || result.StdErr != ProviderRealRequestHostFlight.InProgress) return result;
+                await Task.Delay(BusyRetry, _clock, deadline.Token);
+            }
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            // A timeout or a launch failure is a failed reading, so the server can ask another host.
+            return new ProcessResult(1, "", $"usage request failed: {exception.GetType().Name}");
+        }
+    }
+
+    /// <summary>The cheapest configured Claude model: haiku, then sonnet, then the first one.</summary>
+    private static string? UsageModel(IReadOnlyList<(string Provider, string Model)> configured)
+    {
+        var models = configured.Where(route => route.Provider == CliSelection.ClaudeCli)
+            .Select(route => route.Model).ToArray();
+        return models.FirstOrDefault(model => model.Contains("haiku", StringComparison.OrdinalIgnoreCase))
+            ?? models.FirstOrDefault(model => model.Contains("sonnet", StringComparison.OrdinalIgnoreCase))
+            ?? models.FirstOrDefault();
     }
 }
 
@@ -169,7 +224,7 @@ public static class HostQuotaReader
     private static readonly Regex CodexStatus = new(@"5h\s*limit|Weekly\s*limit|Account:", RegexOptions.IgnoreCase);
 
     public static async Task<HostQuotaRead> ReadAsync(string provider, string binary,
-        CancellationToken cancellationToken, Action<string>? warn = null)
+        CancellationToken cancellationToken, Action<string>? log = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(65));
@@ -181,7 +236,7 @@ public static class HostQuotaReader
         {
             var detail = provider == "claude" && terminal is not null
                 ? ClaudeInteractiveStartup.DescribeFailure(reason, terminal.Screen()) : reason;
-            warn?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {detail}");
+            log?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {detail}");
             return new(DateTime.UtcNow, version, plan, [], reason, TimeZoneInfo.Local.Id);
         }
 
@@ -266,6 +321,7 @@ public static class HostQuotaReader
                     : "Quota panel did not contain a parseable window."
                 : null;
             if (error is not null) return Failure(error);
+            log?.Invoke($"host quota {provider} (CLI {version ?? "unknown"}): {HostQuotaText.Windows(windows)}");
             return new(observed, version, plan, windows, null, TimeZoneInfo.Local.Id);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

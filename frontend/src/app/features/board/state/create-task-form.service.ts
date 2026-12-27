@@ -50,6 +50,7 @@ export class CreateTaskFormService {
   newTitle = '';
   newWatchPath = '';
   newAgent: CliType = 'claude';
+  readonly newShortVersion = signal('');
   newSummary = '';
   newPrompt = '';
   newTargetState: string = TaskState.Preparation;
@@ -299,6 +300,7 @@ export class CreateTaskFormService {
    */
   openPromotePlanning(payload: PromoteToCodingResponse, attachments: PendingAttachment[]): void {
     this.newTitle = payload.title;
+    this.newShortVersion.set('');
     this.newSummary = payload.summary ?? '';
     this.newPrompt = payload.promptMarkdown;
     this.newWatchPath = payload.watchPath;
@@ -417,6 +419,7 @@ export class CreateTaskFormService {
     this.defaultsPending.set(false);
     this.defaultsError.set(null);
     this.newTitle = '';
+    this.newShortVersion.set('');
     this.newSummary = '';
     this.newPrompt = '';
     this.newAgent = 'claude';
@@ -472,6 +475,7 @@ export class CreateTaskFormService {
       title,
       watchPath,
       agent: this.newCliType(),
+      shortVersion: this.newShortVersion().trim() || undefined,
       summary: this.newSummary || undefined,
       promptMarkdown: initialPrompt,
       targetState: this.newTargetState,

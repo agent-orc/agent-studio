@@ -109,6 +109,20 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
             new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new("ok", true, [runnerId], true)),
             row => row.State == TeamMemberOccurrenceStates.Admitted);
         Assert.Contains("cadence", admitted.TriggerRefs);
+
+        // AGT-5416: a host without the walk, then a walk without pictures, leave the session admitted with the code.
+        async Task AssertSkipped(bool supported, params string[] codes)
+        {
+            Assert.Null(await occurrences.ClaimAsync(new TeamMemberLeaseClaimRequest(
+                runnerId, runnerInstance, RoutedProviderSupported: true, DesignWalkSupported: supported), now, default));
+            var skipped = Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key);
+            Assert.Equal(TeamMemberOccurrenceStates.Admitted, skipped.State);
+            Assert.Equal(codes, skipped.NoCalls.Select(attempt => attempt.Reason));
+        }
+        await AssertSkipped(false, "design-walk-not-supported");
+        File.Move(Path.Combine(fixture, "walk-id"), Path.Combine(fixture, "walk-id.away"));
+        await AssertSkipped(true, "design-walk-not-supported", "design-walk-material-missing");
+        File.Move(Path.Combine(fixture, "walk-id.away"), Path.Combine(fixture, "walk-id"));
         var lease = Assert.IsType<TeamMemberLeaseV1>(await occurrences.ClaimAsync(new TeamMemberLeaseClaimRequest(
             runnerId, runnerInstance, RoutedProviderSupported: true, DesignWalkSupported: true), now, default));
         Assert.Equal(admitted.Key, lease.Key);

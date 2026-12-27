@@ -74,9 +74,10 @@ test.describe('CLI + model selector parity across sites', () => {
     const defaultsChip = page.getByTestId('studio-titlebar-defaults');
     await expect(defaultsChip).toBeVisible();
     await defaultsChip.click();
-    await assertSelectorShape(page, 'studio-titlebar-defaults-picker');
+    await page.getByTestId('workspace-default-agent').click();
+    await assertSelectorShape(page, 'workspace-default-agent-picker');
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('studio-titlebar-defaults-picker')).not.toBeVisible();
+    await expect(page.getByTestId('workspace-default-agent-picker')).not.toBeVisible();
 
     // Site 2: create-task dialog agent chip.
     await page.getByRole('button', { name: /add task/i }).first().click();

@@ -36,6 +36,7 @@ import {
   DossierCardList,
   WorkbenchTaskReferences,
   WorkbenchOverview,
+  WorkbenchBriefOverview,
   RecordWorkbenchReviewRequest,
   WorkbenchReviewResult,
   MoveDocumentStateRequest,
@@ -228,6 +229,11 @@ export class ProjectDocsService {
     return this.http.get<WorkbenchOverview>(`${this.baseUrl}/workbenches`, {
       params: { project: projectName },
     });
+  }
+
+  /** The small document list of the phone view (AGT-5396). */
+  getWorkbenchBrief() {
+    return this.http.get<WorkbenchBriefOverview>(`${this.baseUrl}/workbenches`, { params: { view: 'brief' } });
   }
 
   getWorkbench(projectName: string, id: string) {

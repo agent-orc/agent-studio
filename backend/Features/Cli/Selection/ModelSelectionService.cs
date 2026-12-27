@@ -321,7 +321,11 @@ public sealed class ModelSelectionService : IModelSelectionService
             _ => null,
         };
         string RecoveryAction(string cli)
-            => $"No current {cli} account quota evidence. On an execution host, sign in to the current account and refresh quota";
+        {
+            var (reading, failed) = _quota.LastHostObservations(cli);
+            return QuotaRecoveryText.Facts(cli, reading, failed, now)
+                + " On an execution host, sign in to the current account and refresh quota";
+        }
         string? Unavailable(string cli) => _health?.UnavailableReason(cli)
             ?? (bindings is null && snapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
                 ? RecoveryAction(cli) : null);
@@ -425,8 +429,9 @@ public sealed class ModelSelectionService : IModelSelectionService
         var evidenceProvider = result.ShouldLaunch ? result.Route.CliType : result.Primary.CliType;
         if (BindingFor(evidenceProvider) is { } binding)
         {
-            var observation = EvidenceFor(evidenceProvider).Snapshot?.FetchedAt;
-            result = result with { AccountQuota = new(binding, observation, observation + _quota.Ttl) };
+            var observed = EvidenceFor(evidenceProvider).Snapshot;
+            result = result with { AccountQuota = new(binding, observed?.FetchedAt,
+                observed is null ? null : observed.FetchedAt + _quota.AdmissionTtl(observed)) };
         }
         // Temporary distribution selections must not enter fallback hysteresis.
         var entry = result.Rule == "team-distribution"

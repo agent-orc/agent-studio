@@ -9,6 +9,7 @@ import type { DecisionRecord } from '../../decision-records/decision-record';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
+import { teamMemberReasonLabel } from '../team-member-reasons';
 
 interface TeamMemberDecision {
   id: string;
@@ -40,6 +41,7 @@ interface LogEntry {
     thinkingLevel?: string | null;
     readSources?: { kind: string; ref: string; revision: string; tokenCount: number | null }[];
     omittedSources?: string[];
+    reason?: string;
     state: string;
     inputTokens: number;
     outputTokens: number;
@@ -217,6 +219,8 @@ export class TeamMemberMemoryComponent {
       this.actionError.set(error.error?.message ?? error.error?.detail ?? 'The note action could not be completed.');
     } finally { this.pending.set(''); }
   }
+
+  protected readonly reasonLabel = teamMemberReasonLabel;
 
   label(value: string): string {
     return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('-', ' ');

@@ -228,7 +228,7 @@ describe('EscalationSummaryComponent', () => {
     expect(el.querySelector('[data-testid="server-checkout-remedy"]')?.textContent)
       .toContain('checkout on the Studio server');
     const links = el.querySelectorAll('[data-testid="server-checkout-remedy"] a');
-    expect(links[0]?.getAttribute('href')).toBe('/#/projects/agent-studio/settings');
+    expect(links[0]?.getAttribute('href')).toBe('/#/projects/agent-studio/settings/repository?field=server-checkout');
     expect(links[1]?.getAttribute('href')).toContain('networked-task-server.md#project-checkouts');
     expect(el.querySelector('[data-testid="server-checkout-retry"]')).toBeNull();
     expect(el.querySelector('[data-testid="escalation-action-reissue-escalated"]')).toBeNull();

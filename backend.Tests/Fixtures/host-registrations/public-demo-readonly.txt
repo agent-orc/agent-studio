@@ -73,6 +73,7 @@ AgentStudio.Cli.StepPromptLog | Singleton | AgentStudio.Cli.StepPromptLog
 AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication | Singleton | factory -> AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetPublication
 AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHostDiskService
 AgentStudio.Clients.ClientIdentityStore | Singleton | AgentStudio.Clients.ClientIdentityStore
+AgentStudio.Clients.HostStartAdmission | Singleton | AgentStudio.Clients.HostStartAdmission
 AgentStudio.Clients.HostTelemetryStore | Singleton | AgentStudio.Clients.HostTelemetryStore
 AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.ConceptDeliveryPostSteps
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
@@ -198,6 +199,7 @@ AgentStudio.Gates.ClaimedBatchGateRunner | Singleton | AgentStudio.Gates.Claimed
 AgentStudio.Gates.ClaimedGateCanaryLedger | Singleton | factory -> AgentStudio.Gates.ClaimedGateCanaryLedger
 AgentStudio.Gates.ClaimedGateTransport | Singleton | AgentStudio.Gates.ClaimedGateTransport
 AgentStudio.Gates.ConventionalGateTransport | Singleton | AgentStudio.Gates.ConventionalGateTransport
+AgentStudio.Gates.FailureFingerprintStore | Singleton | AgentStudio.Gates.FailureFingerprintStore
 AgentStudio.Gates.FailureInterventionService | Singleton | AgentStudio.Gates.FailureInterventionService
 AgentStudio.Gates.GateCapacitySettings | Singleton | factory -> AgentStudio.Gates.GateCapacitySettings
 AgentStudio.Gates.GateDurationHistory | Singleton | AgentStudio.Gates.GateDurationHistory
@@ -211,10 +213,11 @@ AgentStudio.Gates.GateSlotUsageTracker | Singleton | AgentStudio.Gates.GateSlotU
 AgentStudio.Gates.GateTransportSelector | Singleton | AgentStudio.Gates.GateTransportSelector
 AgentStudio.Gates.IBatchGateSubjectAuthority | Singleton | factory -> AgentStudio.Gates.IBatchGateSubjectAuthority
 AgentStudio.Gates.IBuildTestGateRunner | Singleton | factory -> AgentStudio.Gates.IBuildTestGateRunner
-AgentStudio.Gates.IGateFailureFingerprintCounter | Singleton | AgentStudio.Gates.TaskServerGateFailureFingerprintCounter
+AgentStudio.Gates.IGateFailureFingerprintCounter | Singleton | AgentStudio.Gates.LocalGateFailureFingerprintCounter
 AgentStudio.Gates.IGateHostProbe | Singleton | factory -> AgentStudio.Gates.IGateHostProbe
 AgentStudio.Gates.ILintScssRunner | Singleton | AgentStudio.Gates.RemoteRequiredLintScssRunner
 AgentStudio.Gates.IRemoteGateTransport | Singleton | factory -> AgentStudio.Gates.IRemoteGateTransport
+AgentStudio.Gates.LocalFailureFingerprints | Singleton | AgentStudio.Gates.LocalFailureFingerprints
 AgentStudio.Gates.PreDevelopBuildGate | Singleton | AgentStudio.Gates.PreDevelopBuildGate
 AgentStudio.Gates.PreMainTestGate | Singleton | AgentStudio.Gates.PreMainTestGate
 AgentStudio.Gates.PullGateStore | Singleton | factory -> AgentStudio.Gates.PullGateStore
@@ -360,6 +363,7 @@ AgentStudio.Operator.CapacityTrialEvidence | Singleton | AgentStudio.Operator.Ca
 AgentStudio.Operator.CodingCapacityService | Singleton | AgentStudio.Operator.CodingCapacityService
 AgentStudio.Operator.CodingCapacityWaitReader | Singleton | AgentStudio.Operator.CodingCapacityWaitReader
 AgentStudio.Operator.ConfirmedRouteRequests | Singleton | AgentStudio.Operator.ConfirmedRouteRequests
+AgentStudio.Operator.DecisionBriefList | Singleton | AgentStudio.Operator.DecisionBriefList
 AgentStudio.Operator.DecisionDeskActions | Singleton | AgentStudio.Operator.DecisionDeskActions
 AgentStudio.Operator.DecisionDeskGapTransfer | Singleton | AgentStudio.Operator.DecisionDeskGapTransfer
 AgentStudio.Operator.DecisionDeskJournal | Singleton | AgentStudio.Operator.DecisionDeskJournal
@@ -375,6 +379,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Secur
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorApprovalFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostModelFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
@@ -924,6 +929,7 @@ AgentStudio.TeamMembers.TeamMemberManagerService | Singleton | AgentStudio.TeamM
 AgentStudio.TeamMembers.TeamMemberNamingSettings | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberNamingSettings
 AgentStudio.TeamMembers.TeamMemberNotesService | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberNotesService
 AgentStudio.TeamMembers.TeamMemberOccurrenceService | Singleton | AgentStudio.TeamMembers.TeamMemberOccurrenceService
+AgentStudio.TeamMembers.TeamMemberPlannedModel | Singleton | AgentStudio.TeamMembers.TeamMemberPlannedModel
 AgentStudio.TeamMembers.TeamMemberProposalLifecycle | Singleton | AgentStudio.TeamMembers.TeamMemberProposalLifecycle
 AgentStudio.TeamMembers.TeamMemberReportRatingStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportRatingStore
 AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportStore
@@ -971,6 +977,7 @@ AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.Integr
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.TaskLaneIntegrationContradictionProbe
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.QuotaProbeSignalProbe
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.OperationalStallProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.CacheWithoutEffectProbe
 AgentStudio.Watcher.ProviderRouteExclusions | Singleton | AgentStudio.Watcher.ProviderRouteExclusions
 AgentStudio.Watcher.QueueEvidenceProjection | Singleton | AgentStudio.Watcher.QueueEvidenceProjection
 AgentStudio.Watcher.StallInterventionEffect | Singleton | AgentStudio.Watcher.StallInterventionEffect

@@ -34,6 +34,7 @@ async function settingsWithoutCheckout(project: RegistryProjectSummary) {
   }).compileComponents();
   const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
   fixture.componentRef.setInput('projectName', project.displayName);
+  fixture.componentRef.setInput('section', 'settings/repository');
   fixture.detectChanges();
   const http = TestBed.inject(HttpTestingController);
   http.expectOne(`/api/projects/${project.displayName}/build-profile`).flush(CHECKOUT_MISSING_GATE);
@@ -84,6 +85,7 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
     fixture.componentRef.setInput('projectName', 'Library');
+    fixture.componentRef.setInput('section', 'settings/repository');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('/api/projects/Library/build-profile').flush({ gateApplicable: true,

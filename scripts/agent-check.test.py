@@ -152,6 +152,8 @@ class AgentCheckTests(unittest.TestCase):
             "args = sys.argv[1:]\n"
             "assert not pathlib.Path(tempfile.gettempdir()).resolve().is_relative_to(pathlib.Path.cwd())\n"
             "if args[0] == 'build':\n"
+            "    print('MSBUILDDISABLENODEREUSE=' + os.getenv('MSBUILDDISABLENODEREUSE', ''))\n"
+            "    print('DOTNET_CLI_USE_MSBUILD_SERVER=' + os.getenv('DOTNET_CLI_USE_MSBUILD_SERVER', ''))\n"
             "    if os.getenv('AUTHOR_BUILD_READY'):\n"
             "        with open(os.environ['AUTHOR_BUILD_READY'], 'wb') as ready:\n"
             "            ready.write(b'R')\n"
@@ -176,6 +178,8 @@ class AgentCheckTests(unittest.TestCase):
             [checkout / "scripts/agent-check.sh", "verify", "--base", "HEAD", *args],
             cwd=checkout, env={
                 **os.environ, "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+                # Never act on the compiler server of the attempt that runs these tests.
+                "SharedCompilationId": "", "UseSharedCompilation": "false",
                 "JOB_RESULTS_DIR": results, **overrides,
             }, capture_output=True, text=True, timeout=35,
         )
@@ -206,6 +210,124 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(fallback["exitCode"], 0)
         self.assertEqual(fallback["buildScope"], "solution")
         self.assertIn("unrelated/Unrelated.csproj", fallback["projects"])
+
+    def simulate_free_memory(self, available):
+        # Replace the host's memory files. Without a cgroup file only meminfo counts.
+        self.write_python_startup(
+            "import pathlib\n"
+            "real = pathlib.Path.read_text\n"
+            "def read_text(path, *args, **kwargs):\n"
+            "    if str(path) == '/proc/meminfo':\n"
+            f"        return 'MemTotal: 100 kB\\nMemAvailable: {available} kB\\n'\n"
+            "    if str(path) == '/proc/self/cgroup':\n"
+            "        raise FileNotFoundError(path)\n"
+            "    return real(path, *args, **kwargs)\n"
+            "pathlib.Path.read_text = read_text\n"
+        )
+        return {"PYTHONPATH": str(self.results)}
+
+    def start_stand_in(self, compiler_id, source="import time; print(flush=True); time.sleep(120)"):
+        process = subprocess.Popen([sys.executable, "-c", source, f"-pipename:{compiler_id}"],
+                                   stdout=subprocess.PIPE)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        process.stdout.readline()
+        return process
+
+    def test_author_reuses_the_compiler_of_the_attempt_above_the_memory_limit(self):
+        checkout = self.make_author_checkout()
+        for available, outcome in ((31, "kept"), (29, "stopped")):
+            with self.subTest(available=available):
+                # A unique ID keeps parallel runs of this file on one host apart.
+                compiler_id = f"abc{uuid.uuid4().hex}"
+                compiler = self.start_stand_in(compiler_id)
+                other = self.start_stand_in(compiler_id + "d")
+                results = tempfile.mkdtemp(dir=self.results)
+                receipt = self.run_author_fixture(
+                    checkout, SharedCompilationId=compiler_id, UseSharedCompilation="True",
+                    MSBUILDDISABLENODEREUSE="0", DOTNET_CLI_USE_MSBUILD_SERVER="1",
+                    JOB_RESULTS_DIR=results, **self.simulate_free_memory(available),
+                )
+                self.assertEqual(receipt["exitCode"], 0, receipt["diagnostics"])
+                build = receipt["steps"][0]
+                self.assertEqual(build["command"][3:], ["--no-restore", "-p:UseRazorBuildServer=false"])
+                self.assertEqual((build["compiler"], build["freeMemoryShare"]), (outcome, available / 100))
+                self.assertTrue(all("compiler" not in step for step in receipt["steps"][1:]))
+                log, = (Path(results) / "agent-check").glob("verify-*.log")
+                self.assertIn("MSBUILDDISABLENODEREUSE=1\nDOTNET_CLI_USE_MSBUILD_SERVER=0\n", log.read_text())
+                self.assertEqual(compiler.poll(), -signal.SIGTERM if outcome == "stopped" else None)
+                self.assertIsNone(other.poll())
+
+    def test_author_uses_a_new_compiler_without_an_owned_server(self):
+        checkout = self.make_author_checkout()
+        for environment in ({"UseSharedCompilation": "true"},
+                            {"SharedCompilationId": f"abc{uuid.uuid4().hex}", "UseSharedCompilation": "false"}):
+            with self.subTest(environment=environment):
+                build = self.run_author_fixture(checkout, **environment)["steps"][0]
+                self.assertEqual(build["command"][3:], ["--no-restore", "--disable-build-servers"])
+                self.assertEqual(build["compiler"], "new")
+                self.assertNotIn("freeMemoryShare", build)
+
+    def test_author_counts_the_processor_time_of_the_compiler_during_the_build(self):
+        checkout = self.make_author_checkout()
+        compiler_id = f"abc{uuid.uuid4().hex}"
+        # The stand-in burns one second before the build and one more during it.
+        burn = "import sys, time\ndef burn(end):\n    while time.process_time() < end: pass\n"
+        trigger, done = self.results / "trigger", self.results / "done"
+        for fifo in (trigger, done):
+            os.mkfifo(fifo)
+        self.start_stand_in(compiler_id, burn + (
+            "burn(1)\nprint(flush=True)\n"
+            f"open({str(trigger)!r}).read(1)\nburn(2)\nopen({str(done)!r}, 'w').write('D')\ntime.sleep(120)\n"
+        ))
+        receipt = self.run_author_fixture(
+            checkout, SharedCompilationId=compiler_id, UseSharedCompilation="true",
+            AUTHOR_BUILD_READY=str(trigger), AUTHOR_BUILD_RELEASE=str(done), **self.simulate_free_memory(90),
+        )
+        cpu_seconds = receipt["steps"][0]["cpuSeconds"]
+        self.assertGreater(cpu_seconds, 0.9)
+        self.assertLess(cpu_seconds, 1.9)
+
+    def test_compiler_that_ignores_sigterm_is_killed(self):
+        compiler_id = f"abc{uuid.uuid4().hex}"
+        compiler = self.start_stand_in(compiler_id, (
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(120)"
+        ))
+        with patch.object(agent_check, "COMPILER_STOP_SECONDS", 0.3):
+            self.assertTrue(agent_check.stop_compiler(compiler_id))
+        self.assertEqual(compiler.wait(timeout=5), -signal.SIGKILL)
+
+    def test_memory_rule_keeps_the_compiler_at_the_limit_and_stops_it_without_meminfo(self):
+        self.assertIsNone(agent_check.free_memory_share(self.results / "missing"))
+        for share, outcome in ((0.30, "kept"), (0.29, "stopped"), (None, "stopped")):
+            with (self.subTest(share=share),
+                  patch.object(agent_check, "free_memory_share", return_value=share),
+                  patch.object(agent_check, "stop_compiler", return_value=True) as stop):
+                self.assertEqual(agent_check.apply_compiler_memory_rule("abc"),
+                                 {"compiler": outcome, "freeMemoryShare": share})
+                self.assertEqual(stop.call_count, int(outcome == "stopped"))
+
+    def test_free_memory_share_is_the_smallest_of_host_and_cgroups(self):
+        proc, cgroups = self.results / "proc", self.results / "cgroup"
+        (proc / "self").mkdir(parents=True)
+        (proc / "self/cgroup").write_text("0::/worker/attempt\n")
+        own, parent = cgroups / "worker/attempt", cgroups / "worker"
+        own.mkdir(parents=True)
+
+        def share(available, own_limit="max", parent_limit="max"):
+            (proc / "meminfo").write_text(f"MemTotal: 100 kB\nMemFree: 1 kB\nMemAvailable: {available} kB\n")
+            for group, limit in ((own, own_limit), (parent, parent_limit)):
+                (group / "memory.max").write_text(f"{limit}\n")
+                (group / "memory.current").write_text("9\n")
+                (group / "memory.stat").write_text("anon 8\ninactive_file 1\n")
+            return agent_check.free_memory_share(proc, cgroups)
+
+        self.assertEqual(share(29), 0.29)
+        self.assertEqual(share(30), 0.30)
+        self.assertEqual(share(90, own_limit=10), 0.20)
+        self.assertEqual(share(90, parent_limit=10), 0.20)
+        self.assertEqual(share(10, own_limit=10), 0.10)
 
     def test_author_failed_build_skips_tests_but_runs_lint(self):
         receipt = self.run_author_fixture(self.make_author_checkout(), BUILD_CODE="7")

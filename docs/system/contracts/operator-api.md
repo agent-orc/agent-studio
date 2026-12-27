@@ -202,6 +202,11 @@ rows start on Monday UTC and include the current partial week. Each reports
 notes added, acceptance by outcome date, priced USD and the number of unpriced
 sessions.
 
+`plannedModel` (AGT-5417) is present for a member with an empty `models` list:
+`{ model, thinkingLevel }` of the route its next run would take now, chosen
+from the ready hosts as the sweep chooses it. It is null when no route can
+start, and null once the member has run.
+
 Model history is newest first, with model, reasoning level, from and to dates,
 and the count of distinct decisions attributed to that model in each period.
 Cost comes from the member's occurrence ledger, including recorded costs and
@@ -224,6 +229,8 @@ Older entries retain their original digest and remain readable.
 
 ### List and change workspace team members
 
+Field names are the camel-case form of the C# property names.
+
 `GET /api/workspaces` returns workspace rows with `id` and `isDefault`.
 `GET /api/workspaces/{id}/team-members` returns `workspaceId` and `teamMembers`.
 Each entry includes `id`, `title`, the catalogue or custom `descriptor` and
@@ -231,6 +238,10 @@ its optional `activation`. Read effective state, autonomy and weekly tokens
 from `activation.state`, `activation.attributes.autonomy` and
 `activation.allowance.tokensPerWeek`. With no activation, use `inactive`,
 `descriptor.attributes.autonomy` and `descriptor.budget.tokensPerWeek`.
+`permissionEndsAtUtc` (AGT-5417) is the earliest end among the current standing
+grants of the active, shadow and paused members. A time in the past means that
+the permission of at least one member has ended. It is null when no such member
+has a grant. `POST .../team-members/renew-grants` moves it.
 `GET /api/workspaces/{id}/team-members/reports` returns report rows. The latest
 `publishedAtUtc` for the matching `teamMemberId` is the last report. These reads
 use `workspace.read`.

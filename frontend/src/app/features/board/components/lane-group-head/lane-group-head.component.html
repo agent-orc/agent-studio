@@ -2,7 +2,7 @@
   <div class="lane-group-head" [class.lane-group-head--burst]="!!group.burst" data-testid="lane-group-head"
        [attr.data-group-kind]="group.kind" [attr.data-cause]="group.burst?.cause ?? null">
     <h3 class="lane-group-head__title">
-      @if (group.icon) { <span class="lane-group-head__icon" aria-hidden="true">{{ group.icon }}</span> }
+      @if (group.icon) { <app-icon class="lane-group-head__icon" [name]="group.icon" /> }
       <span class="lane-group-head__label" data-testid="lane-group-label">{{ group.label }}</span>
       <span class="lane-group-head__count" data-testid="lane-group-count">{{ group.jobs.length }}</span>
     </h3>

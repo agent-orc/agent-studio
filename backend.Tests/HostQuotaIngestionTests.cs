@@ -61,7 +61,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
     public void ExpiredHostReadingIsExcludedFromAdmissionButRetainedForDisplay()
     {
         var service = NewService();
-        service.IngestHostReading(Reading('a', 18, _clock.GetUtcNow().UtcDateTime.AddMinutes(-11)));
+        service.IngestHostReading(Reading('a', 85, _clock.GetUtcNow().UtcDateTime.AddMinutes(-11)));
         Assert.Null(service.GetCachedFor("codex"));
         Assert.Single(service.GetCached().Snapshots);
     }
@@ -130,7 +130,8 @@ public sealed class HostQuotaIngestionTests : IDisposable
         var snapshot = Assert.Single(service.GetCached().Snapshots);
         Assert.Equal(observed, snapshot.FetchedAt);
         Assert.Equal(failed, snapshot.ProbeFailedAt);
-        Assert.Contains("sign-in", snapshot.Error);
+        Assert.Null(snapshot.Error);
+        Assert.Contains("sign-in", snapshot.ProbeError);
     }
 
     [Fact]
@@ -167,7 +168,8 @@ public sealed class HostQuotaIngestionTests : IDisposable
         Assert.Equal(30, Assert.Single(failed.Windows).UsedPct);
         Assert.Equal("Europe/Berlin", failed.HostTimeZone);
         Assert.Equal(TimeSpan.FromMinutes(2), report.At - failed.FetchedAt);
-        Assert.NotNull(failed.Error);
+        Assert.Null(failed.Error);
+        Assert.Equal("A codex host quota probe failed.", failed.ProbeError);
         Assert.NotNull(failed.ProbeFailedAt);
         Assert.Equal(2, report.Snapshots.Count);
     }
@@ -260,7 +262,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
         var hosts = new HashSet<string> { "host-a" };
         var claim = coordinator.Claim("host-a", new("instance", "codex", key), now, true, hosts);
         Assert.True(coordinator.Report("host-a", new("instance", "codex", key, claim.ProbeId!,
-            now, null, null, [new("Weekly", 20, null, null)], null), now, true));
+            now, null, null, [new("Weekly", 85, null, null)], null), now, true));
         _clock.Advance(TimeSpan.FromSeconds(600));
         var later = _clock.GetUtcNow().UtcDateTime;
         Assert.True(coordinator.Claim("host-a", new("instance", "codex", key), later, true, hosts).Granted);
@@ -314,7 +316,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
 
         void Report(string probeId, DateTime at) => Assert.True(coordinator.Report("host-a",
             new("instance", "codex", subscription, probeId, at, null, "Plus",
-                [new("Weekly", 20, null, null)], null), at, true));
+                [new("Weekly", 85, null, null)], null), at, true));
     }
 
     [Fact]
@@ -322,7 +324,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
     {
         var quota = NewService();
         var now = _clock.GetUtcNow().UtcDateTime;
-        quota.IngestHostReading(Reading('a', 20, now));
+        quota.IngestHostReading(Reading('a', 85, now));
         var evidence = quota.GetRoutingEvidence("codex");
         Assert.Equal(QuotaRoutingEvidenceKind.CurrentAccount, evidence.Kind);
         Assert.Equal(new string('a', 64), Assert.Single(evidence.Accounts).SubscriptionKey);
@@ -330,7 +332,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
         Assert.Equal(QuotaRoutingEvidenceKind.CurrentAccount, quota.GetRoutingEvidence("codex").Kind);
         _clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(QuotaRoutingEvidenceKind.Missing, quota.GetRoutingEvidence("codex").Kind);
-        quota.IngestHostReading(Reading('a', 20, now));
+        quota.IngestHostReading(Reading('a', 85, now));
         Assert.Equal(QuotaRoutingEvidenceKind.Missing, quota.GetRoutingEvidence("codex").Kind);
         Assert.Single(quota.GetCached().Snapshots);
         var restored = NewService();
@@ -385,8 +387,8 @@ public sealed class HostQuotaIngestionTests : IDisposable
         var selected = Plan("host-c", independent);
         Assert.True(selected.ShouldLaunch);
         Assert.Equal(independent, selected.AccountQuota?.Binding);
-        Assert.Equal(now.AddMinutes(10), selected.AccountQuota?.ValidUntil);
-        _clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(now.AddMinutes(45), selected.AccountQuota?.ValidUntil);
+        _clock.Advance(TimeSpan.FromMinutes(45));
         var stale = Plan("host-c", independent);
         Assert.Equal(SelectionOutcome.Wait, stale.Outcome);
         Assert.Equal(SelectionRules.AccountQuota, stale.Rule);
@@ -416,6 +418,167 @@ public sealed class HostQuotaIngestionTests : IDisposable
             Assert.Equal(SelectionOutcome.Wait, wait.Outcome);
             Assert.Equal(SelectionRules.AccountQuota, wait.Rule);
             Assert.Equal(new SelectionRoute("codex", ModelIds.Gpt61Sol, "medium"), wait.Route);
+        }
+    }
+
+    [Theory]
+    [InlineData(12d, 31d, 44, 46)]
+    [InlineData(85d, 31d, 9, 11)]
+    [InlineData(70d, 31d, 9, 11)]
+    [InlineData(12d, null, 9, 11)]
+    public void AFailedTryKeepsTheGoodReadingUntilItsOwnEnd(double week, double? fiveHours, int current, int missing)
+    {
+        var probes = new ClaudeProbes(this, week, fiveHours);
+        probes.FailAt(8);
+
+        AssertEvidence(9, QuotaRoutingEvidenceKind.CurrentAccount);
+        AssertEvidence(current, QuotaRoutingEvidenceKind.CurrentAccount);
+        AssertEvidence(missing, QuotaRoutingEvidenceKind.Missing);
+
+        void AssertEvidence(int minute, QuotaRoutingEvidenceKind expected)
+        {
+            probes.MoveTo(minute);
+            Assert.Equal(expected, probes.Quota.GetRoutingEvidence("claude").Kind);
+            Assert.Equal(expected, probes.Quota.GetRoutingEvidence("claude", ClaudeProbes.Account).Kind);
+        }
+    }
+
+    [Fact]
+    public void TwoFailedTriesDoNotChangeTheGoodReading()
+    {
+        var probes = new ClaudeProbes(this, 12, 31);
+        var good = Assert.Single(probes.Coordinator.Readings());
+        var before = probes.Quota.GetRoutingEvidence("claude").Snapshot!;
+        foreach (var minute in new[] { 8, 14 })
+        {
+            probes.FailAt(minute);
+            var kept = Assert.Single(probes.Coordinator.Readings());
+            Assert.Equal((good.ObservedAt, good.Error, good.HostId), (kept.ObservedAt, kept.Error, kept.HostId));
+            Assert.Same(good.Windows, kept.Windows);
+            Assert.Equal(probes.Start.AddMinutes(minute), kept.ProbeFailedAt);
+            Assert.Equal("A claude host quota probe failed.", kept.ProbeError);
+            var snapshot = probes.Quota.GetRoutingEvidence("claude").Snapshot!;
+            Assert.Equal(before.FetchedAt, snapshot.FetchedAt);
+            Assert.Equal(before.Windows, snapshot.Windows);
+            Assert.Null(snapshot.Error);
+            Assert.Equal(kept.ProbeFailedAt, snapshot.ProbeFailedAt);
+        }
+    }
+
+    [Fact]
+    public void AFailedTryWithoutAnEarlierReadingIsMissing()
+    {
+        var probes = new ClaudeProbes(this);
+        probes.FailAt(0);
+        Assert.NotNull(Assert.Single(probes.Coordinator.Readings()).Error);
+        Assert.Equal(QuotaRoutingEvidenceKind.Missing, probes.Quota.GetRoutingEvidence("claude").Kind);
+    }
+
+    [Fact]
+    public async Task AReportedUsageLimitStopsTheProviderAtOnceAndOutlivesAFailedTryAndARestart()
+    {
+        var probes = new ClaudeProbes(this, 12, 31);
+        probes.MoveTo(5);
+        Assert.Equal(SelectionOutcome.Primary, SelectClaude(probes.Quota).Outcome);
+        await probes.Quota.InvalidateForGroundTruthLimit("claude", "usage limit");
+        AssertRefused(probes.Quota);
+
+        probes.FailAt(8);
+        AssertRefused(probes.Quota);
+        var restarted = NewService();
+        restarted.IngestHostReading(Assert.Single(probes.Coordinator.Readings()));
+        AssertRefused(restarted);
+        probes.MoveTo(11);
+        Assert.Equal(QuotaRoutingEvidenceKind.Missing, restarted.GetRoutingEvidence("claude").Kind);
+
+        void AssertRefused(QuotaService quota)
+        {
+            Assert.True(quota.GetRoutingEvidence("claude").Snapshot!.Suspicious);
+            Assert.False(SelectClaude(quota).ShouldLaunch);
+        }
+    }
+
+    [Fact]
+    public void AFailedTryAfterASuspiciousDropDoesNotConfirmTheDrop()
+    {
+        var service = NewService();
+        var first = _clock.GetUtcNow().UtcDateTime.AddMinutes(-3);
+        service.IngestHostReading(Reading('a', 90, first));
+        var drop = Reading('a', 5, first.AddMinutes(1));
+        service.IngestHostReading(drop);
+        service.IngestHostReading(drop with { ProbeFailedAt = first.AddMinutes(2), ProbeError = "failed" });
+        var snapshot = Assert.Single(service.GetCached().Snapshots);
+        Assert.True(snapshot.Suspicious);
+        Assert.Equal(90, Assert.Single(snapshot.Windows).UsedPct);
+        Assert.Equal(first.AddMinutes(2), snapshot.ProbeFailedAt);
+    }
+
+    [Fact]
+    public void RecoveryNamesTheLastReadingAndTheLastFailedTry()
+    {
+        _clock.SetUtcNow(new DateTimeOffset(2026, 12, 27, 2, 30, 0, TimeSpan.Zero));
+        var probes = new ClaudeProbes(this, 12, 31);
+        probes.FailAt(18);
+        probes.MoveTo(46);
+        var expired = Assert.Single(NewService(new NeverProbe("claude")).GetCached().Snapshots);
+        Assert.Equal("A claude host quota probe failed.", expired.Error);
+        Assert.Equal(probes.Start.AddMinutes(18), expired.ProbeFailedAt);
+        Assert.Contains("The last Claude quota reading is from 02:30 UTC (week 12 %). The last try failed at 02:48 UTC on runner-01.",
+            SelectClaude(probes.Quota).Reason);
+    }
+
+    [Fact]
+    public void RecoveryWithoutAnyReadingNamesTheLastFailedTry()
+    {
+        _clock.SetUtcNow(new DateTimeOffset(2026, 12, 27, 2, 48, 0, TimeSpan.Zero));
+        var probes = new ClaudeProbes(this);
+        probes.FailAt(0);
+        Assert.Contains("There is no Claude quota reading yet. The last try failed at 02:48 UTC on runner-01.",
+            SelectClaude(probes.Quota).Reason);
+    }
+
+    private SelectionResult SelectClaude(QuotaService quota) => Select(quota, request: new SelectionRequest
+    {
+        Consumer = SelectionConsumers.OneShot("title"), IsExplicitPin = true,
+        Pins = new SelectionPins("claude", "claude-opus-5-5", "low", SelectionPinMode.Hard)
+    });
+
+    /// <summary>Claude probes of runner-01, reported to the coordinator and synced into Studio.</summary>
+    private sealed class ClaudeProbes
+    {
+        public static readonly string Account = new('a', 64);
+        private static readonly HashSet<string> Hosts = ["runner-01"];
+        private readonly HostQuotaIngestionTests _owner;
+
+        public ClaudeProbes(HostQuotaIngestionTests owner, double? week = null, double? fiveHours = null)
+        {
+            _owner = owner;
+            Start = owner._clock.GetUtcNow().UtcDateTime;
+            Quota = owner.NewService();
+            if (week is not null)
+                Report([new("Current session (5h)", fiveHours, null, null), new("Weekly (all models)", week, null, null)], null);
+        }
+
+        public DateTime Start { get; }
+        public HostQuotaCoordinator Coordinator { get; } = new();
+        public QuotaService Quota { get; }
+
+        public void MoveTo(int minute) => _owner._clock.SetUtcNow(new DateTimeOffset(Start.AddMinutes(minute)));
+
+        public void FailAt(int minute)
+        {
+            MoveTo(minute);
+            Report([], "Quota panel did not contain a parseable window.");
+        }
+
+        private void Report(IReadOnlyList<HostQuotaWindowDto> windows, string? error)
+        {
+            var now = _owner._clock.GetUtcNow().UtcDateTime;
+            var claim = Coordinator.Claim("runner-01", new("instance", "claude", Account), now, true, Hosts);
+            Assert.True(claim.Granted);
+            Assert.True(Coordinator.Report("runner-01", new("instance", "claude", Account, claim.ProbeId!,
+                now, null, null, windows, error), now, true));
+            Quota.IngestHostReading(Assert.Single(Coordinator.Readings()));
         }
     }
 
@@ -469,17 +632,17 @@ public sealed class HostQuotaIngestionTests : IDisposable
         }, "card-creation", Preview: true, SnapshotOverride: snapshotOverride)).Result;
     }
 
-    private QuotaService NewService()
-        => new(NullLogger<QuotaService>.Instance, [new NeverProbe()], _config,
+    private QuotaService NewService(IQuotaProbe? probe = null)
+        => new(NullLogger<QuotaService>.Instance, [probe ?? new NeverProbe()], _config,
             new QuotaCacheStore(_config, NullLogger<QuotaCacheStore>.Instance), clock: _clock);
 
     private static HostQuotaReadingDto Reading(char key, double used, DateTime at)
         => new("codex", new string(key, 64), "host-a", at,
             "codex 0.150", "Plus", [new HostQuotaWindowDto("Weekly", used, null, null)], null);
 
-    private sealed class NeverProbe : IQuotaProbe
+    private sealed class NeverProbe(string cliType = "codex") : IQuotaProbe
     {
-        public string CliType => "codex";
+        public string CliType => cliType;
         public Task<QuotaSnapshot> ProbeAsync(CancellationToken ct)
             => throw new InvalidOperationException("Networked Studio started a provider CLI.");
     }

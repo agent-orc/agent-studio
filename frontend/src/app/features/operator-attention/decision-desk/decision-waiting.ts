@@ -23,6 +23,15 @@ export interface WaitingRow {
   action?: RoundAction;
 }
 
+export type DecisionPanelKey = 'release' | 'escalated' | 'human-review' | 'other';
+
+interface WaitingPanel {
+  key: DecisionPanelKey;
+  title: string;
+  count: number;
+  groups: WaitingGroup[];
+}
+
 interface WaitingGroup {
   title: string;
   rows: WaitingRow[];
@@ -115,11 +124,12 @@ function laneRows(queue: readonly DecisionQueueRow[], tasks: readonly TaskInfo[]
   }))];
 }
 
-export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes: GroupedJobs) {
+export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes: GroupedJobs): WaitingPanel[] {
   const escalated = laneRows(queue.filter(row => row.spec.key === 'escalation'), lanes.escalated);
   const review = laneRows(queue.filter(row => ['human-review', 'concept-review'].includes(row.spec.key)), lanes.humanReview)
     .sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
-  const other = queue.filter(row => !['escalation', 'human-review', 'concept-review'].includes(row.spec.key));
+  const releases = laneRows(queue.filter(row => row.spec.key === 'release'), []);
+  const other = queue.filter(row => !['escalation', 'human-review', 'concept-review', 'release'].includes(row.spec.key));
   const causes = new Map<WaitingCause, WaitingRow[]>();
   for (const row of escalated) {
     const cause = causeOf(row);
@@ -131,20 +141,23 @@ export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes:
     const rows = causes.get(title);
     return rows ? [{ title, rows }] : [];
   });
-  const panels = [
-    { title: laneName(TaskState.Escalated), count: escalated.length, groups },
-    { title: laneName(TaskState.HumanReview), count: review.length, groups: [
+  const panels: WaitingPanel[] = [
+    { key: 'escalated', title: laneName(TaskState.Escalated), count: escalated.length, groups },
+    { key: 'human-review', title: laneName(TaskState.HumanReview), count: review.length, groups: [
       { title: '', rows: review.filter(row => row.decision?.spec.key !== 'concept-review') },
       { title: 'Concept review', rows: review.filter(row => row.decision?.spec.key === 'concept-review') },
     ].filter(group => group.rows.length) },
   ];
+  // A release is one answer that can start several cards, so these rows come first.
+  if (releases.length) panels.unshift({ key: 'release', title: 'Pending releases', count: releases.length,
+    groups: [{ title: '', rows: releases }] });
   const otherGroups = new Map<string, DecisionQueueRow[]>();
   for (const row of other) {
     const group = otherGroups.get(row.spec.label) ?? [];
     group.push(row);
     otherGroups.set(row.spec.label, group);
   }
-  if (other.length) panels.push({ title: 'Other decisions', count: other.length,
+  if (other.length) panels.push({ key: 'other', title: 'Other decisions', count: other.length,
     groups: Array.from(otherGroups, ([title, rows]) => ({ title, rows: laneRows(rows, []) })) });
   return panels;
 }

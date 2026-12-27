@@ -138,6 +138,7 @@ public static class V1ReviewPlaneEndpoints
             AgentStudio.Projects.ProjectRepositoryVisibility repositoryVisibility,
             AgentStudio.Clients.ClientIdentityStore clients,
             ReviewHostPlacementLog placementLog,
+            AgentStudio.Clients.HostStartAdmission hostStarts,
             TimeProvider time,
             CancellationToken ct) =>
         {
@@ -352,7 +353,9 @@ public static class V1ReviewPlaneEndpoints
                 .Where(snapshot => !string.Equals(snapshot.RunnerId, runnerId, StringComparison.Ordinal)
                     && snapshot.HostAdmission.AdmissionState == "open"
                     && activeByRunner.GetValueOrDefault(snapshot.RunnerId)
-                        < (snapshot.EffectiveMaxParallelism ?? snapshot.RoleMaxParallelism ?? 1))
+                        < (snapshot.EffectiveMaxParallelism ?? snapshot.RoleMaxParallelism ?? 1)
+                    // AGT-5431: a host without memory for another start cannot take the review soon.
+                    && hostStarts.Decide(snapshot.RunnerId, snapshot.HostId).Admitted)
                 .Select(snapshot => (snapshot.HostId,
                     Capabilities: registry.AdmittedReviewCapabilities(snapshot.RunnerId, snapshot.InstanceId),
                     CheckoutReadProbeIssuedAt: registry.CheckoutReadProbeIssuedAt(snapshot.RunnerId, snapshot.InstanceId)))
@@ -490,7 +493,7 @@ public static class V1ReviewPlaneEndpoints
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                var claimed = reviewAttemptLifecycle.ClaimNextReview(
+                var claimed = hostStarts.TryStart(runnerId, executor.HostId, () => reviewAttemptLifecycle.ClaimNextReview(
                     runnerId,
                     executor.HostId,
                     request.InstanceId,
@@ -498,7 +501,10 @@ public static class V1ReviewPlaneEndpoints
                     executor.Capabilities,
                     heldByCauseBreaker,
                     Admit,
-                    repositoryFacts, routeAgentProviders: true);
+                    repositoryFacts, routeAgentProviders: true), out var start);
+                if (claimed is null)
+                    return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
+                        Contract.ReviewClaimEmptyReasons.HostStartMemory, start.Detail));
                 if (claimed.Status == AttemptWriteStatus.NotFound)
                 {
                     if (planReaderRefusal is not null) return planReaderRefusal;
@@ -4966,7 +4972,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             if (!TryGetReviewExecutor(runnerId, instanceId, out _)) return;
             if (response.Status == "empty")
                 _lastEmptyReviewClaims[runnerId] = new(runnerId, instanceId, response.Reason ?? "unspecified",
-                    response.AdmissionReason, _time.GetUtcNow().UtcDateTime);
+                    response.AdmissionReason, _time.GetUtcNow().UtcDateTime, response.Message);
             else if (response.Status == "claimed")
                 _lastEmptyReviewClaims.Remove(runnerId);
         }

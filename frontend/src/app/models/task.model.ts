@@ -708,6 +708,8 @@ export interface TaskInfo {
   displayKey?: string | null;
   title: string;
   summary?: string | null;
+  shortVersion?: string | null;
+  shortVersionGenerated?: boolean;
   state: string;
   remoteClaimFailure?: {
     attempts: number;
@@ -1886,6 +1888,7 @@ export interface CreateTaskRequest {
   id?: string;
   title: string;
   summary?: string;
+  shortVersion?: string;
   order?: number;
   agent: string;
   watchPath: string;

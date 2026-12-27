@@ -56,7 +56,8 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
     [InlineData("other-account", 25, "ready", 0)]
     [InlineData("stale-instance", 25, "ready", 0)]
     [InlineData("stale-model", 25, "ready", 181)]
-    [InlineData("stale-subscription", 25, "ready", 601)]
+    [InlineData("stale-subscription", 25, "ready", 2701)]
+    [InlineData("stale-subscription", 75, "ready", 601)]
     [InlineData("changed-credential", 25, "ready", 0)]
     public async Task Decision_claim_endpoint_leaves_a_job_pending_without_current_host_admission(
         string scenario, double used, string acceptance, int elapsedSeconds)

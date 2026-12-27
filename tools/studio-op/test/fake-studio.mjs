@@ -312,6 +312,10 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         if (running()) return send(409, { message: 'Cannot edit while the CLI is running for this task - stop it first.' });
         entry.brief = body?.content; return send(200, {});
       }
+      if (method === 'PUT' && rest === '/short-version') {
+        entry.card.shortVersion = body.shortVersion;
+        return send(200, { shortVersion: body.shortVersion });
+      }
       if (method === 'PUT' && rest === '/summary') {
         if (running()) return send(409, { error: 'task-running', message: 'Stop the run before editing the summary.' });
         entry.card.summary = body?.summary; return send(200, { summary: body?.summary, revision: `"r${revision}"` });

@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",
     "src/app/features/progress-story/milestone-card/milestone-card.html",
@@ -17,6 +18,7 @@
     "src/app/features/team-member-team/departments-view/departments-view.html",
     "src/app/features/decision-records/decision-versions/decision-versions.component.html",
     "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
+    "src/app/features/team-member-team/team-manage/team-manage.html",
     "src/app/features/team-member-team/team-overview/team-overview.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
@@ -81,7 +83,11 @@
     },
     "src/app/features/shell/components/account-control/account-control.html": {
       "kind": "popup-trigger",
-      "reason": "The account control opens a text-only overlay menu for sign-out; it does not expand content in the titlebar."
+      "reason": "The account control opens a text-only overlay menu for theme, Sessions and sign-out; it does not expand content in the titlebar."
+    },
+    "src/app/features/studio-shell/components/live-state-control/live-state-control.html": {
+      "kind": "popup-trigger",
+      "reason": "The live state button opens an anchored panel below the header with version, commit and develop; nothing expands in the titlebar."
     },
     "src/app/components/cli-model-selector/cli-model-selector.component.html": {
       "kind": "popup-trigger",

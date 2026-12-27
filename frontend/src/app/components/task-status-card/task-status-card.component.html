@@ -8,9 +8,9 @@
     </span>
   </header>
 
-  @if (job().summary; as summary) {
+  @if (shortVersion(); as summary) {
     <p class="task-status-card__summary" data-testid="task-status-card-summary"
-       [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
+       [attr.data-dossier-item-scope]="job().projectName">{{ summary }}@if (job().shortVersionGenerated) { <small> · Generated</small> }</p>
   }
 
   <div class="task-status-card__chips" data-testid="task-status-card-chips">

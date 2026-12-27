@@ -70,15 +70,21 @@ export class MobileRouteService {
     this.write(mobileRoutePath(route), 'pushState', state);
   }
 
+  /** Show another sub-path in place of the current one, so Back still leads to where this one was opened. */
+  replace(page: MobilePageId, subPath: readonly string[]): void {
+    this.write(mobileRoutePath({ page, subPath }), 'replaceState', window.history.state);
+  }
+
   /**
    * The in-app back button of a sub-page: return to the parent path. When the
    * parent is the entry before this one, go back in history so the browser
    * Back button does not return to the sub-page; otherwise replace the address.
+   * `target` names a parent further up, for an address whose middle has no page.
    */
-  up(): void {
+  up(target?: readonly string[]): void {
     const route = this.state();
     if (!route || route.subPath.length === 0) return;
-    const parent = mobileRoutePath({ page: route.page, subPath: route.subPath.slice(0, -1) });
+    const parent = mobileRoutePath({ page: route.page, subPath: target ?? route.subPath.slice(0, -1) });
     const from = (window.history.state as MobileHistoryState | null)?.mobileFrom;
     if (from === parent) window.history.back();
     else this.write(parent, 'replaceState', {});

@@ -663,6 +663,7 @@ public static partial class LeaseEndpoints
             HttpContext context,
             AgentStudio.Clients.ClientIdentityStore clients,
             AgentStudio.Clients.HostTelemetryStore telemetry,
+            AgentStudio.Clients.HostStartAdmission hostStarts,
             AgentStudio.Clients.ApiHostDiskService apiHostDisk,
             AccessSecurityStore accessSecurity,
             HumanReviewEscalation humanReviewEscalation,
@@ -1176,6 +1177,8 @@ public static partial class LeaseEndpoints
                             now,
                             lastAdmissionAt,
                             req.Telemetry?.CpuPercent));
+                if (admission.Admitted)
+                    admission = hostStarts.Decide(req.RunnerId.Trim(), req.Hostname);
                 if (!admission.Admitted)
                 {
                     logger.LogDebug(
@@ -1859,7 +1862,10 @@ public static partial class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "The live dispatch plan or lease changed; retry the claim.")));
                     }
-                    var acquire = leases.GuardClaim(candidate, repository.DefaultBranch,
+                    // AGT-5431: a review claim does not wait for the claim gate, so
+                    // the memory check is repeated together with the acquire.
+                    var acquire = hostStarts.TryStart(req.RunnerId.Trim(), req.Hostname,
+                        () => leases.GuardClaim(candidate, repository.DefaultBranch,
                         () => leases.TryAcquire(new RunLeaseAcquireRequest(
                         taskKey, req.RunnerId.Trim(), req.RunnerName.Trim(), req.Hostname,
                         req.Pid, req.BackendName, req.RequestedTtlSeconds,
@@ -1870,7 +1876,10 @@ public static partial class LeaseEndpoints
                         ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                         LeaseInstanceId = req.CapabilityInstanceId,
                         BriefVersion = briefVersion,
-                    }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType)));
+                    }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType))), out var start);
+                    if (acquire is null)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.Empty, Message: start.Detail), start.ReasonCode));
                     if (!acquire.Granted || acquire.Lease is null)
                     {
                         logger.LogWarning(
