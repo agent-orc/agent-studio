@@ -127,7 +127,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | First staffed DEV-to-PROD cutover, inventory, separate histories and outage drill (AGT-5037) | [operations/agt-prod/cutover.md](../operations/agt-prod/cutover.md) |
 | Develop stop from an environment fault: recognise a red post-merge run without the reference test envelope, the Owner's "Lift develop stop: environment fault", `studio-op post-merge lift-stop` and `run-again` (AGT-4760) | [operations/develop-stop-environment-fault.md](../operations/develop-stop-environment-fault.md) |
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
-| Commit-driven Docker deployment for the Studio installation | [operations/setup/studio-deploy.md](../operations/setup/studio-deploy.md) |
+| Commit-driven Docker deployment for the Studio installation, with the preparation as a systemd unit on the Studio server (AGT-5499) | [operations/setup/studio-deploy.md](../operations/setup/studio-deploy.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Deploy report member concept (AGT-5158) | [deploy-report-member/README.md](../deploy-report-member/README.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
