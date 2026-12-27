@@ -377,6 +377,20 @@ proposal includes its context, proposal ID, kind, arguments, mode and lead
 handle when present. Human choices append to that record through the
 [chat action and decision routes](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100).
 
+### Second opinions in the chat
+
+A person can ask for a second opinion on any member answer (AGT-5103). This
+needs no entry in `rights`, because the answer applies no effect. The
+coordinator reads the member's `second-opinion-for` giver and
+`decides-disputes-of` decider from the same team, runs the
+[decision flow](#decision-flow) as `with-second-opinion` with the decision kind
+`chat.answer`, and asks the decider once when the verdicts differ. Without a
+decider the split goes to the owner. An accepted proposal with the
+`with-second-opinion` right continues its own record the same way; its effect
+still waits for a person's approval. The
+[chat contract](../../concepts/orchestrator-chat.md#second-opinions-agt-5103)
+defines the routes and what each member sees.
+
 ## Team editor API
 
 In **Team**, the Owner opens **Manage** and selects **Edit** beside the

@@ -81,6 +81,10 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   /** Emits the context key when a follow-up handed to its running turn changed state (TM-12). */
   readonly followUpUpdated = this._followUpUpdated.asObservable();
 
+  private readonly _opinionUpdated = new Subject<string>();
+  /** Emits the context key when one of its second-opinion exchanges changed (AGT-5103). */
+  readonly opinionUpdated = this._opinionUpdated.asObservable();
+
   private readonly replaying = new Map<string, boolean>();
   private readonly detachEvents = this.hub.onOrchestratorChatTurnEvent<OrchestratorChatTurnStreamEvent>(
     event => this.apply(event, false));
@@ -172,6 +176,10 @@ export class OrchestratorChatTurnStreamStore implements OnDestroy {
   }
 
   private apply(event: OrchestratorChatTurnStreamEvent, fromReplay: boolean): void {
+    if (event.type === 'opinion.updated') {
+      this._opinionUpdated.next(event.contextKey);
+      return;
+    }
     const turn = this.find(event.contextKey, event.turnId);
     if (!turn || turn.status !== 'running' || event.seq <= turn.lastSeq) return;
     if (event.seq > turn.lastSeq + 1) {

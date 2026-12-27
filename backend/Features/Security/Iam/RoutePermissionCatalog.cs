@@ -544,6 +544,9 @@ public static class RoutePermissionCatalog
             "/api/runner/workbench:{}/{}/orchestrator-chat/proposals/**",
             "/api/runner/project:{}/orchestrator-chat/actions", "/api/runner/task:{}/{}/orchestrator-chat/actions",
             "/api/runner/workbench:{}/{}/orchestrator-chat/actions",
+            // AGT-5103: second opinions; the override also checks for the Owner in its handler.
+            "/api/runner/project:{}/orchestrator-chat/opinions/**", "/api/runner/task:{}/{}/orchestrator-chat/opinions/**",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/opinions/**",
             "/api/orchestrator/**");
 
         // --- Cards ---------------------------------------------------------
