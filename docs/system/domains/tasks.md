@@ -352,7 +352,9 @@ transitions and are not refused by this guard.
 ### Routing mutation publication
 
 `PUT /api/tasks/{id}/model`, `/cli-type`, and `/thinking-level` replace
-`task.json` once with all related fields, then publish that card into the
+`task.json` once with all related fields, and without a dispatch refusal that
+belongs to the previous model or provider
+([rule](runner.md), `DispatchRejectionRoutePolicy`), then publish that card into the
 resident core and board generations. `POST /api/tasks` publishes the new card
 after its task file, derived layout index, and timeline have been written.
 Routing writes hold the card's file lock through publication and use the
