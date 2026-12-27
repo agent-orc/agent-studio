@@ -23,6 +23,7 @@ public sealed class LeaseHeartbeat
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<DateTime> _utcNow;
     private readonly DurableLeaseAuthority? _authority;
+    private readonly Func<RunCapacityWaitDto?>? _capacityWait;
     private string? _startedPromptSha256;
 
     public LeaseHeartbeat(
@@ -33,7 +34,8 @@ public sealed class LeaseHeartbeat
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         RunnerProcessInventoryTracker? inventory = null,
         DurableLeaseAuthority? authority = null,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null,
+        Func<RunCapacityWaitDto?>? capacityWait = null)
     {
         _client = client;
         _options = options;
@@ -43,6 +45,7 @@ public sealed class LeaseHeartbeat
         _delay = delay ?? Task.Delay;
         _authority = authority;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _capacityWait = capacityWait;
     }
 
     /// <summary>Set when a heartbeat is rejected: the run must stop, the lease is gone.</summary>
@@ -97,7 +100,8 @@ public sealed class LeaseHeartbeat
                         _lease.AttemptId, _lease.AuthorityEpoch,
                         $"heartbeat:{_lease.AttemptId}:{Guid.NewGuid():N}",
                         Inventory: inventory,
-                        StartedPromptSha256: Volatile.Read(ref _startedPromptSha256));
+                        StartedPromptSha256: Volatile.Read(ref _startedPromptSha256),
+                        CapacityWait: _capacityWait?.Invoke());
                     renewalAttempted = true;
                     using var renewal = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, shutdown);
                     if (exactContainerAuthority)

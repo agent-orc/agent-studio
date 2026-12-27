@@ -30,6 +30,28 @@ public sealed class CardDeploymentProjectionTests
     }
 
     [Fact]
+    public void LiveSince_StaysWithTheFirstDeployUntilARollbackRemovesTheCard()
+    {
+        Deployment[] runs =
+        [
+            Run("d1", R1, Production, DeploymentStates.Succeeded, 1),
+            Run("d2", R2, Production, DeploymentStates.Succeeded, 2),
+            Run("d3", R2, Production, DeploymentStates.Succeeded, 3),
+            Run("d4", R2, Production, DeploymentStates.Failed, 4),
+            Run("d5", R1, Production, DeploymentStates.Succeeded, 5) with { Trigger = DeploymentTriggers.Rollback },
+            Run("d6", R2, Production, DeploymentStates.Succeeded, 6),
+        ];
+        DateTime? LiveSince(string card, int count) => Assert.Single(CardDeploymentProjection.Project("demo", [Production], [R1, R2],
+            runs.Take(count).ToArray()).Where(item => item.CardKey == card)).Environments[0].LiveSinceUtc;
+
+        Assert.Null(LiveSince("WEB-2", 1));
+        Assert.Equal(At.AddHours(2), LiveSince("WEB-2", 3));
+        Assert.Equal(At.AddHours(2), LiveSince("WEB-2", 4));
+        Assert.Null(LiveSince("WEB-2", 5));
+        Assert.Equal(At.AddHours(6), LiveSince("WEB-2", 6));
+    }
+
+    [Fact]
     public void Rollback_MarksWithdrawnCardButKeepsOlderCardLive()
     {
         var views = CardDeploymentProjection.Project("demo", [Production], [R1, R2],

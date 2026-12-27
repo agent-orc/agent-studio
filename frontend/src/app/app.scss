@@ -319,8 +319,8 @@
       margin: var(--studio-spacing-0);
     }
 
-// AGT-5394: the phone view fills the window; notices stay above its page area.
-.app-phone {
+// AGT-5394, AGT-5495: the phone view or a sub-app fills the window; notices stay above its page area.
+.app-shell-replacement {
   position: fixed;
   inset: 0;
   display: flex;

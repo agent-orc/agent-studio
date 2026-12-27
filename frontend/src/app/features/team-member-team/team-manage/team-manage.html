@@ -197,14 +197,14 @@
     <li data-testid="manage-budget-row">
       <div class="text">
         <h3>Tokens of this week</h3>
-        @if (ready()) {
-          @let sums = totals();
+        @let sums = totals();
+        <app-first-load kind="line" label="tokens of this week" [read]="read()">
           <p>
             <span data-testid="team-used">{{ sums.used | number }}</span> of
             <span data-testid="team-pool">{{ sums.pool | number }}</span> used,
             <span data-testid="team-allocated">{{ sums.allocated | number }}</span> allocated to members
           </p>
-        } @else { <p>What the members of this workspace used</p> }
+        </app-first-load>
       </div>
       @if (ready() && totals().pool > 0) {
         <meter class="below" [max]="totals().pool" [value]="totals().used" aria-label="Tokens used of this week's pool"></meter>

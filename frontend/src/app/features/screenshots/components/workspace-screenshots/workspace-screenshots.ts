@@ -1,3 +1,4 @@
+import { TooltipDirective } from 'coding-agent-chat/shared';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
   ChangeDetectionStrategy,
@@ -14,6 +15,7 @@ import {
 import { TaskService } from '../../../../services/task.service';
 import type { TaskScreenshot } from '../../../../features/screenshots';
 import { ScreenshotStripComponent } from '../screenshot-strip/screenshot-strip.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface HourBucket {
   bucketKey: string;
@@ -46,7 +48,7 @@ const WINDOW_OPTIONS: { hours: number; label: string; testId: string }[] = [
   selector: 'app-workspace-screenshots',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, ScreenshotStripComponent],
+  imports: [TooltipDirective, IconComponent, SegmentedControlComponent, ScreenshotStripComponent],
   templateUrl: './workspace-screenshots.html',
   styleUrl: './workspace-screenshots.scss',
 })

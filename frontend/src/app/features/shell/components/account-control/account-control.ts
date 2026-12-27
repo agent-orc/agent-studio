@@ -3,20 +3,22 @@ import { MenuComponent } from '@studio/ui/components/menu/menu.component';
 import type { MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/menu.types';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { AuthService } from '../../../../services/auth.service';
+import { SUB_APPS, SubAppRouteService } from '../../../sub-apps';
 import { SessionManagerComponent } from '../../../access/lazy';
 
 export type AccountThemePreference = 'light' | 'dark' | 'system';
 
 const SIGN_OUT: MenuItem = { kind: 'row', id: 'sign-out', label: 'Sign out' };
+const SUB_APP_ROW = 'sub-app-';
 const THEMES: readonly { id: AccountThemePreference; label: string }[] = [
   { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' },
 ];
 
 /**
  * The signed-in account control. On the desktop header (`menu`) it is one
- * menu for the theme, Sessions and sign-out (AGT-5402); the trigger shows the
+ * menu for the theme, the sub-apps (AGT-5495), Sessions and sign-out (AGT-5402); the trigger shows the
  * initials and, from 1440 px, the name. Without a networked account the menu
- * keeps the theme. The phone More panel keeps the separate Sessions button.
+ * keeps the theme and the sub-apps. The phone More panel keeps the separate Sessions button.
  */
 @Component({
   selector: 'app-account-control',
@@ -28,6 +30,7 @@ const THEMES: readonly { id: AccountThemePreference; label: string }[] = [
 })
 export class AccountControlComponent {
   readonly auth = inject(AuthService);
+  private readonly subApps = inject(SubAppRouteService);
   readonly menu = input(false);
   readonly themePreference = input<AccountThemePreference>('light');
   readonly themeChange = output<AccountThemePreference>();
@@ -45,7 +48,9 @@ export class AccountControlComponent {
     if (!this.menu()) return [SIGN_OUT];
     const preference = this.themePreference();
     const rows: MenuItem[] = [{ kind: 'header', label: 'Theme' },
-      ...THEMES.map(theme => ({ kind: 'row' as const, id: 'theme-' + theme.id, label: theme.label, active: theme.id === preference }))];
+      ...THEMES.map(theme => ({ kind: 'row' as const, id: 'theme-' + theme.id, label: theme.label, active: theme.id === preference })),
+      { kind: 'separator' },
+      ...SUB_APPS.map(app => ({ kind: 'row' as const, id: SUB_APP_ROW + app.id, label: app.name, hint: app.state === 'experiment' ? 'Experiment' : undefined }))];
     if (this.auth.networkedAuthenticated()) {
       rows.push({ kind: 'separator' },
         { kind: 'row', id: 'sessions', label: this.recovery() ? 'Register a new authenticator' : 'Sessions' }, SIGN_OUT);
@@ -57,6 +62,7 @@ export class AccountControlComponent {
     this.open.set(false);
     const theme = THEMES.find(entry => 'theme-' + entry.id === event.id);
     if (theme) this.themeChange.emit(theme.id);
+    else if (event.id.startsWith(SUB_APP_ROW)) this.subApps.enter(event.id.slice(SUB_APP_ROW.length));
     else if (event.id === 'sessions') void this.sessions()?.toggle();
     else if (event.id === 'sign-out') this.auth.logout().subscribe();
   }

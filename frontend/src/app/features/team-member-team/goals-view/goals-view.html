@@ -17,7 +17,7 @@
     } @else if (error()) {
       <div class="goals__error" role="alert" data-testid="goals-error">
         {{ error() }}
-        <button type="button" class="studio-button studio-button--secondary" (click)="load()" data-testid="goals-reload">Reload goals</button>
+        <button type="button" class="studio-button studio-button--secondary" (click)="load()" data-testid="goals-reload">Try again</button>
       </div>
     } @else if (list()) {
       @if (invalid().length) {

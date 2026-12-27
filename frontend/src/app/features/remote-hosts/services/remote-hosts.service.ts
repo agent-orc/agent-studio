@@ -26,6 +26,7 @@ import type { RunHostStatus } from '../../../models/run-host.model';
 import { ProviderAuthStatusService } from './provider-auth-status.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { AuthSessionState } from '../../../services/auth.service';
+import { ReadStatus } from '../../../utils/first-load';
 
 function sameRelease(left: HostReleaseIdentity | null | undefined,
   right: HostReleaseIdentity | null | undefined): boolean {
@@ -88,6 +89,8 @@ export class RemoteHostsService {
   readonly hosts = signal<RemoteHost[]>([]);
   readonly loading = signal<boolean>(false);
   readonly error = signal<string | null>(null);
+  /** Whether the runners' slots in `hosts` come from an answer (AGT-5403); the seed is not one. */
+  readonly slotsRead = new ReadStatus(() => this.refresh());
   readonly identityDiagnostics = signal<readonly ClientSummary[]>([]);
   /** The release every host row is measured against (AGT-2826). */
   readonly stableRelease = signal<StableReleaseIdentity | null>(null);
@@ -175,6 +178,7 @@ export class RemoteHostsService {
     preserveLongTelemetry = false,
   ): void {
     if (!this.http) {
+      this.slotsRead.fail();
       this.hosts.update(hosts => hosts.map(host => ({ ...host, liveDataState: 'error' })));
       this.loading.set(false);
       return;
@@ -253,6 +257,7 @@ export class RemoteHostsService {
       },
       error: error => {
         this.identityDiagnostics.set([]);
+        this.slotsRead.fail();
         this.hosts.update(hosts => hosts.map(host => ({ ...host, liveDataState: 'error' })));
         this.loading.set(false);
         this.error.set('Live host status is temporarily unavailable.');
@@ -420,6 +425,7 @@ export class RemoteHostsService {
           }
           return projected;
         });
+        this.slotsRead.succeed();
         this.log('capabilities-hydrated', { runners: snapshots?.length ?? 0 });
       },
       error: error => {
@@ -431,6 +437,7 @@ export class RemoteHostsService {
           this.hydrateNetworkedMonolithRunners();
           return;
         }
+        this.slotsRead.fail();
         this.log('capabilities-hydrate-failed', { message: error?.message ?? 'unknown' });
       },
     });
@@ -487,8 +494,12 @@ export class RemoteHostsService {
           }, client, client.kind === 'retired' ? 'retired'
             : client.drainRequestedAt ? 'draining' : statusFor(client.lastSeenAt, now));
         })]);
+        this.slotsRead.succeed();
       },
-      error: error => this.log('monolith-runners-hydrate-failed', { message: error?.message ?? 'unknown' }),
+      error: error => {
+        this.slotsRead.fail();
+        this.log('monolith-runners-hydrate-failed', { message: error?.message ?? 'unknown' });
+      },
     });
   }
 

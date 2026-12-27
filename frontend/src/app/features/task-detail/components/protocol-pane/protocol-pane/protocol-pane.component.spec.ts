@@ -82,20 +82,20 @@ describe('deriveComposeMode', () => {
   it('defaults an undefined mode to coding and marks it unguarded', () => {
     expect(deriveComposeMode(undefined)).toEqual({
       mode: 'coding',
-      icon: '💻',
+      icon: 'code',
       label: 'Coding',
       guarded: false,
     });
   });
 
   it('marks concept and planning as guarded, matching ContinueModeGuardPolicy', () => {
-    expect(deriveComposeMode('concept')).toMatchObject({ label: 'Concept', guarded: true });
-    expect(deriveComposeMode('planning')).toMatchObject({ label: 'Planning', guarded: true });
+    expect(deriveComposeMode('concept')).toMatchObject({ icon: 'file-text', label: 'Concept', guarded: true });
+    expect(deriveComposeMode('planning')).toMatchObject({ icon: 'clipboard-list', label: 'Planning', guarded: true });
   });
 
   it('leaves coding and research unguarded', () => {
     expect(deriveComposeMode('coding')).toMatchObject({ guarded: false });
-    expect(deriveComposeMode('research')).toMatchObject({ label: 'Research', guarded: false });
+    expect(deriveComposeMode('research')).toMatchObject({ icon: 'search', label: 'Research', guarded: false });
   });
 });
 

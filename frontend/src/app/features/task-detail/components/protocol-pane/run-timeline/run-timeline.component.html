@@ -30,8 +30,8 @@
                     (click)="toggle(item.run.index)">
               <span class="prompt-entry__top">
                 <span class="prompt-entry__label">{{ item.entry.label || ('Prompt #' + item.entry.index) }}</span>
-                <span class="run-card__cli" [cacTooltip]="cliLabel(item.run.cli)" [attr.aria-label]="cliLabel(item.run.cli)">
-                  {{ cliIcon(item.run.cli) }}
+                <span class="run-card__cli" [cacTooltip]="cliLabel(item.run.cli)" role="img" [attr.aria-label]="cliLabel(item.run.cli)">
+                  @if (cliIcon(item.run.cli); as icon) { <app-icon [name]="icon" /> } @else { CLI }
                 </span>
                 <span class="run-card__chip run-card__chip--intent" [attr.data-intent]="item.run.intent">
                   {{ intentLabel(item.run.intent) }}

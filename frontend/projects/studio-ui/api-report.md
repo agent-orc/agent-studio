@@ -113,7 +113,7 @@ export declare function toolbarDockTop(root: ParentNode, viewportHeight: number)
 ## components/async-feedback/loading-surface/loading-surface.component.d.ts
 
 ```ts
-export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list';
+export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list' | 'rows';
 /** Skeleton feedback that stays hidden for fast (<200 ms) loads. */
 export declare class LoadingSurfaceComponent {
     readonly kind: import("@angular/core").InputSignal<LoadingSurfaceKind>;
@@ -837,6 +837,8 @@ export interface PaneTabDef {
     readonly emoji?: string;
     /** Numeric badge shown after the label (e.g. evidence count). */
     readonly badge?: number | string | null;
+    /** Keeps the badge's room while its number is not known, so the next tabs do not move when it appears. */
+    readonly badgeSlot?: boolean;
     /** Disables the button but keeps it in the strip. */
     readonly disabled?: boolean;
     /** Stable test hook; falls back to no `data-testid`. */

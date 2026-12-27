@@ -14,6 +14,7 @@ import {
 import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskService } from '../../../../services/task.service';
 import { projectIdentity } from '../../../../services/project-identity.util';
+import { isCapacityWait } from '../../../../services/run-activity.util';
 import { buildThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { CopyableTaskKeyComponent } from '../../../../components/copyable-task-key/copyable-task-key.component';
 import { DecisionFocusDirective } from '../../../../components/decision-focus/decision-focus.directive';
@@ -28,6 +29,7 @@ import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
 import { taskPhoneLayout } from '../../state/phone-layout';
 import { runActivityTone, type TaskToolbar } from '../../state/task-toolbar.model';
 import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /** The header's Run or Stop control beside the lane's primary action. */
 export interface TaskRunControl {
@@ -50,6 +52,7 @@ export interface TaskRunControl {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    IconComponent,
     TooltipDirective, MenuComponent, PendingButtonDirective, StatusIndicatorComponent, CopyableTaskKeyComponent,
     DecisionFocusDirective, ExecutionLocationBadgeComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent,
     RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,
@@ -94,6 +97,8 @@ export class TaskHeaderComponent {
     const execution = this.info().executionLocation;
     return !execution || execution.state === 'no-active-execution' ? null : execution;
   });
+
+  readonly capacityWait = computed(() => isCapacityWait(this.info()));
 
   /** Planning, research and concept cards carry a mode badge; coding cards stay quiet. */
   readonly modeBadge = computed(() => {

@@ -43,6 +43,12 @@ public static class ImprovementLossBuilder
             input => Segments(input, s => s.Class == "active" && s.Step == "codingNoDelivery")),
     ];
 
+    /// <summary>Every key of the table, in its documented order.</summary>
+    public static IReadOnlyList<string> Keys { get; } = Table.Select(loss => loss.Key).ToList();
+
+    /// <summary>The label of a key; the key itself when the table no longer has it.</summary>
+    public static string Label(string key) => Table.FirstOrDefault(loss => loss.Key == key)?.Label ?? key;
+
     /// <summary><paramref name="before"/> is null when the week before has no figures.</summary>
     public static ImprovementLossList Build(DateOnly day, ImprovementLossInput current, ImprovementLossInput? before)
     {

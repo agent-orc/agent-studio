@@ -13,8 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import type { BetterCandidateNote, CliType } from '../../models/task.model';
-import { CLI_TYPES } from '../../models/task.model';
+import { CLI_TYPES, type BetterCandidateNote, type CliType } from '../../models/task.model';
 import { CliCatalogStore, orderModelCatalog, type CliModelInfo } from '../../features/cli';
 import { cliTypeIcon as fmtCliTypeIcon, cliTypeLabel as fmtCliTypeLabel } from '../../services/format.util';
 import { shortModelLabel } from 'coding-agent-chat/core';
@@ -28,12 +27,10 @@ import { levelMappingNote, modelAriaLabel, modelAvailabilityNote, moveRadioSelec
 import { BetterCandidateLinesComponent } from '../better-candidate-lines/better-candidate-lines.component';
 import { ModelPriceComponent } from '../model-price/model-price.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { IconName } from '../../models/icon-name';
+import { IconComponent } from '../icon/icon.component';
 
-interface CliOption {
-  id: CliType;
-  label: string;
-  icon: string;
-}
+interface CliOption { id: CliType; label: string; icon: IconName }
 
 /**
  * Shared CLI and model selector for cards, pipelines, and settings.
@@ -46,7 +43,7 @@ interface CliOption {
   selector: 'app-cli-model-selector',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AppTooltipDirective, ConnectedOverlayDirective, OverlayPortalDirective, BetterCandidateLinesComponent, ModelPriceComponent, StatusIndicatorComponent],
+  imports: [IconComponent, AppTooltipDirective, ConnectedOverlayDirective, OverlayPortalDirective, BetterCandidateLinesComponent, ModelPriceComponent, StatusIndicatorComponent],
   templateUrl: './cli-model-selector.component.html',
   styleUrl: './cli-model-selector.component.scss',
 })
@@ -126,7 +123,7 @@ export class CliModelSelectorComponent {
   readonly displayName = computed(() => (!this.model()?.trim() && this.emptyModelLabel()) || shortModelLabel(this.model()));
   readonly cliIcon = computed(() => {
     const cli = this.cliType();
-    return cli ? this.cliOptions().find((option) => option.id === cli)?.icon ?? '·' : '·';
+    return cli ? this.cliOptions().find((option) => option.id === cli)?.icon ?? null : null;
   });
   readonly currentBadgeText = computed(() =>
     this.badgeText(this.cliType(), this.model(), this.thinkingLevel()),

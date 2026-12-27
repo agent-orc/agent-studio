@@ -15,7 +15,7 @@ describe('IdentityChipComponent', () => {
     fixture.componentRef.setInput('tokenName', 'operator session');
     fixture.detectChanges();
     expect(text()).toContain('operator session');
-    expect(text()).toContain('🔑');
+    expect(fixture.nativeElement.querySelector('app-icon').dataset.icon).toBe('key');
     expect(text()).not.toContain('sa_62c9');
     expect(fixture.componentInstance.tooltip()).toContain('service-account:sa_62c9a37021db4c9e8f10');
   });
