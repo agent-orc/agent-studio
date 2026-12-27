@@ -533,6 +533,13 @@
       "strategy": "Every chat slice (CH-1 to CH-8, team-member chat cards) appends its contract here. Move the streamed turn and follow-up queue contract (Streamed Chat Turns with its CH-3 and CH-6 subsections), the chat actions and team-member decision subsections under Control Surface, and Chat turn usage metadata into linked pages under docs/concepts/orchestrator-chat/; keep product shape, architecture, context and session contracts, memory and forking here, with links at the existing headings.",
       "lines": 1139,
       "bytes": 71207
+    },
+    {
+      "path": "backend/Features/Runner/OrchestratorChat.cs",
+      "status": "measured-backlog",
+      "strategy": "Every team-member chat card (recipient, grounds, notes, proposals, handover) adds a field, a constructor argument and a step to OrchestratorChatService.SendAsync here. Make OrchestratorChatService partial and move the request and envelope records, the member turn steps (recipient and handover selection, member grounds and instructions, reply block parsing for handover, notes, actions and questions) and prompt composition into OrchestratorChatService partial files beside it; OrchestratorChat.cs keeps the constructor wiring and one call per step. Preserve the parse order of reply blocks, the execution gate and the persistence order of user and reply turns.",
+      "lines": 2853,
+      "bytes": 144091
     }
   ]
 }
