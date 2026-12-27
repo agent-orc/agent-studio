@@ -374,8 +374,27 @@ PT-D4, PT-D5 and PT-D8 use the Dossier's recommended option B. The Watcher
 sweep admits an occurrence through PT-3's workspace-week ledger. A runner host
 claims its fenced team member lease, receives a bounded `TeamMemberGroundsV1` pack and
 runs one read-only digest call. The grounds pack contains only in-scope project
-references, Watcher cases, cards and prior item outcomes; it is capped at
-12,000 input tokens. Completion validates every reference and scope before
+references, Watcher cases, cards and prior item outcomes. Standard sessions
+allow 24,000 input tokens and 2,500 output tokens. The Improvement scout keeps
+its 9,000-byte source budget. Fleet diagnosis, Design walk and card planning
+keep their separate limits.
+
+Before claiming an occurrence, the server estimates the complete session prompt,
+including skills, instructions, the card-writing guide and serialized grounds.
+`TeamMemberLeaseProtocol.EstimateInputTokens` takes the larger of half the UTF-8
+byte count rounded up and the number of non-alphanumeric characters, then adds
+20 percent rounded down or 256 tokens, whichever is larger. The server removes
+the lowest-ranked source until the prompt fits and records each removed reference
+in the run log's `omittedSources`. If the prompt still exceeds the limit with
+no sources, the occurrence fails with `session-instructions-too-long` before
+a runner receives a lease. The runner checks the declared limits and applies
+the same estimate at admission and after each history read. A lease above the
+allowed limits or a prompt above its declared input allowance fails with
+`team-member-ground-cap-exceeded`. Older leases with smaller allowances use
+their declared limits. Upgrade runners before enabling the larger leases on
+the server.
+
+Completion validates every reference and scope before
 writing a completed or failed receipt. Valid items enter the application-owned
 team member item store, then the Agent Message Bus as `Team member` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
