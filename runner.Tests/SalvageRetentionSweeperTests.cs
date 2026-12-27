@@ -107,6 +107,36 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
         Assert.Equal(Now.AddMinutes(65), sweeper.Current!.LastSweep!.StartedAt);
     }
 
+    [Theory]
+    [InlineData(SalvageRetentionSweeper.ModeApply, 1)]
+    [InlineData(SalvageRetentionSweeper.ModeReport, 0)]
+    [InlineData(SalvageRetentionSweeper.ModeOff, 0)]
+    public async Task Repository_maintenance_runs_in_apply_mode_even_when_the_worktree_sweep_fails(string mode, int expected)
+    {
+        var now = Now;
+        var waits = 0;
+        var maintained = 0;
+        using var shutdown = new CancellationTokenSource();
+        var sweeper = new SalvageRetentionSweeper(
+            Options(mode), new FixedCards(Cards()), null, () => [], _logs.Add, () => now,
+            (wait, ct) =>
+            {
+                if (++waits == 2)
+                {
+                    shutdown.Cancel();
+                    return Task.FromCanceled(ct);
+                }
+                now += wait;
+                return Task.CompletedTask;
+            },
+            worktreeSweep: _ => throw new HttpRequestException("Task Server unreachable"),
+            repositoryMaintenance: _ => { maintained++; return Task.CompletedTask; });
+
+        await sweeper.RunAsync(shutdown.Token);
+
+        Assert.Equal(expected, maintained);
+    }
+
     [Fact]
     public async Task Apply_deletes_expired_and_over_cap_tarballs_and_logs_each_with_its_size()
     {

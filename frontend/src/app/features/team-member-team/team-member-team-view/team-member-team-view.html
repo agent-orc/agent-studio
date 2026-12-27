@@ -1,5 +1,5 @@
-@if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) { <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
-} @else if (teamMemberId() === 'skills' && selectedWorkspaces()[0]; as workspace) { <app-skill-library [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" />
+@if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) { <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="showPage('manage')" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
+} @else if (teamMemberId() === 'skills' && selectedWorkspaces()[0]; as workspace) { <app-skill-library [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="showPage('manage')" />
 } @else if (scopePage(); as page) {
   @if (scopeLabel(); as label) {
     @if (page === 'evaluation') { <app-team-evaluation [scope]="evaluationScope()" [scopeLabel]="label" (back)="open(null)" (openEvaluation)="open($event ? 'evaluation:' + $event : 'evaluation')" /> } @else { <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" /> }
@@ -16,7 +16,7 @@
   @if (teamMemberId() && !workspaceGoals()) {
   <header class="team-header" [class.team-header--goals]="goalsProject()">
     <div>
-      <button type="button" class="team-link" (click)="open(null)">← Team</button>
+      <button type="button" class="team-link" (click)="teamMemberId() === 'roles' ? showPage('manage') : open(null)">← Team</button>
       <h1>{{ pageTitle() }}</h1>
       @if (teamMemberId() === 'magazine') {
         @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
@@ -68,51 +68,28 @@
     } @else if (requestedWorkspaceId() && workspaces().length) {
       <p class="team-message">This workspace is unavailable.</p>
     }
-  } @else if (!teamMemberId()) {
-    <ng-template #roles>
+  } @else if (teamMemberId() === 'roles') {
+    @if (loadedWorkspace() === workspaceId() && workspaceId()) {
       <app-agent-role-catalogue [roles]="agentRoles()" [entries]="entries()" [projects]="guardianProjects()"
-        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verification" [preview]="currentSteeringPreview()"
+        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verification" [preview]="steering.current()"
         (activated)="change($event, 'activate')" (researchRequested)="researchTeamMember.set($event)"
-        (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="previewSteering()"
-        (steeringConfirmed)="confirmSteering()" (closed)="overview.selectTab('chart')" />
-    </ng-template>
-    <app-team-overview #overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
-      [owner]="installationOwner()" [cards]="cards()" [roleCount]="agentRoles().length" [roles]="roles"
+        (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="steering.load()"
+        (steeringConfirmed)="steering.confirm()" />
+    }
+  } @else if (!teamMemberId()) {
+    <app-team-overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
+      [page]="pageTab()" [owner]="installationOwner()" [cards]="cards()"
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
-      (workspaceChanged)="changeWorkspace($event)" (openView)="open($event)" (saved)="load()"
-      (failed)="actionFailed($event, 'Model settings could not be saved.')" />
-    <section class="team-administration" aria-labelledby="team-administration">
-      <h2 id="team-administration">Team administration</h2>
-      <div class="team-actions">
-        @if (overview.tab() !== 'roles') { <ng-container *ngTemplateOutlet="verification" /> }
-        <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy() || !workspaceId()"
-          (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
-        <button type="button" [appPendingButton]="busy() === 'Stop all team members'" [disabled]="!!busy() || !workspaceId()"
-          (click)="stopAll()" data-testid="team-stop-all">Stop all team members</button>
-      </div>
-    </section>
-    @if (installationOwner()) {
-      <section class="team-group">
-        <h2>Installation team members</h2>
-        <div class="team-actions">
-          <button type="button" (click)="open('installation')">Open installation roster</button>
-        </div>
-      </section>
-    }
-    <app-assignment-panel />
-    @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
-    <app-team-scope-navigation [projects]="guardianProjects()" [editAllowed]="installationOwner() && !!workspaceId()"
-      (openView)="open($event)" />
-    <section class="team-pool" aria-label="Weekly team member pool">
-      <div><span>Used</span><strong data-testid="team-used">{{ totals().used | number }}</strong></div>
-      <div><span>Allocated</span><strong data-testid="team-allocated">{{ totals().allocated | number }}</strong></div>
-      <div><span>Unallocated</span><strong data-testid="team-unallocated">{{ totals().unallocated | number }}</strong></div>
-      <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
-    </section>
-    @if (installationOwner() && workspaceId()) {
-      <app-team-monthly-reviews class="team-group" [workspaceId]="workspaceId()" [members]="reviewMembers()"
-        [verification]="verification" (changed)="load()" />
-    }
+      (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
+      (failed)="actionFailed($event, 'Model settings could not be saved.')">
+      @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
+        <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
+          [memberCount]="servingCount()" [roleCount]="agentRoles().length" [permissionEndsAt]="permissionEndsAt()"
+          [totals]="totals()" [members]="reviewMembers()" [verification]="verification" [busy]="!!busy()"
+          [pending]="manage.pending()" [verifying]="manage.verifying()" [renewal]="manage.renewal()" [refresh]="overviewRefresh()"
+          (openView)="openManaged($event)" (run)="manage.run($event)" (changed)="load()" />
+      }
+    </app-team-overview>
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
     @if (person.activation?.roleId === 'fleet-operator') {
@@ -221,7 +198,7 @@
                 <dt>Punctuality</dt><dd>@if (stats.punctuality.percent === null) { too few decisions } @else { {{ stats.punctuality.percent }}% } ({{ stats.punctuality.numerator }} / {{ stats.punctuality.denominator }} reports due)</dd>
                 <dt>Calibration</dt><dd>{{ stats.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ stats.misses }} recorded</dd></dl>
             </ng-template>
-            <h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
+            <app-team-member-sessions [sessions]="record.sessions ?? []" /><h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
               <article class="team-sheet-window"><h4>{{ window.window }}</h4>
                 <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: window }" />
               </article>

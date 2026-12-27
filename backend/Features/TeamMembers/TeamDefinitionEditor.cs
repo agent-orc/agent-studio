@@ -159,17 +159,25 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
     internal IReadOnlyList<TeamDefinitionIssue> Issues(TeamScope scope, TeamDefinition definition, StudioDataSnapshot snapshot,
         IReadOnlyList<TeamMemberActivationV1>? planned = null)
     {
+        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId).Values
+            .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
+        return CollectIssues(scope, definition, snapshot, members)
+            .Select(issue => TeamDefinitionValidator.Named(issue, members)).ToArray();
+    }
+
+    private static List<TeamDefinitionIssue> CollectIssues(TeamScope scope, TeamDefinition definition, StudioDataSnapshot snapshot,
+        Dictionary<string, TeamMemberActivationV1> members)
+    {
         var issues = TeamDefinitionValidator.CheckStructure(scope, definition).ToList();
         if (definition.Members.Any(string.IsNullOrWhiteSpace) || definition.Relations.Any(relation => relation is null)
             || definition.Rights.Any(right => right is null)) return issues;
-        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId).Values
-            .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
         var workspace = scope.ProjectId is null ? definition : Definition(snapshot, scope.Workspace);
         issues.AddRange(TeamDefinitionValidator.CheckMembers(definition, members, workspace).Issues);
         if (!definition.Rights.Any(right => right.DecisionKind is OperatorOperationIds.DesignRuleChange or OperatorOperationIds.DesignReviewUi))
             foreach (var id in definition.Members.Distinct(StringComparer.Ordinal))
-                if (members.GetValueOrDefault(id)?.RoleId == "design-lead")
-                    issues.Add(new("warning", "design-rights-missing", $"Add design decision rights for {id}.", id));
+                if (members.GetValueOrDefault(id) is { RoleId: "design-lead" } member)
+                    issues.Add(new("warning", "design-rights-missing",
+                        $"{NameWithRole(member)} has no rights for design decisions yet.", id));
         if (scope.ProjectId is not null) return issues;
 
         foreach (var (path, content) in snapshot.Files)
@@ -180,6 +188,15 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
                 .Select(issue => issue with { Message = $"Project {project}: {issue.Message}" }));
         }
         return issues;
+    }
+
+    /// <summary>"Alex (design lead)"; a display name that already says the role stays alone.</summary>
+    private static string NameWithRole(TeamMemberActivationV1 member)
+    {
+        var role = member.Descriptor.Title;
+        var name = member.DisplayName ?? role;
+        return name.Contains(role, StringComparison.OrdinalIgnoreCase) ? name
+            : $"{name} ({char.ToLowerInvariant(role[0])}{role[1..]})";
     }
 
     internal static TeamDefinition? Definition(StudioDataSnapshot snapshot, TeamScope scope) =>

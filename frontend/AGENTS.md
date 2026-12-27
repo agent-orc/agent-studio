@@ -257,12 +257,27 @@ Regression coverage (run with `PW_TARGET=stable`):
 - `e2e/task-detail/detail-lane-dropdown.spec.ts` — dropdown pages without moving; orchestrator lanes absent from the nav options.
 - `e2e/task-detail/detail-view-lane-pager.spec.ts` — context-menu moves keep the pager anchored on the original lane with the count shrinking by one.
 
+## Icons: `app-icon`, no emoji (AGT-5426)
+
+Lanes and board controls draw their icon with `<app-icon name="...">`
+([`src/app/components/icon/`](src/app/components/icon/)). The names are the
+fixed set in `icon-paths.ts`; the Style system page shows them all. The icon
+takes its size from the font size and its colour from the text. Leave `label`
+out when text beside the icon says the same; the icon is then `aria-hidden`.
+
+**Enforced by `npm run lint:structure`** →
+[`scripts/check-emoji.mjs`](scripts/check-emoji.mjs). It fails on an emoji in a
+template or TypeScript file, also when written as an escape. Files outside the
+board that still hold emoji stand in
+[`scripts/emoji-allowlist.json`](scripts/emoji-allowlist.json) with their number.
+Only lower a number there; do not add or raise one.
+
 ## Lane presentation: one name, one tone, one source (AGT-2715)
 
 A lane is named and tinted in exactly one place:
 [`src/app/models/lane-presentation.ts`](src/app/models/lane-presentation.ts).
 It carries, per lane state, the display `name`, the prose `sentence`, the
-`tone` key, the `glyph`, and the lane-guide `docTopic` — including the virtual
+`tone` key, the `icon` name, and the lane-guide `docTopic` — including the virtual
 `2-ready-intake` sub-lane and the legacy `4-review` / `1b-needs-human-review`
 keys, which borrow their parent lane's word and tone.
 

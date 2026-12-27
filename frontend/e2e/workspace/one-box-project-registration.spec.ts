@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { expect, test, type APIResponse } from '@playwright/test';
 import { totp } from '../helpers/totp';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 async function ok(response: APIResponse) {
   if (!response.ok()) throw new Error(`${response.status()} ${await response.text()}`);
@@ -69,8 +69,8 @@ test('an owner registers the first repository and grants its coding host project
     await page.getByTestId('workspace-create-submit').click();
     await expect(page.getByTestId('workspace-create-dialog')).toBeHidden();
     const [{ workspaceId }] = await read('workspaces');
-    await openProjectDirectory(page);
-    await page.getByTestId(`studio-workspace-${workspaceId}-add-project`).click();
+    // Settings > Workspaces adds a project to a workspace from its row (AGT-5388).
+    await (await openWorkspaceManagement(page)).getByRole('button', { name: 'Add project to Delivery', exact: true }).click();
     await page.getByTestId('onboard-project-workspace').selectOption({ label: 'Delivery' });
     await page.getByTestId('onboard-project-display-name').fill('Disposable repository');
     await page.getByTestId('onboard-project-short-code').fill('DEMO');
@@ -98,8 +98,9 @@ test('an owner registers the first repository and grants its coding host project
       data: created.request().postDataJSON() });
     expect(replay.status()).toBe(200);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await openProjectDirectory(page);
-    await expect(page.getByTestId('studio-explorer-project-row-Disposable repository')).toBeVisible();
+    const management = await openWorkspaceManagement(page);
+    await expect(management.getByTestId('settings-workspace-row').filter({ hasText: 'Delivery' })
+      .getByTestId('settings-project-row').filter({ hasText: 'Disposable repository' })).toBeVisible();
     expect(await read('projects')).toEqual([expect.objectContaining({
       projectId, workspaceId, name: 'Disposable repository', taskKeyPrefix: 'DEMO',
     })]);

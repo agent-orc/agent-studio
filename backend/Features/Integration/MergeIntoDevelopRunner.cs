@@ -1994,15 +1994,18 @@ public sealed partial class MergeIntoDevelopRunner
             : null;
 
         // AGT-4020: a fast card that a post-merge train already compiled with
-        // the cards in front of it stands on that compile, provided its own
-        // merge reproduced exactly the tree the train laid out.
-        var train = fastPostMerge && postMergeLevel == TestExecutionLevels.CompileOnly
+        // the cards in front of it stands on that compile, provided the train
+        // entry still proves the tree of its own merge (ProveByTrain).
+        var trainCompile = fastPostMerge && postMergeLevel == TestExecutionLevels.CompileOnly
             ? TrainCompileFor(repoRoot, jobFolderPath, gatedSha) : null;
+        var train = trainCompile?.Entry;
         if (train is not null && guardTree is null)
         {
             var reused = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 0, string.Empty,
-                $"Compiled in post-merge train {train.TrainId} with {train.Members.Count} card(s) "
-                + $"at {Short(train.CompiledSha!)}; no test command runs before the merge in strategy fast.",
+                $"{(train.CompileCount == 0 ? "Covered by" : "Compiled in")} post-merge train {train.TrainId} with {train.Members.Count} card(s) "
+                + $"at {Short(train.CompiledSha!)}; no test command runs before the merge in strategy fast"
+                + (train.CompileCount == 0 ? $"; {train.Reason}" : "")
+                + (trainCompile!.Value.Proof.DocumentsChanged > 0 ? $"; {trainCompile.Value.Proof.Reason}." : "."),
                 false, false)
             {
                 VerdictSource = GateVerdictSource.CacheHit,

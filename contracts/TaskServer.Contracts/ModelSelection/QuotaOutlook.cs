@@ -34,7 +34,8 @@ public static class QuotaOutlook
             ?? SelectionQuotaMath.FindWarning(snapshot with { Windows = [window] }, snapshot.FetchedAt)?.Reason;
         var evidence = snapshot.Suspicious || warning is not null ? "suspicious"
             : window.UsedPct is null ? "missing"
-            : !HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, nowUtc, ttl)
+            : !HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, nowUtc,
+                    HostQuotaCoordinator.AdmissionTtl(snapshot.Windows.Select(item => item.UsedPct), ttl, snapshot.Suspicious))
                 || window.ResetAt <= nowUtc ? "stale" : "fresh";
         var projected = evidence == "fresh"
             ? SelectionQuotaMath.Project(window, snapshot.FetchedAt, cap)?.ProjectedUsedPct : null;

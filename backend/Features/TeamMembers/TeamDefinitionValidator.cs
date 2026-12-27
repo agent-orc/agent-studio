@@ -42,7 +42,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             if (!candidate.TryGetValue(scope.Path, out var changedContent)) continue;
             var before = previous.TryGetValue(scope.Path, out var previousContent) ? TeamDefinition.Parse(previousContent) : null;
             if (CheckChatModels(TeamDefinition.Parse(changedContent), before, chatModels).FirstOrDefault() is { } chatIssue)
-                return new(scope.Path, chatIssue.Message);
+                return new(scope.Path, (services.GetService<TeamMemberActivationStore>() is { } store
+                    ? Named(chatIssue, Members(store, scope.WorkspaceId, validatingCommit: true)) : chatIssue).Message);
         }
 
         var affected = candidate.Keys.Select(TeamScope.FromPath).OfType<TeamScope>()
@@ -56,7 +57,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             foreach (var scope in workspace)
                 if (CheckMembers(TeamDefinition.Parse(candidate[scope.Path]), members, workspaceTeam)
                     .Issues.FirstOrDefault(IsError) is { } issue)
-                    return new(scope.Path, issue.Message);
+                    return new(scope.Path, Named(issue, members).Message);
         }
         return null;
     }
@@ -262,6 +263,17 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             : [.. operations, OperatorOperationIds.CardAcceptance];
     }
 
+    /// <summary>
+    /// The issue as people read it: a member's name instead of its instance ID. <c>MemberIds</c> keeps the
+    /// IDs. An ID that matches no member of the workspace has no name and stays as the only reference.
+    /// </summary>
+    internal static TeamDefinitionIssue Named(TeamDefinitionIssue issue,
+        IReadOnlyDictionary<string, TeamMemberActivationV1> members) => issue with
+        {
+            Message = InstanceIdPattern().Replace(issue.Message, match =>
+                members.GetValueOrDefault(match.Value) is { } member ? member.DisplayName ?? member.Descriptor.Title : match.Value),
+        };
+
     internal static bool IsError(TeamDefinitionIssue issue) => issue.Severity == "error";
 
     internal static bool IsDecisionKind(string kind) => kind.Length <= 100 && DecisionKindPattern().IsMatch(kind);
@@ -311,4 +323,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
 
     [GeneratedRegex(@"\A[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\z")]
     private static partial Regex DecisionKindPattern();
+
+    [GeneratedRegex(@"\bprs_[A-Za-z0-9_-]+")]
+    private static partial Regex InstanceIdPattern();
 }

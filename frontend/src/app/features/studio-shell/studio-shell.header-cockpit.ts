@@ -4,6 +4,7 @@ import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { catchError, of, switchMap } from 'rxjs';
 
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
+import type { LiveBuild } from './components/live-state-control/live-state-control';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ShellAccessService } from '../../services/shell-access.service';
 import { clearVisibleInterval, setVisibleInterval } from '../../utils/visible-interval';
@@ -34,9 +35,10 @@ export interface StudioHeaderHost {
 export class StudioHeaderCockpit {
   readonly shellAccess = inject(ShellAccessService);
   private readonly http = inject(HttpClient);
-  private readonly build = toSignal(toObservable(this.shellAccess.operator).pipe(
+  /** The running build (`GET /api/system/version`), read for operators only. */
+  readonly build = toSignal(toObservable(this.shellAccess.operator).pipe(
     switchMap(operator => operator
-      ? this.http.get<{ version: string | null; commit: string | null }>('/api/system/version').pipe(catchError(() => of(null)))
+      ? this.http.get<LiveBuild>('/api/system/version').pipe(catchError(() => of(null)))
       : of(null)),
   ));
   readonly liveDeploy = computed(() => {

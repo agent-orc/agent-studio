@@ -49,6 +49,9 @@ public sealed record QuotaAdmissionPlan(
     public string? SelectionEventId { get; init; }
     public SelectionResult? Selection { get; init; }
 
+    /// <summary>Typed reason of a hold that is not a quota decision, for example <c>claude-parallel-cap</c>.</summary>
+    public string? ReasonCode { get; init; }
+
     /// <summary>The legacy admission view of a selection result; the outcome and receipt carry over unchanged.</summary>
     public static QuotaAdmissionPlan From(SelectionResult result)
     {

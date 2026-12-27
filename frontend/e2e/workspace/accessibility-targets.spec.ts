@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectsPage } from '../helpers/studio-nav';
 
 const phase = process.env.A11Y_CAPTURE_PHASE ?? 'after';
 const evidence = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'accessibility');
@@ -106,7 +106,7 @@ async function stubApp(page: Page): Promise<void> {
 
 for (const width of [1280, 390]) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`${width}px ${theme}: project directory, sidebar and CLI models`, async ({ page }) => {
+    test(`${width}px ${theme}: projects page, sidebar and CLI models`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 });
       await stubApp(page);
       await page.goto('/');
@@ -115,17 +115,13 @@ for (const width of [1280, 390]) {
       // from covering the audited controls or changing the screenshots.
       await page.addStyleTag({ content: '[data-testid="error-dialog-overlay"] { display: none !important; }' });
       await setTheme(page, theme);
-      // The former Explorer tree is the Projects page (AGT-5019).
-      await openProjectDirectory(page);
-      await shot(page, `${width}-${theme}-explorer`, 'studio-projects');
+      // On a phone the sidebar is a drawer; wait for its menu button first.
+      if (width === 390) await expect(page.getByTestId('studio-nav-menu')).toBeVisible();
+      const projects = await openProjectsPage(page);
+      await shot(page, `${width}-${theme}-projects`, 'work-projects');
       if (phase === 'after') {
-        await assertTarget(page, page.getByTestId('studio-explorer-add-workspace'));
-        await assertTarget(page, page.locator('[data-testid^="studio-workspace-"][data-testid$="-add-project"]').first());
-        await assertTarget(page, page.locator('[data-testid^="studio-explorer-ws-group-"]').first());
-        const workspace = page.getByTestId('studio-explorer-ws-group-accessibility');
-        if (await workspace.getAttribute('aria-expanded') === 'false') await workspace.click();
-        const project = page.getByTestId('studio-explorer-project-Example project');
-        await expect(project).toBeVisible();
+        await assertTarget(page, projects.getByTestId('work-projects-open-board'));
+        await expect(projects.getByRole('button', { name: 'Open project Example project', exact: true })).toBeVisible();
         if (width === 1280) {
           await page.getByTestId('studio-project-picker-trigger').click();
           await page.getByTestId('studio-project-picker-item-Example project').click();

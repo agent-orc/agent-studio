@@ -56,14 +56,22 @@ public partial class GitService
         return code == 0;
     }
 
-    /// <summary>The second parent of a merge commit, the delivery it merged; null otherwise.</summary>
-    public string? GetSecondParent(string repoRoot, string commit)
+    /// <summary>
+    /// Every path that differs between two trees or commits, with Git's own status
+    /// letter (<c>git diff --name-status --no-renames</c>), so a type change stays
+    /// <c>T</c> and a rename is a <c>D</c> and an <c>A</c>. Null when Git cannot
+    /// read one of them.
+    /// </summary>
+    public IReadOnlyList<GitPathChange>? ChangedPathsBetweenTrees(string repoRoot, string from, string to)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
-        if (!IsObjectName(commit)) return null;
-        var (output, _, code) = RunGitArgs(repoRoot, "rev-parse", "--verify", "--quiet", commit + "^2");
-        var sha = output.Trim();
-        return code == 0 && IsObjectName(sha) ? sha : null;
+        if (!IsObjectName(from) || !IsObjectName(to)) return null;
+        var (output, _, code) = RunGitArgs(repoRoot, "diff", "--name-status", "--no-renames",
+            "--ignore-submodules=none", "-z", from, to, RevisionsOnly);
+        if (code != 0) return null;
+        var fields = output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        return fields.Length % 2 != 0 ? null
+            : fields.Chunk(2).Select(row => new GitPathChange(row[0], row[1])).ToArray();
     }
 
     /// <summary>True when the object exists in the repository's object store.</summary>

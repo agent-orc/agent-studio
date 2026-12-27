@@ -19,9 +19,8 @@ import {
   setVisibleInterval,
   type VisibleIntervalHandle,
 } from '../../../../utils/visible-interval';
-import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, findWindow, formatUsedPct } from '../../../usage-cockpit';
-import type { UsageCli } from '../../../usage-cockpit';
-import { usageCliKey, usageCliName } from '../../../usage-cockpit/usage-detail.util';
+import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, findWindow, formatUsedPct, costAmount, expiredSubscription, orderByAccount, usageFooterNote, type UsageCli } from '../../../usage-cockpit';
+import { usageCliKey, usageCliName, usageShortNames } from '../../../usage-cockpit/usage-detail.util';
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
 import {
   claimLoadGateLabel,
@@ -32,6 +31,8 @@ import {
   ReviewQueueService,
 } from '../../../remote-hosts';
 
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { StatusbarItemComponent } from '../statusbar-item/statusbar-item.component';
 import { CrashRecoveryPromptComponent } from '../crash-recovery-prompt/crash-recovery-prompt.component';
 import { summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
@@ -42,13 +43,6 @@ import { injectUsageClock } from '../../../usage-cockpit/usage-clock';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 const HOST_LOAD_REFRESH_MS = 30_000;
-const STALE_SUBSCRIPTION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-function expiredSubscription(cli: UsageCli, now: number): boolean {
-  if (!(now - Date.parse(cli.fetchedAt ?? '') > STALE_SUBSCRIPTION_AGE_MS)) return false;
-  const resets = cli.windows.map(window => Date.parse(window.resetAtUtc ?? '')).filter(Number.isFinite);
-  return resets.length > 0 && resets.every(reset => reset < now);
-}
 
 export function formatRunningLabel(
   local: number,
@@ -69,7 +63,7 @@ export function formatRunningLabel(
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
-  imports: [UsageAlarmStatusComponent, StatusbarItemComponent, CrashRecoveryPromptComponent],
+  imports: [UsageAlarmStatusComponent, StatusbarItemComponent, CrashRecoveryPromptComponent, AppTooltipDirective, StudioIconComponent],
   templateUrl: './status-bar.html',
   styleUrl: './status-bar.scss',
 })
@@ -97,8 +91,12 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   readonly staleUsageClis = computed(() => this.footerClis().filter(cli => expiredSubscription(cli, this.usageClock())));
   readonly visibleUsageClis = computed(() => {
     const stale = new Set(this.staleUsageClis());
-    return this.footerClis().filter(cli => !stale.has(cli));
+    return orderByAccount(this.footerClis().filter(cli => !stale.has(cli)));
   });
+  private readonly shortNames = computed(() => usageShortNames(this.visibleUsageClis()));
+  /** One sentence behind the single note icon; `null` when every value is complete and current. */
+  readonly usageNote = computed(() => usageFooterNote(
+    this.usage.snapshot()?.cost ?? null, this.costView().state, this.staleUsageClis().length));
   readonly weeklyQuotaAvailable = computed(() => this.visibleUsageClis()
     .some(cli => findWindow(cli.windows, 'weekly')?.usedPct != null));
   readonly lowestRemaining = computed(() => {
@@ -124,7 +122,8 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     const timeZone = browserTimeZone();
     const now = this.usageClock();
     const view = buildCliChipView(cli.cliId, cli, timeZone, now, [], [], this.usage.readFailed());
-    const name = usageCliName(cli, this.usage.snapshot()?.clis ?? []);
+    const account = usageCliName(cli, this.usage.snapshot()?.clis ?? []);
+    const name = this.shortNames().get(usageCliKey(cli)) ?? account;
     const windows = this.footerWindows(cli, timeZone, now, view.weekly.tag, view.fable.tag);
     const age = view.state === 'stale' || cli.probeFailedAt ? this.age(cli.fetchedAt) : '';
     const ariaLabel = nameWithVisibleText([
@@ -133,11 +132,11 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       cli.probeFailedAt ? 'Probe failed' : '', age,
     ].join(' '), view.ariaLabel);
     const tooltip = [
-      name, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
+      account, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
       view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.',
     ].join('\n');
     const weekly = formatUsedPct(findWindow(cli.windows, 'weekly')?.usedPct);
-    return { name, state: view.state, windows, weekly, age, ariaLabel, tooltip };
+    return { name, account, state: view.state, windows, weekly, age, ariaLabel, tooltip };
   }
 
   private footerWindows(cli: UsageCli, timeZone: string, now: number, weeklyTag: string, fableTag: string) {
@@ -160,7 +159,8 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       return { id: window.id, text: `${tag} ${formatUsedPct(window.usedPct)}`, reset: resetText ? `resets ${resetText}` : 'reset unknown' };
     });
   }
-  costView() { return buildCostChipView(this.usage.snapshot()?.cost ?? null, Date.now(), [], this.usage.readFailed()); }
+  readonly costView = computed(() => buildCostChipView(this.usage.snapshot()?.cost ?? null, this.usageClock(), [], this.usage.readFailed()));
+  readonly costText = costAmount;
   age(iso: string | null | undefined): string {
     const elapsed = this.usageClock() - Date.parse(iso ?? '');
     if (!Number.isFinite(elapsed) || elapsed < 0) return 'age unknown';

@@ -6,12 +6,27 @@ public static class TeamMemberLeaseProtocol
     public const string RoutedExecutor = "executor:persona-routed";
     public const string LegacyProvider = "claude";
     public const string CardPlanningExecutor = "executor:card-planning";
+    public const int SessionMaxInputTokens = 24_000;
+    public const int SessionMaxOutputTokens = 2_500;
     public const int CardPlanningMaxInputTokens = 48_000;
     public const int CardPlanningMaxOutputTokens = 8_000;
+
+    public static int EstimateInputTokens(string prompt)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(prompt);
+        var estimate = Math.Max((bytes + 1) / 2, prompt.Count(c => !char.IsLetterOrDigit(c)));
+        return estimate + Math.Max(256, estimate / 5);
+    }
 
     public static bool Supports(string provider, bool providerAware)
         => provider == LegacyProvider || providerAware && provider == "codex";
 }
+
+/// <summary>
+/// The answer to a refused completion. With <see cref="Retry"/> the run stays claimed and the runner may
+/// correct the answer once; <see cref="Detail"/> names the wrong field and the expected type (AGT-5408).
+/// </summary>
+public sealed record TeamMemberLeaseRefusal(bool Accepted, string? Error, bool Retry = false, string? Detail = null);
 
 public sealed record TeamMemberHistoryQuery(string? Figure = null, string? Source = null, DateTimeOffset? From = null,
     DateTimeOffset? To = null, string? Granularity = null);

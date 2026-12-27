@@ -705,6 +705,23 @@ public sealed class SummaryGenerationService
         return SummaryAssessmentParser.Merge(policy, parsed, model, parseError);
     }
 
+    internal async Task<string?> GenerateShortVersionAsync(TaskInfo info, string input, CancellationToken ct)
+    {
+        var selection = ResolveStepSelection(info) with { ThinkingLevel = "low" };
+        if (PreviewDeferral(SummaryRequest(info, selection, "", RuntimePromptService.CardShortVersion)) is not null) return null;
+        var evidence = SummaryEvidenceAssembler.ReadFromFolder(info, _pipelineLog, _timeline, null);
+        var prompt = _prompts.Render(RuntimePromptService.CardShortVersion, new Dictionary<string, string?>
+        {
+            ["input"] = input,
+            ["evidence"] = SummaryEvidenceAssembler.ToPromptJson(evidence, 4096),
+        }, new PromptCallContext(info.ProjectName, PipelineCatalogue.SummaryAssessmentStepId, selection.Model));
+        var result = await RunModelAsync(prompt, info, selection, ct, RuntimePromptService.CardShortVersion);
+        AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.SummaryGeneration, result.Model, result.Usage,
+            result.DurationMs, ok: result.Ok, cliType: result.EffectiveCliType ?? selection.Cli,
+            project: info.ProjectName, jobId: info.Id, thinkingLevel: selection.ThinkingLevel);
+        return result.Ok ? result.Summary?.Trim() : null;
+    }
+
     private async Task<SummaryModelResult> RunValidatedSummaryAsync(
         string prompt, TaskInfo info, SummaryStepSelection selection, bool recordPipeline, CancellationToken ct)
     {
@@ -755,7 +772,8 @@ public sealed class SummaryGenerationService
                 ? ResultSummaryDeferralKind.HostAvailability : ResultSummaryDeferralKind.Quota,
             admission?.NextResetAt);
 
-    private static CliOneShotRequest SummaryRequest(TaskInfo info, SummaryStepSelection selection, string prompt)
+    private static CliOneShotRequest SummaryRequest(TaskInfo info, SummaryStepSelection selection, string prompt,
+        string template = RuntimePromptService.SummaryProtocol)
         => new(selection.Cli, selection.Model, prompt)
         {
             ThinkingLevel = selection.ThinkingLevel,
@@ -766,13 +784,14 @@ public sealed class SummaryGenerationService
             JobId = info.Id,
             CardClass = info.TaskType,
             CardMode = info.Mode,
-            TemplateRef = RuntimePromptService.SummaryProtocol,
+            TemplateRef = template,
             StepId = PipelineCatalogue.SummaryAssessmentStepId,
             RecordUsage = false,
         };
 
     private async Task<SummaryModelResult> RunModelAsync(
-        string prompt, TaskInfo info, SummaryStepSelection selection, CancellationToken ct)
+        string prompt, TaskInfo info, SummaryStepSelection selection, CancellationToken ct,
+        string template = RuntimePromptService.SummaryProtocol)
     {
         var model = selection.Model;
         var workingDirectory = info.FolderPath;
@@ -782,7 +801,7 @@ public sealed class SummaryGenerationService
         var oneShot = _oneShotRegistry?.Get(selection.Cli);
         if (oneShot != null)
         {
-            var r = await oneShot.RunAsync(SummaryRequest(info, selection, prompt), ct).ConfigureAwait(false);
+            var r = await oneShot.RunAsync(SummaryRequest(info, selection, prompt, template), ct).ConfigureAwait(false);
 
             sw.Stop();
             var endedAt = DateTime.UtcNow;

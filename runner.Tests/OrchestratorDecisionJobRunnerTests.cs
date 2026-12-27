@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -29,6 +31,50 @@ public sealed class OrchestratorDecisionJobRunnerTests
         Assert.Equal(new DecisionUsageFrameV1("codex:thread-7", "gpt-6-sol", 1_000, 6_000, 0, 200, false), frame);
         Assert.False(completion.TransportFailure);
         Assert.Equal(("odj_1", "claim-1", "runner-one"), (completion.JobId, completion.ClaimToken, completion.RunnerId));
+    }
+
+    [Fact]
+    public async Task Codex_sentence_before_the_decision_is_not_part_of_the_reply()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("decision-last-message-");
+        try
+        {
+            var binary = CarStubCli.Write(directory.FullName, """
+                cat >/dev/null
+                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"I will weigh the grounds."}}'
+                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"chosenActions\":[]}"}}'
+                printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
+                """);
+            var options = new RunnerOptions
+            {
+                ServerUrl = "http://studio", RunnerId = "runner-one", RunnerName = "runner",
+                Hostname = "host", BackendName = "test", WorkDir = directory.FullName,
+                StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
+            };
+            var handler = new CompletionHandler();
+            using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
+            using var client = new TaskServerClient(http, options.RunnerId);
+            var work = Work with { JobId = Guid.NewGuid().ToString("N"), CredentialGeneration = "generation" };
+
+            Assert.Equal(0, await new OrchestratorDecisionJobRunner(options, client, _ => { },
+                _ => new(null, "generation")).RunAsync(work, default));
+
+            Assert.Equal("{\"chosenActions\":[]}", handler.Reply);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private sealed class CompletionHandler : HttpMessageHandler
+    {
+        public string? Reply { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/runner/orchestrator-decisions/complete", request.RequestUri?.AbsolutePath);
+            Reply = (await request.Content!.ReadFromJsonAsync<OrchestratorDecisionJobCompletion>(ct))!.ResponseText;
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { accepted = true }) };
+        }
     }
 
     [Fact]

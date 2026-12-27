@@ -41,6 +41,18 @@ describe('ActiveBoardFiltersComponent', () => {
     expect(updatedChip?.textContent).toContain('Search: second query');
   });
 
+  it('marks the type filter with its line icon beside the plain name', async () => {
+    filters.onSetType('bug');
+    const fixture = TestBed.createComponent(ActiveBoardFiltersComponent);
+    fixture.componentRef.setInput('resultCount', 1);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const chip = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="board-active-filter-chip"]')!;
+    expect(chip.querySelector('app-icon')?.getAttribute('data-icon')).toBe('bug');
+    expect(chip.querySelector('.active-filters__label')?.textContent).toBe('Type: Bugs');
+  });
+
   it('names a zero-result filter and removes it through the visible action', async () => {
     history.replaceState(null, '', '/#/board&filters=integration%3Astalled');
     filters.hydrateFromUrl();

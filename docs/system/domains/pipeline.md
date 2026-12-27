@@ -599,10 +599,27 @@ Each member's decision is stored beside the card in `post-merge-train.json`
 (train id, position, members, base, planned merged tree, the compiled tip,
 reason). Every card still integrates through its own merge, merge commit,
 receipts and push. Its gate reuses the train compile (`gate-finished`
-level `post-merge-train`, verdict source `CacheHit`) only when its merge
-commit has exactly the planned tree and merges the planned delivery. Otherwise,
-for example after develop moved or a card in front was ejected, the card runs
-its own compile-only gate. A card that turned the train red also runs its own
+level `post-merge-train`, verdict source `CacheHit`) when its merge commit has
+the planned tree, whatever its parents are, because a compile result belongs to
+a tree. It also reuses the compile when the two trees differ only in added or
+modified documents (`DocsOnlyDeliveryPolicy.IsDocsPath`); the gate reason then
+ends with `since then only documents changed (<n> files)`. A deleted document
+counts as code, because some documents are embedded in assemblies. A tree Git
+cannot read proves nothing. In every other case the card runs its own
+compile-only gate.
+
+Before each head merges, the planning lays its merge out on the current tip and
+asks the same question. While the train still proves the head, nothing is
+planned. When it no longer does, for example after another delivery landed or a
+card in front was ejected, all waiting cards get one new train, and the log has
+`post-merge-train replanned project=… train=<old id> reason=…`. A single waiting
+card gets no train.
+
+A train whose combined diff has only added or modified documents runs no build.
+Its members are `covered` with the reason `no build ran: the train changes only
+documents (<n> files)` and compile count 0.
+
+A card that turned the train red also runs its own
 compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
@@ -1532,6 +1549,8 @@ attempt checkout, so cache eviction cannot change an active review. A frozen
 gate plan can provide project `SourcePaths` for a cone sparse checkout; without
 an explicit safe path set the full tree is materialized. Per-run receipts log
 source bytes and checkout-ready seconds for the gate economics baseline.
+[Host source cache maintenance](review.md#host-source-cache-maintenance)
+describes the background repack, the leases and the `host_source_cache_*` log lines.
 - **Board read** is a response-level list for the board, card list and board
   status handlers. It covers all projects over the git telemetry window and
   reads `GitProcessTelemetry`, the source of `/api/admin/git-telemetry`.
@@ -2733,6 +2752,45 @@ deadline plus two minutes, so it never races the worker's own end. If the
 outer limit or SSH still ends the worker after it wrote `response.json`, the
 transport reads that result (`remote_gate_worker_exit_after_result`).
 
+## Host capacity: memory for run starts (AGT-5431)
+
+The server paces run starts on one machine by memory. A run needs its memory
+only minutes after it was handed out, when its first build starts, so the
+measured free memory alone admits too many runs at once. On 27 December 2026
+`kori-docker` received 14 runs in two minutes and had no free memory left ten
+minutes later.
+
+`HostStartMemoryPolicy` decides before a coding claim (`POST /api/runner/claim`)
+and before a review claim (`POST /api/v1/runners/{runnerId}/review-claims`)
+selects work. Every coding run and review the machine received in the last ten
+minutes reserves 6 GiB:
+
+- `remaining = available - reservation * recent starts`
+- The next run is admitted when `remaining - reservation` is at least 15% of
+  the total memory.
+- A machine without an active run is always admitted.
+- Without a memory reading, or with one older than three minutes, the run is
+  admitted with the detail `no fresh memory reading`.
+
+A machine is every runner identity that registered with the same `HostId`.
+Recent starts come from the active leases, counted from lease acquisition, so
+a run that ended reserves nothing and a server restart does not change the
+answer. The last check and the lease acquire run under one lock, so a coding
+claim and a review claim cannot spend the same memory. A repeated claim that
+returns an existing lease is not checked again. Slots, load limits, ramp
+strategies and running work are unchanged. Integration checks, team member
+sessions and project chat are not counted.
+
+A refusal is an empty claim answer whose message names the figures. A coding
+answer carries `admissionReason: host-start-memory`, a review answer
+`reason: host-start-memory`. `studio-op why` shows the same text for a waiting
+card. A host that this rule refuses does not count as an idle alternative in
+[review host placement](review.md#review-host-placement-d19-a-agt-3069).
+
+`HostStarts:ReservedMemoryMiB` (default 6144, `0` switches the rule off) and
+`HostStarts:SettleMinutes` (default 10) set the reservation; see the
+[configuration inventory](../../operations/production-configuration.md).
+
 ## Full gate parallel phases (AGT-5192)
 
 An explicitly declared `parallelGroup` allows adjacent independent commands
@@ -3298,12 +3356,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   subject, card attribution, or local task branch, including local deliveries
   with no review subject. A contained delivery stays Completed and a lane-scoped
   operator feed warning replaces the per-card fallback.
-  Before integration, Studio checks Git object connectivity in the server
-  checkout, including unpublished refs. A damaged object store raises the
+  Before integration, Studio searches the server checkout for empty loose
+  objects and checks Git object connectivity, including unpublished refs, when
+  [a full check is due](../../operations/operator-api.md).
+  A damaged object store raises the
   project-scoped `server-checkout-damaged` alarm. Empty loose objects are
   quarantined under the Git common directory's `studio-damaged-objects/` folder.
-  Studio fetches the advertised origin refs without moving local refs and resumes
-  integration only after `git fsck --connectivity-only` succeeds. Unrecoverable
+  Studio fetches the advertised origin refs without moving local refs. After
+  damage it resumes integration only after `git fsck --connectivity-only`
+  succeeds. Unrecoverable
   damage leaves accepted cards in Completed. The acceptance backstop checks
   registered checkouts at startup and on its periodic sweep, including after an
   unclean stop. The 2026-12-22 Coding Agent Runner repair uses the recorded
@@ -3683,14 +3744,15 @@ comparison before Quality Studio's verdict contract can decide a review.
   report-validating `node scripts/run-unit-tests.mjs` wrapper. This preserves
   the completed-test report check instead of falling back to raw `ng test`.
   The wrapper reads the smallest finite cgroup v2 `memory.max` from the
-  process cgroup and its parents. Below 12 GiB it starts Angular with
-  `--optimize-for-size` and `--max-old-space-size` at 40% of the limit,
-  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size; the
-  V8 default of a quarter of the limit is too small for the type-check worker
-  of the whole application. It defaults the child environment to
+  process cgroup and its parents. For any finite limit it sets
+  `--max-old-space-size` to 40% of that limit, rounded down to whole MiB and
+  capped at 4096 MiB, unless `NODE_OPTIONS` already sets the heap size.
+  Node uses the smaller of `memory.max` and `memory.high`, which can leave
+  too little heap for Angular's type-check worker even at a 16 GiB limit.
+  Only below 12 GiB does the wrapper add `--optimize-for-size` and default
+  the child environment to
   `GOMEMLIMIT=1GiB` and `GOGC=25`, preserving caller-provided values.
-  At 12 GiB or above, or when no limit is detected, it uses the standard
-  Angular invocation and inherited environment. The startup line records the
+  With no detected limit it leaves heap sizing to Node. The startup line records the
   detected limit and mode. The merge gate reserves 12 GiB initially for
   `frontend-tests`, then uses the measured `frontend-unit` peak with a
   4 GiB floor and 25% margin.

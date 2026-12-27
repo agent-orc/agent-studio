@@ -19,8 +19,7 @@
 .team-pool > div:last-child { border-right: 0; }
 .team-pool span, .team-row small, .team-item small { color: var(--studio-text-muted, var(--studio-compat-ink-22)); font-size: var(--studio-font-size-sm); }
 .team-pool strong { font-size: var(--studio-compat-type-51); font-variant-numeric: tabular-nums; }
-.team-group { margin: var(--studio-compat-space-18) 0; }
-.team-group h2, .team-charter h2 { @include team.section-heading; }
+.team-charter h2 { @include team.section-heading; }
 .team-row, .team-item, .team-charter { @include team.panel; }
 .team-item--critical { background: color-mix(in srgb, var(--studio-error, var(--studio-compat-surface-26)) 10%, var(--studio-card-muted-bg, var(--studio-compat-surface-24))); }
 .team-header h1 { overflow-wrap: anywhere; }
@@ -57,13 +56,6 @@
 
 .report-selected { background: var(--studio-bg-selected); }
 .team-change-preview { display: block; margin-top: var(--studio-spacing-4); }
-
-.team-administration {
-  margin-top: var(--studio-spacing-6);
-  padding-top: var(--studio-spacing-4);
-  border-top: 1px solid var(--studio-border);
-}
-.team-administration h2 { @include team.section-heading; }
 
 /* Repository paths and review controls need room to wrap within narrow member panels. */
 .environment-item > div:first-of-type {

@@ -106,7 +106,7 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
                 team, null, [], "Team shows the current team member state.", $"Studio re-reads {read} for this team member.");
 
         return new("team-member-activation", "required", "Activate a team member", subject, "Owner", IsOwner(context),
-            $"In Team, select {workspace.DisplayName}, open Activate a team member, select {person.Title}, complete Owner verification by verification code or passkey, and select Activate.",
+            $"In Team for {workspace.DisplayName}, open Manage, select Roles, complete Owner verification by verification code or passkey, and select Activate in workspace beside {person.Title}.",
             team, null, [new("Catalogue revision", person.Revision)],
             "Team shows the new activation in its reported state.", $"Studio re-reads {read} for this team member.");
     }

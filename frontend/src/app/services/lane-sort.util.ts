@@ -4,6 +4,7 @@
  * the backend `LaneSortStrategies` constants exactly; keep them in sync.
  */
 
+import type { IconName } from '../models/icon-name';
 import { TaskState, type TaskInfo } from '../models/task.model';
 import { lanePresentation } from '../models/lane-presentation';
 
@@ -54,7 +55,7 @@ const META: Record<string, LaneSortStrategyMeta> = {
   'pickup-priority': {
     value: 'pickup-priority',
     label: 'Pickup priority',
-    icon: '⚡',
+    icon: '⇡',
     hint: 'Auto-pickup priority order.',
   },
 };
@@ -85,7 +86,7 @@ export function allowsDragReorder(strategy: string | null | undefined): boolean 
 export interface SortableLaneMeta {
   state: string;
   label: string;
-  icon: string;
+  icon: IconName;
 }
 
 /**
@@ -110,7 +111,7 @@ const SORTABLE_LANE_STATES: readonly string[] = [
 
 export const SORTABLE_LANES: readonly SortableLaneMeta[] = SORTABLE_LANE_STATES.map((state) => {
   const lane = lanePresentation(state);
-  return { state, label: lane.name, icon: lane.glyph };
+  return { state, label: lane.name, icon: lane.icon };
 });
 
 /**

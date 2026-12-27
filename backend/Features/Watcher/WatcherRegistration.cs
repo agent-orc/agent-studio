@@ -27,6 +27,7 @@ internal static class WatcherRegistration
         registrations.AddSingleton<IWatcherSignalProbe, TaskLaneIntegrationContradictionProbe>();
         registrations.AddSingleton<IWatcherSignalProbe, QuotaProbeSignalProbe>();
         registrations.AddSingleton<IWatcherSignalProbe, OperationalStallProbe>();
+        registrations.AddSingleton<IWatcherSignalProbe, CacheWithoutEffectProbe>();
         registrations.AddSingleton<WatcherHostedService>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1160, () => registrations.AddHostedService(sp => sp.GetRequiredService<WatcherHostedService>()));
@@ -46,6 +47,7 @@ internal static class WatcherRegistration
         registrations.AddSingleton<IProviderRouteControl, ReviewProviderRouteControl>();
         registrations.AddSingleton<IBatchGateControl, BatchGateInterventionControl>();
         registrations.AddSingleton<IContinuationControl, DeliveryContinuationControl>();
+        registrations.AddSingleton<IProviderSignIns, ProviderSignInReader>();
         registrations.AddSingleton<StallInterventionFactsBuilder>();
         registrations.AddSingleton<StallInterventionReceipts>();
         registrations.AddSingleton<StallInterventionEffect>();

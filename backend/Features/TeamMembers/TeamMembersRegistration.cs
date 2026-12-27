@@ -21,6 +21,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<SteeringCaseCards>();
         registrations.AddSingleton<TeamMemberActivationStore>();
         registrations.AddSingleton<TeamMemberSchedulingService>();
+        registrations.AddSingleton<TeamMemberPlannedModel>();
         registrations.AddSingleton<StudioDataRepository>();
         registrations.AddSingleton(sp => new TeamMemberNamingSettings(sp.GetRequiredService<StudioDataRepository>()));
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNamingSettingsValidator>();

@@ -1,6 +1,4 @@
-@if (row(); as current) {
-  @if (current.developState || current.lineStop) {
-    <app-status-indicator [tone]="tone()" [label]="label()" [detail]="detail()"
-      [wrap]="true" testId="board-develop-state" />
-  }
+@if (known()) {
+  <app-status-indicator [tone]="tone()" [label]="label()" [detail]="detail()"
+    [wrap]="true" testId="board-develop-state" />
 }

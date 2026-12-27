@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { TeamEditorAcceptanceComponent } from '../team-editor-acceptance/team-editor-acceptance';
+import { CARD_ACCEPTANCE, type AcceptanceChange } from '../team-acceptance.model';
 import { RELATION_KINDS, RIGHT_MODES, TEAM_RELATIONS, TEAM_RIGHTS, holdsRight, isTeamGrant, type RelationDraft, type RelationKind,
   type RightMode, type TeamEditorMember, type TeamEditorOperation, type TeamIssue, type TeamRelation, type TeamRight } from '../team-editor.model';
 
@@ -15,7 +17,7 @@ const INCOMING_LABELS: Record<RelationKind, string> = {
 
 @Component({
   selector: 'app-team-editor-member',
-  imports: [FormsModule, StatusIndicatorComponent],
+  imports: [FormsModule, StatusIndicatorComponent, TeamEditorAcceptanceComponent],
   templateUrl: './team-editor-member.html',
   styleUrl: './team-editor-member.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +37,7 @@ export class TeamEditorMemberComponent {
   readonly relationSave = output<RelationDraft>();
   readonly relationRemove = output<number>();
   readonly changeRight = output<{ kind: string; right: RightMode | null }>();
+  readonly changeAcceptance = output<AcceptanceChange>();
   readonly removeMember = output<void>();
 
   protected readonly labels = TEAM_RELATIONS;
@@ -62,6 +65,10 @@ export class TeamEditorMemberComponent {
   });
   protected readonly explicitRight = computed(() =>
     this.assigned().find(right => right.decisionKind === this.operation()?.id));
+  protected readonly acceptance = computed(() => {
+    const right = this.explicitRight();
+    return right?.decisionKind === CARD_ACCEPTANCE && right.right === 'with-second-opinion' ? right : null;
+  });
   protected readonly rows = computed(() => {
     const id = this.member().id;
     return this.relations().flatMap((relation, index) => {

@@ -201,6 +201,7 @@ public static partial class LeaseEndpoints
             AgentStudio.Review.V1ReviewExecutorRegistry capabilityRegistry,
             RemoteRunStopRequestStore stops,
             RunnerIdentity identity,
+            RunnerSignInRegistry signIns,
             CancellationToken ct) =>
         {
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName)) return Results.Unauthorized();
@@ -265,7 +266,9 @@ public static partial class LeaseEndpoints
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                 };
                 var acquired = leases.GuardClaim(task,
-                    repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch, () => leases.TryAcquire(canonical));
+                    repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch,
+                    () => leases.TryAcquire(canonical, null,
+                        signIns.Use(req.RunnerId, ReadPersistedQuotaPlan(task)?.CliType ?? task.CliType)));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
                         leaseKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
@@ -660,6 +663,7 @@ public static partial class LeaseEndpoints
             HttpContext context,
             AgentStudio.Clients.ClientIdentityStore clients,
             AgentStudio.Clients.HostTelemetryStore telemetry,
+            AgentStudio.Clients.HostStartAdmission hostStarts,
             AgentStudio.Clients.ApiHostDiskService apiHostDisk,
             AccessSecurityStore accessSecurity,
             HumanReviewEscalation humanReviewEscalation,
@@ -676,6 +680,7 @@ public static partial class LeaseEndpoints
             IModelSelectionService modelSelection,
             ModelSelectionLedger selectionLedger,
             QuotaAdmissionRecorder quotaAdmissionRecorder,
+            RunnerSignInRegistry signIns,
             IModelEquivalenceCatalog equivalenceCatalog,
             TaskMutationService mutations,
             ModelRoutingPolicyRegistry modelRouting,
@@ -714,6 +719,16 @@ public static partial class LeaseEndpoints
                     capability: capability,
                     quotaCliType: quotaCliType,
                     quotaWindow: quotaWindow);
+            }
+            // AGT-5225: a project's own federated credential is no host sign-in.
+            ProviderLeaseUse? HostSignInUse(string project, string? cli)
+                => UsesProviderFederation(project, cli) ? null : signIns.Use(req.RunnerId.Trim(), cli);
+            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, bool leaseRefused = false)
+            {
+                QuotaWaitMarker.Clear(task.FolderPath);
+                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route),
+                    source: "remote-claim", host: req.RunnerId);
+                RecordRejection(task, ClaudeParallelCap.Code, ClaudeParallelCap.Reason, leaseRefused: leaseRefused);
             }
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
@@ -1162,6 +1177,8 @@ public static partial class LeaseEndpoints
                             now,
                             lastAdmissionAt,
                             req.Telemetry?.CpuPercent));
+                if (admission.Admitted)
+                    admission = hostStarts.Decide(req.RunnerId.Trim(), req.Hostname);
                 if (!admission.Admitted)
                 {
                     logger.LogDebug(
@@ -1210,6 +1227,7 @@ public static partial class LeaseEndpoints
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
                 string? refusedAcquireMessage = null;
+                var claudeCapHeld = false;
                 // AGT-4692: a card that waits on quota admission keeps its
                 // queue position and the scan continues to the next card in
                 // queue order, bounded so one claim cannot walk an unbounded lane.
@@ -1526,6 +1544,12 @@ public static partial class LeaseEndpoints
                                 capabilityAdmission.Message);
                             continue;
                         }
+                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse && !leases.HasClaudeRoom(signInUse))
+                        {
+                            HoldForClaudeCap(task, quotaPlan);
+                            claudeCapHeld = true;
+                            continue;
+                        }
                         var registryProject = projects.FindByStorageLocation(task.WatchPath)
                                               ?? projects.FindByIdOrDisplayName(task.ProjectName);
                         var targetBranch = taskProjectSettings.IntegrationBranch;
@@ -1648,7 +1672,8 @@ public static partial class LeaseEndpoints
                             RunnerClaimStatus.Empty,
                             Message: nonRemoteCapableProject is not null
                                 ? $"project '{nonRemoteCapableProject}' is not remote-capable: repository URL is not configured"
-                                : capabilityMismatch ?? refusedAcquireMessage,
+                                : capabilityMismatch ?? refusedAcquireMessage
+                                    ?? (claudeCapHeld ? ClaudeParallelCap.Reason : null),
                             ReprobeCapabilities: reprobeCapabilities.Count == 0
                                 ? null
                                 : reprobeCapabilities.ToArray())));
@@ -1837,7 +1862,10 @@ public static partial class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "The live dispatch plan or lease changed; retry the claim.")));
                     }
-                    var acquire = leases.GuardClaim(candidate, repository.DefaultBranch,
+                    // AGT-5431: a review claim does not wait for the claim gate, so
+                    // the memory check is repeated together with the acquire.
+                    var acquire = hostStarts.TryStart(req.RunnerId.Trim(), req.Hostname,
+                        () => leases.GuardClaim(candidate, repository.DefaultBranch,
                         () => leases.TryAcquire(new RunLeaseAcquireRequest(
                         taskKey, req.RunnerId.Trim(), req.RunnerName.Trim(), req.Hostname,
                         req.Pid, req.BackendName, req.RequestedTtlSeconds,
@@ -1848,7 +1876,10 @@ public static partial class LeaseEndpoints
                         ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                         LeaseInstanceId = req.CapabilityInstanceId,
                         BriefVersion = briefVersion,
-                    }, req.Inventory));
+                    }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType))), out var start);
+                    if (acquire is null)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(
+                            RunnerClaimStatus.Empty, Message: start.Detail), start.ReasonCode));
                     if (!acquire.Granted || acquire.Lease is null)
                     {
                         logger.LogWarning(
@@ -1858,6 +1889,8 @@ public static partial class LeaseEndpoints
                         if (refusedPending is not null)
                             RecordRejection(candidate, RemoteDispatchRejection.CompletionPendingCode,
                                 CompletionPendingReason(refusedPending), leaseRefused: true);
+                        else if (acquire.Outcome == ClaudeParallelCap.Code && candidateQuotaPlan is not null)
+                            HoldForClaudeCap(candidate, candidateQuotaPlan, leaseRefused: true);
                         else
                             RecordRejection(candidate, "lease-acquire-refused",
                                 $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}", leaseRefused: true);

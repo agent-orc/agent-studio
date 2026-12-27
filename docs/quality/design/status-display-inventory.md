@@ -47,6 +47,10 @@ after AGT-3402" cover displays built after the first inventory. Seven
 status-bar usage rows are marked removed: develop deleted the header quota
 hover and the per-CLI usage modal while this card was open.
 
+AGT-5388 later deleted the Projects page workspace tree, so the rows of the
+"Explorer" and "Explorer tree" surface groups below describe displays that no
+longer exist. They stay as the historical record of this inventory.
+
 | Surface group | Rows |
 |---|---|
 | Activity bar | 1 |
@@ -1146,7 +1150,7 @@ hover and the per-CLI usage modal while this card was open.
 | Studio shell > Diff tab | `.diff__file-status` (`[data-status]`) | `frontend/src/app/features/studio-shell/components/diff-tab-view/diff-tab-view.component.html:56` | Git change letter per file (A / M / D / other), also in the large-file gate (line 87) | n/a | No: not a status (git change kind) |
 | Studio shell > Diff tab | `.diff__file-add` / `.diff__file-del` | `frontend/src/app/features/studio-shell/components/diff-tab-view/diff-tab-view.component.html:59` | +added / -removed line counts | n/a | No: not a status (count) |
 | Studio shell > Explorer | `.studio-explorer__move-error` | `frontend/src/app/features/studio-shell/studio-shell.component.html:263` | Project move failure message (role=alert) | error=danger | No: inline error message |
-| Studio shell > Header | `app-develop-state-indicator` | `frontend/src/app/features/studio-shell/components/develop-state-indicator/develop-state-indicator.component.html:3` | Develop green; Develop green with quarantined count; Develop running; Develop stopped with reason | green=success; quarantined=warning (quiet); running=running; line stop=danger; no state=hidden | Done (RT-7, AGT-4008) |
+| Studio shell > Header | `app-develop-state-indicator` | `frontend/src/app/features/studio-shell/components/develop-state-indicator/develop-state-indicator.component.html:3` | Develop green; Develop green with quarantined count; Develop running; Develop not verified; Develop stopped with reason | green=success; green with quarantined=warning (quiet); running=running; not verified=neutral (inconclusive) or warning (red); line stop=danger; no state=hidden | Done (RT-7, AGT-4008) |
 | Project hub > Operations > Isolated tests | Quarantine kind | `frontend/src/app/features/project-detail/components/isolated-tests/isolated-tests.html:13` | Held / Report-only | held=warning (compact); report-only=neutral (compact) | Done (RT-7, AGT-4008) |
 | Studio shell > Header | `.attention-control__count` | `frontend/src/app/features/studio-shell/components/attention-control/attention-control.html:6` | Operator attention count on the Needs you button (AGT-3576; replaced the stall bell) | count>0=warning tint | No: a count, not a state |
 | Studio shell > Header | `.studio-titlebar__kbd` | `frontend/src/app/features/studio-shell/studio-shell.component.html:99` | "Ctrl K" keyboard hint on search trigger; not a status | n/a | No: header/footer owned by AGT-3356 |

@@ -50,7 +50,7 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
     public async Task<IReadOnlyList<SalvageRefRepository>> CollectAsync(CancellationToken ct)
     {
         var repositories = new List<SalvageRefRepository>();
-        foreach (var (repoPath, projectId) in ProjectClones())
+        foreach (var (repoPath, projectId) in ProjectClones(options.WorkDir))
         {
             SemaphoreSlim? gate = null;
             try
@@ -187,9 +187,9 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
             : null;
     }
 
-    private IEnumerable<(string RepoPath, string? ProjectId)> ProjectClones()
+    internal static IEnumerable<(string RepoPath, string? ProjectId)> ProjectClones(string workDir)
     {
-        var root = Path.GetFullPath(options.WorkDir);
+        var root = Path.GetFullPath(workDir);
         if (!Directory.Exists(root)) yield break;
         var legacy = Path.Combine(root, "repo");
         if (Directory.Exists(Path.Combine(legacy, ".git")))

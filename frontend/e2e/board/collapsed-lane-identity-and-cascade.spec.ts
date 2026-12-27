@@ -218,8 +218,7 @@ test.describe('Collapsed lane identity + cascade regression', () => {
     // The rail must show the lane icon.
     const icon = rail.locator('.column-rail__icon');
     await expect(icon).toBeVisible();
-    const iconText = await icon.textContent();
-    expect(iconText?.trim()).toBeTruthy();
+    await expect(icon.locator('svg path').first()).toBeVisible();
 
     // The rail must show the lane title.
     const title = rail.locator('.column-rail__title');

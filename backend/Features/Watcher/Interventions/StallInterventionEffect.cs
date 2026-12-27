@@ -56,6 +56,60 @@ public sealed class StallInterventionEffect(
         }
     }
 
+    /// <summary>
+    /// AGT-5480: keeps the open sign-in requests true. A request closes when
+    /// every machine it names is signed in again. Otherwise, and only when
+    /// <paramref name="refresh"/> is set, it takes machines that followed
+    /// within the group window and the current number of waiting cards; only a
+    /// new machine is worth a new receipt.
+    /// </summary>
+    public void ReconcileSignInRequests(bool refresh)
+    {
+        foreach (var id in store.OpenSignInRequests().Select(item => item.Id))
+        {
+            var gate = store.Find(id) is { } found ? SubjectLock(found.Subject) : null;
+            if (gate is null) continue;
+            gate.Wait();
+            try
+            {
+                var records = store.All();
+                if (records.FirstOrDefault(item => item.Id == id) is not { OpenSignInRequest: true } current) continue;
+                var now = time.GetUtcNow().UtcDateTime;
+                if (facts.SignInsRecovered(current, now))
+                {
+                    var closed = current with
+                    {
+                        Status = StallInterventionStatuses.Superseded, ResolvedAtUtc = now,
+                        Outcome = ProviderSignInPolicy.RecoveredOutcome,
+                    };
+                    store.Save(closed);
+                    receipts.Publish(closed, store.All());
+                    continue;
+                }
+                if (!refresh) continue;
+                var request = facts.CurrentSignIn(current, records, now);
+                var grew = request.Hosts.Count > current.SignInHosts.Count;
+                if (!grew && request.WaitingCards == current.WaitingCards) continue;
+                var plan = MonolithTransitionAdapter.SignInRequest(request);
+                var updated = current with
+                {
+                    SignInHosts = request.Hosts.ToList(), WaitingCards = request.WaitingCards,
+                    Observed = plan.Observed, Why = plan.Why, Receipt = plan.Receipt, Proposal = plan.Proposal,
+                };
+                store.Save(updated);
+                if (grew) receipts.Publish(updated, store.All());
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(exception, "stall-intervention-sign-in-reconcile-failed id={Id}", id);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+    }
+
     // One writer per subject: an engine receipt, the in-process path, a
     // recovery and a person's Undo never interleave their read and save.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _subjects = new(StringComparer.Ordinal);
@@ -169,7 +223,9 @@ public sealed class StallInterventionEffect(
         var all = store.All();
         var original = stall.FollowUp is { } check ? all.FirstOrDefault(item => item.Id == check.InterventionId) : null;
         var watcherCase = Case(stall.Subject, original?.Fingerprint, stall.CaseId);
-        if (stall.Trigger == StallInterventionTriggers.Stall
+        // A shared sign-in request has no Watcher case: the machines' own reports are its evidence.
+        if (stall.SignIn is { } signIn && !facts.StillMissing(signIn, all, now)) return;
+        if (stall.Trigger == StallInterventionTriggers.Stall && stall.SignIn is null
             && (watcherCase is null || !StallInterventionFactsBuilder.IsActionable(watcherCase))) return;
         if (stall.Trigger == StallInterventionTriggers.FollowUp && original?.Status != StallInterventionStatuses.Applied) return;
         if (stall.Trigger == StallInterventionTriggers.Restore && original?.AdmissionInForce != true) return;
@@ -209,6 +265,8 @@ public sealed class StallInterventionEffect(
             Service = plan.Service,
             Provider = plan.Provider,
             BatchId = plan.BatchId,
+            SignInHosts = plan.SignInHosts?.ToList() ?? [],
+            WaitingCards = stall.SignIn?.WaitingCards ?? 0,
             TargetAdmission = plan.TargetAdmission,
             PreviousAdmission = plan.PreviousAdmission,
             DecidedAtUtc = now,

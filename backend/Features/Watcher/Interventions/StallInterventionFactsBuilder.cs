@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Watcher;
 
@@ -15,6 +16,7 @@ public sealed partial class StallInterventionFactsBuilder(
     IProviderRouteControl routes,
     IBatchGateControl gate,
     IContinuationControl continuations,
+    IProviderSignIns signIns,
     IConfiguration configuration)
 {
     public static readonly TimeSpan TelemetryFreshness = TimeSpan.FromMinutes(10);
@@ -86,7 +88,9 @@ public sealed partial class StallInterventionFactsBuilder(
                 Provider = new StallProviderFacts(parts[1], provider, "auth-invalid",
                     routes.HealthyHosts(provider, parts[1]),
                     Math.Max(item.BlockedCount, item.AffectedCards.Count),
-                    routes.IsRerouted(parts[1], provider), routes.IsReviewHost(parts[1])),
+                    routes.IsRerouted(parts[1], provider), routes.IsReviewHost(parts[1]),
+                    SharedRequest: signIns.Read(nowUtc).Any(host => host.Decides && host.Is(parts[1], provider))
+                        || Named(records, provider).Contains(parts[1])),
             },
             StallKinds.ProviderRateLimited => facts with { Requeue = continuations.RateLimitedRuns(item.AffectedCards) },
             StallKinds.ClaimRefusal => facts with { ClaimReason = subject.StartsWith("queue:", StringComparison.Ordinal)
@@ -96,6 +100,71 @@ public sealed partial class StallInterventionFactsBuilder(
             _ => facts,
         };
     }
+
+    /// <summary>
+    /// AGT-5480: the sign-in requests that are missing now, one per group of
+    /// machines that lost the same provider together. A machine that belongs
+    /// to an open request is left out.
+    /// </summary>
+    public IReadOnlyList<StallInterventionFacts> MissingSignIns(IReadOnlyList<StallInterventionRecord> records,
+        StallInterventionOptions options, DateTime nowUtc)
+        => signIns.Read(nowUtc).Where(host => host.State == ProviderSignInState.Invalid)
+            .GroupBy(host => host.Provider, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)
+            .SelectMany(group =>
+            {
+                // Also the machines an open request takes but could not save yet:
+                // a failed write must not open a second request for them.
+                var named = records.Where(item => item.OpenSignInRequest && item.Provider == group.Key)
+                    .SelectMany(item => CurrentSignIn(item, records, nowUtc).Hosts).Select(host => host.HostId)
+                    .ToHashSet(StringComparer.Ordinal);
+                return MonolithTransitionAdapter.GroupSignIns(group.Where(host => !named.Contains(host.HostId)).Select(Host))
+                    .Select(hosts =>
+                    {
+                        var subject = $"provider:{group.Key}:{hosts[0].HostId}";
+                        var since = hosts[0].SinceUtc;
+                        return new StallInterventionFacts(StallInterventionTriggers.Stall, StallKinds.ProviderAuthInvalid,
+                            subject, nowUtc, since, [], options.Limits, History(records, subject, since, options, nowUtc),
+                            SignIn: new StallSignInFacts(group.Key, hosts, signIns.WaitingCards(group.Key)));
+                    });
+            }).ToArray();
+
+    /// <summary>
+    /// True when every machine of a decided request is still confirmed invalid
+    /// and no open request names one of them, so a late or repeated decision
+    /// never asks the Owner twice or for a sign-in that works again.
+    /// </summary>
+    public bool StillMissing(StallSignInFacts request, IReadOnlyList<StallInterventionRecord> records, DateTime nowUtc)
+    {
+        var named = Named(records, request.Provider);
+        var invalid = signIns.Read(nowUtc).Where(host => host.Provider == request.Provider
+            && host.State == ProviderSignInState.Invalid).Select(host => host.HostId).ToHashSet(StringComparer.Ordinal);
+        return request.Hosts.All(host => invalid.Contains(host.HostId) && !named.Contains(host.HostId));
+    }
+
+    /// <summary>True when every machine an open request names reports a valid sign-in again.</summary>
+    public bool SignInsRecovered(StallInterventionRecord record, DateTime nowUtc)
+    {
+        var states = signIns.Read(nowUtc).Where(host => host.Provider == record.Provider)
+            .ToDictionary(host => host.HostId, host => host.State, StringComparer.Ordinal);
+        return MonolithTransitionAdapter.SignInsRecovered(record.SignInHosts.Select(host => states.GetValueOrDefault(host.HostId)));
+    }
+
+    /// <summary>The machines and the waiting number an open request should name now.</summary>
+    public StallSignInFacts CurrentSignIn(StallInterventionRecord record, IReadOnlyList<StallInterventionRecord> records,
+        DateTime nowUtc)
+    {
+        var provider = record.Provider ?? "unknown";
+        var named = Named(records, provider);
+        return new StallSignInFacts(provider, MonolithTransitionAdapter.ExtendSignIns(record.SignInHosts,
+            signIns.Read(nowUtc).Where(host => host.Provider == provider && host.State == ProviderSignInState.Invalid
+                && !named.Contains(host.HostId)).Select(Host)), signIns.WaitingCards(provider));
+    }
+
+    private static StallSignInHost Host(ProviderSignInHost host) => new(host.HostId, host.Name, host.SinceUtc);
+
+    private static IReadOnlySet<string> Named(IEnumerable<StallInterventionRecord> records, string provider)
+        => records.Where(item => item.OpenSignInRequest && item.Provider == provider)
+            .SelectMany(item => item.SignInHosts).Select(host => host.HostId).ToHashSet(StringComparer.Ordinal);
 
     public StallInterventionFacts FollowUp(StallInterventionRecord record, WatcherCase? item,
         IReadOnlyList<StallInterventionRecord> records, StallInterventionOptions options, DateTime nowUtc)

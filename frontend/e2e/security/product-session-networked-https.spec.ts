@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { openProjectsPage, openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * AGT-3668: a Product (contributor) user bound to one project signs in through
@@ -123,11 +123,11 @@ test('a Product user sees only the bound project and files a card from the Add t
     await expect(page.getByTestId('studio-nav-group-administration')).toHaveCount(0);
     await expect(page.getByTestId('studio-nav-group-run')).toHaveCount(0);
 
-    // Project directory: the bound project, nothing else.
-    await openProjectDirectory(page);
-    const row = page.getByTestId(`studio-explorer-project-row-${granted}`);
+    // Projects page portfolio: the bound project, nothing else.
+    const projects = await openProjectsPage(page);
+    const row = projects.getByRole('button', { name: `Open project ${granted}`, exact: true });
     await expect(row).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId(`studio-explorer-project-row-${hidden}`)).toHaveCount(0);
+    await expect(projects.getByRole('button', { name: `Open project ${hidden}`, exact: true })).toHaveCount(0);
     await expect(page.getByTestId('studio-welcome-no-projects')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(hidden);
 
@@ -153,8 +153,8 @@ test('a Product user sees only the bound project and files a card from the Add t
 
   // Add task dialog: the bound project is the only option and the default.
   await setTheme(page, 'light');
-  await openProjectDirectory(page);
-  await expect(page.getByTestId(`studio-explorer-project-row-${granted}`)).toBeVisible();
+  const portfolio = await openProjectsPage(page);
+  await expect(portfolio.getByRole('button', { name: `Open project ${granted}`, exact: true })).toBeVisible();
   await openSidebarItem(page, 'taskboard');
   await page.getByTestId('studio-board-add-task').click();
   await expect(page.getByTestId('create-title')).toBeVisible();

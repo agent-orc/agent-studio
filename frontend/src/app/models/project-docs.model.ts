@@ -617,6 +617,28 @@ export interface WorkbenchOverviewItem {
   workbench: WorkbenchListItem;
 }
 
+/** One document of `GET /api/workbenches?view=brief`, the small list of the phone view (AGT-5396). */
+export interface WorkbenchBriefDocument {
+  id: string;
+  key: string | null;
+  title: string;
+  kind: string | null;
+  updatedAt: string;
+  /** One plain sentence of the summary, at most 160 characters. */
+  sentence: string;
+  /** Reading time in minutes. */
+  minutes: number;
+  /** Open questions that still wait for an answer. */
+  questions: number;
+  /** False for history. */
+  current: boolean;
+}
+
+export interface WorkbenchBriefOverview {
+  count: number;
+  projects: { id: string; name: string; documents: WorkbenchBriefDocument[] }[];
+}
+
 export interface DocumentKindDefinition {
   id: string;
   label: string;

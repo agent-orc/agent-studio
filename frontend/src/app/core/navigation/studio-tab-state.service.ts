@@ -517,6 +517,7 @@ export class StudioTabStateService {
         return { kind: 'deployment-dashboard' };
       case 'team':
         return { kind: 'team', teamMemberId: tab.teamMemberId,
+          ...(!tab.teamMemberId && tab.tab === 'manage' ? { tab: tab.tab } : {}),
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
           ...(tab.teamMemberId && tab.reportId ? { reportId: tab.reportId } : {}),
           ...(tab.teamMemberId && tab.memberSection === 'notes' ? { memberSection: tab.memberSection } : {}),

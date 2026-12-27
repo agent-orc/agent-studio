@@ -129,10 +129,10 @@
                         <button type="button" class="document-state-action" aria-haspopup="dialog"
                                 [attr.aria-label]="'Change state for ' + item.title + ': ' + stateLabel(item)"
                                 (click)="openMove(card)">
-                          <app-status-indicator [tone]="stateTone(item)" [label]="stateLabel(item)" [compact]="true" [wrap]="true" />
+                          <app-status-indicator [tone]="stateTone(item)" [label]="stateLabel(item)" [compact]="true" />
                         </button>
                       } @else {
-                        <app-status-indicator [tone]="stateTone(item)" [label]="stateLabel(item)" [compact]="true" [wrap]="true" />
+                        <app-status-indicator [tone]="stateTone(item)" [label]="stateLabel(item)" [compact]="true" />
                       }
                     </div>
                     <h4><button type="button" class="document-title" (click)="openDocument.emit(card.item)">{{ item.title }}</button></h4>

@@ -9,7 +9,11 @@ namespace AgentStudio.TeamMembers;
 /// coordinator and passed to every run; it never contains another member's verdict.
 /// </summary>
 internal sealed record TeamDecisionRequest(string DecisionId, TeamScope Team, string MemberId, string DecisionKind,
-    string Target, string TargetRevision, IReadOnlyList<string> Outcomes, object? Grounds, bool Shadow);
+    string Target, string TargetRevision, IReadOnlyList<string> Outcomes, object? Grounds, bool Shadow)
+{
+    /// <summary>Set when a missing verdict keeps the decision open. Null records it as unavailable once.</summary>
+    internal TeamVerdictRetry? Retry { get; init; }
+}
 
 /// <summary>
 /// What one run receives. <c>Verdicts</c> is empty for the first member and the second-opinion
@@ -44,6 +48,8 @@ internal static class TeamDecisionOutcomes
     internal const string Decided = "decided";
     internal const string Owner = "owner";
     internal const string Refused = "stale-revision";
+    /// <summary>A required verdict is missing; the same decision can be asked again.</summary>
+    internal const string Waiting = "waiting";
 }
 
 internal sealed record TeamDecisionResult(string Status, string? Outcome, string? DecidedBy, StudioDecisionStep? Final);
@@ -115,11 +121,12 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
         if (!flow.Started && currentRevision() != request.TargetRevision)
             return new(TeamDecisionOutcomes.Refused, null, null, null);
         flow.Begin(plan);
-        var result = await flow.RunAsync(runner, ct).ConfigureAwait(false);
+        var result = flow.GivenUp ? (null, null) : await flow.RunAsync(runner, ct).ConfigureAwait(false);
+        if (result.Verdict is null && flow.Waiting) return new(TeamDecisionOutcomes.Waiting, null, null, null);
         return flow.Finish(result, currentRevision, effect);
     }
 
-    private sealed class Flow
+    private sealed partial class Flow
     {
         private readonly TeamDecisionCoordinator _owner;
         private readonly TeamDecisionRequest _request;
@@ -266,7 +273,7 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
             TeamVerdictRun? run, IReadOnlyList<TeamMemberVerdict> prior, CancellationToken ct)
         {
             if (Recorded(role) is { } recorded) return recorded;
-            if (_steps.ContainsKey(Unavailable + ":" + role)) return null;
+            if (!Pending(role)) return null;
             run ??= Begin(runner, role, member, prior, ct);
             TeamMemberVerdict verdict;
             try
@@ -276,6 +283,11 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
                     throw new InvalidOperationException($"The verdict '{verdict.Outcome}' is not an allowed outcome.");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (_request.Retry is not null)
+            {
+                WriteMissing(role, member, ex);
+                return null;
+            }
             catch (Exception ex)
             {
                 Write(Unavailable + ":" + role, null, $"The {RoleName(role).Replace('-', ' ')} check by {member} was unavailable: {ex.Message}",
@@ -293,8 +305,9 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
             return verdict with { MemberId = member };
         }
 
-        /// <summary>True when a replay has neither a verdict nor an unavailable check for the role.</summary>
-        private bool Pending(string role) => Recorded(role) is null && !_steps.ContainsKey(Unavailable + ":" + role);
+        /// <summary>True when the role has no verdict and may be asked: a retried decision asks again after a missing one.</summary>
+        private bool Pending(string role) => Recorded(role) is null
+            && (_request.Retry is not null || !_steps.ContainsKey(Unavailable + ":" + role));
 
         private TeamMemberVerdict? Recorded(string role) =>
             _steps.TryGetValue(role, out var step) && step.Choice is { } choice && step.Deciders is [var decider, ..]
@@ -317,6 +330,7 @@ public sealed partial class TeamDecisionCoordinator : ITeamChatDecisionCoordinat
                         "No member above the proposer could decide. The decision goes to the owner.",
                     _ when _plan.RequireAgreement && _steps.ContainsKey(Comparison) =>
                         "The two acceptance verdicts differ. The decision goes to the owner.",
+                    _ when GivenUp => GivenUpReason,
                     _ when _plan.RequireAgreement => "Both acceptance verdicts are required. The decision goes to the owner.",
                     _ when _steps.ContainsKey(Comparison) => "No third member could settle the split. The decision goes to the owner.",
                     _ => "The deciding member was unavailable. The decision goes to the owner.",

@@ -1,6 +1,6 @@
 @let value = report();
 <app-status-indicator tone="neutral" [label]="value.state === 'stub' ? 'No model call' : value.state === 'shadow' ? 'Shadow report' : 'Published report'" />
-@if (value.reason !== 'completed') { <p>{{ value.reason === 'workspace-quota-warning' ? 'Workspace quota warning' : value.reason }}</p> }
+@if (value.reason !== 'completed') { <p>{{ reasonLabel(value.reason) }}</p> }
 @if (value.state !== 'stub') { <p class="team-report-usage">{{ value.tokensUsed | number }} tokens
   @if (value.sessionsUsed === 1) { · 1 session }
 </p> }

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed class GitWorkspaceTests : IDisposable
+public sealed partial class GitWorkspaceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "agent-runner-git-" + Guid.NewGuid().ToString("N"));
     private readonly string _origin;
@@ -198,6 +198,111 @@ public sealed class GitWorkspaceTests : IDisposable
         var recovered = await workspace.TeardownAsync("Stopped", "run_stop", retryDeadline.Token);
         Assert.True(recovered.SecuredWork);
         Assert.False(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Removal_over_its_budget_keeps_the_delivered_result_and_the_next_round_prepares(bool halfDeleted)
+    {
+        PlatformGate.LinuxOnly("a process with its cwd in the worktree holds the removal");
+        await SeedOriginAsync();
+        var logs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var workspace = new GitWorkspace(PreflightOptions(), "SLOW-REMOVAL", logs.Enqueue, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_slow", fencingToken: 23)
+        {
+            GitDeadlines = RunnerGitDeadlines.FromEnvironment() with { Removal = TimeSpan.FromMilliseconds(200) },
+        };
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "delivery.txt"), "ready");
+        using var holder = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("sleep", "60") { WorkingDirectory = workspace.RepoPath })!;
+
+        var result = await workspace.TeardownAsync("Done", "run_slow", CancellationToken.None);
+
+        Assert.NotNull(result.ResultSha);
+        Assert.NotNull(result.ImmutableResultRef);
+        Assert.Equal(result.ResultSha, (await GitAsync(_origin, "rev-parse", result.ImmutableResultRef)).StdOut);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+        var marker = await File.ReadAllTextAsync(workspace.WorktreeLeasePath + ".cleanup-pending.json");
+        Assert.Contains("\"secured\":true", marker);
+        Assert.Contains($"\"resultSha\":\"{result.ResultSha}\"", marker);
+        Assert.Contains($"\"resultRef\":\"{result.ImmutableResultRef}\"", marker);
+        Assert.Contains(logs, line => line.StartsWith("worktree-removal-deferred path=", StringComparison.Ordinal)
+            && line.Contains("runner-git-timeout", StringComparison.Ordinal));
+
+        // The rest of the run can meet the folder again, also half deleted. It
+        // must neither publish the missing files nor fail on them.
+        File.Delete(Path.Combine(workspace.RepoPath, "delivery.txt"));
+        if (halfDeleted) File.Delete(Path.Combine(workspace.RepoPath, ".git"));
+        var refs = (await GitAsync(_origin, "for-each-ref")).StdOut;
+        Assert.Equal(result, await workspace.TeardownAsync("Done", "run_slow", CancellationToken.None));
+        await workspace.RemovePersistedResultWorktreeAsync(result, CancellationToken.None);
+
+        var next = new GitWorkspace(PreflightOptions(), "SLOW-REMOVAL", logs.Enqueue, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_next", fencingToken: 24);
+        await next.PrepareAsync(CancellationToken.None);
+
+        Assert.Equal(refs, (await GitAsync(_origin, "for-each-ref")).StdOut);
+        Assert.Equal(string.Empty, (await GitAsync(next.RepoPath, "status", "--porcelain")).StdOut);
+        Assert.False(File.Exists(next.WorktreeLeasePath + ".cleanup-pending.json"));
+        Assert.DoesNotContain(logs, line => line.Contains("quarantined", StringComparison.Ordinal));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Failed_removal_after_the_handoff_acknowledgement_is_deferred()
+    {
+        PlatformGate.LinuxOnly("the runner isolates Git in a Linux process group");
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "HANDOFF-REMOVAL", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_handoff", fencingToken: 25);
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "delivery.txt"), "ready");
+        var secured = await workspace.SecureForHandoffAsync("Done", "run_handoff", CancellationToken.None);
+        Assert.False(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+        await GitAsync(workspace.SharedRepoPath, "worktree", "lock", workspace.RepoPath);
+
+        await workspace.RemovePersistedResultWorktreeAsync(secured, CancellationToken.None);
+
+        Assert.True(Directory.Exists(workspace.RepoPath));
+        Assert.Contains("\"secured\":true",
+            await File.ReadAllTextAsync(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Push_over_the_cleanup_budget_still_fails_and_names_the_known_commits(bool salvagePublished)
+    {
+        PlatformGate.LinuxOnly("the push stalls inside a local receive-pack hook");
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "SLOW-PUSH", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_slow_push", fencingToken: 26)
+        {
+            GitDeadlines = RunnerGitDeadlines.FromEnvironment() with { Cleanup = TimeSpan.FromSeconds(8) },
+        };
+        await workspace.PrepareAsync(CancellationToken.None);
+        var file = Path.Combine(workspace.RepoPath, "delivery.txt");
+        await File.WriteAllTextAsync(file, "ready");
+        await WriteHookAsync(Path.Combine(_origin, "hooks", "pre-receive"), salvagePublished
+            ? "read old new ref\ncase \"$ref\" in refs/heads/agent-studio/results/*) sleep 60 ;; esac\n"
+            : "sleep 60\n");
+
+        var failure = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_slow_push", CancellationToken.None));
+
+        Assert.Equal(RunnerGitOperation.Cleanup,
+            Assert.IsType<RunnerGitTimeoutException>(failure.InnerException).Operation);
+        var head = (await GitAsync(workspace.RepoPath, "rev-parse", "HEAD")).StdOut;
+        Assert.Equal(head, failure.LocalCommitSha);
+        Assert.Equal(salvagePublished ? head : null, failure.RemoteCommitSha);
+        Assert.Equal("ready", await File.ReadAllTextAsync(file));
+        Assert.Equal(string.Empty, (await GitAsync(workspace.RepoPath, "status", "--porcelain")).StdOut);
+        Assert.Contains("\"secured\":false",
+            await File.ReadAllTextAsync(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
     }
 
     [SkippableFact]
@@ -2163,7 +2268,9 @@ public sealed class GitWorkspaceTests : IDisposable
 
     private async Task CommitFileAsync(string repo, string path, string content, string message)
     {
-        await File.WriteAllTextAsync(Path.Combine(repo, path), content);
+        var file = Path.Combine(repo, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, content);
         await GitAsync(repo, "add", "--all");
         await GitAsync(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-m", message);

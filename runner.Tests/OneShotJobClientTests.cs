@@ -537,6 +537,7 @@ public sealed class OneShotJobClientTests
             var binary = CarStubCli.Write(directory.FullName, cli == "codex"
                 ? """
                   cat >/dev/null
+                  printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"I will answer now."}}'
                   printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
                   """
                 : """

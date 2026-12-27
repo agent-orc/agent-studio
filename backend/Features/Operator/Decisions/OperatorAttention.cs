@@ -28,7 +28,8 @@ public sealed record OperatorAttentionItem(
     internal static bool NeedsDecision(string type, IReadOnlyList<OperatorOwnerOption>? options, bool requiresApproval) =>
         type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
         or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.ElevationRateEnded or OperatorDecisionTypes.AuditAlert
-        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.ServerCheckoutDamaged or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
+        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.ServerCheckoutDamaged or OperatorDecisionTypes.BatchRecordUnreadable or OperatorDecisionTypes.ReleasePending
+        or OperatorDecisionTypes.ProviderSignInRequired or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
     internal bool RequiresPersonalApproval { get; init; }
     public bool CanDismiss { get; init; }
     /// <summary>AGT-5018: a Human review occurrence of a concept card waiting for its concept review.</summary>
@@ -37,6 +38,9 @@ public sealed record OperatorAttentionItem(
     /// <summary>AGT-5229: the kind of step a held chain head needs; null for other types.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? StepCategory { get; init; }
+    /// <summary>AGT-5389: what a pending release holds back; null for other types.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PendingRelease? PendingRelease { get; init; }
 }
 
 /// <summary>
@@ -84,6 +88,11 @@ public static class OperatorAttention
                 RequiresPersonalApproval = fact.RequiresPersonalApproval,
                 ConceptReview = board?.IsConceptReview(fact) == true,
                 StepCategory = fact.StepCategory,
+                PendingRelease = fact.PendingRelease is { } release ? release with
+                {
+                    WaitingCards = release.WaitingCards
+                        .Where(card => reader.Unrestricted || reader.AllowsProject(card.Project)).ToArray(),
+                } : null,
             })
             .ToArray();
         return new OperatorAttentionResponse(items, items.Length);

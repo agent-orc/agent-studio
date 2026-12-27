@@ -76,7 +76,7 @@ test('shows the Increment 3 sidebar, header and footer and none of the retired c
   await expect(page.getByTestId('studio-titlebar')).toBeVisible();
   await expect(page.getByTestId('studio-global-search-trigger')).toBeVisible();
   await expect(page.getByTestId('studio-project-picker-trigger')).toBeVisible();
-  await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible();
+  await expect(page.getByTestId('studio-titlebar-account')).toBeVisible();
   await expect(page.getByTestId('studio-statusbar')).toBeVisible();
   await expect(page.getByTestId('status-bar')).toBeVisible();
 

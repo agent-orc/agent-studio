@@ -67,6 +67,13 @@ public record QuotaSnapshot
     /// still describe the last good reading.
     /// </summary>
     public DateTime? ProbeFailedAt { get; init; }
+    /// <summary>
+    /// Why the most recent host probe failed. Unlike <see cref="Error"/> it does
+    /// not invalidate the last good reading this snapshot describes.
+    /// </summary>
+    public string? ProbeError { get; init; }
+    /// <summary>Execution host whose probe failed at <see cref="ProbeFailedAt"/>, when known.</summary>
+    public string? ProbeFailedHostId { get; init; }
     /// <summary>"Pro" / "Pro+" / "Plus" / "Free" — null when unknown.</summary>
     public string? Plan { get; init; }
     public List<QuotaWindow> Windows { get; init; } = [];

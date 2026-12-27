@@ -54,6 +54,7 @@ public sealed class StallInterventionService(
         effect.ReleaseClearedReroutes(cases.All(root).Where(item => item.Subject is not null
             && StallInterventionFactsBuilder.IsOpen(item)).Select(item => item.Subject!).ToHashSet(StringComparer.Ordinal));
         effect.SupersedeRecoveredProposals(cases.All(root));
+        effect.ReconcileSignInRequests(refresh: options.Enabled);
         if (!options.Enabled) return new(0, 0, 0, 0, "disabled");
         // Replay an already-authorized application through its existing fences.
         orchestration?.ReapplyOverdueApplications(ct);
@@ -69,6 +70,15 @@ public sealed class StallInterventionService(
             && StallKinds.Priority(StallInterventionFactsBuilder.KindOf(item)) >= 0).ToArray();
         var subjects = new HashSet<string>(StringComparer.Ordinal);
         var counts = new PassCounts();
+
+        // AGT-5480: read from the machines' reports, not from a Watcher case,
+        // so the Owner is asked within one pass of the confirmation.
+        foreach (var request in facts.MissingSignIns(store.All(), options, now))
+        {
+            if (!subjects.Add(request.Subject)) continue;
+            counts.Add(await IsolatedAsync(request.Subject, () => DecideAsync(QuotaProbeSignalProbe.WorkspaceProject,
+                request, $"sign-in:{request.Subject}", now, ct)));
+        }
 
         foreach (var record in store.All().Where(item => item.Status == StallInterventionStatuses.Applied
             && item.FollowUpDueUtc <= now).OrderBy(item => item.FollowUpDueUtc).ToArray())

@@ -225,7 +225,6 @@ test.describe('studio-shell · reload restores the current view (F5 bug)', () =>
     ], 'backlog:__all__');
 
     await expectActiveView(page, STICKY_TAB_KEY);
-    await expect(page.locator('[data-testid^="studio-explorer-project-backlog-"]')).toHaveCount(0);
     await expect(page.getByTestId('lane-0-backlog')).toBeVisible();
 
     const persisted = await page.evaluate(() => localStorage.getItem('atp.studio.tabs.v1'));

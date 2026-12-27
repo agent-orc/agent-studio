@@ -116,13 +116,10 @@ test('Overview, Taskboard and Projects show the same open cards, and every total
   const projectTotal = Number(await page.getByTestId('work-projects').getByTestId('work-project-total-open').innerText());
   expect(total(projectRows)).toBe(projectTotal);
   expect(projectTotal).toBe(board.total);
-  await page.getByTestId('work-project-lanes-toggle').click();
-  const laneTotals = page.getByTestId('work-projects').getByTestId('work-project-total-lane');
-  await expect(laneTotals.first()).toBeVisible();
-  expect(total(await numbers(laneTotals))).toBe(projectTotal);
-  await page.getByTestId('work-project-lanes-toggle').click();
-  // The directory with its commands stays below the list.
-  await expect(page.getByTestId('studio-projects')).toBeVisible();
+  // AGT-5388: the portfolio table is the whole page; the lane breakdown and
+  // the workspace directory below it were removed.
+  await expect(page.getByRole('heading', { name: 'Lane counts by project' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Workspaces and destinations' })).toHaveCount(0);
 
   // A row opens the existing project hub.
   await page.getByTestId('work-projects').getByTestId('work-project-open').first().click();

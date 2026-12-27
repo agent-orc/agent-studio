@@ -147,12 +147,18 @@ public sealed partial class TeamMemberSchedulingService
         {
             if (GoalOccurrence.IsGoal(trigger.Type))
             {
-                var prior = (goalHistory ?? history).Where(row => GoalOccurrence.Target(row) == trigger.Ref && row.WakeCause == trigger.Type).ToArray();
+                var sessions = (goalHistory ?? history).Where(row => GoalOccurrence.Target(row) == trigger.Ref && row.WakeCause == trigger.Type).ToArray();
+                // A session that ended because the lead changed does not hold back the current lead.
+                var prior = sessions.Where(row => row.Reason != TeamMemberClaimSkip.GoalLeadChanged).ToArray();
                 if (prior.Any(row => row.WindowEndUtc >= trigger.At) ||
                     trigger.Type == GoalOccurrence.Event && prior.Any(row => (row.FinishedAtUtc ?? row.ClaimedAtUtc ?? row.CreatedAtUtc) > now.AddHours(-1) ||
                         row.State == TeamMemberOccurrenceStates.Waiting && row.WindowEndUtc.AddDays(7) > now)) continue;
                 var key = GoalOccurrence.Key(Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, trigger.At, activation.DescriptorRevision),
                     trigger.Type, trigger.Ref);
+                // A member that leads the goal again needs a key of its own beside the ended session.
+                var ended = sessions.Count(row => row.Reason == TeamMemberClaimSkip.GoalLeadChanged
+                    && row.WindowEndUtc == trigger.At && Owns(activation, row));
+                if (ended > 0) key += "|lead-" + ended;
                 wakes.Add(new(trigger.At, trigger.Type, [trigger.Ref], key));
             }
             else if (trigger.Type == ManualRunTrigger)

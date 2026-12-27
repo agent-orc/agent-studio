@@ -1,0 +1,83 @@
+<div class="m-page" data-testid="mobile-page-read">
+  <header class="m-head">
+    <div>
+      <h1 class="m-title" data-testid="mobile-page-title">Read</h1>
+      @if (lead(); as lead) { <p class="m-lead">{{ lead }}</p> }
+    </div>
+    @if (menu; as menu) {
+      <button type="button" class="m-icon-button" aria-label="More" aria-haspopup="dialog" data-testid="mobile-menu-button"
+              (click)="menu.open()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="m-icon-dots" d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+      </button>
+    }
+  </header>
+  @if (store.state() !== 'ready') {
+    @switch (store.state()) {
+      @case ('denied') { <app-mobile-state kind="empty" message="Your account may not read documents." /> }
+      @case ('loading') { <app-mobile-state kind="loading" /> }
+      @case ('offline') { <app-mobile-state kind="offline" (retry)="store.refresh()" /> }
+      @default { <app-mobile-state kind="error" message="The documents could not be loaded." (retry)="store.refresh()" /> }
+    }
+  } @else {
+    <label class="m-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M16 16l4.5 4.5" /></svg>
+      <input type="search" class="read-search" placeholder="Search documents" aria-label="Search documents" autocomplete="off"
+             enterkeyhint="search" data-testid="read-search" [value]="query()" (input)="query.set($any($event.target).value)" />
+    </label>
+    @if (query().trim()) {
+      @let found = results();
+      @if (found.items.length) {
+        <div class="m-list" data-testid="read-results">
+          @for (item of found.items; track key(item)) {
+            <ng-container *ngTemplateOutlet="row; context: { $implicit: item, compact: false }" />
+          }
+        </div>
+        @if (found.more) { <p class="m-meta">There are more documents. Add a word to find fewer.</p> }
+      } @else {
+        <app-mobile-state kind="empty" message="No document has these words in its title or its first sentence." />
+      }
+    } @else {
+      @if (overview().continued; as continued) {
+        <a class="m-card m-card--accent read-link" data-testid="read-continue" [href]="href(continued.item)" (click)="open($event, continued.item)">
+          <p class="m-meta">Continue reading</p>
+          <h2>{{ continued.item.title }}</h2>
+          <div class="m-bar" aria-hidden="true"><i [style.width.%]="continued.progress * 100"></i></div>
+          <p class="m-meta">{{ continuedMeta(continued) }}</p>
+        </a>
+      }
+      @for (section of overview().sections; track section.id) {
+        <h2 class="m-section">{{ section.title }}</h2>
+        <div class="m-list" [attr.data-testid]="'read-section-' + section.id">
+          @for (item of visible(section); track key(item)) {
+            <ng-container *ngTemplateOutlet="row; context: { $implicit: item, compact: section.compact }" />
+          }
+          @if (section.items.length > visible(section).length) {
+            <button type="button" class="m-row read-all" [attr.data-testid]="'read-all-' + section.id" (click)="showAll(section.id)">
+              Show all {{ section.items.length }}
+            </button>
+          }
+        </div>
+      } @empty {
+        @if (!overview().continued) { <app-mobile-state kind="empty" message="There are no documents yet." /> }
+      }
+      @if (store.extrasFailed()) {
+        <p class="m-meta" role="status" data-testid="read-extras-failed">Some release pages and reports could not be loaded.</p>
+      }
+    }
+  }
+</div>
+
+<ng-template #row let-item let-compact="compact">
+  <a class="m-row read-link" data-testid="read-row" [href]="href(item)" (click)="open($event, item)">
+    <div>
+      <h3>{{ item.title }}</h3>
+      @if (compact) {
+        <p>{{ meta(item) }}</p>
+      } @else {
+        @if (item.sentence) { <p class="m-clamp">{{ item.sentence }}</p> }
+        <p class="m-meta">{{ meta(item) }}</p>
+      }
+    </div>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+  </a>
+</ng-template>

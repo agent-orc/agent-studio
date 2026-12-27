@@ -52,7 +52,7 @@ public sealed class CardWritingGuideTests : IDisposable
             < launch.LaunchPrompt.IndexOf("#### Studio specifics", StringComparison.Ordinal));
         var receipts = launch.Report.RuleBlocks.Where(rule => rule.Id == CardWritingGuide.Id).ToArray();
         Assert.Equal(2, receipts.Length);
-        Assert.Equal(("1.0.0+project.1.2.0", "platform-default", "included"),
+        Assert.Equal(("1.1.0+project.1.2.0", "platform-default", "included"),
             (receipts[0].Version, receipts[0].Source, receipts[0].Decision));
         Assert.Equal(("1.2.0", "project", "included", PromptRuleCatalogue.ProjectAddition),
             (receipts[1].Version, receipts[1].Source, receipts[1].Decision, receipts[1].Reason));
@@ -66,7 +66,7 @@ public sealed class CardWritingGuideTests : IDisposable
     public void Read_returns_the_default_alone_and_with_the_addition_and_tracks_changes()
     {
         var platform = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
-        Assert.Equal(("1.0.0", "1.0.0", null, null),
+        Assert.Equal(("1.1.0", "1.1.0", null, null),
             (platform.Version, platform.PlatformVersion, platform.ProjectVersion, platform.ProjectSourcePath));
         Assert.Equal("Writing a card", platform.Heading);
         Assert.Contains("#### Rules", platform.Markdown);
@@ -76,7 +76,7 @@ public sealed class CardWritingGuideTests : IDisposable
 
         WriteAddition("1.0.0", "Name the Studio area of every slice.");
         var first = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
-        Assert.Equal(("1.0.0+project.1.0.0", "1.0.0", ".agent-studio/prompt-rules/card-writing-guide.md"),
+        Assert.Equal(("1.1.0+project.1.0.0", "1.0.0", ".agent-studio/prompt-rules/card-writing-guide.md"),
             (first.Version, first.ProjectVersion, first.ProjectSourcePath));
         Assert.StartsWith(platform.Markdown, first.Markdown, StringComparison.Ordinal);
         Assert.EndsWith("Name the Studio area of every slice.", first.Markdown, StringComparison.Ordinal);
@@ -84,7 +84,7 @@ public sealed class CardWritingGuideTests : IDisposable
 
         WriteAddition("1.1.0", "Name the Studio area and the owning team member of every slice.");
         var second = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
-        Assert.Equal("1.0.0+project.1.1.0", second.Version);
+        Assert.Equal("1.1.0+project.1.1.0", second.Version);
         Assert.NotEqual(first.Hash, second.Hash);
         Assert.Equal(second.Hash, CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository)).Hash);
     }
@@ -98,7 +98,7 @@ public sealed class CardWritingGuideTests : IDisposable
             "---\n{\"schemaVersion\":1,\"id\":\"card-writing-guide\",\"version\":\"1.0.0\",\"heading\":\"Replace\"}\n---\nReplaced.\n");
 
         var guide = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
-        Assert.Equal("1.0.0", guide.Version);
+        Assert.Equal("1.1.0", guide.Version);
         Assert.DoesNotContain("Replaced.", guide.Markdown);
         Assert.Contains(guide.Warnings, warning => warning.Code == "invalid-project-rule");
 
@@ -117,7 +117,7 @@ public sealed class CardWritingGuideTests : IDisposable
         Assert.Equal(1, Count(launch.LaunchPrompt, Heading));
         Assert.DoesNotContain(new string('x', 100), launch.LaunchPrompt);
         Assert.Contains(launch.Report.RuleBlocks, rule => rule is
-            { Id: CardWritingGuide.Id, Source: "platform-default", Version: "1.0.0", Decision: "included" });
+            { Id: CardWritingGuide.Id, Source: "platform-default", Version: "1.1.0", Decision: "included" });
         Assert.Contains(launch.Report.RuleBlocks, rule => rule is
             { Id: CardWritingGuide.Id, Source: "project", Decision: "skipped", Reason: "rule-character-limit" });
         Assert.Contains(launch.Report.RuleWarnings, warning => warning is
@@ -132,6 +132,8 @@ public sealed class CardWritingGuideTests : IDisposable
         var rendered = CardWritingGuide.Render(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
         Assert.Equal(1, Count(rendered, Heading));
         Assert.Contains("Name the Studio area of every slice.", rendered);
+        Assert.Contains("shortVersion", rendered);
+        Assert.Contains("280 characters", rendered);
         // Coding-only and launch-only rules do not declare the author role.
         Assert.DoesNotContain("### Waiting for builds and tests", rendered);
     }
@@ -160,11 +162,11 @@ public sealed class CardWritingGuideTests : IDisposable
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
 
         var platform = await client.GetFromJsonAsync<CardWritingGuideResponse>("/api/projects/Demo/card-writing-guide");
-        Assert.Equal(("1.0.0", null), (platform!.Version, platform.ProjectVersion));
+        Assert.Equal(("1.1.0", null), (platform!.Version, platform.ProjectVersion));
 
         WriteAddition("2.0.0", "Name the Studio area of every slice.");
         var extended = await client.GetFromJsonAsync<CardWritingGuideResponse>("/api/projects/Demo/card-writing-guide");
-        Assert.Equal(("1.0.0+project.2.0.0", "2.0.0"), (extended!.Version, extended.ProjectVersion));
+        Assert.Equal(("1.1.0+project.2.0.0", "2.0.0"), (extended!.Version, extended.ProjectVersion));
         Assert.NotEqual(platform.Hash, extended.Hash);
         Assert.EndsWith("Name the Studio area of every slice.", extended.Markdown, StringComparison.Ordinal);
 
