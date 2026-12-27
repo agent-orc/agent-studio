@@ -63,7 +63,12 @@ role images on execution hosts. Both adapters in `agent-host` can claim one quot
 probe lease per provider subscription from the Task Server. It reads Claude
 `/usage` and Codex `/status` under its own service account and reports parsed
 windows only. A successful reading counts as fresh for admission for 600 seconds
-from its observation by default. Other hosts with a healthy sign-in take over
+from its observation by default, and for 2,700 seconds when every window reports
+a percentage below 70. A failed probe leaves that reading valid until its own
+end; `GET /api/v1/quota/readings` reports the failed try in `probeFailedAt`,
+`probeError` and `probeFailedHostId`, and `error` is set only without a good
+reading. The host logs one line per successful reading, for example
+`host quota claude (CLI 2.1.354): week 12 %, five hours 31 %`. Other hosts with a healthy sign-in take over
 when the lease expires or a probe fails.
 Gate, post, and integration role images do not need this change.
 
