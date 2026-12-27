@@ -104,7 +104,8 @@ test('idle ledger remains current while partial coverage names missing prices an
   await dismissDevErrorDialog(page);
   const cost = page.getByTestId('footer-usage-cost');
   await expect(cost).toHaveAttribute('data-state', 'partial');
-  await expect(cost).toContainText('Partial');
+  await expect(cost).toHaveText(/^\s*Today \$12\.48\s*$/);
+  await expect(page.getByTestId('status-bar-stale')).toHaveAccessibleName(/costs|price/);
   await expect(cost).not.toContainText('old');
   await expect(cost).toHaveAttribute('title', /Demo Platform: unknown-model.*Missing Source/);
   for (const theme of ['dark', 'light'] as const) {
@@ -399,7 +400,7 @@ test('failed subscriptions retain their values and shared detail navigates each 
   await expect(unavailable).toContainText('age unknown');
   await expect(unavailable).not.toContainText('35%');
   await expect(entries.locator('strong')).toHaveText([
-    'Claude · local ', 'Claude · subscription aaaaaaaa… ', 'Claude · subscription bbbbbbbb… ',
+    'Claude 1 ', 'Claude 2 ', 'Claude 3 ',
   ]);
   const triggerKeys = await entries.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-usage-trigger')));
   expect(new Set(triggerKeys).size).toBe(3);

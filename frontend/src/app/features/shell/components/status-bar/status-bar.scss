@@ -234,7 +234,8 @@ app-status-bar {
   white-space: normal;
   line-height: 1.4;
 
-  h2 { margin: 0 0 var(--studio-spacing-2); font-size: var(--studio-font-size-sm); }
+  p { margin: 0; }
+  h2 { margin: var(--studio-spacing-2) 0; font-size: var(--studio-font-size-sm); }
   ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
   strong { color: var(--studio-text-primary); }
 }
