@@ -2,6 +2,22 @@
   <div class="m-menu" data-testid="mobile-menu">
     <h2 class="m-menu__title">Agent Studio</h2>
     @if (account(); as account) { <p class="m-meta">Signed in as {{ account }}</p> }
+    @if (install.offered()) {
+      <section class="m-card m-card--accent" data-testid="mobile-install">
+        <h2>Add to home screen</h2>
+        @if (install.canPrompt()) {
+          <p>Open Agent Studio like an app, also without a connection.</p>
+          <button type="button" class="btn" data-testid="mobile-install-prompt" (click)="install.prompt()">Add</button>
+        } @else {
+          @if (install.platform !== 'android') {
+            <p data-testid="mobile-install-iphone"><b>iPhone:</b> Tap Share in Safari, then “Add to Home Screen”, then “Add”.</p>
+          }
+          @if (install.platform !== 'iphone') {
+            <p data-testid="mobile-install-android"><b>Android:</b> Open the browser menu with the three dots, then tap “Add to Home screen”.</p>
+          }
+        }
+      </section>
+    }
     <div class="m-menu__group">
       <span class="m-section">Theme</span>
       <div class="m-segments">
@@ -16,9 +32,15 @@
           @if (app.state === 'experiment') { <app-status-indicator tone="info" label="Experiment" [compact]="true" /> }
         </button>
       }
-      <button type="button" class="btn" data-testid="mobile-open-full-studio" (click)="openFullStudio()">Open the full Studio</button>
+      <button type="button" class="btn" data-testid="mobile-open-full-studio" [disabled]="offline()" (click)="openFullStudio()">Open the full Studio</button>
       @if (signedIn()) {
-        <button type="button" class="btn btn--ghost" data-testid="mobile-sign-out" (click)="signOut()">Sign out</button>
+        <button type="button" class="btn btn--ghost" data-testid="mobile-sign-out" [disabled]="offline() || signingOut()"
+                (click)="signOut()">Sign out</button>
+      }
+      @if (offline()) {
+        <p class="m-meta" data-testid="mobile-menu-offline">You are offline. {{ signedIn() ? 'Both need' : 'The full Studio needs' }} a connection.</p>
+      } @else if (signOutFailed()) {
+        <p role="alert" data-testid="mobile-sign-out-failed">You are still signed in. Please try again.</p>
       }
     </div>
   </div>

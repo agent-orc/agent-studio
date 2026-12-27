@@ -149,6 +149,34 @@ that is already allowed to edit that project's checkout.
   down browser polling and SignalR before returning to the login gate.
   Bootstrap, invitation acceptance, and login record the resolved client address
   and a bounded browser device label on every new session.
+- Browser storage never holds a password, a session cookie, or a CSRF value.
+  The phone view keeps a copy of what the person last saw in IndexedDB
+  (`atp.studio.mobile.copy`): the open questions, the document list, the Now
+  page, the last ten opened documents, and answers that were not sent. It
+  exists so the phone app opens at once and can be read without a connection.
+  The copy belongs to one person:
+  - It carries the person's ID, the last access status, and a SHA-256 digest of
+    the CSRF cookie, which recognizes the session without storing its proof.
+    The app opens the copy before the server answers only if the browser still
+    holds the same session and the server confirmed the person in the last seven
+    days, the default absolute session limit. The standalone Task Server's CSRF
+    cookie ends with the browser, so there a missing cookie is accepted.
+  - Signing out, a refused or expired session, and another person's sign-in
+    delete the whole copy. The reason: a phone is shared, lost, or signed out
+    from the desktop, and the next person must not read the first person's
+    questions and documents. Every read and write checks the owner in the same
+    transaction, so an answer that arrives after the sign-out is not stored.
+  - A device without a connection cannot learn that its session was revoked. It
+    shows the copy until it reaches the server or the seven days are over. The
+    copy is not encrypted beyond what the device does, so use a screen lock.
+  - The service worker stores only the program files. It must not cache `/api`
+    answers: its cache is keyed by address, not by person, and a sign-out
+    does not empty it.
+  - In local storage, `atp.studio.person` names the owner of the reading marks
+    (`atp.studio.mobile.reading.v1`) and of unsent Dossier answers
+    (`atp.workbench-decision-drafts.v1`). Signing out and another person's
+    sign-in delete all three; an expired session keeps them for the same person.
+    Theme, view choice, and visit count describe the device and stay.
 - Owner, Admin, Developer, Approver, and Viewer must enroll an authenticator or a
   WebAuthn passkey. Their permissions include run operation, deployment or
   approval, secrets, or access; Viewer holds `secrets.read` for metadata. An
@@ -171,6 +199,16 @@ that is already allowed to edit that project's checkout.
   Disabling a person asks for confirmation and revokes open sessions immediately.
   A correct-password sign-in to a disabled account explains its state. A signed-in
   person with no project access sees a single instruction to ask the owner.
+- The project setting **Release finished cards after a green deploy**
+  (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
+  person's release decision, so only an active Owner's Studio session changes
+  it, and every change in either direction consumes one fresh step-up. A
+  project maintainer, an operator agent and every API token are refused with
+  403 `owner-required` or a permission error; an Owner without a step-up gets
+  403 `step-up-required`. The IAM audit records each change as
+  `project.green-deploy-release.set`. The
+  [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
+  describes what the setting releases.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered

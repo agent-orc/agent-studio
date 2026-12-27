@@ -2324,6 +2324,10 @@ public static class V1ReviewPlaneEndpoints
                     request,
                     integrationDecision.BuildTestGate,
                     receivedAt);
+                // AGT-5487: a person took the card out before the publication. The
+                // passed review and the pending settlement stay as they are, so
+                // the delivery integrates without a new review when it returns.
+                var withdrawn = false;
                 if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
                 {
                     var projectSettings = settings.Get(task.ProjectName);
@@ -2389,15 +2393,23 @@ public static class V1ReviewPlaneEndpoints
                         // published merge is recorded as such, and the lane move below
                         // is what a successor still refuses.
                         var integrated = await remoteIntegration.EnqueueAsync(integrationRequest).ConfigureAwait(false);
-                        integrationOutcome = integrated.Outcome.ToString();
-                        integrationParkReason = RemoteDeliveryParkReason.For(integrated);
-                        deliverySettlement = AdvanceDeliverySettlement(
-                            task.FolderPath,
-                            deliverySettlement!,
-                            RemoteDeliverySettlementStage.IntegrationSettled,
-                            integrationOutcome,
-                            integrationParkReason,
-                            logger);
+                        withdrawn = integrated.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane;
+                        if (withdrawn)
+                        {
+                            task = FindTask(scanner, settled.ReviewAttempt.TaskKey) ?? task;
+                        }
+                        else
+                        {
+                            integrationOutcome = integrated.Outcome.ToString();
+                            integrationParkReason = RemoteDeliveryParkReason.For(integrated);
+                            deliverySettlement = AdvanceDeliverySettlement(
+                                task.FolderPath,
+                                deliverySettlement!,
+                                RemoteDeliverySettlementStage.IntegrationSettled,
+                                integrationOutcome,
+                                integrationParkReason,
+                                logger);
+                        }
                         if (deliverySettlement is null)
                             return Results.Json(new Contract.ApiError("review-settlement-repair-required",
                                 "The delivery settlement changed or could not be persisted. Recovery will reconcile it."),
@@ -2459,7 +2471,8 @@ public static class V1ReviewPlaneEndpoints
                     }
                 }
 
-                if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
+                if (!withdrawn
+                    && string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
                     && !(EngineDecisionWaitMarker.Read(task.FolderPath) is { } waitingRunId
                         && orchestration.GetOccurrence(waitingRunId)?.Run.CurrentStage
                             == Contract.OrchestrationStage.ReviewInputDecision))
@@ -2772,6 +2785,8 @@ public static class V1ReviewPlaneEndpoints
                     ? Contract.ReviewLibraryStepPolicy.RequiredCapabilities(plan)
                     : [],
                 TestLevel = review.Subject.Plan?.TestLevel,
+                DeferredBuildCommands = review.Subject.Plan?.SuiteSelection?.OmittedBuilds?
+                    .Where(build => build.RunsAtIntegration).Select(build => build.Command).ToArray() ?? [],
                 BuildTestGate = buildTestGate switch
                 {
                     RemoteBuildTestGateClass.Passed => ReviewBuildTestGateClasses.Passed,
@@ -3380,7 +3395,9 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string>? changedFiles = null,
         VerifyPlan? verifyOverride = null,
         IReadOnlyList<string>? dotNetReviewReasons = null,
-        VerifyPlan? declaredOverride = null)
+        VerifyPlan? declaredOverride = null,
+        BuildCommandScope? buildScope = null,
+        bool integrationRunsReleaseCheck = false)
     {
         var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
@@ -3405,6 +3422,14 @@ public static class V1ReviewPlaneEndpoints
                 Commands = verify.Commands.Take(firstTest).Concat(guards)
                     .Concat(verify.Commands.Skip(firstTest)).ToArray(),
             };
+        }
+        // Last, because the guards above can add a test that reads the solution build.
+        IReadOnlyList<Contract.ReviewOmittedBuildDto> omittedBuilds = [];
+        if (buildScope is not null)
+        {
+            var (kept, omitted) = buildScope.ForReview(declared, verify.Commands, integrationRunsReleaseCheck);
+            verify = verify with { Commands = kept };
+            omittedBuilds = omitted;
         }
         var preparationPlan = GatePreparationPlanner.PlanWithSkips(
                 repositoryPath ?? string.Empty,
@@ -3523,9 +3548,13 @@ public static class V1ReviewPlaneEndpoints
             BuildProfileFingerprint: BuildProfileValidationFingerprint.Create(profile),
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
-            SuiteSelection = suiteAudit is null ? null : new Contract.ReviewSuiteSelectionDto(
+            SuiteSelection = suiteAudit is null
+                ? omittedBuilds.Count == 0 ? null
+                    : new Contract.ReviewSuiteSelectionDto([], [], []) { OmittedBuilds = omittedBuilds }
+                : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
                 {
+                    OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
                     SuiteCommands = suiteAudit.SuiteCommands,
                     SuiteSteps = suiteAudit.SuiteCommands.Where(suite => commands.Any(command =>
                         command.Arguments.Contains(suite.Value)))

@@ -148,6 +148,55 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         }
     }
 
+    // AGT-5515: a refused card gets another route and the next claim of the same host takes it.
+    [Theory]
+    [InlineData("route", "preference", CliTypes.Codex, ModelIds.Gpt6Sol)]
+    [InlineData("model", "preference", CliTypes.Claude, ModelIds.ClaudeOpus5)]
+    [InlineData("cli-type", "preference", CliTypes.Codex, ModelIds.Gpt62Sol)]
+    // The planner turns the same refusal of a hard pin into a wait of the provider.
+    [InlineData("model", "hard", CliTypes.Claude, ModelIds.ClaudeOpus5)]
+    public async Task Route_change_clears_the_model_refusal_and_the_next_claim_takes_the_card(
+        string endpoint, string pinMode, string expectedCli, string expectedModel)
+    {
+        const string taskKey = "AGT-REFUSED-ROUTE";
+        SeedTask(TaskStates.Ready, taskKey, "Refused route", "Do the configured thing.",
+            cliType: CliTypes.Claude, model: ModelIds.ClaudeHaiku55, thinkingLevel: "low", pinMode: pinMode);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/refused-route.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+
+        var refused = await client.ClaimAsync(new RClaim(RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: "refused-route"), CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, refused.Status);
+        var refusal = scanner.FindJob(taskKey, _watchPath)!.RemoteDispatchRejection;
+        if (pinMode == "hard")
+            Assert.Equal((RemoteDispatchRejection.QuotaAdmissionCode, CliTypes.Claude), (refusal?.Code, refusal?.QuotaCliType));
+        else
+            Assert.Equal(("host-model-unavailable", Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeHaiku55)),
+                (refusal?.Code, refusal?.Capability));
+
+        object body = endpoint switch
+        {
+            "model" => new { model = expectedModel },
+            "cli-type" => new { cliType = expectedCli },
+            _ => new { cliType = expectedCli, model = expectedModel, thinkingLevel = "medium" },
+        };
+        using var changed = await http.PutAsJsonAsync($"/api/tasks/{taskKey}/{endpoint}", body);
+        changed.EnsureSuccessStatusCode();
+        Assert.Null(scanner.FindJob(taskKey, _watchPath)!.RemoteDispatchRejection);
+        Assert.Null(RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, taskKey)));
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner", IdempotencyKey: $"rerouted-{endpoint}"));
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(expectedCli, claim.RunSpec?.CliType);
+        Assert.Equal(expectedModel, claim.RunSpec?.Model);
+    }
+
     private const string ProjectName = "quota-fallback-cross-path";
     private const string RunnerId = "quota-fallback-runner";
 

@@ -161,6 +161,9 @@ public abstract partial class BatchGatePilotServiceTests
 
     private protected sealed record SeededMember(string Key, string RunAttemptId, string ReviewAttemptId, string ResultSha);
 
+    /// <summary>Where <see cref="SeedMember"/> stores a card: its lane folder, or the flat store in an override.</summary>
+    private protected virtual string SeedFolder(string state, string key) => Path.Combine(_watchPath, state, key);
+
     private protected SeededMember SeedMember(WebApplicationFactory<Program> factory, string key,
         string changedFile, bool settleReview = true, string? parentSha = null,
         bool deferredPlan = true, string? taskId = null,
@@ -213,7 +216,7 @@ public abstract partial class BatchGatePilotServiceTests
         Assert.True(settledRun.Accepted, settledRun.Message);
         // The card carries what a remote completion records: the attributed
         // result commit and the card-local review subject.
-        var folder = Path.Combine(_watchPath, initialState, key);
+        var folder = SeedFolder(initialState, key);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {

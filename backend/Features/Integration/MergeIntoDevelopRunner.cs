@@ -103,6 +103,9 @@ public sealed partial class MergeIntoDevelopRunner
         public RejectedPushReplayGate? Approval { get; set; }
     }
     private readonly AsyncLocal<bool> _holdsBatchReservation = new();
+    // AGT-5487: the queued delivery this flow integrates; null for every merge outside the integration queue.
+    private readonly AsyncLocal<RemoteDeliveryIntegrationRequest?> _queuedDelivery = new();
+    private readonly DeliveryLaneRule? _laneRule;
     private readonly SteeringDeliveryScope? _steeringScope;
     private string? _integrationGateHolder;
 
@@ -163,6 +166,8 @@ public sealed partial class MergeIntoDevelopRunner
         _taskMutations = taskMutations;
         _taskScanner = taskScanner;
         _taskStates = taskStates;
+        _laneRule = taskScanner is null || timeline is null ? null
+            : new DeliveryLaneRule(taskScanner, timeline, taskStates);
         _failureInterventions = failureInterventions;
         _gitStateIndex = gitStateIndex;
         _acceptanceRail = acceptanceRail;
@@ -292,6 +297,7 @@ public sealed partial class MergeIntoDevelopRunner
         // between merge and gate/rollback. The accepted lane and pipeline facts
         // still recover queued work that has not entered this boundary.
         Interlocked.Increment(ref _mergeGateUsers);
+        _queuedDelivery.Value = handoffDelivery;
         try
         {
             await WaitForHostGitCredentialsAsync(project, jobId, ct).ConfigureAwait(false);
@@ -1018,16 +1024,26 @@ public sealed partial class MergeIntoDevelopRunner
                 }
             }
 
+            // AGT-5487: a card that left its lane while the gate ran is not
+            // published, whatever the verdict was. The fence asks once more
+            // directly before the push.
+            var publishes = pushBranch is not null || result.Outcome.IsFreshMerge();
+            var leftLane = publishes && LeftDeliveryLane(handoffDelivery);
             // Recheck inside the publication fence as well: acceptance can win
             // after the gate returns but before the fence enqueues its push.
-            var staleGateResult = HasSupersededGateResult();
-            if (!staleGateResult && publicationFence is not null
+            var staleGateResult = !leftLane && HasSupersededGateResult();
+            if (!leftLane && !staleGateResult && publicationFence is not null
                 && (pushBranch is not null || result.Outcome.IsSuccessfulIntegration()))
             {
                 var admittedPushBranch = pushBranch;
                 var admittedPushSha = approvedPushSha;
                 if (!publicationFence(() =>
                     {
+                        if (publishes && LeftDeliveryLane(handoffDelivery))
+                        {
+                            leftLane = true;
+                            return;
+                        }
                         if (HasSupersededGateResult(useFetchedTrackingRef: true))
                         {
                             staleGateResult = true;
@@ -1038,6 +1054,14 @@ public sealed partial class MergeIntoDevelopRunner
                             if (!SaveConflictApproval(admittedPushBranch, admittedPushSha))
                             {
                                 conflictApprovalRefused = true;
+                                return;
+                            }
+                            // The start is recorded under the lane mutex, so a
+                            // move either stops this push or is told about it.
+                            if (handoffDelivery is not null
+                                && _laneRule?.TryStartPublication(handoffDelivery, admittedPushSha) == false)
+                            {
+                                leftLane = true;
                                 return;
                             }
                             if (PublishInline(admittedPushBranch))
@@ -1058,6 +1082,21 @@ public sealed partial class MergeIntoDevelopRunner
                     preDevelopResult = null;
                 }
                 pushDecidedByFence = true;
+            }
+            if (leftLane)
+            {
+                var rollback = RollBackSupersededPublication(repoRoot, fenceAnchors, out var clean,
+                    preservePublishedCommits: true, refusal: CardLeftLaneRefusal);
+                if (clean)
+                    SettleGateHandoff(custodyFolder, custody, refMutationLease, AcceptedIntegrationFailureCodes.CardLeftLane);
+                return await ConcludeAsync(
+                    project, jobId, conclusionFolderPath, watchPath, taskBranch, branch, strategy,
+                    rollback with
+                    {
+                        FailureCode = clean ? AcceptedIntegrationFailureCodes.CardLeftLane
+                            : AcceptedIntegrationFailureCodes.IntegrationError,
+                    },
+                    null, null, startedAt, ct).ConfigureAwait(false);
             }
             if (staleGateResult)
             {
@@ -1353,6 +1392,12 @@ public sealed partial class MergeIntoDevelopRunner
         }
     }
 
+    private const string CardLeftLaneRefusal =
+        AcceptedIntegrationFailureCodes.CardLeftLane + ": the card left the lane its delivery is owed in";
+
+    private bool LeftDeliveryLane(RemoteDeliveryIntegrationRequest? queued)
+        => queued is not null && _laneRule?.HoldsLane(queued) == false;
+
     /// <summary>Delivery label for a log line written before the delivery ref was resolved.</summary>
     private const string UnresolvedDelivery = "unresolved";
 
@@ -1393,6 +1438,22 @@ public sealed partial class MergeIntoDevelopRunner
     {
         if (result.Outcome == MergeIntoIntegrationOutcome.Error && string.IsNullOrWhiteSpace(result.FailureCode))
             result = result with { FailureCode = AcceptedIntegrationFailureCodes.For(result) };
+
+        // AGT-5487: nothing a merge attempt found out about a delivery is a
+        // failure once a person took its card out of the lane. Only a rollback
+        // that needs a person stays one, because the branch is still dirty.
+        if (!result.Outcome.IsSuccessfulIntegration() && _queuedDelivery.Value is { } queued
+            && result.FailureCode != AcceptedIntegrationFailureCodes.CardLeftLane
+            && result.Error?.Contains(AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair,
+                StringComparison.OrdinalIgnoreCase) != true
+            && _laneRule?.Withdrawal(queued) is not null)
+            result = MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.CardLeftLane,
+                $"{CardLeftLaneRefusal}; the attempt had ended with {AcceptedIntegrationFailureCodes.For(result) ?? result.Outcome.ToString()}.");
+        if (result.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane)
+        {
+            recordStep = false;
+            raiseIntervention = false;
+        }
 
         var failureCode = AcceptedIntegrationFailureCodes.For(result);
         if (result.Outcome == MergeIntoIntegrationOutcome.Error)

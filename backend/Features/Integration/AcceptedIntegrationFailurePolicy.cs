@@ -67,6 +67,14 @@ public static class AcceptedIntegrationFailureCodes
     /// <summary>The reviewed delivery is no longer the task's current settled run attempt.</summary>
     public const string StaleAttempt = "stale-attempt";
 
+    /// <summary>
+    /// The card left the lane its delivery is owed in before the publication
+    /// (AGT-5487). Never a failure of the delivery: no step, no intervention and
+    /// no retry is recorded for it, and the same delivery integrates again when
+    /// the card returns.
+    /// </summary>
+    public const string CardLeftLane = "card-left-lane";
+
     /// <summary>The Studio-owned integration worktree could not be prepared (AGT-2832).</summary>
     public const string WorktreeUnavailable = "worktree-unavailable";
 
