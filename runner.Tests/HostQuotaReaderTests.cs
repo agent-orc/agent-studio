@@ -48,8 +48,10 @@ public sealed class HostQuotaReaderTests
                 """);
             File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token);
+            var lines = new List<string>();
+            var reading = await HostQuotaReader.ReadAsync("claude", executable, timeout.Token, lines.Add);
             Assert.Null(reading.Error);
+            Assert.Equal($"host quota claude (CLI {version}): week 27 %, five hours 12 %", Assert.Single(lines));
             Assert.Equal(version, reading.CliVersion);
             Assert.Equal(2, reading.Windows.Count);
             Assert.Equal(12, reading.Windows[0].UsedPct);

@@ -197,7 +197,8 @@ internal sealed class RunnerModelAcceptanceProbe
             DateTimeOffset? reset = evidence.ResetTimeReported ? evidence.LimitedUntil : null;
             if (reset is null && _usage.TryGetValue(provider, out var reading)
                 && HostQuotaCoordinator.IsFreshForAdmission(reading.At, null, now.UtcDateTime,
-                    TimeSpan.FromSeconds(HostQuotaCoordinator.DefaultTtlSeconds)))
+                    HostQuotaCoordinator.AdmissionTtl(reading.Windows.Select(window => window.UsedPct),
+                        TimeSpan.FromSeconds(HostQuotaCoordinator.DefaultTtlSeconds))))
                 reset = reading.Windows.Where(window => window.UsedPct >= 100 && window.ResetAt > now.UtcDateTime)
                     .Max(window => window.ResetAt);
             var until = reset ?? now.Add(ProviderAccessClassifier.UnknownLimitRetry);
