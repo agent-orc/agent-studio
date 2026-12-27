@@ -152,8 +152,9 @@ that is already allowed to edit that project's checkout.
 - Browser storage never holds a password, a session cookie, or a CSRF value.
   The phone view keeps a copy of what the person last saw in IndexedDB
   (`atp.studio.mobile.copy`): the open questions, the document list, the Now
-  page, the last ten opened documents, and answers that were not sent. It
-  exists so the phone app opens at once and can be read without a connection.
+  page, the team of the chosen workspace, the last ten opened documents, and
+  answers that were not sent. It exists so the phone app opens at once and can
+  be read without a connection.
   The copy belongs to one person:
   - It carries the person's ID, the last access status, and a SHA-256 digest of
     the CSRF cookie, which recognizes the session without storing its proof.

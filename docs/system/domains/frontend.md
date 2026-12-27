@@ -394,14 +394,16 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief` and `operator/now`, the last ten opened documents and
-  the answers that were not sent, in the IndexedDB database
+  `workbenches?view=brief`, `operator/now` and `team-members/brief`, the last ten
+  opened documents and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
   same time, shows the copy first and replaces it when the server answers.
   `MobileScrollService.keep()` holds the first visible card in its place
   meanwhile. It is one instance for the whole app, because the stores of the
-  Now and Read pages outlive the phone view that attaches the scroll area. The Team page has no content yet; it adds its own key to
-  `DeviceCopyKey` when it reads data.
+  Now, Read and Team pages outlive the phone view that attaches the scroll area.
+  The Team copy also names the workspace choice of this device it was read for
+  and is shown only while that choice stays (AGT-5529). The details of one goal
+  or member have no copy, and renewing the permission needs a connection.
 - `MobileDeviceService` ties the copy to the signed-in person and starts the
   phone view with the remembered session, so the pages do not wait for
   `/api/auth/status`. The rules, and why the service worker does not cache
