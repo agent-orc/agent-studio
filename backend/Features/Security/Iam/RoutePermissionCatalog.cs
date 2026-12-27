@@ -635,6 +635,8 @@ public static class RoutePermissionCatalog
 
         // --- Project reads -------------------------------------------------
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
+        // AGT-5543: the members write the round for the Owner.
+        Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
         Add("GET", IamPermissions.ProjectRead,
             "/api/projects/{}/review-packages",
             "/api/projects/{}/review-packages/formation",
