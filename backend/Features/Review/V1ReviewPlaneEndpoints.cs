@@ -2324,6 +2324,10 @@ public static class V1ReviewPlaneEndpoints
                     request,
                     integrationDecision.BuildTestGate,
                     receivedAt);
+                // AGT-5487: a person took the card out before the publication. The
+                // passed review and the pending settlement stay as they are, so
+                // the delivery integrates without a new review when it returns.
+                var withdrawn = false;
                 if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
                 {
                     var projectSettings = settings.Get(task.ProjectName);
@@ -2389,15 +2393,23 @@ public static class V1ReviewPlaneEndpoints
                         // published merge is recorded as such, and the lane move below
                         // is what a successor still refuses.
                         var integrated = await remoteIntegration.EnqueueAsync(integrationRequest).ConfigureAwait(false);
-                        integrationOutcome = integrated.Outcome.ToString();
-                        integrationParkReason = RemoteDeliveryParkReason.For(integrated);
-                        deliverySettlement = AdvanceDeliverySettlement(
-                            task.FolderPath,
-                            deliverySettlement!,
-                            RemoteDeliverySettlementStage.IntegrationSettled,
-                            integrationOutcome,
-                            integrationParkReason,
-                            logger);
+                        withdrawn = integrated.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane;
+                        if (withdrawn)
+                        {
+                            task = FindTask(scanner, settled.ReviewAttempt.TaskKey) ?? task;
+                        }
+                        else
+                        {
+                            integrationOutcome = integrated.Outcome.ToString();
+                            integrationParkReason = RemoteDeliveryParkReason.For(integrated);
+                            deliverySettlement = AdvanceDeliverySettlement(
+                                task.FolderPath,
+                                deliverySettlement!,
+                                RemoteDeliverySettlementStage.IntegrationSettled,
+                                integrationOutcome,
+                                integrationParkReason,
+                                logger);
+                        }
                         if (deliverySettlement is null)
                             return Results.Json(new Contract.ApiError("review-settlement-repair-required",
                                 "The delivery settlement changed or could not be persisted. Recovery will reconcile it."),
@@ -2459,7 +2471,8 @@ public static class V1ReviewPlaneEndpoints
                     }
                 }
 
-                if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
+                if (!withdrawn
+                    && string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
                     && !(EngineDecisionWaitMarker.Read(task.FolderPath) is { } waitingRunId
                         && orchestration.GetOccurrence(waitingRunId)?.Run.CurrentStage
                             == Contract.OrchestrationStage.ReviewInputDecision))
@@ -2673,6 +2686,17 @@ public static class V1ReviewPlaneEndpoints
         api.MapGet("/runs/{runId}/result-handoff", (
             [FromServices] GetRunResultHandoffHandler handler,
             string runId) => handler.Handle(runId));
+
+        api.MapGet("/runs/{runId}/artifacts", (
+            [FromServices] ListRunArtifactsHandler handler,
+            HttpContext context,
+            string runId) => handler.Handle(context, runId));
+
+        api.MapGet("/runs/{runId}/artifacts/{artifactId}/content", (
+            [FromServices] GetRunArtifactContentHandler handler,
+            HttpContext context,
+            string runId,
+            string artifactId) => handler.Handle(context, runId, artifactId));
     }
 
     private static RemoteDeliverySettlementRecord? AdvanceDeliverySettlement(
@@ -5668,6 +5692,34 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             return capability is null
                 ? null
                 : new CliModelCapability(capability.Version, capability.SupportedModels);
+        }
+    }
+
+    /// <summary>
+    /// AGT-5481: the Codex sign-ins of every connected coding runner. A runner
+    /// that reports none is listed with no entries.
+    /// </summary>
+    internal IReadOnlyList<CodexSignInReport> ListCodexSignInReports()
+    {
+        lock (_gate)
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            var cli = Contract.CapabilityProtocol.CliExecution(CliTypes.Codex);
+            return _registrations
+                .Where(entry => entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
+                .Select(entry => (Runner: entry, State: _capabilityStates.GetValueOrDefault(entry.Key)))
+                .Where(item => item.State is { } state && state.InstanceId == item.Runner.Value.InstanceId)
+                .Select(item => (item.Runner, Codex: item.State!.Capabilities.FirstOrDefault(capability =>
+                    capability.Key == cli && capability.FreshUntil > now && Claimable(capability.AdvertisedStatus)),
+                    Entries: item.State.Capabilities.Where(capability =>
+                        capability.Key.StartsWith("codex-sign-in:", StringComparison.Ordinal)).ToArray()))
+                .Where(item => item.Codex is not null)
+                .Select(item => new CodexSignInReport(item.Runner.Key, item.Runner.Value.Name, item.Runner.Value.HostId,
+                    item.Codex!.AdvertisedAt,
+                    item.Entries.Select(entry => new AgentStudio.OrchestrationDecisions.CodexSignInEntry(
+                        Valid: entry.CredentialHealth != "invalid" && entry.Signal != "signed-out",
+                        Busy: entry.Signal == "busy")).ToArray()))
+                .ToArray();
         }
     }
 

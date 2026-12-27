@@ -74,10 +74,11 @@ describe('MobileNowService', () => {
     expect(service.ageMs()).toBe(0);
   });
 
-  it('counts a request without an answer as failed', () => {
+  it('counts a request without an answer as failed', async () => {
     const open = http.expectOne(URL);
     vi.advanceTimersByTime(15_000);
     expect(open.cancelled).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
     expect(service.failed()).toBe(true);
   });
 });

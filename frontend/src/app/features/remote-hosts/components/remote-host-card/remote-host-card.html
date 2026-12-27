@@ -196,7 +196,7 @@
             <ul class="chips" aria-label="Per-CLI quota" data-testid="remote-host-quotas">
               @for (q of h.cliQuotas; track q.cliType + '|' + q.windowLabel) {
                 <li [appTooltip]="q.resetLabel ? 'resets ' + q.resetLabel : null">
-                  <span aria-hidden="true">{{ cliIcon(q.cliType) }}</span>
+                  <app-icon [name]="cliIcon(q.cliType)" />
                   <strong>{{ cliLabel(q.cliType) }}</strong>
                   <span>{{ q.windowLabel }}</span>
                   @if (q.usedPct !== null) { <span class="host__number">{{ q.usedPct }}%</span> }

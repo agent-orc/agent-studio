@@ -29,6 +29,8 @@ public sealed class TransitionDecisionBoundaryTests
         "DeliveryChainPolicy", "CheckoutIncidentRecoveryPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
         // AGT-4727: routing of a brief check verdict.
         "BriefCheckRoutingPolicy",
+        // AGT-5469: release of a finished card after a green production deploy.
+        "GreenDeployReleasePolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
         // AGT-5480: confirmation, grouping and closing of a lost provider sign-in.
@@ -48,6 +50,8 @@ public sealed class TransitionDecisionBoundaryTests
         "DispatchPickupPolicy", "DispatchPlanPolicy", "ProviderFitPolicy", "ProviderFitOutcomePolicy", "QuotaDistributionPolicy", "QuotaDistributionRoundPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
         // AGT-5281: a paused Outcome holds its Ready cards.
         "GoalPausePickupPolicy",
+        // AGT-5481: a Codex card needs a free sign-in on the claiming host.
+        "CodexSignInAdmissionPolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
         // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.

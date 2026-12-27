@@ -18,6 +18,7 @@ import {
   DriftSeverity,
 } from '../../../../models/drift.model';
 import { TaskState } from '../../../../models/task.model';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Project-level Drift overview surface (ROADMAP "Drift Control",
@@ -95,7 +96,7 @@ const ACTIONS: ActionButton[] = [
 @Component({
   selector: 'app-project-drift-overview-section',
   standalone: true,
-  imports: [TooltipDirective, OverlayPortalDirective, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, OverlayPortalDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-drift-overview-section.html',
   styleUrl: './project-drift-overview-section.scss'

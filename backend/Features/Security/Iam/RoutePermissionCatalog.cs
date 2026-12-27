@@ -341,7 +341,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings");
-        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail");
+        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
+            "/api/projects/{}/green-deploy-release");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
         // AGT-5140: the deploy knowledge file is project documentation in the repository.
@@ -573,7 +574,9 @@ public static class RoutePermissionCatalog
             // AGT-4782: an operator park holds a card in its lane, like a move to Backlog did.
             "park", "unpark",
             // AGT-5029: the operator mark "run alone in this project".
-            "exclusive");
+            "exclusive",
+            // AGT-5422: the loss a card should reduce and its target.
+            "improvement");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");

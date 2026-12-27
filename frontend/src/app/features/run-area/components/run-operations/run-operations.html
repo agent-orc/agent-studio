@@ -31,74 +31,81 @@
         <div class="run-kpi" data-testid="run-tile-production">
           <span class="run-kpi__top"><span class="run-kpi__label">Production</span>
             @if (production(); as live) { <span class="run-kpi__tag">{{ live.project }}</span> }</span>
-          @if (production(); as live) {
-            <span class="run-kpi__value run-kpi__value--mono">{{ productionNumber() ? 'Deploy ' + productionNumber() : live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
-            <span class="run-kpi__sub"><span class="run-mono">{{ sha(live.installation.commit) }}</span> @if (live.installation.sinceUtc) { · since {{ utc(live.installation.sinceUtc) }} }</span>
-          } @else {
-            <span class="run-kpi__value run-kpi__value--missing">{{ matrix().state === 'loading' ? 'Loading…' : 'Not reported' }}</span>
-            <span class="run-kpi__sub">The deploy matrix reports no Studio installation.</span>
-          }
-        </div>
-        <a class="run-kpi run-kpi--link" href="#/decisions" data-testid="run-tile-escalations">
-          <span class="run-kpi__top"><span class="run-kpi__label">Infrastructure escalations</span><span class="run-kpi__tag">open</span></span>
-          <span class="run-kpi__value" [class.run-kpi__value--warn]="infrastructure().length > 0" data-testid="run-tile-escalations-value">{{ infrastructure().length }}</span>
-          <span class="run-kpi__sub">of {{ escalated().length }} escalated cards</span>
-        </a>
-        <a class="run-kpi run-kpi--link" href="#/operations/recovery" data-testid="run-tile-backups">
-          <span class="run-kpi__label">Backups</span>
-          @if (backups(); as overview) {
-            @if (backupInactive()) {
-              <span class="run-kpi__value run-kpi__value--mono run-kpi__value--warn">Not active</span>
+          <app-first-load [read]="productionRead" label="production">
+            @if (production(); as live) {
+              <span class="run-kpi__value run-kpi__value--mono">{{ productionNumber() ? 'Deploy ' + productionNumber() : live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
+              <span class="run-kpi__sub"><span class="run-mono">{{ sha(live.installation.commit) }}</span> @if (live.installation.sinceUtc) { · since {{ utc(live.installation.sinceUtc) }} }</span>
             } @else {
-              <app-status-indicator [tone]="backupTone(overview.state)" [label]="backupLabel(overview)" [wrap]="true" />
+              <span class="run-kpi__value run-kpi__value--missing">Not reported</span>
+              <span class="run-kpi__sub">The deploy matrix reports no Studio installation.</span>
             }
-            @if (overview.lastGood) {
-              <span class="run-kpi__sub">Last good {{ utc(overview.lastGood.createdAt) }}</span>
-            }
-            <span class="run-kpi__sub">
-              @if (overview.nextBackupAt) { Next {{ utc(overview.nextBackupAt) }} } @else { No backup scheduled }
-            </span>
-          } @else {
-            <span class="run-kpi__value run-kpi__value--missing">{{ backupRead().state === 'loading' ? 'Loading…' : 'Not available' }}</span>
-            <span class="run-kpi__sub">GET /api/operator/backups gave no backup overview.</span>
-          }
+          </app-first-load>
+        </div>
+        <a class="run-kpi run-kpi--link" [attr.href]="linkUnlessFailed(board, '#/decisions')" data-testid="run-tile-escalations">
+          <span class="run-kpi__top"><span class="run-kpi__label">Infrastructure escalations</span><span class="run-kpi__tag">open</span></span>
+          <app-first-load [read]="board" label="infrastructure escalations">
+            <span class="run-kpi__value" [class.run-kpi__value--warn]="infrastructure().length > 0" data-testid="run-tile-escalations-value">{{ infrastructure().length }}</span>
+            <span class="run-kpi__sub">of {{ escalated().length }} escalated cards</span>
+          </app-first-load>
         </a>
-        <a class="run-kpi run-kpi--link" href="#/development/hosts" data-testid="run-tile-coding">
+        <a class="run-kpi run-kpi--link" [attr.href]="linkUnlessFailed(backupRead, '#/operations/recovery')" data-testid="run-tile-backups">
+          <span class="run-kpi__label">Backups</span>
+          <app-first-load [read]="backupRead" label="backups">
+            @if (backupRead.value(); as overview) {
+              @if (backupInactive()) {
+                <span class="run-kpi__value run-kpi__value--mono run-kpi__value--warn">Not active</span>
+              } @else {
+                <app-status-indicator [tone]="backupTone(overview.state)" [label]="backupLabel(overview)" [wrap]="true" />
+              }
+              @if (overview.lastGood) {
+                <span class="run-kpi__sub">Last good {{ utc(overview.lastGood.createdAt) }}</span>
+              }
+              <span class="run-kpi__sub">
+                @if (overview.nextBackupAt) { Next {{ utc(overview.nextBackupAt) }} } @else { No backup scheduled }
+              </span>
+            }
+          </app-first-load>
+        </a>
+        <a class="run-kpi run-kpi--link" [attr.href]="linkUnlessFailed(usageRead(), '#/development/hosts')" data-testid="run-tile-coding">
           <span class="run-kpi__top"><span class="run-kpi__label">Coding slots</span><span class="run-kpi__tag">busy</span></span>
-          @if (coding(); as pool) {
-            <span class="run-kpi__value">{{ pool.occupied ?? '—' }} / {{ pool.capacity ?? '—' }}</span>
-            <span class="run-kpi__sub">From the usage snapshot</span>
-          } @else {
-            <span class="run-kpi__value run-kpi__value--missing">Not reported</span>
-            <span class="run-kpi__sub">The usage snapshot lists no coding pool.</span>
-          }
+          <app-first-load [read]="usageRead()" label="coding slots">
+            @if (coding(); as pool) {
+              <span class="run-kpi__value">{{ pool.occupied ?? '—' }} / {{ pool.capacity ?? '—' }}</span>
+              <span class="run-kpi__sub">From the usage snapshot</span>
+            } @else {
+              <span class="run-kpi__value run-kpi__value--missing">Not reported</span>
+              <span class="run-kpi__sub">The usage snapshot lists no coding pool.</span>
+            }
+          </app-first-load>
         </a>
       </div>
 
       <section class="run-panel run-panel--flush" data-testid="run-operations-escalations">
         <header class="run-panel__head">
-          <h3 class="run-panel__title">Escalated for infrastructure reasons<span class="run-count">{{ infrastructure().length }}</span></h3>
+          <h3 class="run-panel__title">Escalated for infrastructure reasons@if (board.loadedAt() !== null) {<span class="run-count">{{ infrastructure().length }}</span>}</h3>
           <p class="run-panel__sub">Hosts, gates, integration and runtime categories, longest parked first</p>
         </header>
-        @if (infrastructure().length) {
-          <div class="run-table-wrap">
-            <table class="run-table">
-              <thead><tr><th scope="col">Card</th><th scope="col">Kind</th><th scope="col">Reason</th><th scope="col" class="run-num">Since</th></tr></thead>
-              <tbody>
-                @for (task of infrastructure(); track task.taskKey) {
-                  <tr data-testid="run-escalation-row">
-                    <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a><div class="run-dim">{{ task.projectName }}</div></td>
-                    <td><app-status-indicator tone="warning" [label]="infrastructureKind(task) || 'Infrastructure'" /></td>
-                    <td>{{ task.parkedBlocker!.reason }}</td>
-                    <td class="run-num run-dim">{{ since(task) }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        } @else {
-          <p class="run-empty">No escalated card has an infrastructure category.</p>
-        }
+        <app-first-load [read]="board" kind="list" label="infrastructure escalations">
+          @if (infrastructure().length) {
+            <div class="run-table-wrap">
+              <table class="run-table">
+                <thead><tr><th scope="col">Card</th><th scope="col">Kind</th><th scope="col">Reason</th><th scope="col" class="run-num">Since</th></tr></thead>
+                <tbody>
+                  @for (task of infrastructure(); track task.taskKey) {
+                    <tr data-testid="run-escalation-row">
+                      <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a><div class="run-dim">{{ task.projectName }}</div></td>
+                      <td><app-status-indicator tone="warning" [label]="infrastructureKind(task) || 'Infrastructure'" /></td>
+                      <td>{{ task.parkedBlocker!.reason }}</td>
+                      <td class="run-num run-dim">{{ since(task) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="run-empty">No escalated card has an infrastructure category.</p>
+          }
+        </app-first-load>
       </section>
     }
   }

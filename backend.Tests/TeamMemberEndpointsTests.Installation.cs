@@ -1083,23 +1083,21 @@ public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEnd
     {
         using var factory = BuildFactory();
         var workspaceId = factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
-        var sweeps = factory.Services.GetRequiredService<AgentStudio.TeamMembers.TeamMemberSweepCoordinator>();
+        var scheduling = factory.Services.GetRequiredService<AgentStudio.TeamMembers.TeamMemberSchedulingService>();
         using var owner = await OwnerClientAsync(factory);
         var basePath = $"/api/workspaces/{workspaceId}/team-members";
 
         using (var inactive = await owner.PostAsJsonAsync($"{basePath}/operations-warden/run-now", new { }))
         {
             Assert.Equal(HttpStatusCode.Conflict, inactive.StatusCode);
-            Assert.Equal("team-member-not-running", (await Body(inactive)).GetProperty("error").GetString());
+            Assert.Equal("member-not-running", (await Body(inactive)).GetProperty("reason").GetString());
         }
-        Assert.Null(sweeps.PendingManualRun(workspaceId, "operations-warden"));
+        Assert.False(scheduling.HasRunRequests(workspaceId));
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         await ReadOk(owner.PostAsJsonAsync($"{basePath}/operations-warden/activate", new { }));
         using (var accepted = await owner.PostAsJsonAsync($"{basePath}/operations-warden/run-now", new { }))
             Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
-        var trigger = sweeps.PendingManualRun(workspaceId, "operations-warden")!;
-        Assert.Equal(AgentStudio.TeamMembers.TeamMemberSchedulingService.ManualRunTrigger, trigger.Type);
-        Assert.StartsWith("run-now:", trigger.Ref);
+        Assert.True(scheduling.HasRunRequests(workspaceId));
 
         var items = factory.Services.GetRequiredService<AgentStudio.TeamMembers.TeamMemberItemStore>();
         var finding = items.Upsert(workspaceId, "operations-warden", "operations-warden", "occ-1",

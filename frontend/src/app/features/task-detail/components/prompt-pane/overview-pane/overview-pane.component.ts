@@ -94,11 +94,12 @@ import {
   reconcileCoreVerdict,
   modelSourceLabel,
 } from './pipeline-step-tooltips.util';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 @Component({
   selector: 'app-overview-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [EvidenceTargetDirective, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
+  imports: [IconComponent, EvidenceTargetDirective, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
   templateUrl: './overview-pane.component.html',
   styleUrl: './overview-pane.component.scss',
 })

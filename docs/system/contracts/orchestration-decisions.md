@@ -120,11 +120,12 @@ of who decides: every profile defaults to `Monolith`, and with `Monolith`
 selected the monolith decides in process through this library; no host forces
 a mode. The run-liveness, stale-progress, steer-timeout, timeout-salvage,
 gate-environment-retry, delivery-chain, cause-breaker, intake-routing,
-acceptance-rail and brief-check-routing rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
+acceptance-rail, brief-check-routing and green-deploy-release rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
 `SteerTimeoutPolicy`, `RunTimeoutSalvageContinuationPolicy`,
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
-`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`; see
-[Brief check before Ready](brief-check.md)). `AiOperatorDecisionPolicy`
+`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`, see
+[Brief check before Ready](brief-check.md), `GreenDeployReleasePolicy`, see
+[Pending releases](../domains/tasks.md#pending-releases-agt-5389)). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
@@ -275,6 +276,14 @@ It submits the facts
 through `MonolithTransitionAdapter.GoalPickup`; the local pickup, the remote
 claim, the board hold, the hold sweep and the starvation watchdog apply the
 same decision.
+
+AGT-5481: `CodexSignInAdmissionPolicy.Decide(CodexSignInFacts)` admits a Codex
+card while the host has more valid sign-in entries than Codex processes. The
+facts are the reported entries, the report time and the start times of the
+active Codex leases on the host. The count in use is the larger of the active
+leases and the busy entries plus the leases since the report. No reported entry
+admits with `codex-sign-ins-not-reported`. The host `CodexSignInGate` submits the
+facts through `MonolithTransitionAdapter.CodexSignIn` under the claim gate.
 
 ## Decision grounds, shadow receipts and active coding choice
 

@@ -30,6 +30,19 @@ function writeFullStudioChoice(chosen: boolean): void {
   } catch { /* Storage blocked: the choice lasts for this visit only. */ }
 }
 
+/**
+ * The phone route a device opens for an address without a route, or null for
+ * the desktop. Leaving a sub-app that was opened at start uses it too.
+ */
+export function mobileHomeRoute(hash = ''): string | null {
+  return mobileEntryRoute({
+    hash,
+    coarsePointer: matches(COARSE_POINTER_QUERY),
+    narrow: matches(NARROW_QUERY),
+    fullStudioChosen: readFullStudioChoice(),
+  });
+}
+
 function sameRoute(a: MobileRoute | null, b: MobileRoute | null): boolean {
   if (a === null || b === null) return a === b;
   return mobileRoutePath(a) === mobileRoutePath(b);
@@ -109,12 +122,7 @@ export class MobileRouteService {
   }
 
   private applyEntryRule(): void {
-    const path = mobileEntryRoute({
-      hash: window.location.hash,
-      coarsePointer: matches(COARSE_POINTER_QUERY),
-      narrow: matches(NARROW_QUERY),
-      fullStudioChosen: readFullStudioChoice(),
-    });
+    const path = mobileHomeRoute(window.location.hash);
     if (path) this.write(path, 'replaceState', window.history.state);
   }
 

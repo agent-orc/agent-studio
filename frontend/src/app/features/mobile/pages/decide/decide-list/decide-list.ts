@@ -1,9 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
+import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { DECIDE_GROUPS, countText, sentenceStart, waitingText, type DecideGroup, type DecideItem } from '../../../models/decide-item';
 import { mobileRoutePath } from '../../../models/mobile-route';
+import { DecideOutboxService } from '../../../services/decide-outbox.service';
+import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { DecideListService } from '../../../services/decide-list.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 
@@ -19,13 +22,14 @@ const LABELS: Readonly<Record<DecideGroup, { segment: string; one: string; many:
 /** Everything that waits for the person, in three groups, longest wait first. */
 @Component({
   selector: 'app-mobile-decide-list',
-  imports: [MobilePageComponent, MobileStateComponent, SegmentedControlComponent],
+  imports: [MobileNotSentComponent, MobilePageComponent, MobileStateComponent, SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-list.html',
   styleUrl: './decide-list.scss',
 })
 export class DecideListComponent {
   protected readonly list = inject(DecideListService);
+  protected readonly outbox = inject(DecideOutboxService);
   private readonly route = inject(MobileRouteService);
 
   protected readonly items = computed(() => this.list.of(this.list.group()));
@@ -45,6 +49,7 @@ export class DecideListComponent {
   });
 
   constructor() {
+    inject(MobileConnectionService).describe(this.list.pageState);
     void this.list.load();
   }
 

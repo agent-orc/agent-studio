@@ -106,6 +106,11 @@ public sealed partial class RemoteReviewWorkspaceBaselineCacheTests : RemoteRevi
         var temp = workspace.BaselineTempPath(key);
         Directory.CreateDirectory(temp);
         await File.WriteAllTextAsync(Path.Combine(temp, "socket"), "left");
+        var preparation = Path.Combine(workspace.CachePath, "project-preparation");
+        var ownCache = Path.Combine(preparation, "clean-repeat-project-prepare-" + key + ".json");
+        var sharedCache = Path.Combine(preparation, "shared");
+        Directory.CreateDirectory(ownCache);
+        Directory.CreateDirectory(sharedCache);
 
         var log = new List<string>();
         var restarted = Workspace("attempt-relaunch-checkout", subjectSha, [BaselineCommand("exit 0")], 26548,
@@ -114,6 +119,8 @@ public sealed partial class RemoteReviewWorkspaceBaselineCacheTests : RemoteRevi
 
         Assert.Empty(Directory.GetDirectories(restarted.AttemptRoot, "baseline-*"));
         Assert.False(Directory.Exists(temp));
+        Assert.False(Directory.Exists(ownCache));
+        Assert.True(Directory.Exists(sharedCache));
         Assert.True(Directory.Exists(restarted.RepositoryPath));
         var worktrees = await GitAsync(restarted.RepositoryPath, "worktree", "list", "--porcelain");
         Assert.Single(worktrees.StdOut.Split('\n'), line => line.StartsWith("worktree ", StringComparison.Ordinal));

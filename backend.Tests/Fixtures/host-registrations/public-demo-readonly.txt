@@ -89,6 +89,7 @@ AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployReco
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
 AgentStudio.Deploy.DeployService | Singleton | AgentStudio.Deploy.DeployService
 AgentStudio.Deploy.DeployStore | Singleton | AgentStudio.Deploy.DeployStore
+AgentStudio.Deploy.FullCheckEvidence | Singleton | AgentStudio.Deploy.FullCheckEvidence
 AgentStudio.Deploy.GateReleaseCheckRunner | Singleton | AgentStudio.Deploy.GateReleaseCheckRunner
 AgentStudio.Deploy.IDeployResponsibleMembers | Singleton | AgentStudio.TeamMembers.ReleaseManagerResponsibility
 AgentStudio.Deploy.IReleaseCheckRunner | Singleton | factory -> AgentStudio.Deploy.IReleaseCheckRunner
@@ -99,6 +100,7 @@ AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.Observe
 AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPromotionService
 AgentStudio.Deploy.ProdPromotionVerdictRunner | Singleton | AgentStudio.Deploy.ProdPromotionVerdictRunner
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
+AgentStudio.Deploy.ProductionReleaseEvidence | Singleton | AgentStudio.Deploy.ProductionReleaseEvidence
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
@@ -270,6 +272,8 @@ AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Hos
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
 AgentStudio.Host.TaskHubBroadcaster | Singleton | AgentStudio.Host.TaskHubBroadcaster
 AgentStudio.Host.WorkbenchHubBroadcaster | Singleton | AgentStudio.Host.WorkbenchHubBroadcaster
+AgentStudio.Improvements.ImprovementEffectService | Singleton | AgentStudio.Improvements.ImprovementEffectService
+AgentStudio.Improvements.ImprovementLiveTimes | Singleton | AgentStudio.Improvements.ImprovementLiveTimes
 AgentStudio.Improvements.ImprovementLossService | Singleton | AgentStudio.Improvements.ImprovementLossService
 AgentStudio.Improvements.ImprovementLossStore | Singleton | factory -> AgentStudio.Improvements.ImprovementLossStore
 AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter | Singleton | AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter
@@ -375,6 +379,7 @@ AgentStudio.Operator.DecisionDeskReceiptStore | Singleton | AgentStudio.Operator
 AgentStudio.Operator.DeployPreflightService | Singleton | AgentStudio.Operator.DeployPreflightService
 AgentStudio.Operator.FailureRecoveryHandoff | Singleton | AgentStudio.Operator.FailureRecoveryHandoff
 AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.FailureRecoveryJournal
+AgentStudio.Operator.GreenDeployReleases | Singleton | AgentStudio.Operator.GreenDeployReleases
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamGrantEndFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
@@ -533,6 +538,7 @@ AgentStudio.Registry.LocalFirstRunRepositoryProbe | Singleton | AgentStudio.Regi
 AgentStudio.Registry.OrchestratorDefaultsProvider | Singleton | AgentStudio.Registry.OrchestratorDefaultsProvider
 AgentStudio.Registry.ProjectCreationService | Singleton | AgentStudio.Registry.ProjectCreationService
 AgentStudio.Registry.ProjectRegistry | Singleton | AgentStudio.Registry.ProjectRegistry
+AgentStudio.Registry.ProjectRepositoryAccess | Singleton | AgentStudio.Registry.ProjectRepositoryAccess
 AgentStudio.Registry.ProjectServerCheckoutService | Singleton | AgentStudio.Registry.ProjectServerCheckoutService
 AgentStudio.Registry.WorkspaceRegistry | Singleton | AgentStudio.Registry.WorkspaceRegistry
 AgentStudio.Registry.WorkspaceSettingsService | Singleton | AgentStudio.Registry.WorkspaceSettingsService
@@ -548,9 +554,11 @@ AgentStudio.Review.DesignReviewDecisions | Singleton | factory -> AgentStudio.Re
 AgentStudio.Review.DesignVerdictRunner | Singleton | AgentStudio.Review.DesignVerdictRunner
 AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
 AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
+AgentStudio.Review.GetRunArtifactContentHandler | Transient | AgentStudio.Review.GetRunArtifactContentHandler
 AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler
 AgentStudio.Review.IReviewPackageAuthority | Singleton | factory -> AgentStudio.Review.IReviewPackageAuthority
 AgentStudio.Review.IReviewPackageDeliveryFacts | Singleton | AgentStudio.Review.ReviewPackageDeliveryFacts
+AgentStudio.Review.ListRunArtifactsHandler | Transient | AgentStudio.Review.ListRunArtifactsHandler
 AgentStudio.Review.ReclaimReviewLeaseHandler | Transient | AgentStudio.Review.ReclaimReviewLeaseHandler
 AgentStudio.Review.RegisterReviewRunnerHandler | Transient | AgentStudio.Review.RegisterReviewRunnerHandler
 AgentStudio.Review.RemoteResultFinalizationService | Singleton | AgentStudio.Review.RemoteResultFinalizationService
@@ -573,6 +581,7 @@ AgentStudio.Review.ReviewPackageShadowReportService | Singleton | AgentStudio.Re
 AgentStudio.Review.ReviewPackageStore | Singleton | factory -> AgentStudio.Review.ReviewPackageStore
 AgentStudio.Review.ReviewProjectionService | Singleton | AgentStudio.Review.ReviewProjectionService
 AgentStudio.Review.ReviewQueueEvidence | Singleton | AgentStudio.Review.ReviewQueueEvidence
+AgentStudio.Review.RunScreenshotCatalog | Transient | AgentStudio.Review.RunScreenshotCatalog
 AgentStudio.Review.SummaryGenerationService | Singleton | AgentStudio.Review.SummaryGenerationService
 AgentStudio.Review.V1ReviewExecutorRegistry | Singleton | AgentStudio.Review.V1ReviewExecutorRegistry
 AgentStudio.Runner.ActiveChoiceAdmissionAdapter | Singleton | AgentStudio.Runner.ActiveChoiceAdmissionAdapter
@@ -622,6 +631,7 @@ AgentStudio.Runner.IAiOperatorEffect | Singleton | AgentStudio.Runner.IntakeRout
 AgentStudio.Runner.IAiOperatorEffect | Singleton | AgentStudio.Tasks.BriefCheckRoutingEffect
 AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
 AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
+AgentStudio.Runner.IAiOperatorEffect | Singleton | AgentStudio.Operator.GreenDeployReleaseEffect
 AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
 AgentStudio.Runner.IAiOperatorEffect | Singleton | factory -> AgentStudio.Runner.IAiOperatorEffect
 AgentStudio.Runner.IAiOperatorTurnDispatcher | Singleton | AgentStudio.Runner.AiOperatorTurnDispatcher

@@ -20,6 +20,40 @@ same-candidate infrastructure retry or bounded isolation retry applies, and
 the hang alone does not prove a member red. The operator can inspect the gate
 evidence for the full process output and shard records.
 
+## Which test suites run when (AGT-5506)
+
+The `category` of a `testSuites` entry in `.agent-studio/project.yml` decides
+which runs execute it. `commands.test` stays the full inventory for cards,
+batches and full runs.
+
+| Category | Card, batch and release checks | Merge window | Nightly run |
+|---|---|---|---|
+| `routine` | When its command is in `commands.test` and the check selects it | Affected areas, or all with the full selection | Always |
+| `base` | No | Only with the full selection | No |
+| `merge-window` | No | Only through a matching `merge-window-checks.json` rule | No |
+| `nightly` | No | Never, also with the full selection | Always, after the routine suites and `commands.test` |
+| `release` | Coverage runs only | No | No |
+| `machine-bound`, `guard`, `unit`, `e2e` | Not selected by category | No | No |
+
+Any other category makes the definition invalid (`suite-category-unknown`).
+The command of a `nightly` suite must not appear in `commands` or in another
+suite (`nightly-command-shared`), because it would then also run by day.
+
+Nightly suites run one after the other. A suite stays in one process unless
+it declares `shards`, because its tests may start real processes.
+
+- A red routine suite does not prevent them. The remaining routine suites are
+  still skipped after the first red one. A failed prepare, build or lint
+  command prevents every nightly suite.
+- A red nightly suite does not prevent the next nightly suite.
+- The run stays red and names the failing tests of every red suite. Each red
+  suite has its own attribution and repair card. The last green tip of a
+  nightly suite is the last green run that executed it, not the last green
+  merge window. Until such a run exists, attribution has no control and stays
+  inconclusive.
+- Memory throttling or a command time limit in a nightly suite makes the
+  whole run inconclusive, as for every other command.
+
 ## Batch phase record and invariants (AGT-3563)
 
 Step 01 of the AGT-3552 split. Each closed manifest has one versioned phase

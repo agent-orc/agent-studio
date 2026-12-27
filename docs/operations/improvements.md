@@ -2,7 +2,9 @@
 
 Studio stores one list per project and day that shows which part of the work
 costs the most time (AGT-5421). The list is a measurement: it starts no
-session, calls no model and changes no card.
+session, calls no model and changes no card. A card can name one row of the
+list and a target; Studio measures the row again after the deploy
+([Improvement of a card](#improvement-of-a-card), AGT-5422).
 
 ## Route
 
@@ -14,10 +16,14 @@ stored file and computes nothing.
 
 | Answer | When |
 |---|---|
-| `200` with the list | The day, or without `day` any day, has a stored list. |
-| `200` with `day: null` and `losses: []` | The project has no list, or none for the selected day. |
+| `200` with the list | The day, or without `day` any day, has a readable stored list. |
+| `200` with `day: null` and `losses: []` | The project has no readable list, or none for the selected day. |
 | `400` with `{ "error": "Invalid day '<value>'. Use YYYY-MM-DD." }` | `day` is not a calendar date in this format. |
 | `404` with `{ "error": "Unknown project '<value>'" }` | The project is unknown. |
+
+A list file that is locked, not accessible or broken counts as missing: without
+`day` the route returns the next older readable list. The server logs each such
+file once per process as `improvement-losses-unreadable` with path and reason.
 
 ```json
 {
@@ -123,7 +129,10 @@ none is set). Its `day` is the UTC date at that moment, so the window has
 always ended; in time zones east of UTC+4 that is the day before the local
 date.
 
-A stored list is never computed again. After a restart the recorder stores the
+A stored list is never computed again. The recorder does not overwrite a file
+of the due day that is locked or not accessible, because it can hold a good
+list; it looks again five minutes later. A file with broken content is computed
+again and replaced. After a restart the recorder stores the
 list that is due if it is missing, but no list of earlier days. A project that
 fails is logged as `improvement-losses-failed` and tried again five minutes
 later. The recorder does not run in the public demo profile.
@@ -131,3 +140,85 @@ later. The recorder does not run in the public demo profile.
 Files: `<local state>/agentstudio/instances/<installation>/improvement-losses/<project id>/yyyy-MM-dd.json`.
 Each write deletes the lists that are more than 400 days older than the
 written one.
+
+After the list of a day is stored, or once after a restart, the recorder closes
+the [improvement checks](#improvement-of-a-card) that are complete. A check that
+could not be written, or that needs a list file that is locked or not
+accessible, is tried again five minutes later.
+
+## Improvement of a card
+
+`PUT /api/tasks/{jobId}/improvement` with
+
+```json
+{ "lossKey": "coding.build", "targetMinutesPerCard": 20 }
+```
+
+stores the loss the card should reduce. `POST /api/tasks/` accepts the same
+object as `improvement`. `DELETE /api/tasks/{jobId}/improvement` removes it.
+Both routes accept `project` as a query, need the rights of
+`PUT /api/tasks/{jobId}/tags` and answer `{ "improvement": <the stored field or null> }`.
+From the terminal: [`studio-op improvement`](setup/studio-op.md#commands).
+
+The server adds `startMinutesPerCard` and `startDay` from the newest list. A
+loss that the list leaves out has the value 0. Both are `null` when the project
+has no list or no card finished in its window; any target is then accepted.
+
+| Answer | When |
+|---|---|
+| `400` with `error` and `knownKeys` | `lossKey` is not in the [table of losses](#table-of-losses). |
+| `400` with `error` | The target is missing, negative or not smaller than the newest value. |
+| `404` | The card is unknown. |
+| `409` with `error: "improvement-fixed"` | The card is live in production, or its check is closed. |
+
+### States and days
+
+A card is live since the first successful run of the first production
+environment that brought it there. Later deploys do not move this time. A
+rollback that removes the card ends it, and the next deploy starts a new one.
+Day L is the UTC day of that time.
+
+| State | Meaning |
+|---|---|
+| `planned` | The card is not live. |
+| `measuring` | The card is live and the list of day L + 8 is not stored. |
+| `closed` | The result is stored in `improvement.effect` and never computed again. |
+
+The value before is the list of day L, the seven full days up to L. The value
+after is the list of day L + 8, the seven full days that start on the day after
+L. Lists are not stored for days on which the server did not run: without the
+list of L + 8 the check stays `measuring`.
+
+### Outcome
+
+The variation is the largest difference between two consecutive values of the
+lists L - 21, L - 14, L - 7 and L, as in the effect check of team changes. A
+missing list or value is skipped.
+
+| Outcome | When |
+|---|---|
+| `better` | The value fell by more than the variation. |
+| `worse` | The value rose by more than the variation. |
+| `no-visible-effect` | The value moved by the variation or less. A move of up to 0.5 percent never counts. |
+| `not-attributable` | Another card of the project with the same `lossKey` went live from 00:00 UTC of L - 7 and before 00:00 UTC of L + 8; the reason names it. Or fewer than two of the four lists have a value ("Too few weeks before the deploy."). Or the list of L or of L + 8 has no value. |
+
+`targetReached` is true when the value after is at or below the target,
+whatever the outcome is. Closing writes one timeline event
+`improvement_measured`, for example "Builds in coding runs: 29.4 to 18.1 minutes
+per card. Better. Target 20 reached." The check never moves or reopens a card
+and creates none.
+
+### List of the project
+
+`GET /api/projects/{projectName}/improvements` returns `cards`, archived cards
+included: first `measuring`, then `planned`, then `closed` with the newest first.
+`projectName` and the `404` are those of the [losses route](#route).
+
+| Field | Meaning |
+|---|---|
+| `key`, `title`, `lane` | The card. |
+| `lossKey`, `label` | The loss, as in the table of losses. |
+| `startMinutesPerCard`, `startDay`, `targetMinutesPerCard` | The stored field. |
+| `liveSince` | When the card went live, or `null`. |
+| `state` | `planned`, `measuring` or `closed`. |
+| `outcome`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `afterMinutesPerCard` stays `null` when no card finished in the week after. |

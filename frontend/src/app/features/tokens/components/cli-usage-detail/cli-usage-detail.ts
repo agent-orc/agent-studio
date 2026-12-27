@@ -13,6 +13,7 @@ import type {
 } from '../../models/tokens.model';
 import { formatCompactTokens, formatCompactUsd } from '../../token-number-format.util';
 import { modelUsageRows, modelUsageTokens, type ModelUsageRow } from '../../services/model-usage-rows';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface SparkPoint {
   label: string;
@@ -51,7 +52,7 @@ interface ProjectUsageRow {
 @Component({
   selector: 'app-cli-usage-detail',
   standalone: true,
-  imports: [ConceptHelpComponent, TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, ConceptHelpComponent, TooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cli-usage-detail.html',
   styleUrl: './cli-usage-detail.scss',

@@ -95,12 +95,10 @@
               <button type="button" class="studio-settings-workspace-action studio-settings-workspace-action--text"
                       data-testid="settings-workspace-add-project" [attr.aria-label]="'Add project to ' + ws.displayName"
                       [disabled]="registryWorkspaceBusyId() === ws.id" (click)="onAddProject(ws)">Add project</button>
-              <button type="button"
-                      class="studio-settings-workspace-action"
-                      data-testid="settings-workspace-edit-color"
-                      [cacTooltip]="'Set color'"
+              <button type="button" class="studio-settings-workspace-action"
+                      data-testid="settings-workspace-edit-color" aria-label="Set color" cacTooltip="Set color"
                       [disabled]="registryWorkspaceBusyId() === ws.id"
-                      (click)="editRegistryWorkspaceColor(ws)">🎨</button>
+                      (click)="editRegistryWorkspaceColor(ws)"><app-icon name="palette" /></button>
               <button type="button"
                       class="studio-settings-workspace-action"
                       data-testid="settings-workspace-move-up"
@@ -160,12 +158,10 @@
                               [cacTooltip]="'Edit short code'"
                               [disabled]="isProjectBusy(p.id)"
                               (click)="editRegistryProjectShortCode(p.id, p.shortCode)">#</button>
-                      <button type="button"
-                              class="studio-settings-workspace-action"
-                              data-testid="settings-project-color"
-                              [cacTooltip]="'Set project color'"
+                      <button type="button" class="studio-settings-workspace-action"
+                              data-testid="settings-project-color" aria-label="Set project color" cacTooltip="Set project color"
                               [disabled]="isProjectBusy(p.id)"
-                              (click)="editRegistryProjectColor(p.id, p.color)">🎨</button>
+                              (click)="editRegistryProjectColor(p.id, p.color)"><app-icon name="palette" /></button>
                       <button type="button"
                               class="studio-settings-workspace-action"
                               data-testid="settings-project-workspace"

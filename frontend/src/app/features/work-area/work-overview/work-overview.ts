@@ -3,6 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { catchError, forkJoin, map, of, switchMap, timer } from 'rxjs';
+import { ReadStatus, firstLoad, type FirstLoadRead } from '../../../utils/first-load';
+import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ModelLevelIndicatorComponent } from '../../../components/model-level-indicator/model-level-indicator.component';
 import { TaskState, type RegistryWorkspaceListItem, type TaskInfo } from '../../../models/task.model';
@@ -47,7 +49,7 @@ interface OverviewDeployMatrix {
  */
 @Component({
   selector: 'app-work-overview',
-  imports: [DatePipe, ModelLevelIndicatorComponent, StatusIndicatorComponent, WorkCapacityComponent,
+  imports: [DatePipe, FirstLoadComponent, ModelLevelIndicatorComponent, StatusIndicatorComponent, WorkCapacityComponent,
     WorkDepartmentReportsComponent, WorkProjectTableComponent, WorkSumBarComponent],
   templateUrl: './work-overview.html',
   styleUrl: './work-overview.scss',
@@ -76,6 +78,11 @@ export class WorkOverviewComponent {
   private readonly clock = toSignal(timer(0, 60_000).pipe(map(() => Date.now())), { initialValue: Date.now() });
   protected readonly now = computed(() => this.clock());
 
+  /** AGT-5403: what the figures below come from; without an answer the page shows skeletons, not zeros. */
+  protected readonly board = this.scope.boardRead;
+  protected readonly projectBoard = this.scope.projectBoardRead;
+  protected readonly boardKnown = computed(() => this.board.loadedAt() !== null);
+
   protected readonly summary = computed(() => summarizeOpenWork(this.scope.grouped()));
   protected readonly escalated = computed(() => this.scope.grouped().escalated ?? []);
   protected readonly humanReview = computed(() => this.scope.grouped().humanReview ?? []);
@@ -100,21 +107,30 @@ export class WorkOverviewComponent {
     .filter(row => row.summary.total > 0 || row.completedRecent > 0).length);
   protected readonly recentDays = RECENT_COMPLETED_DAYS;
 
-  protected readonly changes = signal<readonly ChangeRecordEntry[] | null>(null);
-  protected readonly changesFailed = signal(false);
+  protected readonly changes = firstLoad(toObservable(this.operator).pipe(
+    switchMap(operator => this.http.get<ChangeRecordEntry[]>('/api/decision-records/changes', {
+      params: { days: operator ? CHANGE_LOOKBACK_DAYS : RECENT_CHANGE_DAYS },
+    })),
+    map(entries => Array.isArray(entries) ? entries : []),
+  ));
   protected readonly recentChanges = computed(() => {
     const cutoff = this.now() - RECENT_CHANGE_DAYS * DAY_MS;
-    return (this.changes() ?? []).filter(entry => Date.parse(entry.atUtc) >= cutoff).slice(0, 4);
+    return (this.changes.value() ?? []).filter(entry => Date.parse(entry.atUtc) >= cutoff).slice(0, 4);
   });
-  protected readonly changesInWindow = computed(() => this.changes()?.filter(({ effect }) =>
-    effect?.state === 'measuring' || effect?.state === 'still-measuring').length ?? null);
-  protected readonly changeReadCapped = computed(() => (this.changes()?.length ?? 0) >= CHANGE_LIST_LIMIT);
+  protected readonly changesInWindow = computed(() => (this.changes.value() ?? []).filter(({ effect }) =>
+    effect?.state === 'measuring' || effect?.state === 'still-measuring').length);
+  protected readonly changeReadCapped = computed(() => (this.changes.value()?.length ?? 0) >= CHANGE_LIST_LIMIT);
   protected readonly recentChangeDays = RECENT_CHANGE_DAYS;
   protected readonly actor = changeActorText;
   protected readonly kindLabel = changeKindLabel;
   protected readonly changeDate = changeTime;
 
   protected readonly departmentReports = signal<{ rows: OverviewDepartment[]; unavailable: string[] } | null>(null);
+  private readonly departmentRetry = signal(0);
+  private readonly departmentStatusRead = new ReadStatus(() => this.departmentRetry.update(count => count + 1));
+  /** Without a workspace to read, the registry answer decides whether there is none. */
+  protected readonly departmentsRead = computed<FirstLoadRead>(() =>
+    this.scopedWorkspaces().length ? this.departmentStatusRead : this.scope.projectsRead);
   protected readonly departments = computed(() => {
     const reports = this.departmentReports();
     return departmentTally(reports && (reports.rows.length > 0 || !reports.unavailable.length) ? reports.rows : null);
@@ -134,17 +150,10 @@ export class WorkOverviewComponent {
 
   constructor() {
     effect(onCleanup => {
-      const request = this.http.get<ChangeRecordEntry[]>('/api/decision-records/changes', {
-        params: { days: this.operator() ? CHANGE_LOOKBACK_DAYS : RECENT_CHANGE_DAYS },
-      }).subscribe({
-        next: entries => { this.changes.set(Array.isArray(entries) ? entries : []); this.changesFailed.set(false); },
-        error: () => this.changesFailed.set(true),
-      });
-      onCleanup(() => request.unsubscribe());
-    });
-    effect(onCleanup => {
       const workspaces = this.scopedWorkspaces();
+      this.departmentRetry();
       this.departmentReports.set(null);
+      this.departmentStatusRead.reset();
       if (!this.operator() || !workspaces.length) return;
       const request = forkJoin(workspaces.map(workspace => this.http
         .get<DepartmentStatusRow[]>(`/api/workspaces/${encodeURIComponent(workspace.id)}/team-members/departments`)
@@ -157,9 +166,16 @@ export class WorkOverviewComponent {
         })));
         const unavailable = results.filter(result => result.rows === null).map(result => result.workspace.displayName);
         this.departmentReports.set({ rows, unavailable });
+        if (unavailable.length === workspaces.length) this.departmentStatusRead.fail();
+        else this.departmentStatusRead.succeed();
       });
       onCleanup(() => request.unsubscribe());
     });
+  }
+
+  /** A failed tile holds its "Try again" button, so it is not a link then. */
+  protected linkUnlessFailed(read: FirstLoadRead, href: string): string | null {
+    return read.state() === 'failed' ? null : href;
   }
 
   protected dayLabel(date: string): string {

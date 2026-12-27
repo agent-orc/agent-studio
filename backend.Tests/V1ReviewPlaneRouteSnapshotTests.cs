@@ -97,6 +97,7 @@ public sealed class V1ReviewPlaneRouteSnapshotTests : IDisposable
                      "/api/v1/runners/{runnerId}/quota/report", CapabilitiesPattern,
                      "/api/v1/runners/{runnerId}/capability-failures", "/api/v1/runners/{runnerId}/outbox-status",
                      "/api/v1/reviews/attempts/{attemptId}", "/api/v1/runs/{runId}/result-handoff",
+                     "/api/v1/runs/{runId}/artifacts", "/api/v1/runs/{runId}/artifacts/{artifactId}/content",
                  })
             Assert.Null(paths[support]);
     }
