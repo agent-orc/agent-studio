@@ -162,7 +162,7 @@ public sealed class IntegrationCompilePlanTests
     }
 
     [Fact]
-    public void Review_and_release_plans_do_not_use_the_integration_map()
+    public void Other_gate_requests_do_not_use_the_integration_plan()
     {
         using var fixture = new DefinitionFixture();
         var root = fixture.Root;

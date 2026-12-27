@@ -437,6 +437,9 @@ review tested:
   delivery ancestry, and no replay or conflict resolution. Merge-base equality
   is not evidence that the integration tip stayed unchanged: an unrelated commit
   can advance the branch without changing its merge base.
+- **Deferred builds.** A `fast` review can leave the Release check to the
+  integration step. The record names it in `deferredBuildCommands`, and the
+  policy then never reuses the verdict.
 - **Compile still runs.** The `compile-only` level keeps build commands and
   omits test and lint commands. `TestSelectionPlanner` records both omitted
   inventories in its audit.

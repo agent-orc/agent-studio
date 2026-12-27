@@ -72,7 +72,8 @@ public sealed record IntegrationGateReuseDecision(
 /// Reuse requires the exact integration tip captured before review commands
 /// and a merge tree identical to the tested tree. Merge-base equality cannot
 /// prove this: unrelated integration commits leave the merge base unchanged.
-/// Compile-only reuse requires an identical reviewed tree. Stricter suite
+/// Compile-only reuse requires an identical reviewed tree. A review that left
+/// a build to the integration step is never reused. Stricter suite
 /// reuse also checks the integration tip, ancestry and conflict evidence.
 /// </para>
 /// </summary>
@@ -114,6 +115,11 @@ public static class IntegrationGateReusePolicy
                 $"the Remote Review build/test gate was '{review.BuildTestGate}', so there is no verdict to reuse",
                 review.AttemptId);
         }
+
+        if (review.DeferredBuildCommands is { Count: > 0 } deferred)
+            return Full(
+                $"the Remote Review left {string.Join(", ", deferred)} to the integration step",
+                review.AttemptId);
 
         // AGT-3310: an affected per-card selection is tier T1, not the suite the
         // integration gate would run. The gate keeps its own test stage until
