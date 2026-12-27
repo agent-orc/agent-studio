@@ -185,6 +185,7 @@ public sealed class WorkspaceDeployMatrixTests : IDisposable
         Assert.Equal((InstanceDeployService.EnvironmentId, EnvironmentKinds.Production, DeploymentStates.Succeeded, "0.9.4"),
             (badge.EnvironmentId, badge.Kind, badge.State, badge.ReleaseVersion));
         Assert.Equal(liveAt, badge.AtUtc);
+        Assert.Equal(liveAt, new AgentStudio.Improvements.ImprovementLiveTimes(_deploy).Read(Studio)["STUDIO-1"]);
         // A project without environments has nothing a card could be badged with.
         Assert.DoesNotContain(cards, item => item.ProjectId == Plain);
     }

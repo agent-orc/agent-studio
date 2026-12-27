@@ -1,7 +1,17 @@
 namespace AgentStudio.Deploy;
 
 public sealed record CardEnvironmentBadge(string EnvironmentId, string EnvironmentName, string Kind,
-    string State, string? ReleaseId, string? ReleaseVersion, DateTime? AtUtc);
+    string State, string? ReleaseId, string? ReleaseVersion, DateTime? AtUtc)
+{
+    /// <summary>
+    /// Since when the environment runs the card without a gap: the first of the
+    /// consecutive successful runs that contain it. <see cref="AtUtc"/> moves
+    /// with every later deploy. Null while the last successful run does not
+    /// contain the card. For the server only; the route does not answer it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? LiveSinceUtc { get; init; }
+}
 
 public sealed record CardDeploymentView(string ProjectId, string CardKey,
     IReadOnlyList<CardEnvironmentBadge> Environments);
@@ -56,13 +66,17 @@ public static class CardDeploymentProjection
                     && item.run.Trigger is DeploymentTriggers.Rollback or DeploymentTriggers.AutomaticRollback);
             var includedRun = withdrawn ? succeeded.LastOrDefault(HasCard) : null;
             var selected = unresolvedFailure ? failure : active ? success : withdrawn ? includedRun : attempt ? last : null;
+            var firstLive = Enumerable.Reverse(succeeded).TakeWhile(HasCard).LastOrDefault();
             var release = selected is not null && byId.TryGetValue(selected.ReleaseId, out var found) ? found : null;
             var state = unresolvedFailure ? failureRolledBack ? FailedRolledBack : DeploymentStates.Failed
                 : active ? DeploymentStates.Succeeded : withdrawn ? RolledBack
                 : attempt ? last!.State : NotDeployed;
             return new CardEnvironmentBadge(environment.Id, environment.Name, environment.Kind, state,
                 release?.Id, release?.Version, withdrawn && !unresolvedFailure ? success?.FinishedAtUtc
-                    : selected?.FinishedAtUtc ?? selected?.StartedAtUtc);
+                    : selected?.FinishedAtUtc ?? selected?.StartedAtUtc)
+            {
+                LiveSinceUtc = firstLive?.FinishedAtUtc ?? firstLive?.StartedAtUtc ?? firstLive?.CreatedAtUtc,
+            };
         }).ToArray())).ToArray();
     }
 }

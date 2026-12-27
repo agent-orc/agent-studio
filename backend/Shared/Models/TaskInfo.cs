@@ -589,6 +589,10 @@ public record TaskInfo
     /// </summary>
     public ExclusiveMark? Exclusive { get; init; }
 
+    /// <summary>AGT-5422: the loss this card should reduce, its target and the measured effect; null when not set.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskImprovement? Improvement { get; init; }
+
     /// <summary>
     /// AGT-2818 - read-time projection of why a card sitting in a pickup lane
     /// cannot be picked: the mechanism, the specific reason, when it started,

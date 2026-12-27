@@ -6,11 +6,13 @@ namespace AgentStudio.Improvements;
 /// Stores the list of each project once per day, one project after the other,
 /// from 04:00 in the time zone of the project's workspace. Every sweep asks the
 /// store what is missing, so a restart or a failed project is caught up and a
-/// stored day is never computed again.
+/// stored day is never computed again. Once the list of the day is stored it
+/// closes the improvement checks of the project (AGT-5422).
 /// </summary>
 public sealed class ImprovementLossRecorder(
     ImprovementLossService losses,
     ImprovementLossStore store,
+    ImprovementEffectService effects,
     ProjectRegistry projects,
     WorkspaceSettingsService settings,
     TimeProvider clock,
@@ -18,6 +20,8 @@ public sealed class ImprovementLossRecorder(
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan StartsAt = TimeSpan.FromHours(4);
+    // In memory only: a run closes nothing twice, so one more run after a restart is harmless.
+    private readonly Dictionary<string, DateOnly> _effectsRun = new(StringComparer.Ordinal);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -46,14 +50,18 @@ public sealed class ImprovementLossRecorder(
             try
             {
                 var now = clock.GetUtcNow();
-                if (DueDay(now, TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId)) is not { } day
-                    || store.Read(project.Id, day) is not null
-                    || losses.Compute(project, day) is not { } list)
+                if (DueDay(now, TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId)) is not { } day)
                     continue;
-                store.Write(project.Id, list);
-                stored++;
-                logger.LogInformation("improvement-losses-stored project={ProjectId} day={Day:yyyy-MM-dd} losses={Losses}",
-                    project.Id, day, list.Losses.Count);
+                if (store.Read(project.Id, day) is null)
+                {
+                    if (losses.Compute(project, day) is not { } list) continue;
+                    store.Write(project.Id, list);
+                    stored++;
+                    logger.LogInformation("improvement-losses-stored project={ProjectId} day={Day:yyyy-MM-dd} losses={Losses}",
+                        project.Id, day, list.Losses.Count);
+                }
+                if ((!_effectsRun.TryGetValue(project.Id, out var last) || last != day) && effects.Run(project))
+                    _effectsRun[project.Id] = day;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
