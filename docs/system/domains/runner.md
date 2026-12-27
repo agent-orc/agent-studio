@@ -1776,6 +1776,10 @@ unreported claim expires with its lease and is queued again.
   active run protects its card. The sweep runs on its own daemon timer and
   reports `telemetry.salvageStore` in the remote-hosts report. See
   [Salvage store retention](../../operations/setup/linux-runner-host.md#salvage-store-retention).
+- `runner/SharedRepositoryMaintenance.cs`: removes interrupted transfers from
+  the shared project repositories and runs `git gc` at most once in 24 hours,
+  on the salvage retention timer (AGT-5445). See
+  [Shared project repositories](../../operations/temp-and-cache-hygiene.md#5-shared-project-repositories-one-pack-no-interrupted-transfers).
 - `runner/TaskServerConnectivityMonitor.cs`, `DaemonIdleWatchdog.cs`,
   `RemoteRunnerDaemon.cs`, and `RemoteReviewDaemon.cs`: host-side Task Server
   route and loop liveness. Poll failures use bounded backoff and transition

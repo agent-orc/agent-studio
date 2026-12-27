@@ -1418,7 +1418,7 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_PARENT_MACHINE` | `--parent-machine` | unset | Enclosing machines of this host as a slash-separated path, outermost first (`home-lab/linux-vm`). The Structure view nests the host under them without a manifest. See [structure-placement.md](./structure-placement.md#machine-kind-and-nesting-from-the-hosts). |
 | `RUNNER_CONTAINER_NAME` | `--container-name` | unset | Name of the container the daemon runs in, for the Structure view. |
 | `RUNNER_SALVAGE_DIR` | `--salvage-dir` | `~/salvage` | Host salvage store owned by the coding daemon's retention sweep. See [Salvage store retention](#salvage-store-retention). |
-| `RUNNER_SALVAGE_RETENTION` | `--salvage-retention` | `apply` | `apply` deletes what the policy selects, `report` only logs `would-delete` lines, `off` only measures the store for the host report. |
+| `RUNNER_SALVAGE_RETENTION` | `--salvage-retention` | `apply` | `apply` deletes what the policy selects, `report` only logs `would-delete` lines, `off` only measures the store for the host report. Worktree retention and [shared repository maintenance](../temp-and-cache-hygiene.md#5-shared-project-repositories-one-pack-no-interrupted-transfers) run only in `apply`. |
 | `RUNNER_SALVAGE_RETENTION_DAYS` | none | `14` | Days a salvage entry survives after its card became completed or archived. |
 | `RUNNER_SALVAGE_MAX_PER_CARD` | none | `3` | Newest tarballs kept per card regardless of card state; for refs, applies only to eligible refs. |
 | `RUNNER_SALVAGE_SWEEP_HOURS` | none | `6` | Hours between retention sweeps. The first sweep runs five minutes after the daemon starts. |
