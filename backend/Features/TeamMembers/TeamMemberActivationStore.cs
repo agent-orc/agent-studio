@@ -171,6 +171,14 @@ public sealed record TeamMemberListResponse(string WorkspaceId, IReadOnlyList<Te
     public IReadOnlyList<TeamMemberActivationV1> Instances { get; init; } = [];
     /// <summary>The model categories a team member's settings can choose (AGT-4977).</summary>
     public IReadOnlyList<string> ModelCategories { get; init; } = AgentStudio.Cli.TeamMemberModelCategory.Categories;
+    /// <summary>When the first dated standing grant of a serving member ends (AGT-5417); null without one.</summary>
+    public DateTime? PermissionEndsAtUtc { get; init; }
+    /// <summary>The Owner's duration of this team's grants (AGT-5466), one of <see cref="TeamGrantDurations"/>.</summary>
+    public string PermissionDuration { get; init; } = TeamGrantDurations.Default;
+    /// <summary>True when a serving member holds a grant that lasts until the Owner ends it.</summary>
+    public bool PermissionUntilEnded { get; init; }
+    /// <summary>The serving members whose grant paused after 30 days without a completed run.</summary>
+    public IReadOnlyList<PausedTeamGrant> PausedPermissions { get; init; } = [];
 }
 
 /// <summary>

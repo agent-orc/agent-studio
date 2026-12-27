@@ -101,6 +101,24 @@ describe('RemoteHostCardComponent', () => {
     expect(slots?.querySelector('[data-testid="remote-host-claim-load-gate"]')).toBeTruthy();
   });
 
+  it('shows a coding pause with its reason, end and failed cards, and offers the resume action', () => {
+    const fixture = mount({ ...HOST, codingPause: { host: 'agent-runner', state: 'paused',
+      reason: '3 different cards failed in the environment preparation on agent-runner within 30 minutes; last error: disk full.',
+      startedAt: '2026-07-10T11:55:00Z', endsAt: '2026-07-10T12:05:00Z', durationMinutes: 10,
+      cards: [{ taskKey: 'AGT-1', failedAt: '2026-07-10T11:50:00Z', reason: 'disk full' },
+        { taskKey: 'AGT-2', failedAt: '2026-07-10T11:55:00Z', reason: 'disk full' }] } }, false);
+    const pause = fixture.nativeElement.querySelector('[data-testid="remote-host-coding-pause"]') as HTMLElement;
+    expect(pause.textContent).toContain('Paused for new coding work for 5 min');
+    expect(pause.textContent).toContain('3 different cards failed');
+    expect(pause.querySelector('[data-testid="remote-host-coding-pause-end"]')?.getAttribute('datetime')).toBe('2026-07-10T12:05:00Z');
+    expect(Array.from(pause.querySelectorAll('a')).map(link => link.getAttribute('href'))).toEqual(['#/tasks/AGT-1', '#/tasks/AGT-2']);
+    const actions: unknown[] = [];
+    fixture.componentInstance.action.subscribe(event => actions.push(event));
+    (pause.querySelector('[data-testid="remote-host-action-resume"]') as HTMLButtonElement).click();
+    expect(actions).toEqual([{ kind: 'resume', id: 'hetzner' }]);
+    expect(mount(HOST, false).nativeElement.querySelector('[data-testid="remote-host-coding-pause"]')).toBeNull();
+  });
+
   it('reads the slot count from host telemetry so Slots, Capacity and Host work agree', () => {
     const coding: RemoteHost = { ...HOST, id: 'coding', serviceRole: 'coding', roleMaxParallelism: 6,
       telemetry: { ...HOST.telemetry!, points: [{ ...HOST.telemetry!.points[0], activeSlots: 4 }] } };

@@ -1,0 +1,38 @@
+<section aria-label="Approval" data-testid="approval-decision">
+  @if (approval(); as request) {
+    @if (headline()) { <h3 data-testid="approval-sentence">{{ request.explanation.sentence }}</h3> }
+    <app-approval-explanation [approval]="request" />
+    @if (request.state === 'pending') {
+      @if (request.explanation.contentNotice; as notice) {
+        <p class="notice" data-testid="approval-notice">{{ notice }}</p>
+      }
+      @if (error(); as message) { <p role="alert">{{ message }}</p> }
+      @if (awaiting(); as decision) {
+        <p>{{ decision === 'approve' ? 'Approving' : 'Rejecting' }} this request needs your second factor.</p>
+        <app-owner-step-up inputTestId="approval-code" [codeLabel]="decision === 'approve' ? 'Verify and approve' : 'Verify and reject'"
+          [disabled]="!service.canDecide()" (pendingChange)="verifying.set($event)" (verified)="verified()" />
+        <div class="actions"><button type="button" class="btn" [disabled]="verifying()" (click)="awaiting.set(null)">Cancel</button></div>
+      } @else {
+        <div class="actions">
+          <button type="button" class="btn btn--primary" data-testid="approval-approve" [disabled]="!service.canDecide()"
+            [appPendingButton]="pending('approve')" pendingLabel="Approving…" (click)="decide('approve')">Approve</button>
+          <button type="button" class="btn" data-testid="approval-reject" [disabled]="!service.canDecide()"
+            [appPendingButton]="pending('reject')" pendingLabel="Rejecting…" (click)="decide('reject')">Reject</button>
+        </div>
+        <p class="hint">Runs once, within 15 minutes after you approve. Level {{ level() }}. Expires {{ time(request.expiresAt) }}.</p>
+      }
+    } @else {
+      <p role="status" data-testid="approval-outcome">{{ stateText(request.state) }}. {{ resultText(request) }}</p>
+    }
+  } @else if (service.state() === 'denied') {
+    <p>Only an Owner can read and decide this approval.</p>
+  } @else if (service.state() === 'ready') {
+    <p role="status">This approval is not in the list any more.</p>
+  } @else if (service.state() !== 'error') {
+    <p role="status">Loading the approval…</p>
+  }
+  @if (service.state() === 'error') {
+    <p role="alert">{{ service.readError() }}</p>
+    <div class="actions"><button type="button" class="btn" (click)="service.load()">Try again</button></div>
+  }
+</section>

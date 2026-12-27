@@ -41,6 +41,7 @@ export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; disp
   if (id === 'departments') return 'Departments';
   if (id === 'magazine') return 'Magazine';
   if (id === 'goals') return 'Goals';
+  if (id === 'roles') return 'Agent roles';
   if (id === 'catalog') return 'Team catalog';
   if (id === 'skills') return 'Skill library';
   if (id === 'editor') return 'Workspace team editor';

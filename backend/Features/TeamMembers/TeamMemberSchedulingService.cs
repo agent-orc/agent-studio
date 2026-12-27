@@ -50,6 +50,9 @@ public sealed record TeamMemberOccurrenceReceipt(
     public TeamMemberRouteEvidence? ModelRouting { get; init; }
     public string? SessionId { get; init; }
     public DateTime? FinishedAtUtc { get; init; }
+    /// <summary>The answers of this session that had a wrong format, oldest first (AGT-5408).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberRefusedAnswer>? RefusedAnswers { get; init; }
     public double? CostUsd { get; init; }
     public string PriceStatus { get; init; } = "unknown";
     public int ActivationRevision { get; init; }

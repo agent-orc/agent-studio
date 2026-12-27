@@ -26,10 +26,13 @@ const STEP_LABELS: Record<string, string> = {
   standalone: true,
   imports: [StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.pipeline-diagram-host--flat]': 'flat()' },
   templateUrl: './project-pipeline-diagram.html',
   styleUrl: './project-pipeline-diagram.scss',
 })
 export class ProjectPipelineDiagramComponent {
+  /** Without a frame around each stage, for a place that already is a card. */
+  readonly flat = input(false);
   readonly diagram = input.required<PipelineDiagram>();
   readonly issues = input<PipelineDefinitionIssue[]>([]);
 

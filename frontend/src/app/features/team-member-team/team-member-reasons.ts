@@ -14,6 +14,7 @@ const REASONS: Partial<Record<string, string>> = {
   'card-planning-not-supported': 'The host cannot plan cards.',
   'fleet-diagnosis-not-supported': 'The host cannot run fleet diagnoses.',
   'design-walk-not-supported': 'The host cannot run a design walk, or the member lacks the right.',
+  'response-schema-invalid': 'The answer had the wrong format.',
   'design-walk-material-missing': 'Pictures or the prompt of the design walk are missing.',
 };
 

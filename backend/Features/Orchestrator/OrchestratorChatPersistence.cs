@@ -486,6 +486,10 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Answer = turn.Answer is { } answer
                 ? new OrchestratorChatQuestionAnswerDto(answer.QuestionId, answer.OptionId, answer.Text)
                 : null,
+            Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
+            Opinion = turn.Opinion is { } opinion
+                ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
+            SendContext = turn.SendContext?.Serialize(),
         };
     }
 
@@ -556,6 +560,10 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Answer = turn.Answer is { } answer
                 ? new ChatQuestionAnswer(answer.QuestionId, answer.OptionId, answer.Text)
                 : null,
+            Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
+            Opinion = turn.Opinion is { } opinion
+                ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
+            SendContext = ChatSendContext.Parse(turn.SendContext),
             TokenUsage = usage,
             FirstEventAt = turn.Metadata?.FirstEventAt,
             FirstTextAt = turn.Metadata?.FirstTextAt,

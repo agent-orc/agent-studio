@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -696,6 +697,10 @@ public class ProjectDocsService
     internal WikiSourceContext? GetWikiSource(string projectName) =>
         _wikiContentCache.GetSnapshot(projectName)?.Source;
 
+    /// <summary>The same source without a fill; null until the warmup has filled the project (AGT-5397).</summary>
+    internal WikiSourceContext? GetPublishedWikiSource(string projectName) =>
+        _wikiContentCache.TryGetPublished(projectName)?.Source;
+
     internal (string Root, IReadOnlyList<WorkbenchListItem> Documents)? ReadGraphDocuments(string projectName)
     {
         if (_wikiContentCache.TryGetPublished(projectName) is { } snapshot)
@@ -725,6 +730,29 @@ public class ProjectDocsService
         }
         return WorkbenchCatalogueService.BuildOverview(items, projectName);
     }
+
+    // A published snapshot never changes, so its brief rows are read from the pages once.
+    private readonly ConditionalWeakTable<WikiContentSnapshot, IReadOnlyList<WorkbenchBriefDocument>> _briefs = new();
+
+    /// <summary>
+    /// AGT-5396: the small document list of the phone view. Every given project
+    /// is named, also without documents, so the phone can ask for its releases.
+    /// Unlike the full overview it derives no card membership.
+    /// </summary>
+    public WorkbenchBriefResponse GetWikiWorkbenchBrief(IEnumerable<string> projectNames) =>
+        WorkbenchBriefPolicy.Overview(projectNames.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(name => new WorkbenchBriefProject(FindProject(name)?.Id ?? name, name,
+                _wikiContentCache.GetSnapshot(name) is { } snapshot ? _briefs.GetValue(snapshot, BriefDocuments) : []))
+            .ToArray());
+
+    private static IReadOnlyList<WorkbenchBriefDocument> BriefDocuments(WikiContentSnapshot snapshot) =>
+        (snapshot.Workbenches?.Items ?? [])
+            .Where(item => item.Valid)
+            .OrderByDescending(item => item.UpdatedAtUtc)
+            .ThenBy(item => item.Id, StringComparer.Ordinal)
+            .Select(item => WorkbenchBriefPolicy.Document(item,
+                WorkbenchCatalogueService.ReadEntryHtml(snapshot.Source, item) ?? ""))
+            .ToArray();
 
     public WorkbenchDocument? ReadWikiWorkbench(string projectName, string id)
     {

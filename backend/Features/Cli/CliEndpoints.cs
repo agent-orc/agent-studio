@@ -67,6 +67,7 @@ public static class CliEndpoints
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
+        app.MapClaudeParallelLimitEndpoints();
         app.MapCardMoveEndpoints();
         app.MapFitOutcomeEndpoints();
         cliGroup.MapQuotaChanges();

@@ -4,6 +4,7 @@ import {
   deriveStalledTaskState,
   freshestRunInfo,
   isTaskRunActive,
+  resultUploadHeadline,
   STALLED_IDLE_THRESHOLD_MS,
 } from './run-activity.util';
 import { TaskState } from '../models/task.model';
@@ -514,5 +515,26 @@ describe('isTaskRunActive — remote ownership', () => {
 
     expect(isTaskRunActive(job)).toBe(false);
     expect(buildRunActivityBadge(job, NOW)).toMatchObject({ kind: 'no-active-run', label: 'kein aktiver Run' });
+  });
+
+  it('names the sent result files only while a live run sends them', () => {
+    const location = {
+      state: 'remote-running' as const,
+      executionKind: 'remote' as const,
+      connectionState: 'connected' as const,
+      leaseState: 'active' as const,
+      trustReason: 'lease',
+    };
+    const upload = { sent: 120, total: 397 };
+
+    expect(resultUploadHeadline(makeJob({ kind: 'no-active-run', attempt: 0 }, {
+      executionLocation: { ...location, resultUpload: upload },
+    }))).toBe('Sending results: 120 of 397 files');
+    expect(resultUploadHeadline(makeJob({ kind: 'no-active-run', attempt: 0 }, {
+      executionLocation: location,
+    }))).toBeNull();
+    expect(resultUploadHeadline(makeJob({ kind: 'no-active-run', attempt: 0 }, {
+      executionLocation: { ...location, connectionState: 'recovering', resultUpload: upload },
+    }))).toBeNull();
   });
 });

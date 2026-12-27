@@ -418,7 +418,7 @@ test('board badge, batch panel and project settings save use batch contract', as
   await page.getByRole('button', { name: 'Close batch panel' }).click();
   await expect(page.getByTestId('batch-panel')).toHaveCount(0);
   await expect(page.getByTestId('batch-lane-indicator').first()).toBeFocused();
-  await page.goto('/#/projects/batch-fixture/settings');
+  await page.goto('/#/projects/batch-fixture/settings/review');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   await expect(page.getByTestId('batch-settings')).toBeVisible();
@@ -464,7 +464,7 @@ test('batch settings keep newer edits through a delayed confirmation and refusal
     }
     puts.push(route);
   });
-  await page.goto('/#/projects/batch-fixture/settings');
+  await page.goto('/#/projects/batch-fixture/settings/review');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   const form = page.getByTestId('batch-settings');
   const maximum = form.getByRole('spinbutton', { name: 'Maximum size' });
@@ -542,7 +542,7 @@ test('batch settings explain the missing gate host before a save can succeed', a
     }, 400);
     return json(route, { settings: { ...settings, enabled: false }, limits: { hardMaximumSize: 8 } });
   });
-  await page.goto('/#/projects/batch-fixture/settings');
+  await page.goto('/#/projects/batch-fixture/settings/review');
   await page.getByTestId('batch-settings-enabled').check({ timeout: 60_000 });
   await page.getByTestId('batch-settings-save').click();
   await expect(page.getByTestId('batch-settings-error')).toContainText('RemoteGate:SshHost');

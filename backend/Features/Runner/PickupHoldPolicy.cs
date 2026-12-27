@@ -169,6 +169,17 @@ public static class PickupHoldPolicy
                     "Clears the recorded quota wait so the next claim evaluates the card again; the wait is recorded again while quota admission still answers Wait.",
                     Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
 
+        if (facts.Rejection is { Code: ClaudeParallelCap.Code } capped)
+            return Hold(
+                PickupHoldMechanisms.ClaudeParallelCap,
+                $"Waiting for a free Claude slot: this card keeps its queue position ({capped.Reason})",
+                capped.RejectedAtUtc, facts.NowUtc, unsatisfiable: false,
+                new PickupHoldResolution(
+                    PickupHoldResolutionKinds.RetryDispatch,
+                    "Re-offer the card",
+                    "Clears the recorded wait so the next claim evaluates the card again; the wait is recorded again while no Claude slot is free.",
+                    Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
+
         if (facts.Rejection is { } rejection)
         {
             var reason = $"Runner {Describe(rejection.RunnerName, rejection.RunnerId)} refused this card ({rejection.Code}): {rejection.Reason}";

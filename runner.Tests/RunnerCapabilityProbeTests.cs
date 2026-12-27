@@ -19,7 +19,7 @@ public sealed class RunnerCapabilityProbeTests
         var codex = Path.Combine(temp.Path, "codex");
         var platform = OperatingSystem.IsMacOS() ? "macos" : "linux";
         const string failure = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
-        await File.WriteAllTextAsync(codex, $$"""
+        ExecutableScript.Write(codex, $$"""
             #!/bin/sh
             [ "$1" = -c ] && [ "$2" = 'sandbox_mode="read-only"' ] && [ "$3" = sandbox ] || exit 64
             shift 3
@@ -39,7 +39,6 @@ public sealed class RunnerCapabilityProbeTests
                 read) exec "$2" "$3" ;;
             esac
             """);
-        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         var options = new RunnerOptions
         {
             Role = "review", CodexCliBin = codex, ServerUrl = "http://127.0.0.1:5031",
@@ -182,10 +181,8 @@ public sealed class RunnerCapabilityProbeTests
         using var temp = new TempDirectory();
         var codex = Path.Combine(temp.Path, "codex");
         var claude = Path.Combine(temp.Path, "claude");
-        await File.WriteAllTextAsync(codex, "#!/bin/sh\necho 'codex-cli 0.154.0'\n");
-        await File.WriteAllTextAsync(claude, "#!/bin/sh\necho '2.1.269 (Claude Code)'\n");
-        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        File.SetUnixFileMode(claude, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        ExecutableScript.Write(codex, "#!/bin/sh\necho 'codex-cli 0.154.0'\n");
+        ExecutableScript.Write(claude, "#!/bin/sh\necho '2.1.269 (Claude Code)'\n");
         var options = new RunnerOptions
         {
             ServerUrl = "http://task-server",
@@ -224,9 +221,8 @@ public sealed class RunnerCapabilityProbeTests
         if (!OperatingSystem.IsLinux()) return;
         using var temp = new TempDirectory();
         var codex = Path.Combine(temp.Path, "codex");
-        await File.WriteAllTextAsync(codex,
+        ExecutableScript.Write(codex,
             $"#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli {version}'; else echo '{{\"models\":[]}}'; fi\n");
-        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         var options = new RunnerOptions
         {
             ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",
@@ -269,7 +265,7 @@ public sealed class RunnerCapabilityProbeTests
         if (!OperatingSystem.IsLinux()) return;
         using var temp = new TempDirectory();
         var codex = Path.Combine(temp.Path, "codex");
-        await File.WriteAllTextAsync(codex,
+        ExecutableScript.Write(codex,
             """
             #!/bin/sh
             if [ "$1" = --version ]; then
@@ -280,7 +276,6 @@ public sealed class RunnerCapabilityProbeTests
                 exit 1
             fi
             """);
-        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         (string Provider, string Model)[] configured = [("codex", "gpt-5.5"), ("codex", "gpt-6-sol")];
         var options = new RunnerOptions
         {
@@ -304,8 +299,7 @@ public sealed class RunnerCapabilityProbeTests
         if (!OperatingSystem.IsLinux()) return;
         using var temp = new TempDirectory();
         var claude = Path.Combine(temp.Path, "claude");
-        await File.WriteAllTextAsync(claude, $"#!/bin/sh\necho '{version} (Claude Code)'\n");
-        File.SetUnixFileMode(claude, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        ExecutableScript.Write(claude, $"#!/bin/sh\necho '{version} (Claude Code)'\n");
         var options = new RunnerOptions
         {
             ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",

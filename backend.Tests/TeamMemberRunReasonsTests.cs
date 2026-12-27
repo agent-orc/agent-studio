@@ -37,7 +37,7 @@ public sealed partial class TeamMemberRunReasonsTests
         Assert.Superset(new HashSet<string>
         {
             "grant-not-live", "model-route-wait", "runner-lease-unclaimed", "team-member-allowance-exhausted",
-            "response-schema-invalid", "team-member-ground-cap-exceeded", "item-count-exceeded",
+            "team-member-ground-cap-exceeded", "item-count-exceeded",
             "grounds-persist-failed", "workspace-quota-warning", "team-member-lease-expired", "distribution-plan-invalid",
             "card-plan-limit", "goal-draft-invalid", "team-member-call-failed", "no-current-unresolved-cases",
             "session-instructions-too-long",
@@ -47,7 +47,7 @@ public sealed partial class TeamMemberRunReasonsTests
 
     /// <summary>These codes reach the receipt through a constant, so the source scan above does not see them.</summary>
     [Fact]
-    public void Every_reason_that_ends_an_unstarted_session_has_a_sentence()
+    public void Every_reason_stored_through_a_constant_has_a_sentence()
     {
         var ending = typeof(TeamMemberClaimSkip)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
@@ -56,6 +56,7 @@ public sealed partial class TeamMemberRunReasonsTests
 
         Assert.Contains("goal-lead-changed", ending);
         Assert.All(ending, reason => Assert.True(TeamMemberRunReasons.Describes(reason), reason));
+        Assert.Equal("The answer had the wrong format.", TeamMemberRunReasons.Text(TeamMemberAnswerFormat.Refused));
     }
 
     [Fact]

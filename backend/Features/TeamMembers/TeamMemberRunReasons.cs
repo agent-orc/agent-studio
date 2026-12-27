@@ -89,7 +89,7 @@ public static class TeamMemberRunReasons
         [OneShotJobErrors.RawOutputByteLimit] = AnswerTooLong,
 
         // The check of the answer.
-        ["response-schema-invalid"] = WrongFormat,
+        [TeamMemberAnswerFormat.Refused] = WrongFormat,
         ["item-schema-invalid"] = WrongFormat,
         ["proposal-schema-invalid"] = WrongFormat,
         ["decision-options-invalid"] = WrongFormat,

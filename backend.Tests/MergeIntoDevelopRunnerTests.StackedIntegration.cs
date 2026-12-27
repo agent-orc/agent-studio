@@ -60,6 +60,26 @@ public sealed partial class MergeIntoDevelopRunnerTests
         Assert.False(gates.HasPending);
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Fast_document_delivery_behind_a_code_head_starts_no_speculative_gate()
+    {
+        var fixture = SeedStackedQueue(secondFile: "docs/a.md");
+        fixture.Settings.SetTestingStrategy("Fixture", TestingStrategies.Fast);
+        var gates = new StackedGateProbe();
+        var pending = EnqueueStacked(NewStackedRunner(fixture, gates, postMergeMode: new PostMergeModeService()), fixture.Deliveries.Take(2));
+        var first = await gates.NextAsync();
+        Assert.Equal(fixture.Deliveries[0].JobId, first.Request.JobId);
+        first.Complete();
+
+        Assert.True((await pending[0].WaitAsync(TimeSpan.FromSeconds(30))).Outcome.IsFreshMerge());
+        var documents = await pending[1].WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, documents.Outcome);
+        Assert.Contains("only documents (1 files)", documents.GateSkipReason);
+        Assert.Equal(documents.MergedSha, RemoteSha(fixture.Remote, "develop"));
+        Assert.False(gates.HasPending);
+    }
+
     [Theory]
     [Trait("Category", "MachineBound")]
     [InlineData(false)]
@@ -187,7 +207,7 @@ public sealed partial class MergeIntoDevelopRunnerTests
         => IntegrationGateReceipts.ReadExact(request.JobFolderPath,
             IntegrationGateJournal.PreDevelopBuildGateStep, gate.Request.ExpectedSha!);
 
-    private StackedFixture SeedStackedQueue()
+    private StackedFixture SeedStackedQueue(string secondFile = "delivery-2.txt")
     {
         var (repo, remote) = SeedRepoWithOrigin("stacked-queue");
         RunGit(repo, "checkout -q -b develop");
@@ -201,7 +221,8 @@ public sealed partial class MergeIntoDevelopRunnerTests
             var id = $"AGT-{index}";
             var branch = $"deliveries/{id}";
             RunGit(repo, $"checkout -q -b {branch} develop");
-            var file = $"delivery-{index}.txt";
+            var file = index == 2 ? secondFile : $"delivery-{index}.txt";
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(repo, file))!);
             File.WriteAllText(Path.Combine(repo, file), $"Delivery {index}\n");
             Commit(repo, $"Deliver {id}");
             RunGit(repo, $"push -q origin {branch}");
@@ -222,11 +243,12 @@ public sealed partial class MergeIntoDevelopRunnerTests
         return new(repo, remote, git, log, settings, anchor, requests);
     }
 
-    private static MergeIntoDevelopRunner NewStackedRunner(StackedFixture fixture, StackedGateProbe gate, int slots = 5, TimeProvider? time = null)
+    private static MergeIntoDevelopRunner NewStackedRunner(StackedFixture fixture, StackedGateProbe gate, int slots = 5,
+        TimeProvider? time = null, PostMergeModeService? postMergeMode = null)
         => new(fixture.Git, fixture.Log, NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: fixture.Settings, pushQueue: new IntegrationPushQueue(),
             preDevelopBuildGate: new PreDevelopBuildGate(gate), refMutationLeases: new RefMutationLeaseService(),
-            batchReservations: new BatchIntegrationReservationService(), timeProvider: time,
+            batchReservations: new BatchIntegrationReservationService(), timeProvider: time, postMergeMode: postMergeMode,
             configuration: new ConfigurationBuilder().AddInMemoryCollection(
                 new Dictionary<string, string?> { ["RemoteGate:GateSlots"] = slots.ToString(System.Globalization.CultureInfo.InvariantCulture) }).Build());
 

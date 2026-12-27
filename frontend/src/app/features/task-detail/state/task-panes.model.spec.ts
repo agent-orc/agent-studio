@@ -21,19 +21,19 @@ describe('task detail panes (AGT-5021)', () => {
     expect(availableTaskPanes(concept())).toEqual(['brief', 'concept', 'runs', 'review', 'relations', 'result']);
   });
 
-  it('opens a card on the pane its lane calls for', () => {
+  it('keeps the result closed until a reader requests it, including in review', () => {
     expect(defaultTaskPane({ info: info(), statusMarkdown: null })).toBe('brief');
     expect(defaultTaskPane({ info: info({ state: '3-progress' }), statusMarkdown: '# old result' })).toBe('runs');
     expect(defaultTaskPane({ info: info({ state: '5-human-review' }), statusMarkdown: null })).toBe('brief');
     expect(defaultTaskPane({ info: info({ state: '5-human-review' }), statusMarkdown: '# result' })).toBe('brief');
-    expect(defaultTaskPane({ info: info({ state: '5e-escalated' }), statusMarkdown: null })).toBe('result');
-    expect(defaultTaskPane({ info: info({ state: '6-completed' }), statusMarkdown: '# done' })).toBe('result');
+    expect(defaultTaskPane({ info: info({ state: '5e-escalated' }), statusMarkdown: null })).toBe('review');
+    expect(defaultTaskPane({ info: info({ state: '6-completed' }), statusMarkdown: '# done' })).toBe('brief');
     expect(defaultTaskPane({
       info: concept({ state: '5-human-review', conceptReview: { question: 'Review it' } as TaskInfo['conceptReview'] }),
       statusMarkdown: null,
     })).toBe('concept');
     expect(defaultTaskPane({ info: concept({ state: '5-human-review' }), statusMarkdown: '# result' })).toBe('concept');
-    expect(defaultTaskPane({ info: concept({ state: '6-completed' }), statusMarkdown: '# result' })).toBe('result');
+    expect(defaultTaskPane({ info: concept({ state: '6-completed' }), statusMarkdown: '# result' })).toBe('brief');
   });
 
   it('keeps a requested pane the card shows and falls back otherwise', () => {

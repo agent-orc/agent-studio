@@ -34,6 +34,21 @@ describe('ConnectionStatusService', () => {
     expect(offlineAfterGraceFor(user('contributor', ['PROJ-1']))).toBe(true);
   });
 
+  it('does not take a connection nobody started for an outage, as in the phone view (AGT-5396)', () => {
+    started.set(false);
+    expect(offlineAfterGraceFor(user('contributor', ['PROJ-1']))).toBe(false);
+    const status = TestBed.inject(ConnectionStatusService);
+
+    // The desktop starts it, loses it, and leaves for the phone view again.
+    started.set(true);
+    TestBed.tick();
+    vi.advanceTimersByTime(5_000);
+    expect(status.offline()).toBe(true);
+    started.set(false);
+    TestBed.tick();
+    expect(status.offline()).toBe(false);
+  });
+
   it('does not report an outage to an account without a project (AGT-3668)', () => {
     expect(offlineAfterGraceFor(user('viewer', []))).toBe(false);
   });

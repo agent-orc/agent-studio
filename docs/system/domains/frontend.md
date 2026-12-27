@@ -356,6 +356,14 @@ lives in `features/mobile/`:
   `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
   The menu sets the theme through the `MOBILE_THEME` token the app root provides,
   which keeps the desktop shell's modules out of the phone chunk.
+  `app-mobile-page` takes its lead line as the `lead` input, or as projected
+  `[mobileLead]` content when the line carries a status indicator.
+- The Now page (`pages/now/`, AGT-5398) reads
+  [`GET /api/operator/now`](../../operations/operator-api.md#now) and no other
+  route. `MobileNowService` reads it every 20 seconds while the page is open and
+  visible, and at once on return. A failed read keeps the last answer and its
+  age on screen. The server writes the problem sentences; `now-text.ts` holds
+  the other wording of the page.
 - The Decide page (AGT-5395) lives in `pages/decide/`. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
   the tab count (questions and stuck cards) and holds the walk; the address of
@@ -366,9 +374,42 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
-- `ConnectionStatusService` reports an outage only for a live socket that was
-  started. The phone view starts none, so the offline guard does not refuse its
-  writes.
+- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
+  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
+  two details for the workspace selected on this device, else the first one with
+  members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
+  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  `ChatComposerHandoffService.address()` and opens the member's project in the
+  full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
+  dock open until its composer took the text.
+- `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
+  share, lets the link of a card or row cover all of it.
+- `ConnectionStatusService` reports an outage only for a live connection that
+  was started and then lost. The phone view starts none, so the offline guard
+  lets its writes through.
+
+#### Read page (AGT-5396)
+
+`pages/read/` shows the list and, at `#/m/read/<project>/<document>`, one
+document. Release pages open at `#/m/read/releases/<project>/<version>`, reports
+of team members at `#/m/read/reports/<workspace>/<report>`.
+
+- `ReadingListStore` reads `GET /api/workbenches?view=brief`, then the release
+  pages of each project and the published reports of the last seven days
+  through their existing routes. A source the person may not read adds nothing.
+- The reader shows the full text in `DossierReportFrameComponent` with its
+  `reading` input: the same sandbox and policy, plus one text size, a 16 px
+  margin, and boxes in which wide tables and pictures scroll
+  (`services/sandboxed-html-reading.ts`). Frame and page exchange messages only:
+  text size and start place in, progress out. Markdown uses `cac-markdown`.
+- Answers go through `DossierDecisionStateStore`, as on the desktop: a draft in
+  the browser, then prepare and confirm with `record-only`. After a conflict the
+  document is read again and the answer stays chosen.
+- `ReadingMemoryStore` keeps segment, place, text size and read mark per document
+  under `atp.studio.mobile.reading.v1`, at most 300 documents.
+  `AuthService.logout` deletes the key; an expired session does not.
+- `frontend/e2e/mobile/mobile-read.spec.ts` covers the page at 390x844 and 360x740.
 
 ## Manual task creation
 
@@ -833,8 +874,45 @@ the suite is independent of the workstation's operating-system locale.
 Project settings expose the batch gate's scope, planner, bounds, risk policy,
 calibration, stacking, review test level, timeout, and advisor mode. Enabling
 the gate while the scope is Documentation switches the scope to Code and says
-so; the operator can switch it back before saving. A link at the top of the
-project settings page jumps to the section (AGT-3592).
+so; the operator can switch it back before saving. The settings are on the
+Review and integration topic, `#/projects/<id>/settings/review`.
+
+### Project settings topics
+
+The Project Hub settings overview is at `#/projects/<id>/settings`. It links
+to missing setup fields and the individual topics. From 768 px the topics are
+tabs in the tool window bar next to the page title; a strip that does not fit
+scrolls inside itself. Below 768 px the **Topic** select replaces the tabs.
+The topic route suffixes are `general`, `repository`, `agents`, `execution`, `review`, and `deploy`.
+The Project Hub URL service resolves the immutable project id and accepts
+legacy name slugs. The former `settings-defaults` and `settings-overrides`
+routes resolve to Agents and models and Review and integration respectively.
+A topic may carry a `?field=<setting-key>` query. The setting-focus directive
+waits for the matching `data-setting-key` element, scrolls it into view, and
+focuses it. `remedy-navigation.service.ts` maps every setup and readiness key
+to its topic and field. Its unit test table lists each key with the expected
+topic, so a new key needs an entry there.
+
+Topics share one layout from `@studio/ui`: `sui-setting-group` is a heading
+with one card below it, and `sui-setting-row` is a row with label and sentence
+on the left and the control on the right. Do not nest a group in a group or put
+a card inside a row. The overview shows **Finish project setup** only while
+something is missing, then one row per topic with its most important value.
+
+Project basics uses the existing registry form on General, Repository and
+Agents and models, with only the corresponding form section visible.
+Repository contains the checkout notice, paths, URL, visibility, integration
+branch and human co-author. Its save bar stages the registry fields and
+repository metadata and applies their existing writes in sequence. The success
+message appears after the last write. A failed write names the field that was
+not saved and remains in the draft for retry or discard. Workspace default agent and usage caps are
+summarised under Agents and models and Execution and quota. Workspace
+orchestrator model and autonomy are read-only on the project and editable
+under Workspace settings / Workspaces, using the existing workspace settings
+API. The Models and CLIs section offers the existing default-task-agent
+selector, with the header Task defaults shortcut opening that section. Existing project-specific save endpoints and defaults retain
+their semantics.
+
 Code scope includes code and documentation follow-ups from concept work;
 Documentation scope includes only documentation follow-ups. A save that enables
 batch verification requires the remote SSH gate host and worker path, and an
@@ -967,6 +1045,12 @@ surface and shares the same live feed store. Alert treatment follows the
 AGT-2410 acute-only status contract, and every event kind uses the same
 row-width grid so Watcher Problem and Decision projections can join the stream
 without a parallel surface.
+
+The feed is requested only while the Activity view or the project feed overlay
+is open. The store sends the last `ETag` and keeps its entries after a 304. The
+list carries shortened texts; opening an entry loads the full text in the
+detail pane. The shortened text stays until then, and also after a failed
+request, with the line "The full text could not be loaded."
 
 Owner actions join the workspace chronology from the task timeline and Dossier
 decision descriptor. The Owner actions class includes accepted and reissued
@@ -1745,7 +1829,11 @@ occur. It is not a claim about tunnel transfer time.
   `.../{id}/approve` and `.../{id}/reject` (security model SM-5), or several
   selected requests through `.../decide`; a request at `second-factor` asks
   for the factor when the Owner confirms or denies it, and one verification
-  covers the whole selection. A `?approval=<id>` query, the target of the push
+  covers the whole selection. `ApprovalExplanationComponent` shows the
+  server's plain texts first and the request below "Show the request";
+  `ApprovalDecisionComponent` adds the decision and is what the Decision Desk
+  and its receipts mount, so an Owner decides there in place. The phone page
+  shows the same texts with its own kit (AGT-5467). A `?approval=<id>` query, the target of the push
   link, puts that request in focus. The API tokens section creates a token
   through `POST /api/auth/api-tokens`, explains each role in one line, and
   shows the secret once with a studio-op setup line that reads the token from
@@ -1886,13 +1974,13 @@ legacy `4-review` / `1b-needs-human-review` keys) to:
 | `name` | The one display name, on every surface | `Human review` |
 | `sentence` | Prose form for role copy, help text, verdict detail | `Waiting for a human decision.` |
 | `tone` | Tone key resolving to `--studio-lane-<tone>-{fg,bg,border}` | `human-review` |
-| `glyph` | Lane emoji for board headers and settings lists | `👁️` |
+| `icon` | Name of the line icon that `app-icon` draws in board headers and settings lists | `eye` |
 | `docTopic` | Lane-guide concept doc behind the info button | `lane-5-human-review` |
 
 Rules:
 
 - **No component, template, or utility keeps its own lane string.** Import
-  `laneName()` / `laneSentence()` / `laneGlyph()` / `laneTone()`. The board
+  `laneName()` / `laneSentence()` / `laneIcon()` / `laneTone()`. The board
   headers, detail header chip, Overview and Description lane pills, Result tab
   header, verdict signals, decision badge, task-status card, Explorer lane
   counters, cycle-time matrix, project workflow section, and lane pickers all
@@ -2072,9 +2160,41 @@ Needs you renders policy-provided `ownerOptions` with the recommendation marked;
 the existing repair-card action owns the next step. No client triage rules or
 new owner mutation routes are introduced.
 
+## Team page (AGT-5417)
+
+The Team page (`#/workspace/team`) has two tabs. **People** is the start: the
+chart, the member list, the departments, the team changes and the hiring flow.
+**Manage** (`?tab=manage`, `app-team-manage`) lists the settings in four groups:
+permission, members and roles, regular reviews, and budget. A row names the
+setting, says in one sentence what it does, and opens a page or runs an action.
+The rows for the installation team, assignments and monthly reviews and the
+Edit and Evaluate buttons are for the Owner. The pages for Agent roles,
+templates and skills lead back to Manage, all others to People. When the
+server asks for a second factor on Renew or Stop, the code field opens in that
+row and the action runs after the verification.
+
+A member is overdue when its latest report is older than its report period;
+before the first report the period starts with `activatedAt`. Paused, inactive
+and retired members are never overdue. A member that never ran shows
+`plannedModel` from its profile with the word "planned".
+
+The **chart** (`app-team-roster`, AGT-5458) orders its rows by the distance to
+the Owner along `reports-to`. A row is named "Reports to <name>", or "Level 3"
+when its members have different managers. Members whose reporting line does not
+end at the Owner stand in the row "Not linked to the Owner", members without a
+`reports-to` relation in the last row "No reporting line". A reader who cannot
+load the team definition sees one row "Members". A row that does not fit into
+one line stands in a frame, and one line leads to the frame; it names each
+manager above their reports when there are several. Lines are drawn only in the
+space between two rows (`team-roster.lines.ts`). A relation of the selected
+member that would cross a card is not drawn; it stands in the member panel. On
+a phone there are no lines and the cards take the full width. All cards have
+one size. The project stands on a card only when the members work for
+different projects; model and version stand in the member panel and the list.
+
 ## Line guardian weekly review (RT-9)
 
-Team opens the project-scoped Line guardian team member section. It shows the six
+**Limits** in the Manage tab opens the project-scoped Line guardian team member section. It shows the six
 Dossier criteria in table order, applied and guardian values, normalized scores,
 editable Owner weights, targets, half-open UTC windows and provenance. The
 latest completed UTC week is the default; a Monday date selects another week.

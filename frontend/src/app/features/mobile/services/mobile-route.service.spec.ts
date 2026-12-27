@@ -81,6 +81,27 @@ describe('MobileRouteService', () => {
     expect(window.location.hash).toBe('#/m/read');
   });
 
+  it('returns from a document straight to the list', () => {
+    setHash('#/m/read');
+    const route = create();
+    route.open('read', ['project', 'doc-1']);
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    route.up([]);
+    expect(back).toHaveBeenCalledOnce();
+
+    setHash('#/m/read/project/doc-1');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    route.up([]);
+    expect(window.location.hash).toBe('#/m/read');
+  });
+
+  it('returns to a named parent above a path of several segments', () => {
+    setHash('#/m/team/goal/project/key');
+    const route = create();
+    route.up([]);
+    expect(window.location.hash).toBe('#/m/team');
+  });
+
   it('goes back in history when the parent is the entry it came from', () => {
     setHash('#/m/read');
     const route = create();

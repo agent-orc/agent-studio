@@ -15,6 +15,12 @@ namespace AgentRunner.Tests;
 [Collection(HostProcessReapCollection.Name)]
 public sealed class CliProcessReaperTests : IDisposable
 {
+    private static readonly TimeSpan CommDeadline = TimeSpan.FromSeconds(10);
+
+    // A child that survives the reap keeps the output pipe open. The limit turns
+    // that into a red test instead of a wait for the child's own 300 seconds.
+    private static readonly TimeSpan ShellTreeExitLimit = TimeSpan.FromSeconds(30);
+
     private readonly string _root = Path.Combine(
         Path.GetTempPath(),
         $"cli-process-reaper-tests-{Guid.NewGuid():N}");
@@ -33,16 +39,12 @@ public sealed class CliProcessReaperTests : IDisposable
             "/bin/sh",
             ["-c", "sleep 300 & wait"],
             workingDirectory: workspace);
-        for (var attempt = 0;
-             attempt < 100 && WorktreeProcessReaper.FindByCwd(workspace).Count == 0;
-             attempt++)
-            await Task.Delay(20);
-        Assert.NotEmpty(WorktreeProcessReaper.FindByCwd(workspace));
+        await WaitForCommAsync(workspace, "sleep");
 
         var before = CliProcessReaper.ReapedCount;
         var reaped = await CliProcessReaper.ReapWorkspaceAsync(
             workspace, "review-attempt-1", logs.Add, CancellationToken.None);
-        var process = await processTask;
+        var process = await processTask.WaitAsync(ShellTreeExitLimit);
 
         Assert.True(reaped > 0, "expected at least the sleep child to be reaped");
         Assert.NotEqual(0, process.ExitCode);
@@ -98,11 +100,7 @@ public sealed class CliProcessReaperTests : IDisposable
             "/bin/sh",
             ["-c", "sleep 300 & wait"],
             workingDirectory: workspace);
-        for (var attempt = 0;
-             attempt < 100 && WorktreeProcessReaper.FindByCwd(workspace).Count == 0;
-             attempt++)
-            await Task.Delay(20);
-        Assert.NotEmpty(WorktreeProcessReaper.FindByCwd(workspace));
+        await WaitForCommAsync(workspace, "sleep");
 
         var logs = new List<string>();
         var reconciler = new ReviewSlotReconciler(
@@ -115,7 +113,7 @@ public sealed class CliProcessReaperTests : IDisposable
             new HashSet<string>(StringComparer.Ordinal),
             now,
             CancellationToken.None);
-        var process = await processTask;
+        var process = await processTask.WaitAsync(ShellTreeExitLimit);
 
         Assert.Equal(1, result.Purged);
         Assert.Empty(state.LoadAll());
@@ -198,15 +196,11 @@ public sealed class CliProcessReaperTests : IDisposable
             "/bin/sh",
             ["-c", "sleep 300 & wait"],
             workingDirectory: deletedCwd);
-        for (var attempt = 0;
-             attempt < 100 && WorktreeProcessReaper.FindByCwd(deletedCwd).Count == 0;
-             attempt++)
-            await Task.Delay(20);
-        Assert.NotEmpty(WorktreeProcessReaper.FindByCwd(deletedCwd));
+        await WaitForCommAsync(deletedCwd, "sleep");
         Directory.Delete(Path.Combine(root, "review-attempt-build"), recursive: true);
 
         var reaped = CliOrphanSweep.Sweep([root], TimeSpan.FromDays(365), logs.Add);
-        var process = await processTask;
+        var process = await processTask.WaitAsync(ShellTreeExitLimit);
 
         Assert.True(reaped > 0, "expected the stranded shell tree to be reaped");
         Assert.NotEqual(0, process.ExitCode);
@@ -334,13 +328,14 @@ public sealed class CliProcessReaperTests : IDisposable
 
     private static async Task WaitForCommAsync(string root, string comm)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.Elapsed < CommDeadline)
         {
             if (WorktreeProcessReaper.FindByCwd(root).Any(process => HasComm(process.Pid, comm)))
                 return;
             await Task.Delay(20);
         }
-        Assert.Fail($"no process with comm '{comm}' appeared under {root} in time");
+        Assert.Fail($"no process \"{comm}\" in {root} after {CommDeadline.TotalSeconds:0} s");
     }
 
     private static bool HasComm(int pid, string comm)

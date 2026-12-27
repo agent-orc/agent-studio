@@ -108,7 +108,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
                 work.MaxInputTokens > 0 ? work.MaxInputTokens : null, capture: capture);
             var parsed = cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, work.Model)
-                : RemoteProjectChatRunner.ParseCodex(process, work.Model);
+                : RemoteProjectChatRunner.ParseCodex(process, work.Model, lastMessageOnly: true);
             completion = Completion(work, options.RunnerId, cli, parsed, startedAt, DateTime.UtcNow);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)

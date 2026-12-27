@@ -401,7 +401,7 @@ public sealed class RemoteRunnerDaemon
         var capabilityGeneration = DateTime.UtcNow.Ticks;
         cleanContexts.Sweep(DateTimeOffset.UtcNow, shutdown);
         var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
-            cleanContextUsage: () => cleanContexts.Usage);
+            cleanContextUsage: () => cleanContexts.Usage, log: _log);
         // Claim admission and salvage deletion share this gate. A claim is
         // protected from the server mutation until its card is visible here.
         var salvageAdmissionGate = new SemaphoreSlim(1, 1);

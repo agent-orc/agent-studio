@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui';
+import { IconComponent } from '../../../../components/icon/icon.component';
+import { ICON_NAMES } from '../../../../components/icon/icon-paths';
 
 @Component({
   selector: 'app-style-system',
-  imports: [StatusIndicatorComponent],
+  imports: [IconComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './style-system.component.html',
   styleUrl: './style-system.component.scss',
@@ -39,6 +41,8 @@ export class StyleSystemComponent {
     { id: 'compact', name: 'Compact', compact: true, wrap: false },
     { id: 'compact-wrap', name: 'Compact, may wrap', compact: true, wrap: true },
   ];
+
+  protected readonly iconNames = ICON_NAMES;
 
   protected readonly documentTypes = ['Plan', 'Decision', 'Research', 'Guide', 'Story'];
 

@@ -982,6 +982,8 @@ public partial class TaskScannerService : ITaskScanner
                 && entered.ValueKind == JsonValueKind.String && entered.TryGetDateTime(out var enteredAt)
                     ? enteredAt : null;
 
+            var shortVersion = CardShortVersion.Text(raw);
+            var shortVersionHash = CardShortVersion.Hash(raw);
             var info = new TaskInfo
             {
                 TaskJsonLength = taskJsonInfo.Length,
@@ -998,6 +1000,9 @@ public partial class TaskScannerService : ITaskScanner
                 Title = raw.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
                 Summary = raw.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
                     ? summary.GetString() : null,
+                ShortVersion = shortVersion,
+                ShortVersionHash = shortVersionHash,
+                ShortVersionGenerated = shortVersion is not null && shortVersionHash is not null,
                 AcceptanceScope = ReadAcceptanceScope(raw),
                 Goal = raw.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object
                     && goal.TryGetProperty("key", out var goalKey) && goalKey.ValueKind == JsonValueKind.String

@@ -181,8 +181,9 @@ directory first on the process `PATH`:
   stderr and exits 1.
 
 An explicitly configured `ClaudeCli:Path` (a `StubCli` script,
-`fake-cli.mjs`) is not affected. `CLAUDE_CONFIG_DIR` is left alone. To keep
-the invocation log after the suite root is deleted, set
+`fake-cli.mjs`) is not affected. `Redirect()` also points `CODEX_HOME` and
+`CLAUDE_CONFIG_DIR` at [stand-in sign-ins](testing/test-host-startup.md#stand-in-provider-sign-ins)
+below the suite root. To keep the invocation log after the suite root is deleted, set
 `AGENT_STUDIO_TEST_CLI_GUARD_LOG` to an absolute directory outside it. The
 tripwire `TestCliGuardTests.No_claude_transcript_carries_the_suite_root_token`
 fails when a transcript folder carries this host's `ats-<token>`. Clean up the
@@ -230,6 +231,12 @@ without an ID and non-Linux workers disable shared compilation. The runner
 reaps only the compiler with the attempt's exact pipe name and user before
 writing the result, with slot cleanup covering interrupted workers. SDK
 shutdown still skips the shared default compiler endpoint.
+
+`agent-check verify` reuses this compiler and starts no other build server.
+After the build it stops the compiler if less than 30 % of the memory of the
+host or of a limited cgroup above the check is free. The build step of the
+receipt shows `compiler` (`new`, `kept`, `stopped`) and `freeMemoryShare`.
+Without an attempt-owned ID it builds with `--disable-build-servers`.
 
 The runner starts each coding worker with `TMPDIR=/tmp/cw-<12 hex>`, a short
 path based on the worker directory digest that leaves room for Unix socket
@@ -424,6 +431,12 @@ a gate and waits above the warning limits after a critical reading. Operations
 shows this host as `gate-ssh:<host>`; a missing work root uses its nearest existing
 parent filesystem. A low-space finding includes measured product
 consumers when the directory scan can finish.
+
+A runner reads free space in every sample. It counts its worktree, log and result
+archive folders in one background task, only while a disk is below a warning
+limit and at most every 30 minutes. Samples carry the last finished folder sizes
+and omit them until the first count finishes, so a size can be older than the
+free space beside it.
 
 The warning defaults are 20 GiB or 15% free. The critical defaults are 8 GiB
 or 5% free. Either limit crossing is enough. Critical space pauses new coding,

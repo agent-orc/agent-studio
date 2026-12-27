@@ -193,4 +193,7 @@
     </div>
   </div>
   <app-remote-dispatch-rejection [execution]="info().executionLocation" />
+  @if (shortVersion(); as text) {
+    <p class="td-header__short-version" data-testid="detail-short-version">{{ text }}@if (info().shortVersionGenerated) { <small> · Generated</small> }</p>
+  }
 </header>

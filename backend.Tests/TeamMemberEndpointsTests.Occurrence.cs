@@ -507,6 +507,11 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
         }
 
+        var profileUrl = $"/api/workspaces/{workspace}/team-members/instances/{cost.InstanceId}/profile";
+        var unused = await ReadOk(owner.GetAsync(profileUrl));
+        Assert.Equal(0, unused.GetProperty("models").GetArrayLength());
+        Assert.Equal(CodexCliRelease.Gpt62Sol, unused.GetProperty("plannedModel").GetProperty("model").GetString());
+
         var first = await ReadOk(OfferSlot(firstRunner, runnerId, instanceId));
         Assert.Equal(cost.Key, first.GetProperty("key").GetString());
         Assert.Equal(CodexCliRelease.Gpt62Sol, first.GetProperty("model").GetString());
@@ -521,8 +526,8 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             100, 25, CodexCliRelease.Gpt62Sol);
         var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, _clock.GetUtcNow().UtcDateTime, default));
-        var profile = await ReadOk(owner.GetAsync(
-            $"/api/workspaces/{workspace}/team-members/instances/{cost.InstanceId}/profile"));
+        var profile = await ReadOk(owner.GetAsync(profileUrl));
+        Assert.Equal(JsonValueKind.Null, profile.GetProperty("plannedModel").ValueKind);
         Assert.Equal(1, profile.GetProperty("runs").GetInt32());
         Assert.Equal(0, profile.GetProperty("decisions").GetProperty("count").GetInt32());
         var context = profile.GetProperty("lastContext");

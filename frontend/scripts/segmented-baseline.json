@@ -1,5 +1,11 @@
 {
   "documented": {
+    "src/app/features/mobile/pages/now/now.html": {
+      "reason": "AGT-5398: the day bars are chart marks. A tap shows the number of that day and a second tap hides it; they are not a compact preference.",
+      "controls": [
+        "testid:mobile-now-day:pressed"
+      ]
+    },
     "src/app/features/mobile/pages/decide/decide-question/decide-question.html": {
       "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
       "controls": [
@@ -279,6 +285,12 @@
       "reason": "AGT-5027: the preview list is a wrapping list of chips, one per delivered file, link or session entry, and a session entry carries its own remove button beside its chip.",
       "controls": [
         "testid:concept-preview-option:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/read/components/read-questions/read-questions.html": {
+      "reason": "Decision options are full-width rows with an explanation, and a question can allow several answers. A segmented control fits neither.",
+      "controls": [
+        "testid:read-option:checked"
       ]
     }
   }

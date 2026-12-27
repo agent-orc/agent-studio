@@ -160,7 +160,8 @@ internal sealed class GateRunDeadline : IDisposable
     private readonly List<GateRunDeadlineSuite> _finished = [];
     private TimeSpan _limit;
     private string _phase = GateRunPhases.Queue;
-    private string? _running;
+    // Commands of a parallel phase run side by side, so several stages can be running.
+    private readonly List<string> _running = [];
     private GateRunDeadlineEvidence? _reached;
 
     internal GateRunDeadline(CancellationToken outer, Action<string, long>? phaseLog = null, TimeProvider? clock = null)
@@ -239,7 +240,7 @@ internal sealed class GateRunDeadline : IDisposable
         {
             if (_phase == phase) return;
             _phase = phase;
-            _running = null;
+            _running.Clear();
             elapsed = (long)Elapsed.TotalMilliseconds;
         }
         _phaseLog?.Invoke(phase, elapsed);
@@ -248,7 +249,7 @@ internal sealed class GateRunDeadline : IDisposable
 
     internal void StageStarted(string command)
     {
-        lock (_sync) _running = GateStageProgress.Label(command);
+        lock (_sync) _running.Add(GateStageProgress.Label(command));
     }
 
     internal void StageEnded(BuildTestGateProcessEvidence process)
@@ -258,8 +259,9 @@ internal sealed class GateRunDeadline : IDisposable
         var duration = Math.Max(0, (long)(process.CompletedAtUtc - process.StartedAtUtc).TotalMilliseconds);
         lock (_sync)
         {
-            _finished.Add(new(GateStageProgress.Label(process.Command), process.Phase, duration, outcome));
-            _running = null;
+            var label = GateStageProgress.Label(process.Command);
+            _finished.Add(new(label, process.Phase, duration, outcome));
+            _running.Remove(label);
         }
     }
 
@@ -274,7 +276,8 @@ internal sealed class GateRunDeadline : IDisposable
     }
 
     private GateRunDeadlineEvidence Snapshot()
-        => new((long)_limit.TotalMilliseconds, (long)Elapsed.TotalMilliseconds, _phase, _running,
+        => new((long)_limit.TotalMilliseconds, (long)Elapsed.TotalMilliseconds, _phase,
+            _running.Count == 0 ? null : string.Join(", ", _running),
             _finished.ToArray());
 
     public void Dispose() => _backstop.Dispose();

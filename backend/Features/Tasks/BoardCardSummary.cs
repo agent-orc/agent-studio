@@ -255,6 +255,8 @@ internal static class BoardCardSummary
         // An absent top-level value reads as null on every consumer.
         foreach (var name in fields.Where(field => field.Value is null or "").Select(field => field.Key).ToList())
             fields.Remove(name);
+        Add(fields, "shortVersion", job.ShortVersion);
+        if (job.ShortVersionGenerated) fields["shortVersionGenerated"] = true;
         if (job.CodeActivityDetected) fields["codeActivityDetected"] = true;
         if (job.NoBranchExpected) fields["noBranchExpected"] = true;
         if (job.Released) fields["released"] = true;
@@ -540,12 +542,12 @@ internal static class BoardCardSummary
             location.HostDisplayName, location.StartedAt, location.LastHeartbeat, location.ProcessId,
             location.ConnectionState == "none" ? null : location.ConnectionState,
             location.LeaseState == "none" ? null : location.LeaseState,
-            location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent);
+            location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent, location.ResultUpload);
     }
 
     private static readonly string[] CompletedFields =
     [
-        "id", "key", "title", "summary", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags", "goal",
+        "id", "key", "title", "summary", "shortVersion", "shortVersionGenerated", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags", "goal",
     ];
 
     /// <summary>
@@ -555,7 +557,7 @@ internal static class BoardCardSummary
     public static byte[] SerializeCompleted(TaskInfo job)
         => JsonSerializer.SerializeToUtf8Bytes(new
         {
-            job.Id, job.Key, job.Title, job.Summary, job.State, job.Order,
+            job.Id, job.Key, job.Title, job.Summary, job.ShortVersion, shortVersionGenerated = job.ShortVersionGenerated ? true : (bool?)null, job.State, job.Order,
             createdAt = WholeSeconds(job.CreatedAt), job.WatchPath, job.ProjectName,
             job.EnteredLaneAt, job.Tags, job.Goal, completedSummary = true,
         }, Json);
@@ -616,4 +618,4 @@ internal sealed record BoardExecutionLocation(
     string State, string ExecutionKind, string? RunnerId, string? ConfiguredRunnerId,
     string? HostDisplayName, DateTime? StartedAt, DateTime? LastHeartbeat, int? ProcessId,
     string? ConnectionState, string? LeaseState, bool? Historical,
-    RemoteDispatchRejection? LastRejection, string? LastRunnerEvent);
+    RemoteDispatchRejection? LastRejection, string? LastRunnerEvent, TaskResultUpload? ResultUpload);

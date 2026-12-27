@@ -92,6 +92,7 @@
 }
 
 .task-live__headline {
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

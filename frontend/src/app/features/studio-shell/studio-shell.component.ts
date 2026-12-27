@@ -91,7 +91,6 @@ import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent } from '../shell';
 import { EnvironmentFlowComponent } from './components/environment-flow/environment-flow.component';
 import { WorkspaceDeploymentDashboardComponent } from '../deployments';
-import { TaskDefaultsControlComponent } from './components/task-defaults-control/task-defaults-control';
 import { CapacityLineComponent } from '../board/components/capacity-line/capacity-line.component';
 import { DevelopStateIndicatorComponent } from './components/develop-state-indicator/develop-state-indicator.component';
 import { LiveStateControlComponent } from './components/live-state-control/live-state-control';
@@ -102,12 +101,17 @@ import { sumSentence, summarizeOpenWork } from '../../models/work-lanes';
 import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
+import { PROJECT_SETTINGS_TOPICS } from '../../models/project-settings-topic.model';
 import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
 import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
+const SETTINGS_TOPIC_TABS: readonly PaneTabDef[] = PROJECT_SETTINGS_TOPICS.map(topic => ({
+  id: topic.key, label: topic.label, testid: `studio-view-tab-${topic.key.replace('/', '-')}`,
+}));
+
 /**
  * Top-level Studio shell from prototype Increment 3 (AGT-5019): sidebar with
  * the groups Work, Context, Run and Administration, header, view bar and the
@@ -121,7 +125,7 @@ import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -129,8 +133,6 @@ import { buildExplorerWorkspaceGroups } from './studio-shell.workspace-groups';
 })
 export class StudioShellComponent {
   readonly environmentOpen = signal(false);
-  readonly defaultCliChange = output<import('../../models/task.model').CliType>();
-  readonly defaultModelChange = output<{ cliType: import('../../models/task.model').CliType; model: string; thinkingLevel: string | null }>();
   private readonly jobService = inject(TaskService);
   readonly clientService = inject(ClientService);
   /**
@@ -653,7 +655,7 @@ export class StudioShellComponent {
   private readonly closeChatDockOnNavigation = effect(() => {
     this.chatDockView();
     untracked(() => {
-      if (this.chatOpen()) this.chatPanel.setOpen(false);
+      if (this.chatOpen()) this.chatPanel.closeOnNavigation();
     });
   });
   readonly chatView = viewChild<ChatViewComponent>('chatView');
@@ -668,7 +670,13 @@ export class StudioShellComponent {
       tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null);
   });
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
-  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
+  /** AGT-5459: the open topic of a project's settings; its topics are the tabs of the view bar. */
+  readonly settingsTopic = computed(() => {
+    const tab = this.activeTab();
+    const rail = tab?.kind === 'hub' ? resolveProjectSection(tab.section).rail : null;
+    return PROJECT_SETTINGS_TOPICS.find(topic => topic.key === rail)?.key ?? null;
+  });
+  readonly areaViews = computed<readonly PaneTabDef[]>(() => this.settingsTopic() ? SETTINGS_TOPIC_TABS : this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
       badge: this.activeNavItem().id === 'decisions'
@@ -815,6 +823,11 @@ export class StudioShellComponent {
   }
 
   onAreaView(viewId: string): void {
+    const tab = this.activeTab();
+    if (this.settingsTopic() && tab?.kind === 'hub') {
+      this.tabState.open({ kind: 'hub', projectName: tab.projectName, section: viewId });
+      return;
+    }
     const target = this.activeNavItem().views.find(view => view.id === viewId)?.target;
     if (target) this.openNavTarget(target);
   }
@@ -937,6 +950,7 @@ export class StudioShellComponent {
 
   private projectAreaLabel(section: string | undefined): string | null {
     const rail = resolveProjectSection(section).rail;
+    if (rail.startsWith('settings/')) return 'Settings';
     if (rail === 'deploy') return 'Deploy';
     if (rail === 'operations') return 'Operations';
     if (rail === 'studio-releases' || rail === 'releases') return 'Releases';

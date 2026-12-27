@@ -65,7 +65,7 @@ public static class ChatActionParser
     /// </summary>
     public static string StripForDisplay(string? reply, bool memberTurn = false)
         => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(
-            ChatHandoverParser.StripForDisplay(reply, memberTurn), memberTurn), memberTurn).Text).Text;
+            ChatHandoverParser.StripForDisplay(ChatVerdictParser.Parse(reply, memberTurn).Text, memberTurn), memberTurn), memberTurn).Text).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

@@ -215,11 +215,42 @@ replace it or use an empty string to clear it. An omitted or null summary
 preserves the current value on that update. An over-limit value returns
 HTTP 400 with `code: "summary-too-long"`.
 
-The board and Overview display the summary as plain text. Overview places the
-agent brief below it and opens the brief by default for cards without a summary.
+The board, detail and human review start with the short version. Summary,
+agent brief and full result open on request. Warnings and decisions stay visible.
 The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
+
+#### Short version
+
+`POST /api/tasks` and every entry of `POST /api/tasks/batch` accept an optional
+`shortVersion` alongside `summary`. The create dialog sends it as plain text.
+Use up to 280 characters before trimming and at most three sentences.
+`PUT /api/tasks/{jobId}/short-version?watchPath=...` accepts the same field.
+Supply the field on every update. An omitted field returns HTTP 400. Blank
+or null clears the author's text and allows generation. Invalid text
+returns HTTP 400 with `error: "invalid-short-version"` and `field: "shortVersion"`.
+A successful write returns the stored text, `shortVersionGenerated: false`,
+and `revision` with its ETag. Task detail, core and board reads include
+`shortVersion` and `shortVersionGenerated` when available. Older records need no
+migration. With no short version, the client shows the first sentence of `summary`.
+
+In task.json, authored text is a string. Generated text is an object containing
+`text` and `hash`. A background reader checks open cards every two minutes.
+The digest covers the brief, result, waiting reason, title, summary and installation
+setting `Cards:ReaderLanguage` (English by default). A new input uses one
+low-thinking call through the existing summary service. When the model cannot
+answer, stale generated text clears so readers see the first sentence of the
+planning summary. Unavailable calls retry on later scans. If the model answers
+with blank or invalid text, Studio stores the input hash with null text and
+leaves the generated flag false. It calls again only when the input changes.
+A manual write takes precedence, including during a call.
+Completed and archived cards skip generation. The short version is for readers.
+The brief check reads only the existing summary and brief.
+
+`studio-op create --short-version "…"` supplies the text. Bulk JSON uses
+`shortVersion`. `studio-op short-version KEY` reads it and
+`studio-op short-version KEY "…"` replaces it.
 
 ### Brief check
 
@@ -1038,7 +1069,12 @@ The file-backed compatibility API exposes
 adds `steering_feedback` rows and `/api/runner/orchestrator-feed` adds quiet
 receipt observations from durable stop receipts, run/review authority and the
 review settlement journal. The Overview status row reads the current timeline
-fact; historical rows remain in Timeline. This compatibility projection does
+fact; historical rows remain in Timeline. The feed list shortens `summary` to 200
+and `reasoning` to 240 characters and marks such a row with `truncated: true`;
+`GET /api/runner/orchestrator-feed/entry?project=...&ts=...&topic=...` returns
+the full text. `textId` of the row selects between rows that share these three
+values. If several rows match and none has that `textId`, the answer is 404. An unchanged feed answers the `ETag` in `If-None-Match` with 304. An
+entry of a project the user may not read is refused like an unknown project. This compatibility projection does
 not convert `pending-intent.json` into the standalone D6 command contract.
 An observed stop closed with `settled` remains a consumed stop acknowledgement;
 an unobserved stop closed when its attempt ends is rejected. Neither claims the
@@ -1625,6 +1661,9 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   (`lane-changed`) before changing lane, order, version or run authority.
   Omitting the field keeps the existing move behavior. Decisions uses
   `5e-escalated` when retrying a card by moving it to Ready.
+- The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
+  the zero-based position in the target lane, applied both for a change of lane
+  and inside the lane.
 - AGT-4743: archive is routine for operator principals (API tokens and operator
   sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
   to 500 characters (400 `archive-reason-required`), is recorded on the lane
@@ -2841,8 +2880,8 @@ records the Owner's decisions for PT-14.
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants. The built-in Deployment and hosting role enters `active`
   on direct activation. Other roles use their existing shadow periods.
-  On Team, verify an authenticator or recovery code, or select Use passkey if
-  the signed-in account has one. Activate submits the current session to the
+  In Team, open Manage and select Roles. Verify an authenticator or recovery
+  code, or select Use passkey if the signed-in account has one. Activate submits the current session to the
   server. A successful activation consumes verification, and another activation
   then needs a fresh code or passkey. An unused verification expires after
   five minutes.
@@ -2952,8 +2991,10 @@ records the Owner's decisions for PT-14.
   `SteeringCaseSubscriber` pass measures integrated Steering cards before it
   maps new cases. It reads gate-stage receipts only while the Steering read
   grant admits them. A revoked, paused or lapsed grant stops measurement and
-  every revert effect until the Owner restores it. Standing grants last seven
-  days, so a trial window that outlives the grant needs the Owner's renewal
+  every revert effect until the Owner restores it. Team grants last
+  seven days unless the Owner chose
+  [another duration](../contracts/team-definition.md#duration-of-team-rights), so a
+  trial window that outlives the grant needs the Owner's renewal
   (`POST .../team-members/renew-grants`).
   - **Experiment receipt.** When a Steering card completes with an
     `integrated-delivery` completion claim, the case record gets an
@@ -3059,7 +3100,10 @@ records the Owner's decisions for PT-14.
   `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
   admission can show a time in the past. `sessions` holds the ten newest
   occurrence receipts of the member with `key`, `wakeCause`, `state`, `reason`,
-  `createdAtUtc`, `lastNoCallAtUtc` and `noCalls` (`atUtc`, `reason`); the
+  `createdAtUtc`, `lastNoCallAtUtc`, `noCalls` (`atUtc`, `reason`) and
+  `refusedAnswers` (`id`, `atUtc`, `detail`, `url`) for
+  [answers with a wrong format](runner.md#second-try-for-an-answer-with-a-wrong-format).
+  `url` opens the stored text and is null when it could not be stored; the
   [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items

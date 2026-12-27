@@ -60,9 +60,16 @@ rotation are outside WI-1.
 
 Deploy the updated Task Server and Studio before updating coding and review
 role images on execution hosts. Both adapters in `agent-host` can claim one quota
-probe lease per provider subscription from the Task Server. It reads Claude
-`/usage` and Codex `/status` under its own service account and reports parsed
-windows only. A successful reading counts as fresh for admission for 600 seconds
+probe lease per provider subscription from the Task Server. It reads the usage
+under its own service account and reports parsed windows only. For Claude it sends
+one short request with a configured Claude model (haiku first, then sonnet) and
+reads the `rate_limit_event` line of the answer, so a token from
+`claude setup-token` is enough. This request uses a little of the subscription.
+The host opens the Claude `/usage` window only when a successful answer has no
+usage numbers or no Claude model is configured. If the request fails or takes
+longer than 45 seconds, the host logs and reports
+`The usage request got no answer.` For Codex it reads `/status`.
+A successful reading counts as fresh for admission for 600 seconds
 from its observation by default, and for 2,700 seconds when every window reports
 a percentage below 70. A failed probe leaves that reading valid until its own
 end; `GET /api/v1/quota/readings` reports the failed try in `probeFailedAt`,
@@ -93,7 +100,8 @@ mismatched key returns HTTP 409 (`quota-report-rejected`). Task Server stores
 the reading under the canonical key.
 
 The report includes the actual `observedAt` and either the parsed quota
-reading (CLI version, plan, window labels, used percentages and reset times)
+reading (CLI version, plan, window labels, used percentages and reset times; the plan is
+empty when the reading comes from a Claude request)
 or a short error. The route requires the matching runner identity and provider
 capability; read-only keys cannot report. Each subscription has one active
 probe lease. Studio pulls the Task Server's parsed readings every 30 seconds
@@ -1411,7 +1419,7 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS` | `--server-request-timeout-seconds` | `60` | Hard deadline for every Task Server HTTP request, including capability advertisement and worker-loss release. |
 | `RUNNER_GIT_NETWORK_TIMEOUT_SECONDS` | none | `120` | Per-command deadline for runner-owned Git clone, fetch, remote ref lookup, and push. |
 | `RUNNER_GIT_LOCAL_TIMEOUT_SECONDS` | none | `45` | Deadline for each local Git command, stale-lock check, and shared-repository gate wait. |
-| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. |
+| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. Deleting the folder after the result is verified has its own fixed budget of 5 minutes. |
 | `RUNNER_GIT_TERMINATION_TIMEOUT_SECONDS` | none | `3` | Maximum wait to kill Git and drain its output, capped at one quarter of the cleanup budget. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
 | `RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES` | env only | `60` | Coding and review provider-auth caches release a limit with no reset time after this many minutes since the latest limit observation. Positive integers only; invalid values use the default. Recovery advertises `ready` with `unverified` health and logs `provider-auth recovered provider=... after=...`. Known reset times take precedence. |
@@ -2721,6 +2729,26 @@ it can check the remote and enforce the attempt fence.
   worktree path, attempt, and fence. Legacy worktrees omit the project
   directory. The runner retries from the retained checkout and removes the
   marker when it clears the lease after successful teardown.
+- **Unfinished worktree creation.** While `git worktree add` runs,
+  `.leases/<card>.json.creating.json` marks the folder as incomplete. If the
+  command fails or times out, the runner deletes the folder and its Git
+  registration and logs `worktree-create-incomplete-removed task=... reason=...`.
+  After a runner restart, the next run of the card on this host does the same.
+  Do not delete the marker by hand: without it the partial folder is treated as
+  work to salvage. See
+  [Coding repository preparation](../../system/domains/runner.md#coding-repository-preparation-and-host-holds).
+- **Deferred worktree removal.** Once the result is verified on the remote,
+  the runner deletes the folder with a separate budget of 5 minutes, outside
+  the shared repository gate. If the deletion fails or runs out of time, the run
+  still completes with its result. The runner logs
+  `worktree-removal-deferred path=... reason=...`, and the same marker carries
+  `"secured": true`, `resultSha`, and `resultRef`. The next run of the card on
+  this host deletes the folder first. Otherwise the
+  [retention sweep](#salvage-store-retention) deletes the folder, lease, and
+  marker in any lane, once no run of the card is active on this host and
+  `git branch -r --contains <resultSha>` in the project's `repo` clone names a
+  branch. A folder that stays is logged as `runner-worktree-retention kept`
+  with the reason. A marker without `"secured": true` always keeps its folder.
 - **Remote probe refs.** The runner writes a `*.pending` file under
   `.git-probe-cleanup/<scope-hash>/` before pushing each probe ref. Project
   preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The

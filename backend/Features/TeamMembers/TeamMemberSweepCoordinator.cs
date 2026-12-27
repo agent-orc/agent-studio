@@ -39,6 +39,7 @@ public sealed class TeamMemberSweepCoordinator
     private readonly DepartmentSources _departments;
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
+    private readonly TeamGrantReview? _grants;
 
     public TeamMemberSweepCoordinator(TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -49,7 +50,7 @@ public sealed class TeamMemberSweepCoordinator
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
         ILogger<TeamMemberSweepCoordinator> logger, DepartmentSources departments,
         FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null)
+        QuotaStewardRounds? steward = null, TeamGrantReview? grants = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -73,6 +74,7 @@ public sealed class TeamMemberSweepCoordinator
         _departments = departments;
         _planning = planning;
         _steward = steward;
+        _grants = grants;
     }
 
     /// <summary>
@@ -130,6 +132,10 @@ public sealed class TeamMemberSweepCoordinator
             host.HostAdmission.AdmissionState == "open").ToArray();
         foreach (var workspace in _workspaces.List().Where(entry => onlyWorkspace is null || entry.Id == onlyWorkspace))
         {
+            // Before admission, so a run recorded since the last sweep keeps its member's grant live.
+            try { _grants?.Run(workspace.Id); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
+            { _logger.LogWarning(ex, "Team grants could not be reviewed in {Workspace}", workspace.Id); }
             var projects = _projects.List().Where(p => p.WorkspaceId == workspace.Id && !p.Archived).ToArray();
             // The Organisation department wakes on its own monthly rhythm without a model (AGT-4965).
             var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null && !OrganisationDepartment.Is(a)

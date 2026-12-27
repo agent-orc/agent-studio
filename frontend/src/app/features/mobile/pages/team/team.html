@@ -1,1 +1,7 @@
-<app-mobile-page title="Team" lead="This page is being built." [back]="subPage()" (backRequest)="up()" data-testid="mobile-page-team" />
+@if (goal(); as goal) {
+  <app-mobile-team-goal [project]="goal.project" [goalKey]="goal.key" />
+} @else if (member(); as id) {
+  <app-mobile-team-member [memberId]="id" />
+} @else {
+  <app-mobile-team-list />
+}

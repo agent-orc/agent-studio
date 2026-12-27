@@ -68,6 +68,7 @@ public sealed class RemoteReviewDaemon
         // Refuse claims before any background work starts if this host cannot
         // provide an absolute, writable source cache directory.
         HostSourceObjectCache.EnsureRoot();
+        await using var sourceMaintenance = HostSourceCacheMaintenance.StopWithDaemon();
         await using var idleWatchdog = new DaemonIdleWatchdog(
             _log,
             TimeSpan.FromMinutes(_options.IdleWatchdogMinutes));
@@ -115,7 +116,7 @@ public sealed class RemoteReviewDaemon
         idleWatchdog.RecordActiveSlots(persistedAtStartup.Count(slot =>
             ReviewRestartGuardPolicy.IsBusyPhase(slot.Phase)));
         var connectivity = new TaskServerConnectivityMonitor(_log);
-        var telemetry = new HostTelemetrySampler(_options);
+        var telemetry = new HostTelemetrySampler(_options, log: _log);
         var planeBudgetProbe = _planeBudgetProbe ?? new ReviewPlaneBudgetProbe();
         HostTelemetrySample? latestTelemetry = null;
         var nextSlotHygieneLog = DateTime.MinValue;

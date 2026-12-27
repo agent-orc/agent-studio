@@ -79,6 +79,7 @@
 
 .live-state__mono { font-family: var(--font-mono); }
 .live-state__hint { color: var(--studio-fg-dim); }
+.live-state__hint--line { flex-basis: 100%; }
 
 .live-state__actions {
   display: flex;

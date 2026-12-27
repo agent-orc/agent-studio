@@ -4,16 +4,17 @@ import type { TaskCommitInfo } from '../../../../features/git';
 import type { StructuredTooltip } from 'coding-agent-chat/shared';
 import type { MenuItem } from '@studio/ui/components/menu/index';
 import type { AutoReviewStatusView } from '../../../../services/auto-review-status.store';
-import { cliTypeIcon, cliTypeLabel, shortModelName, taskModeIcon, taskModeLabel } from '../../../../services/format.util';
+import { cliTypeLabel, shortModelName, taskModeLabel } from '../../../../services/format.util';
 import { shouldShowFailureToast } from '../../../task-detail/services/run-outcome.util';
 import { buildThinkingLevelIndicator, type ThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { phaseStaticLabel } from '../../../../services/lifecycle-phase.util';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
-import { isTaskRunActive, resolveRunActivityKind, type StalledTaskState } from '../../../../services/run-activity.util';
+import { isTaskRunActive, resolveRunActivityKind, resultUploadHeadline, type StalledTaskState } from '../../../../services/run-activity.util';
 import { buildTokenCostTooltip, formatTokenCostDisplay } from '../../../tokens';
 import { laneName, lanePresentation } from '../../../../models/lane-presentation';
 import { laneMoveRefusal, laneMoveRefusalText } from '../../../../models/lane-move-guard';
 import { MANUAL_MOVE_LANES, manualMoveSkipsExecution } from '../../../task-detail/state/triage-actions.model';
+import type { IconName } from '../../../../models/icon-name';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { dependencyTone, issueTone } from './task-card-status-tones';
 
@@ -73,7 +74,7 @@ export function buildTaskTypeChip(taskType: TaskInfo['taskType']): TaskTypeChip 
 export interface ModeBadge {
   mode: TaskMode;
   label: string;
-  icon: string;
+  icon: IconName;
   tooltip: string;
 }
 
@@ -83,11 +84,16 @@ const MODE_TOOLTIP: Record<Exclude<TaskMode, 'coding'>, string> = {
   concept: 'Concept mode: one docs-only Dossier awaiting human review.',
 };
 
+const MODE_ICON: Record<Exclude<TaskMode, 'coding'>, IconName> = {
+  planning: 'clipboard-list',
+  research: 'search',
+  concept: 'file-text',
+};
+
 /**
  * Mode badge for the card. Only non-coding modes get a badge so that the board
  * stays quiet for the common case (coding is the default) while planning and
- * research cards are immediately recognizable. Glyphs come from `format.util`
- * so they match the create-dialog mode picker. Returns null for coding or when
+ * research cards are immediately recognizable. Returns null for coding or when
  * the field is absent (older payloads).
  */
 export function buildModeBadge(mode: TaskInfo['mode']): ModeBadge | null {
@@ -95,7 +101,7 @@ export function buildModeBadge(mode: TaskInfo['mode']): ModeBadge | null {
   return {
     mode,
     label: taskModeLabel(mode),
-    icon: taskModeIcon(mode),
+    icon: MODE_ICON[mode],
     tooltip: MODE_TOOLTIP[mode],
   };
 }
@@ -381,7 +387,6 @@ function escapeHtml(value: string): string {
 export type EffectiveModelSource = 'fallback' | 'run' | 'policy' | 'explicit' | 'default' | 'human' | 'unknown';
 
 export interface EffectiveModelChip {
-  icon: string;
   label: string;
   fullModel: string | null;
   cliType: CliType | null;
@@ -404,7 +409,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
   const ownerCli = isCliType(owner.defaultCliType) ? owner.defaultCliType : null;
   const ownerModel = owner.defaultModel ?? null;
 
-  let icon: string;
   let label: string;
   let fullModel: string | null;
   let effectiveCliType: CliType | null;
@@ -414,7 +418,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
 
   if (job.quotaFallback) {
     const cli = isCliType(job.quotaFallback.cliType) ? job.quotaFallback.cliType : null;
-    icon = cli ? cliTypeIcon(cli) : '\u{26A0}';
     label = `fallback: ${shortModelName(job.quotaFallback.model)}`;
     fullModel = job.quotaFallback.model;
     effectiveCliType = cli;
@@ -423,7 +426,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
     isDefault = false;
   } else if (execution?.status === 'running' && execution.model) {
     const cli = jobCli ?? ownerCli;
-    icon = cli ? cliTypeIcon(cli) : '\u{1F916}';
     label = shortModelName(execution.model);
     fullModel = execution.model;
     effectiveCliType = cli;
@@ -432,7 +434,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
     isDefault = false;
   } else if (jobCli || job.model) {
     const cli = jobCli ?? ownerCli;
-    icon = cli ? cliTypeIcon(cli) : '\u{1F916}';
     label = shortModelName(job.model ?? ownerModel);
     fullModel = job.model ?? ownerModel;
     effectiveCliType = cli;
@@ -440,7 +441,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
     source = job.modelExplicit === false ? 'policy' : 'explicit';
     isDefault = false;
   } else if (ownerCli || ownerModel) {
-    icon = ownerCli ? cliTypeIcon(ownerCli) : '\u{1F916}';
     label = shortModelName(ownerModel);
     fullModel = ownerModel;
     effectiveCliType = ownerCli;
@@ -448,7 +448,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
     source = 'default';
     isDefault = true;
   } else if (owner.kind === 'human') {
-    icon = '\u{1F464}';
     label = 'human';
     fullModel = null;
     effectiveCliType = null;
@@ -456,7 +455,6 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
     source = 'human';
     isDefault = false;
   } else {
-    icon = '\u{1F916}';
     label = 'unknown';
     fullModel = null;
     effectiveCliType = null;
@@ -473,7 +471,7 @@ export function buildEffectiveModelChip(job: TaskInfo, owner: ClientSummary): Ef
   );
   const tooltip = buildModelTooltip(job, owner, source, ownerCli, ownerModel, thinkingLevel);
 
-  return { icon, label, fullModel, cliType: effectiveCliType, cliLabel: cliLbl, source, isDefault, tooltip, thinkingLevel };
+  return { label, fullModel, cliType: effectiveCliType, cliLabel: cliLbl, source, isDefault, tooltip, thinkingLevel };
 }
 
 function buildModelTooltip(
@@ -708,6 +706,7 @@ export type GitStateBadgeKind = 'pre-merge' | 'post-merge' | 'tagged';
 export interface GitStateBadge {
   kind: GitStateBadgeKind;
   label: string;
+  /** Text glyph for the git context; empty for `tagged`, which the card draws as the `tag` icon. */
   glyph: string;
   tooltip: string;
 }
@@ -812,7 +811,7 @@ export function buildGitStateBadge(job: TaskInfo): GitStateBadge | null {
     return {
       kind: 'tagged',
       label: 'tagged',
-      glyph: '🏷',
+      glyph: '',
       tooltip:
         'Git state: archived. The computed integration badge shows current target-branch membership.',
     };
@@ -1697,7 +1696,7 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
   }
   const label = job.waitingReason?.trim();
   if (label) return { tone: 'neutral' as const, label, detail: label };
-  return running ? { tone: 'running' as const, label: 'Running', detail: null } : null;
+  return running ? { tone: 'running' as const, label: resultUploadHeadline(job) ?? 'Running', detail: null } : null;
 }
 
 /**
@@ -1707,15 +1706,15 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
  * target - matching the scheduler's own decision (the runner uses the same
  * evaluation to gate auto-pickup). Null when the task has no dependencies.
  *
- * States: `open` (⏳, at least one dependency is awaiting completion or an
- * explicit release - the card is held back from auto-pickup), `ready` (✓, all complete - the card is
- * workable), `cycle` (⚠, a dependsOn cycle that can never be fulfilled -
- * a configuration error). AGT-2818 adds `blocked` (⚠, a release gate whose
+ * States: `open` (hourglass, at least one dependency is awaiting completion or an
+ * explicit release - the card is held back from auto-pickup), `ready` (check, all complete - the card is
+ * workable), `cycle` (warning, a dependsOn cycle that can never be fulfilled -
+ * a configuration error). AGT-2818 adds `blocked` (warning, a release gate whose
  * archived target no run can release): the same class of fault as a cycle, and
  * previously indistinguishable from an ordinary wait.
  */
 export interface DependencyChip {
-  glyph: string;
+  icon: IconName;
   label: string;
   tone: 'open' | 'ready' | 'cycle' | 'blocked';
   tooltip: string;
@@ -1736,7 +1735,7 @@ export function buildDependencyChip(waitsOn: TaskInfo['waitsOn']): DependencyChi
   if (waitsOn.cycleDetected) {
     const primary = items[0];
     return {
-      glyph: '⚠',
+      icon: 'alert-triangle',
       label: 'dep cycle',
       tone: 'cycle',
       tooltip,
@@ -1751,7 +1750,7 @@ export function buildDependencyChip(waitsOn: TaskInfo['waitsOn']): DependencyChi
   if (blocked) {
     const extra = (waitsOn.openCount ?? open.length) - 1;
     return {
-      glyph: '⚠',
+      icon: 'alert-triangle',
       label: `gate cannot open: ${blocked.key}${extra > 0 ? ` +${extra}` : ''}`,
       tone: 'blocked',
       tooltip,
@@ -1767,7 +1766,7 @@ export function buildDependencyChip(waitsOn: TaskInfo['waitsOn']): DependencyChi
     const waitReason = primary.waitingForRelease ? 'release'
       : primary.fulfillmentRule === 'delivery-integration' ? 'delivery integration' : 'completion';
     return {
-      glyph: '⏳',
+      icon: 'hourglass',
       label: `waits for ${waitReason}: ${primary.key}${extra > 0 ? ` +${extra}` : ''}`,
       tone: 'open',
       tooltip,
@@ -1783,7 +1782,7 @@ export function buildDependencyChip(waitsOn: TaskInfo['waitsOn']): DependencyChi
     : primary.fulfillmentRule === 'completion' ? 'completed: '
     : primary.fulfillmentRule === 'explicit-release' ? 'released: ' : '';
   return {
-    glyph: '✓',
+    icon: 'check-circle',
     label: `${releasedBy}${primary.key}${extra > 0 ? ` +${extra}` : ''}`,
     tone: 'ready',
     tooltip,
@@ -1837,7 +1836,7 @@ function dependencyTooltip(
   cycle: boolean,
 ): string {
   const lines = items.map((i) => {
-    const mark = i.fulfilled ? '✓' : i.unsatisfiable ? '⚠' : '◦';
+    const mark = i.fulfilled ? '✓' : i.unsatisfiable ? '!' : '◦';
     const state = i.fulfilled
       ? i.fulfillmentRule === 'integrated-delivery' ? 'current delivery integrated' : 'completed'
       : i.unsatisfiable

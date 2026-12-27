@@ -27,6 +27,7 @@ public static class GateEnvironmentRetryReasons
     public const string GateEvidenceReplaySpent = "gate-evidence-replay-spent";
     public const string ReplayChanged = "gate-environment-replay-changed";
     public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
+    public const string ReviewAdmissionPending = "review-admission-pending";
 
     /// <summary>
     /// AGT-5316: the gate used up its gate-run budget without a red test. The
@@ -75,6 +76,16 @@ public static class GateEnvironmentRetryReasons
         ReplayReceiptUnavailable => "The retry receipt could not be recorded before replay.",
         _ => "This task is not in a gate-environment retry state.",
     };
+}
+
+/// <summary>Whether a refused replay of the same delivery can still be admitted later.</summary>
+public enum GateReplayRefusalKind
+{
+    /// <summary>The blocking state settles on its own, so a waiting card keeps its wait.</summary>
+    CanChange,
+
+    /// <summary>Waiting cannot admit the replay; a waiting card leaves the wait.</summary>
+    Final,
 }
 
 public enum GateEnvironmentRetryAction
@@ -296,6 +307,19 @@ public static class GateEnvironmentRetryPolicy
             return facts.ReviewAdmissionRefusal ?? GateEnvironmentRetryReasons.NoPassedReview;
         return null;
     }
+
+    /// <summary>
+    /// Splits the codes of <see cref="OperatorReplayRefusal"/> for a card that
+    /// waits for the gate host (AGT-5438). An unknown code is final, so a new
+    /// refusal cannot hold a card without an end.
+    /// </summary>
+    public static GateReplayRefusalKind RefusalKind(string code) => code switch
+    {
+        GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight
+            or GateEnvironmentRetryReasons.HostQuarantined
+            or GateEnvironmentRetryReasons.ReviewAdmissionPending => GateReplayRefusalKind.CanChange,
+        _ => GateReplayRefusalKind.Final,
+    };
 
     /// <summary>
     /// Operator-facing parked reason. Named after the environment failure it

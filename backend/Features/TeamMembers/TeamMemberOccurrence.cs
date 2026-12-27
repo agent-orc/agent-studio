@@ -1049,10 +1049,9 @@ public sealed partial class TeamMemberOccurrenceService
         if (!completion.Success || completion.Response is null) return Fail(completion.Error ?? "model-call-failed");
         if (grounds.GoalOccurrence is { } goalGround)
         {
-            GoalOccurrenceResponse? goalResponse;
-            try { goalResponse = JsonSerializer.Deserialize<GoalOccurrenceResponse>(completion.Response, StrictJson); }
-            catch (JsonException) { return Fail("response-schema-invalid"); }
-            if (goalResponse is null || _goals?.OccurrenceGround(receipt, activation) is null ||
+            var (goalResponse, goalDetail) = TeamMemberAnswerFormat.Read<GoalOccurrenceResponse>(completion.Response, StrictJson);
+            if (goalResponse is null) return RefuseFormat(goalDetail!);
+            if (_goals?.OccurrenceGround(receipt, activation) is null ||
                 GoalOccurrence.Text(goalResponse.Assessment, goalResponse.IntendedActions) is null)
                 return Fail("goal-occurrence-response-invalid");
             var goalPublication = new TeamMemberReportPublication(activation,
@@ -1065,10 +1064,9 @@ public sealed partial class TeamMemberOccurrenceService
             await PublishCompletedAsync(finishedGoal, goalPublication, ct);
             return (true, null);
         }
-        TeamMemberOccurrenceResponseV1 response;
-        try { response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson)!; }
-        catch (JsonException) { return Fail("response-schema-invalid"); }
-        if (response is null) return Fail("response-schema-invalid");
+        var (answer, formatDetail) = TeamMemberAnswerFormat.Read<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson);
+        if (answer is null) return RefuseFormat(formatDetail!);
+        var response = answer;
         var existing = _items.List(completion.WorkspaceId);
         var watcherProposals = _proposals.All(_root);
         var cards = _cards.GetResidentIdentityFacts();
@@ -1144,6 +1142,18 @@ public sealed partial class TeamMemberOccurrenceService
         if (finished is null) return (false, "stale-team-member-lease");
         await PublishCompletedAsync(finished, publication, ct);
         return (true, null);
+
+        (bool, string?) RefuseFormat(string detail)
+        {
+            var refused = RefuseAnswer(completion, detail, now);
+            if (refused is null) return (false, "stale-team-member-lease");
+            // The second turn sends the first prompt again. A fleet session that cannot pay for it ends now.
+            var affordable = !fleet || 2 * WorkspaceQuotaPolicy.ModelTokens(completion.InputTokens, 0,
+                    completion.CacheReadTokens, completion.CacheWriteTokens)
+                <= FleetOperatorPolicy.InputLimit(TeamMemberSchedulingService.IsInvestigation(receipt));
+            return refused.RefusedAnswers!.Count == 1 && affordable
+                ? (false, TeamMemberAnswerFormat.Refused) : Fail(TeamMemberAnswerFormat.Refused);
+        }
 
         (bool, string?) Fail(string reason)
         {

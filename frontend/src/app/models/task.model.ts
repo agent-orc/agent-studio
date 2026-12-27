@@ -708,6 +708,8 @@ export interface TaskInfo {
   displayKey?: string | null;
   title: string;
   summary?: string | null;
+  shortVersion?: string | null;
+  shortVersionGenerated?: boolean;
   state: string;
   remoteClaimFailure?: {
     attempts: number;
@@ -1180,6 +1182,23 @@ export interface TaskOutcomeIssue {
 }
 
 /**
+ * AGT-5478: a host gets no new coding work because the environment preparation
+ * of several cards failed there. Mirrors the backend `HostCodingPause` record.
+ */
+export interface HostCodingPause {
+  host: string;
+  /** `awaits-card`: the time is over and the next claim gets one card; `tests-card`: that card is preparing. */
+  state: 'paused' | 'awaits-card' | 'tests-card';
+  /** Why the host is paused, in one sentence. */
+  reason: string;
+  startedAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  cards: readonly { taskKey: string; failedAt: string; reason: string }[];
+  testCard?: string | null;
+}
+
+/**
  * One entry returned by GET /api/clients. Keep in sync with the backend
  * `ClientSummary` record.
  */
@@ -1201,6 +1220,8 @@ export interface ClientSummary {
   runnerGitCheckedAt?: string | null;
   runnerProjectPreflights?: RunnerProjectPreflight[];
   drainRequestedAt?: string | null;
+  /** AGT-5478: the pause after failed environment preparations of several cards. */
+  codingPause?: HostCodingPause | null;
   retireRequestedAt?: string | null;
   runnerDaemonState?: 'running' | 'read-only' | 'stopped' | null;
   runnerLastClaimAt?: string | null;
@@ -1886,6 +1907,7 @@ export interface CreateTaskRequest {
   id?: string;
   title: string;
   summary?: string;
+  shortVersion?: string;
   order?: number;
   agent: string;
   watchPath: string;

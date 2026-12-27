@@ -23,11 +23,33 @@ stop() {
   if declare -F e2e_networked_https_key_cleanup >/dev/null; then
     e2e_networked_https_key_cleanup
   fi
-  git -C "${REPO_ROOT}" worktree remove --force "${PW_E2E_CHECKOUT}" || true
+  rm -rf -- "${PW_E2E_CHECKOUT}"
 }
+
+# AGT-5444: the server fetches into and repairs its checkout. A worktree of
+# REPO_ROOT would share refs, objects and origin with every card of the host, so
+# the server gets its own repository without a remote. It borrows the objects.
+prepare_checkout() {
+  local head branch sha
+  head="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+  git clone --quiet --shared --no-checkout "${REPO_ROOT}" "${PW_E2E_CHECKOUT}"
+  git -C "${PW_E2E_CHECKOUT}" checkout --quiet --detach "${head}"
+  git -C "${PW_E2E_CHECKOUT}" remote remove origin
+  for branch in develop main; do
+    sha="$(git -C "${REPO_ROOT}" rev-parse --verify --quiet "refs/heads/${branch}^{commit}" \
+      || git -C "${REPO_ROOT}" rev-parse --verify --quiet "refs/remotes/origin/${branch}^{commit}")" || continue
+    git -C "${PW_E2E_CHECKOUT}" update-ref "refs/heads/${branch}" "${sha}"
+  done
+}
+
+# The cleanup deletes this folder, so it must not exist before.
+if [[ -e "${PW_E2E_CHECKOUT}" ]]; then
+  echo "PW_E2E_CHECKOUT already exists: ${PW_E2E_CHECKOUT}" >&2
+  exit 1
+fi
 trap stop EXIT
 trap 'exit 0' TERM INT
-git -C "${REPO_ROOT}" worktree add --detach "${PW_E2E_CHECKOUT}" HEAD
+prepare_checkout
 
 export PORT="${PW_E2E_BACKEND_PORT}"
 export API_PORT_OVERRIDE=1
@@ -181,6 +203,9 @@ case "${PW_E2E_PROFILE:-standard}" in
       export DOTNET_ENVIRONMENT=Testing
       export ASPNETCORE_ENVIRONMENT=Testing
       node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}" --owner-day --state-root "${XDG_DATA_HOME}"
+    elif [[ "${PW_E2E_PROFILE}" == demo ]]; then
+      # AGT-5103: the live second-opinion spec needs three members on Demo Platform.
+      node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}" --opinion-team
     else
       node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}"
     fi

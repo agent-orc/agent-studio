@@ -204,6 +204,9 @@ public sealed partial class TeamMemberActivationStore
                     : DefaultPlace(state.WorkspaceId));
                 var id = old.InstanceId ?? InstanceKey(state.WorkspaceId, old.TeamMemberId);
                 var member = old;
+                // Every load repeats this: an earlier pass can have run without the access state, or the access
+                // state can come from a backup that is older than the member id.
+                if (old.TeamMemberId != id) _security?.BindTeamMemberInstance(state.WorkspaceId, old.TeamMemberId, id);
                 if (old.InstanceId is null || old.RoleId is null || old.Place is null || old.DisplayName is null || old.Handle is null)
                 {
                     member = old with
@@ -212,7 +215,6 @@ public sealed partial class TeamMemberActivationStore
                         DisplayName = old.DisplayName ?? old.Name ?? $"{ShortRole(old.Descriptor)} · {PlaceLabel(place, legacy: true)}",
                         Handle = old.Handle ?? LegacyHandle(old.Descriptor, place, id),
                     };
-                    if (old.InstanceId is null) _security?.BindTeamMemberInstance(state.WorkspaceId, old.TeamMemberId, id);
                     var current = _states[state.WorkspaceId];
                     SaveLocked(current with { Activations = current.Activations.Select(value =>
                         value.TeamMemberId == old.TeamMemberId ? member : value).ToArray() });

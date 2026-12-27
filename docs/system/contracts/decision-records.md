@@ -286,6 +286,16 @@ The Decision Desk links to that page from its queue, receipts and journal.
   choice. The
   [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
   defines the chat projection and refusal responses.
+- A second opinion asked in the chat opens one record with a
+  `team-chat-opinion` step, the question, its listed options (or `yes`, `no`
+  and `conditional`) and the addressed member. Its idempotency key is the chat
+  context and the question's turn, plus an attempt number that rises only
+  after the giver gave no verdict. The team steps follow on that record. The
+  Owner overrides it through
+  `POST /api/runner/{contextKey}/orchestrator-chat/opinions/{decisionId}/override`,
+  which appends the same `owner-override` step and lessons as below and also
+  accepts an open split. See
+  [second opinions](../../concepts/orchestrator-chat.md#second-opinions-agt-5103).
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.
@@ -316,7 +326,7 @@ per flow.
 | `no-second-opinion` | "No second opinion in the team." |
 | `comparison` | `teamDecision.comparison` is `agree` or `split`. |
 | `dispute`, `upward` | The deciding member's verdict. Later members on the escalation path use `dispute:1`, `upward:1` and so on. |
-| `unavailable:<role>` | `teamDecision.unavailableRole` and `memberId` name the check that failed with the error in `reasons`. |
+| `unavailable:<role>` | `teamDecision.unavailableRole` and `memberId` name the check that failed with the error in `reasons`. In a held-card acceptance the step also has `teamDecision.missing`, see [below](#held-card-acceptance). |
 | `outcome` | The team's result: `choice` and the deciding member, or no choice for an open owner decision. |
 | `stale-revision` | The target changed before the effect, so nothing was applied. |
 
@@ -338,6 +348,18 @@ application. The `team-outcome` step is open while the card effect is
 pending, or while the Owner decides a split. The card receives both verdicts
 and reasons under `acceptance_rail_acted` with action `team-verdicts` and
 the linked decision ID.
+
+While a verdict is missing there is no `team-outcome` step. The
+`unavailable:<role>` step has `teamDecision.missing` with `reason`,
+`sinceUtc` (the first pass with this reason) and `failedAttempts` (refusals
+for capacity or quota are not counted). It is the one step that later passes
+update in place: `atUtc` is the time of the latest question. It stays as
+history once the verdict arrives. The card receives the same text under
+action `team-verdict-missing`, with one row per new member and reason.
+Until both verdicts are recorded, an Act record's `choice` stays null and
+its `reasons` name the missing verdict. The
+[retry rule](team-definition.md#held-card-acceptance-right) defines when the
+decision goes to the Owner.
 
 In Act, `acceptance-applied` settles the decision only after the correlated
 completion or follow-up is recorded. In Shadow or an open Owner decision,

@@ -39,7 +39,7 @@ public sealed record CapacityStallFact(string Project, string Host, string Role,
 public sealed record ClaimStallFact(string Project, string Reason, DateTime SinceUtc,
     IReadOnlyList<string> Cards, string? LogExcerpt = null);
 public sealed record ProviderStallFact(string Host, string Provider, string Failure,
-    DateTime SinceUtc, IReadOnlyList<string> Cards, string? LogExcerpt = null);
+    DateTime SinceUtc, IReadOnlyList<string> Cards, string? LogExcerpt = null, bool OwnerAsked = false);
 public sealed record GateStallFact(string Project, string Plan, bool PlanIdle,
     int PendingCount, DateTime? OldestPendingUtc, IReadOnlyList<string> Cards,
     IReadOnlyList<string> AlreadyCompletedCards, string Phase = "pending",
@@ -175,7 +175,7 @@ public static class OperationalStallDetector
                 provider.SinceUtc, $"{provider.Provider} is {provider.Failure} on {provider.Host}.",
                 provider.Cards.Count, provider.Failure == "auth-invalid"
                     ? "Renew the provider credential and verify a claim." : "Wait for the provider reset and retry affected attempts.",
-                provider.LogExcerpt, cards: provider.Cards);
+                provider.LogExcerpt, cards: provider.Cards, repairOwned: provider.OwnerAsked);
         foreach (var gate in facts.Gates.Where(x => x.PendingCount > 0))
         {
             var gateSince = gate.PhaseStartedUtc ?? gate.OldestPendingUtc;

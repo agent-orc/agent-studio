@@ -13,6 +13,8 @@ namespace AgentStudio.Tests;
 public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 {
     private const string ProjectName = "demo";
+    // One limit for every wait. A wait ends as soon as the state is reached, so only a failure takes this long.
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
     private readonly string _workspaceRoot;
     private readonly string _watchPath;
 
@@ -57,7 +59,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var deadline = new CancellationTokenSource(WaitLimit);
         string? revisionPath;
         do
         {
@@ -88,6 +90,56 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         }, candidates.Select(candidate => (SkillId: candidate.GetProperty("skillId").GetString(),
                 Reason: candidate.GetProperty("reason").GetString()))
             .OrderBy(candidate => candidate.SkillId, StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fast_forwarded_frontend_files_extend_the_run_only_when_it_changed_one_itself(bool ownFrontendChange)
+    {
+        const string job = "skill-fast-forward";
+        const string foreign = "frontend/src/foreign.scss";
+        // The integration branch the worktree knows is one commit ahead of the run base.
+        RunGit("checkout", "-q", "-b", "newer");
+        Directory.CreateDirectory(Path.Combine(_watchPath, "frontend", "src"));
+        File.WriteAllText(Path.Combine(_watchPath, foreign), ".foreign { display: grid; }");
+        RunGit("add", foreign);
+        RunGit("commit", "-q", "-m", "foreign card");
+        RunGit("update-ref", "refs/remotes/origin/develop", "newer");
+        RunGit("checkout", "-q", "develop");
+        WriteJob(TaskStates.Ready, job);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.Ready, job, "prompt.md"),
+            "Update backend/Tasks/Delivery.cs and verify the result.");
+        var prompts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var fastForwarded = false;
+        var cli = new ImmediateFinishCliService(finishedStatus: RunStatuses.Completed)
+        {
+            CapturedSession = "5b0f1c52-8f0e-4b0c-9f0e-0d6f3c1f7a11",
+            BeforeFinish = (prompt, cwd, _, resume) =>
+            {
+                prompts.Enqueue(prompt);
+                if (resume) return;
+                RunGit("-C", cwd, "merge", "-q", "--ff-only", "refs/remotes/origin/develop");
+                fastForwarded = File.Exists(Path.Combine(cwd, foreign));
+                Directory.CreateDirectory(Path.Combine(cwd, "backend"));
+                File.WriteAllText(Path.Combine(cwd, "backend", "Delivery.cs"), "// own");
+                if (ownFrontendChange) File.WriteAllText(Path.Combine(cwd, foreign), ".own { display: grid; }");
+            },
+        };
+        cli.AllowStartReturn.TrySetResult();
+        var runner = BuildRunner(cli, promptEnrichment: new PromptEnrichmentService(TokenTestServices.Pricing(),
+            NullLogger<PromptEnrichmentService>.Instance));
+
+        var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
+        Assert.NotNull(outcome.Execution);
+        using var deadline = new CancellationTokenSource(WaitLimit);
+        while (prompts.IsEmpty || runner.GetStatus().ActiveJobId is not null)
+            await Task.Delay(20, deadline.Token);
+
+        Assert.True(fastForwarded);
+        Assert.Equal(ownFrontendChange ? 2 : 1, prompts.Count);
+        Assert.Equal(ownFrontendChange, prompts.Last().Contains("TASKBOARD-SKILL-STUDIO-ANGULAR", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -333,7 +385,6 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
     public async Task ImmediateCliFinish_WaitsForDurableStartHandshakeBeforeFinalization()
     {
         WriteJob(TaskStates.Ready, "job-fast-finish");
-        var loadBound = TimeSpan.FromMinutes(2);
         using var outputReadGate = new ManualResetEventSlim(false);
         var outputReadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cli = new ImmediateFinishCliService
@@ -341,7 +392,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             BeforeFirstOutputRead = () =>
             {
                 outputReadEntered.TrySetResult();
-                outputReadGate.Wait(loadBound);
+                outputReadGate.Wait(WaitLimit);
             },
         };
         var runner = BuildRunner(cli);
@@ -353,7 +404,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         {
             try
             {
-                await cli.FinishRaised.Task.WaitAsync(loadBound);
+                await cli.FinishRaised.Task.WaitAsync(WaitLimit);
 
                 // Keep StartAsync suspended after it raised OnFinished. Without the
                 // handoff gate, the background finalizer releases the execution slot
@@ -368,12 +419,12 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 // A failed assertion must release the fake start and let the
                 // finalizer finish before the fixture deletes its workspace.
                 cli.AllowStartReturn.TrySetResult();
-                await tick.WaitAsync(loadBound);
+                await tick.WaitAsync(WaitLimit);
             }
 
             // The fake pauses finalization after the start handshake and before
             // the closeout rewrite, so this reads the complete durable start.
-            await outputReadEntered.Task.WaitAsync(loadBound);
+            await outputReadEntered.Task.WaitAsync(WaitLimit);
             var startEvents = Path.Combine(progressFolder, "logs", "session-events.jsonl");
             Assert.True(File.Exists(startEvents), "the confirmed start must be durable before finalization is released");
             Assert.Contains("\"kind\"", File.ReadAllText(startEvents), StringComparison.OrdinalIgnoreCase);
@@ -386,13 +437,13 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var sessionEvents = Path.Combine(progressFolder, "logs", "session-events.jsonl");
 
         var slotWait = Stopwatch.StartNew();
-        while (runner.GetStatus().OccupiedSlots != 0 && slotWait.Elapsed < loadBound)
+        while (runner.GetStatus().OccupiedSlots != 0 && slotWait.Elapsed < WaitLimit)
             await Task.Delay(20);
         Assert.Equal(0, runner.GetStatus().OccupiedSlots);
 
         SessionEvent? recorded = null;
         var closeoutWait = Stopwatch.StartNew();
-        while (recorded?.FinishedAt is null && closeoutWait.Elapsed < loadBound)
+        while (recorded?.FinishedAt is null && closeoutWait.Elapsed < WaitLimit)
         {
             try
             {
@@ -445,10 +496,10 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         authorityKey = TaskIdentity.AuthorityKey(scanner!.FindJob("job-stop-between-steps")!);
 
         var start = runner.StartJobManualAsync("job-stop-between-steps", CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
         cli.AllowStartReturn.TrySetResult();
-        await start.WaitAsync(TimeSpan.FromSeconds(10));
-        await stopRecorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await start.WaitAsync(WaitLimit);
+        await stopRecorded.Task.WaitAsync(WaitLimit);
         await WaitUntilAsync(() => leases.Peek(authorityKey).Outcome == "Free");
 
         Assert.Equal("stopped", authority.GetTaskProjection(authorityKey)
@@ -480,13 +531,13 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var key = TaskIdentity.AuthorityKey(scanner!.FindJob("job-stop-during-launch")!);
 
         var start = runner.StartJobManualAsync("job-stop-during-launch", CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
         var gate = leases.LocalStopGate(key);
         var stopAdmission = gate.WaitAsync();
         Assert.False(stopAdmission.IsCompleted,
             "the stop endpoint must wait until CLI launch has crossed its process boundary");
         cli.AllowStartReturn.TrySetResult();
-        await stopAdmission.WaitAsync(TimeSpan.FromSeconds(10));
+        await stopAdmission.WaitAsync(WaitLimit);
         try
         {
             var lease = leases.Peek(key).Lease!;
@@ -494,7 +545,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 "operator", lease.FencingToken, "launch-boundary-stop");
         }
         finally { gate.Release(); }
-        await start.WaitAsync(TimeSpan.FromSeconds(10));
+        await start.WaitAsync(WaitLimit);
         await WaitUntilAsync(() => leases.Peek(key).Outcome == "Free");
 
         Assert.Equal("stopped", authority.GetTaskProjection(key).CurrentRunAttempt?.TerminalOutcome);
@@ -533,10 +584,10 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var key = TaskIdentity.AuthorityKey(scanner!.FindJob("job-ui-stop")!);
 
         var start = runner.StartJobManualAsync("job-ui-stop", CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
         cli.AllowStartReturn.TrySetResult();
-        await start.WaitAsync(TimeSpan.FromSeconds(10));
-        await visualQa.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await start.WaitAsync(WaitLimit);
+        await visualQa.Entered.Task.WaitAsync(WaitLimit);
         var lease = leases.Peek(key).Lease!;
         stops.Record(key, RemoteRunStopReasons.User, lease.AttemptId,
             "operator", lease.FencingToken, "visual-qa-stop");
@@ -612,7 +663,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var resetAt = Assert.Single(registry.Active(DateTime.UtcNow)).LimitedUntil;
         var untilReset = resetAt - DateTime.UtcNow + TimeSpan.FromMilliseconds(100);
         if (untilReset > TimeSpan.Zero) await Task.Delay(untilReset);
-        var recoveryDeadline = DateTime.UtcNow.AddSeconds(10);
+        var recoveryDeadline = DateTime.UtcNow + WaitLimit;
         while (!runner.ProviderClaimsAllowedForTest("claude", DateTime.UtcNow)
                && DateTime.UtcNow < recoveryDeadline)
         {
@@ -623,7 +674,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
         // Normal scheduler ticks resume the same Progress card after the
         // durable marker projection observes that recovery.
-        var resumeDeadline = DateTime.UtcNow.AddSeconds(10);
+        var resumeDeadline = DateTime.UtcNow + WaitLimit;
         while (cli.StartCount < 2 && DateTime.UtcNow < resumeDeadline)
         {
             await runner.TickAsync(CancellationToken.None);
@@ -649,7 +700,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         cli.AllowStartReturn.SetResult();
 
         await runner.TickAsync(CancellationToken.None);
-        await cli.FinishRaised.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cli.FinishRaised.Task.WaitAsync(WaitLimit);
 
         Assert.True(runner.ProviderClaimsAllowedForTest(CliTypes.Codex, DateTime.UtcNow));
     }
@@ -899,7 +950,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
     private static async Task WaitUntilAsync(Func<bool> predicate)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
+        var deadline = DateTime.UtcNow + WaitLimit;
         while (!predicate() && DateTime.UtcNow < deadline)
             await Task.Delay(20);
         Assert.True(predicate(), "condition was not reached before the test deadline");

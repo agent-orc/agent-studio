@@ -1293,8 +1293,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = CredentialRedactor.Redact(decoded.Trim());
-        return decoded.Length <= 500 ? decoded : decoded[..500];
+        return OperatorApprovalParameters.LimitReason(CredentialRedactor.Redact(decoded.Trim()));
     }
 
     /// <summary>Access administration and the versioned Task Server plane: no bearer principal reaches them.</summary>
@@ -1919,6 +1918,7 @@ public sealed class AccessSecurityMiddleware
             // These existing collections filter projects in their handlers.
             if (path.Equals("/api/runner/status", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/orchestrator-feed", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/api/runner/orchestrator-feed/entry", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/runner/token-summary-aggregate/cached", StringComparison.OrdinalIgnoreCase))
                 return ProjectRouteAddress.DeferredToHandler;
@@ -2047,6 +2047,11 @@ public sealed class AccessSecurityMiddleware
         var tail = segments.Length - chatIndex - 1;
         if (tail == 0) return true;
         if (tail == 1 && segments[chatIndex + 1].Equals("recipient", StringComparison.OrdinalIgnoreCase)) return true;
+        // AGT-5103 second opinions: `/opinions`, `/opinions/preview`, `/opinions/ask` and
+        // `/opinions/{decisionId}/override`.
+        if (segments[chatIndex + 1].Equals("opinions", StringComparison.OrdinalIgnoreCase))
+            return tail is 1 or 2
+                || tail == 3 && segments[chatIndex + 3].Equals("override", StringComparison.OrdinalIgnoreCase);
         // CH-6 follow-up queue: `/follow-ups`, `/follow-ups/{id}` and
         // `/follow-ups/{id}/send-now`.
         if (segments[chatIndex + 1].Equals("follow-ups", StringComparison.OrdinalIgnoreCase))

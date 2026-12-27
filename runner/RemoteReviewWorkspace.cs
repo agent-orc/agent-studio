@@ -417,6 +417,9 @@ public sealed partial class RemoteReviewWorkspace
                 group.SelectMany(scope => scope.Lockfiles).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()))
             .ToArray();
         var candidateDependencyRemovers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // AGT-5474: dependency directories a skipped preparation never created.
+        // Their absence is expected and no step's loss.
+        IReadOnlySet<string> unpreparedScopes = new HashSet<string>();
         string? lastCandidateStep = null;
         string? reviewMaterial = null;
         string? reviewMaterialBaseSha = null;
@@ -477,7 +480,13 @@ public sealed partial class RemoteReviewWorkspace
                 .ToArray();
             reusableVerify = await ReusableVerifyReceiptsAsync(plannedCommands, ct);
             if (ReviewVerifyReceiptReuse.MaySkipPreparation(pendingTools, reusableVerify.Keys.ToArray()))
+            {
                 _log($"review preparation skipped: every pending tool step ({pendingTools.Length}) is reused from a receipt");
+                // A resumed attempt that did prepare had its directories.
+                if (!commands.Any(item => item.Phase == "preparation"))
+                    unpreparedScopes = AbsentCandidateScopes().Select(scope => scope.Scope)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
             else
             {
                 // AGT-5334: preparation runs again on a resumed attempt; its
@@ -694,10 +703,12 @@ public sealed partial class RemoteReviewWorkspace
                 .Where(decision => decision.State != "hit" && decision.Reason != "no-lockfile")
                 .ToArray();
 
+        IEnumerable<ReviewDependencyCacheEvidenceDto> AbsentCandidateScopes()
+            => MissingCandidateScopes().Where(scope => scope.Reason is "deps-dir-missing" or "install-root-missing");
+
         void RecordCandidateDependencyLoss(string stepId)
         {
-            foreach (var missing in MissingCandidateScopes().Where(item =>
-                         item.Reason is "deps-dir-missing" or "install-root-missing"))
+            foreach (var missing in AbsentCandidateScopes())
             {
                 if (candidateDependencyRemovers.TryAdd(missing.Scope, stepId))
                     _log($"review candidate dependency disappeared scope={missing.Scope} after step={stepId}");
@@ -964,8 +975,7 @@ public sealed partial class RemoteReviewWorkspace
                         $"The reviewer could not read the checkout on host '{_lease.HostId}' " +
                         $"(Codex read-only sandbox, step '{command.StepId}'): {checkoutFailure}",
                         commands, artifacts, ct);
-                var lostScope = MissingCandidateScopes().FirstOrDefault(scope =>
-                    scope.Reason is "deps-dir-missing" or "install-root-missing");
+                var lostScope = AbsentCandidateScopes().FirstOrDefault(scope => !unpreparedScopes.Contains(scope.Scope));
                 var remover = lostScope is null ? null : candidateDependencyRemovers.GetValueOrDefault(lostScope.Scope);
                 // AGT-3420: a CLI that refuses its model failed on the
                 // project's review setting, not on this host's toolchain.
@@ -1562,7 +1572,8 @@ public sealed partial class RemoteReviewWorkspace
             {
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
-                    VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
+                    VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
+                    VisualReviewScreenshotBundle.TransferError(AttemptRoot));
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
             if (isSemantic && command.FindingVerifier is not null && execution.Process.Success)

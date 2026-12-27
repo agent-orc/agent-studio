@@ -101,6 +101,21 @@ describe('AttentionControlComponent', () => {
     expect(fixture.componentInstance.open()).toBe(false);
   });
 
+  it('opens the settings of the team whose rights end', async () => {
+    const item: OperatorAttentionItem = { id: 'team-rights.ending|ws-2|2026-12-30', type: 'team-rights.ending', project: null,
+      cardKey: null, cards: [], title: 'Team rights end on 30 December', reason: 'The rights of 8 team members end.',
+      observedAt: '2026-12-27T09:00:00Z', suggestedOperations: ['owner.decide'],
+      evidence: [{ label: 'Team page', href: '/workspace/team?tab=manage&workspace=ws-2' }] };
+    const { fixture, http, openTab } = await setup('ok', 0, [item]);
+    fixture.componentInstance.toggle();
+    http.expectOne('/api/operator/attention').flush({ items: [item], count: 1 });
+    http.expectOne('/api/operator/backups').flush({ state: 'ok', stale: false,
+      generatedAt: '2026-12-27T09:00:00Z', warnings: [], backups: [], offHost: {} });
+    await fixture.whenStable();
+    document.querySelector<HTMLButtonElement>('[data-testid="attention-row"] button')!.click();
+    expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws-2' });
+  });
+
   it('updates policy recommendations without changing the owner-item identity', async () => {
     const item: OperatorAttentionItem = { id: 'expired', type: 'post-merge.red-incident',
       project: 'alpha', cardKey: 'AGT-1', cards: ['AGT-1'], reason: 'Quarantine expired.',
@@ -190,6 +205,25 @@ describe('AttentionControlComponent', () => {
     document.querySelector<HTMLButtonElement>('[data-testid="attention-row-action"]')!.click();
     expect(overlays.open).toHaveBeenCalledWith('remote-hosts');
     expect(window.location.hash).toBe('#/workspace/settings/environment?host=first-run-review');
+  });
+
+  it('opens the first machine of a lost provider sign-in', async () => {
+    const originalUrl = window.location.href;
+    const originalState = history.state;
+    onTestFinished(() => history.replaceState(originalState, '', originalUrl));
+    history.replaceState(null, '', '/#/board');
+    const host = (id: string) => ({ label: `Open ${id}`, href: `/workspace/settings/environment?host=${id}` });
+    const signIn: OperatorAttentionItem = {
+      id: 'provider.sign-in-required|si-1', type: 'provider.sign-in-required', project: null, cardKey: null, cards: [],
+      title: 'Sign in to Claude again on 2 machines', reason: 'The Owner has to sign in to Claude again on agent-runner-01 and kori-1.',
+      observedAt: '2026-11-09T09:00:00Z', suggestedOperations: ['owner.decide'], evidence: [host('agent-runner-01'), host('kori-1')],
+    };
+    const { fixture, http } = await setup('ok', 0, [signIn]);
+    fixture.componentInstance.toggle();
+    http.expectOne('/api/operator/attention').flush({ items: [signIn], count: 1 });
+    await fixture.whenStable();
+    document.querySelector<HTMLButtonElement>('[data-testid="attention-row-action"]')!.click();
+    expect(window.location.hash).toBe('#/workspace/settings/environment?host=agent-runner-01');
   });
 
   it('shows completion readiness for each review card and updates the ready count after a decision', async () => {

@@ -224,8 +224,20 @@ Failed build/test or batch gates, missing integration of a code delivery,
 and owner-kept kinds exclude the card. The same conditions are checked
 again before an effect, together with the delivery revision and current
 published delegation. Both verdicts are required, even if a member rates
-the decision as routine. A split or unavailable verdict stays with the
-Owner, irrespective of the team's ordinary dispute relations.
+the decision as routine. A split stays with the Owner, irrespective of the
+team's ordinary dispute relations, and nobody is asked again.
+
+A missing verdict keeps the decision open. The next pass of the acceptance
+rail asks only for the missing verdict. A verdict already given stays and
+is not shown to the other member. A refusal for capacity or quota does not
+count as an attempt. A failed call, a timeout or an invalid answer counts.
+After three of them for one member the decision goes to the Owner with the
+last reason. The card timeline and the decision record name the member,
+the reason and the time, for example "Jordan: no verdict yet, no Claude
+account with a current usage reading". Passes with the same reason update
+the time on the record entry and add no card timeline row. A new delivery
+revision closes the open decision and starts a new one. Decisions already
+closed for a missing verdict before this rule stay with the Owner.
 
 In Act, agreement on accept applies the existing completion admission with
 a written reason and actor `team-member:<instanceId>`. Agreement on reject
@@ -235,6 +247,20 @@ advisory and a later human acceptance or follow-up is compared against
 both verdicts. The card's decision record and timeline expose the reasons.
 One record is keyed to the Human Review delivery revision. Changing the mode
 takes effect for new decision revisions. No project configuration is added.
+
+The Owner sets both fields in the team editor. For the `card.acceptance`
+decision kind with the `with-second-opinion` right it offers **Advise only**
+(`shadow`, also shown when `mode` is absent) and **Accept or send back when
+both agree** (`act`). **Always leave to me** writes `ownerKeptCardKinds` from
+the execution modes `coding`, `planning`, `research` and `concept`, the card
+kind `decision` and the types `bug`, `feature` and `chore`. Other names in the
+file are shown as well and stay until the Owner clears them. The last cleared
+name removes the field. Choosing another decision right removes both fields.
+The editor states the effect with both member names. It says when a missing
+second opinion, a second holder, an unavailable member or a workspace team
+leaves every card with the Owner, and can add the missing
+`second-opinion-for` relation. Publishing a draft that newly sets `act`
+names the change of authority above the consequences.
 
 ## Design decision rights
 
@@ -351,9 +377,24 @@ proposal includes its context, proposal ID, kind, arguments, mode and lead
 handle when present. Human choices append to that record through the
 [chat action and decision routes](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100).
 
+### Second opinions in the chat
+
+A person can ask for a second opinion on any member answer (AGT-5103). This
+needs no entry in `rights`, because the answer applies no effect. The
+coordinator reads the member's `second-opinion-for` giver and
+`decides-disputes-of` decider from the same team, runs the
+[decision flow](#decision-flow) as `with-second-opinion` with the decision kind
+`chat.answer`, and asks the decider once when the verdicts differ. Without a
+decider the split goes to the owner. An accepted proposal with the
+`with-second-opinion` right continues its own record the same way; its effect
+still waits for a person's approval. The
+[chat contract](../../concepts/orchestrator-chat.md#second-opinions-agt-5103)
+defines the routes and what each member sees.
+
 ## Team editor API
 
-In **Team**, the Owner can open the workspace team or a project team. Desktop
+In **Team**, the Owner opens **Manage** and selects **Edit** beside the
+workspace team, or chooses a project and selects **Edit** there. Desktop
 shows the hierarchy, communication and decision layers and a member panel.
 Below 600 px the indented outline takes the place of the canvas. Adding an
 existing team member changes the draft. Activating a new team member uses
@@ -362,10 +403,13 @@ second-factor check. Activation creates the instance before a team version
 is published. Removing a member from the draft clears their local relations
 and rights. The underlying instance retains its activation state.
 
-To grant Design ownership, open **Team**, edit the workspace or project team,
-and select **Check**. The check returns a `design-rights-missing` warning
+To grant Design ownership, open **Team**, then **Manage**, edit the workspace
+or project team, and select **Check**. The check returns a `design-rights-missing` warning
 with the Design lead's instance ID in `memberIds` when the team has a
 `design-lead` member and neither design decision kind appears in its rights.
+Issue messages name members ("Alex (design lead) has no rights for design
+decisions yet."); instance IDs appear in `memberIds`, and in a message only for
+an ID that matches no member of the workspace.
 Select **Add design rights** on the warning to add both rights as `alone`
 for that member in the draft. The action requires the member's adopted role
 revision to include both operations and their autonomy to be A1 or higher.
@@ -400,9 +444,55 @@ and a repository failure returns HTTP 503. The data repository retains the
 last validated version and manages remote publication through its existing
 push queue.
 
+## Duration of team rights
+
+The Owner chooses once per workspace how long the standing grants of its team
+members last (AGT-5466): `7-days` (the default), `30-days`, `90-days` or
+`until-ended`. Activation, reactivation, a change of attributes and **Renew**
+in **Team**, **Manage** use this duration. Operations, rate and session length
+of a member do not depend on it. The report-only grant of a member on probation
+lasts at least 30 days.
+
+`PUT /api/workspaces/{id}/team-members/grant-duration` with
+`{"duration": "until-ended"}` saves the choice and renews the grants of all
+serving members in the same step. It needs a human Owner session with
+`workspace.administer` and one fresh step-up, and answers `duration`, the
+renewed `grants` and `skipped`, the members without an active access identity.
+The choice is saved even when every member is skipped. An unknown value returns 400 `invalid-grant-duration` and
+leaves the step-up unused. A missing step-up returns 403 `step-up-required`.
+Service accounts and member sessions get 403.
+
+A grant with `until-ended` pauses when its member completed no run for 30 days,
+counted from the last completed run, the last renewal or the issue of the grant,
+whichever is latest. A paused grant admits nothing. `POST .../renew-grants`
+with one step-up continues it; choosing a duration does the same. A run counts as
+completed as follows:
+
+| Member | Evidence of a completed run |
+|---|---|
+| Members with sessions | A completed occurrence in the scheduling ledger |
+| Steering | A decision in its case record |
+| Chronicler | A milestone it proposed |
+| Organisation department, People partner | A published report or monthly review; it counts until the end of its calendar month, because the next one can be due 31 days later |
+
+A member that records none of these pauses 30 days after the last renewal.
+
+Three days before a dated grant ends, **Needs you** shows one item per workspace,
+"Team rights end on <date>", with a link to **Manage**. A renewal removes it.
+Grants with `until-ended` raise no item. The header of the team page shows until
+when the rights last, or which members paused. The Owner continues them there on **People**, or in the
+permission row of **Manage**.
+Stopping a member or the whole team revokes its grants at once, whatever the
+duration.
+
+`GET /api/workspaces/{id}/team-members` returns the state in
+`permissionDuration`, `permissionEndsAtUtc`, `permissionUntilEnded` and
+`pausedPermissions` ([operator API contract](operator-api.md)). The
+installation team keeps seven days and has no such setting.
+
 ## Team catalog
 
-The Team view opens a catalog for the selected workspace. Template versions are
+**Templates** in the Manage tab of the Team page opens a catalog for the selected workspace. Template versions are
 installation-wide. Each row shows its Agent roles and the active teams in that
 workspace associated with the version. An archived project is omitted. Changes
 made in the team editor keep the team's association until a different template

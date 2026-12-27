@@ -30,6 +30,10 @@ public record TaskInfo
     public string? Key { get; init; }
     public string Title { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
+    public bool ShortVersionGenerated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ShortVersionHash { get; init; }
     [JsonPropertyName("goal")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TaskGoalLink? Goal { get; init; }
@@ -878,7 +882,12 @@ public record TaskExecutionLocation
     /// disconnected or stale remote run. Null while the run is live.
     /// </summary>
     public string? LastRunnerEvent { get; init; }
+    /// <summary>The result files a live remote run has sent so far; null while it sends none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskResultUpload? ResultUpload { get; init; }
 }
+
+public sealed record TaskResultUpload(int Sent, int Total);
 
 /// <summary>
 /// AGT-4782: why and by whom an operator took a card out of dispatch without

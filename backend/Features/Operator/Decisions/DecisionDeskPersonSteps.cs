@@ -70,8 +70,8 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
         if (state != OperatorApprovalStates.Pending)
             return Observed("approval", $"Approval {state}", subject, link, [], "Studio read the outcome of this exact approval.", ApprovalsPath);
         return new("approval", "required", "Decide the pending approval", subject, "Owner", IsOwner(context),
-            "Open the approval, verify with an Owner verification code or passkey, then approve or reject the request.",
-            link, null, [new("Requested at (UTC)", approval.RequestedAt.ToString("u"))],
+            "The Owner approves or rejects this request here in the Decision Desk. A request at level second factor also asks for a verification code or passkey.",
+            null, null, [new("Requested at (UTC)", approval.RequestedAt.ToString("u"))],
             "Access records the decision on this approval. An approved request can resume through its original workflow.",
             $"Studio re-reads {ApprovalsPath} for this approval.");
     }
@@ -106,7 +106,7 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
                 team, null, [], "Team shows the current team member state.", $"Studio re-reads {read} for this team member.");
 
         return new("team-member-activation", "required", "Activate a team member", subject, "Owner", IsOwner(context),
-            $"In Team, select {workspace.DisplayName}, open Activate a team member, select {person.Title}, complete Owner verification by verification code or passkey, and select Activate.",
+            $"In Team for {workspace.DisplayName}, open Manage, select Roles, complete Owner verification by verification code or passkey, and select Activate in workspace beside {person.Title}.",
             team, null, [new("Catalogue revision", person.Revision)],
             "Team shows the new activation in its reported state.", $"Studio re-reads {read} for this team member.");
     }

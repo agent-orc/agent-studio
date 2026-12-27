@@ -115,6 +115,7 @@ public sealed class QuotaAdmissionRecorder
                     ? string.Empty
                     : JsonSerializer.Serialize(plan.ModelFallback),
                 ["selectionEventId"] = selectionId ?? string.Empty,
+                ["reasonCode"] = plan.ReasonCode ?? string.Empty,
             });
     }
 
@@ -251,7 +252,7 @@ public sealed class QuotaAdmissionRecorder
             From = new ModelSelectionRoute(requestedCli ?? fallback?.CliType ?? plan.CliType,
                 requestedModel ?? fallback?.From ?? plan.Model, plan.ThinkingLevel),
             To = plan.IsFallback ? new ModelSelectionRoute(plan.CliType, plan.Model, plan.ThinkingLevel) : null,
-            Rule = plan.IsFallback ? fallback?.Reason ?? "quota-cap" : plan.Outcome.ToString(),
+            Rule = plan.IsFallback ? fallback?.Reason ?? "quota-cap" : plan.ReasonCode ?? plan.Outcome.ToString(),
             Reason = plan.Reason,
             Quota = plan.Projection is { } p ? new ModelSelectionQuota(requestedCli, p.WindowLabel,
                 p.CurrentUsedPct, p.CapPct, p.ProjectedUsedPct, p.ResetAt, null)

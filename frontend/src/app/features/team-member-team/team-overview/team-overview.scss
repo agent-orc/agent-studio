@@ -1,27 +1,28 @@
 @use '../team-controls' as team;
-@use '../team-editor-controls' as controls;
+@use '../../../../styles/mixins' as studio;
 
-@include controls.action-buttons;
+@include studio.action-buttons;
 
-:host { display: block; min-width: 0; }
-header {
+:host { display: block; width: 100%; min-width: 0; max-width: 1180px; margin-inline: auto; }
+header, .people-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--studio-spacing-3);
-  padding: var(--studio-spacing-3) 0;
 }
+header { padding-bottom: var(--studio-spacing-3); }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-1) var(--studio-spacing-3); min-width: 0; }
+.rights { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); font-variant-numeric: tabular-nums; }
+.page-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+.page-choice select { @include studio.form-control; }
 h1 {
   margin: 0;
   color: var(--studio-text-primary);
   font-size: var(--studio-font-size-2xl);
-  overflow-wrap: anywhere;
 }
 p { margin: 0; color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
 .actions { @include team.actions; }
-.actions label { @include team.action-label; }
-.actions select { @include team.control; }
 .actions .btn { display: inline-flex; gap: var(--studio-spacing-1); align-items: center; }
 .history {
   display: grid;
@@ -32,3 +33,7 @@ p { margin: 0; color: var(--studio-text-muted); font-size: var(--studio-font-siz
 .history h2 { @include team.section-heading; }
 .history ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding-inline-start: var(--studio-spacing-4); }
 .notice, .overview-content { margin-top: var(--studio-spacing-2); }
+
+@media (width < 700px) {
+  .rights .btn { min-height: var(--studio-target-coarse-min); }
+}
