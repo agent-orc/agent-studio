@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { setTheme } from '../helpers/theme';
 
 /** AGT-4984: the team page line per member with People partner's last monthly review and its open proposals. */
@@ -77,6 +78,7 @@ async function setup(page: Page): Promise<{ accepted: { path: string; previewId:
     if (path.endsWith('/quota/admission')) return json({ workspaceId: 'ws-demo', projects: [],
       workspace: { projectId: null, project: null, status: 'ok', message: null, overrideActive: false,
         codingAllowed: true, hostingAllowed: true, limited: false } });
+    if (path.endsWith('/milestones')) return json(fixtureMilestoneList([]));
     const proposal = path.match(/\/team\/proposals\/([^/]+)\/accept$/);
     if (proposal) {
       accepted.push({ path, previewId: route.request().headers()['x-change-preview'] ?? null });
@@ -98,8 +100,9 @@ async function setup(page: Page): Promise<{ accepted: { path: string; previewId:
     if (/\/(items|reports|ratings|issues|decks)$/.test(path)) return route.fulfill({ json: [] });
     return route.fulfill({ json: { workspaceId: 'ws-demo', modelCategories: ['Balanced', 'Frontier'], teamMembers: members } });
   });
-  await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await expect(page.getByTestId('team-monthly-reviews')).toBeVisible({ timeout: 60_000 });
+  await page.goto('/#/workspace/team?tab=manage', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.getByRole('button', { name: 'Open monthly reviews' }).click({ timeout: 60_000 });
+  await expect(page.getByTestId('team-monthly-reviews')).toBeVisible();
   return { accepted };
 }
 

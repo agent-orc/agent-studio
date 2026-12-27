@@ -2053,9 +2053,27 @@ Needs you renders policy-provided `ownerOptions` with the recommendation marked;
 the existing repair-card action owns the next step. No client triage rules or
 new owner mutation routes are introduced.
 
+## Team page (AGT-5417)
+
+The Team page (`#/workspace/team`) has two tabs. **People** is the start: the
+chart, the member list, the departments, the team changes and the hiring flow.
+**Manage** (`?tab=manage`, `app-team-manage`) lists the settings in four groups:
+permission, members and roles, regular reviews, and budget. A row names the
+setting, says in one sentence what it does, and opens a page or runs an action.
+The rows for the installation team, assignments and monthly reviews and the
+Edit and Evaluate buttons are for the Owner. The pages for Agent roles,
+templates and skills lead back to Manage, all others to People. When the
+server asks for a second factor on Renew or Stop, the code field opens in that
+row and the action runs after the verification.
+
+A member is overdue when its latest report is older than its report period;
+before the first report the period starts with `activatedAt`. Paused, inactive
+and retired members are never overdue. A member that never ran shows
+`plannedModel` from its profile with the word "planned".
+
 ## Line guardian weekly review (RT-9)
 
-Team opens the project-scoped Line guardian team member section. It shows the six
+**Limits** in the Manage tab opens the project-scoped Line guardian team member section. It shows the six
 Dossier criteria in table order, applied and guardian values, normalized scores,
 editable Owner weights, targets, half-open UTC windows and provenance. The
 latest completed UTC week is the default; a Monday date selects another week.

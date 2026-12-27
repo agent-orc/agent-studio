@@ -154,6 +154,8 @@ interface StructureTab { kind: 'structure'; projectName?: string; }
 export interface TeamTab {
   kind: 'team';
   teamMemberId: string | null;
+  /** The tab of the Team page itself (`?tab=manage`); absent means People. */
+  tab?: 'manage';
   workspaceId?: string;
   issueId?: string;
   goalKey?: string;

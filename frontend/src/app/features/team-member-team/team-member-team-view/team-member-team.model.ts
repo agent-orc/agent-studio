@@ -20,6 +20,7 @@ export interface TeamMemberInstance {
   /** The Owner's overrides; a model category set here replaces the Agent role's. */
   settings?: { attributes?: { modelCategory?: string | null } | null } | null;
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
+  activatedAt?: string;
 }
 
 interface TeamMemberNameEvent {
@@ -145,8 +146,10 @@ export function teamMemberCards(entries: TeamMemberEntry[], budget: TeamMemberBu
     const used = balance?.usedTokens ?? 0;
     const goals = (budget?.goals ?? []).filter(goal => belongsToTeamMember(entry, goal));
     const period = Number(entry.descriptor.cadence.report.match(/^P(\d+)D$/)?.[1] ?? 7);
+    // Without a report the first period starts with the activation; an unknown start is never overdue.
+    const start = Date.parse(report?.publishedAtUtc ?? active.activatedAt ?? '');
     const overdue = active.state !== 'inactive' && active.state !== 'paused' && active.state !== 'retired'
-      && (!report || now.getTime() - Date.parse(report.publishedAtUtc) > period * 86_400_000);
+      && now.getTime() - start > period * 86_400_000;
     return { entry, report, highest, allowance, used, overdue, goals };
   });
 }

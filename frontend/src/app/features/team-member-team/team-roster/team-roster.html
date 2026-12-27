@@ -32,7 +32,7 @@
                       </span>
                       @if (member.card?.entry?.activation; as active) {
                         <span class="node-meta">
-                          <span>{{ model(member)?.model ?? modelCategory(member) ?? 'Model not recorded' }}</span>
+                          @if (modelLine(member); as line) { <span>{{ line }}</span> }
                           <span>v{{ active.activationRevision }}</span>
                         </span>
                         <span class="node-meta node-state">
@@ -74,7 +74,7 @@
                     @if (member.card?.entry?.activation?.handle; as handle) { <small>{{ handle }}</small> }
                   </th>
                   <td>{{ place(member) || '–' }}</td>
-                  <td>{{ member.card ? (model(member)?.model ?? modelCategory(member) ?? '–') : 'Human' }}</td>
+                  <td>{{ member.card ? (modelLine(member) ?? '–') : 'Human' }}</td>
                   <td>{{ member.card ? 'v' + member.card.entry.activation?.activationRevision : '–' }}</td>
                   <td class="number">{{ (profile?.decisions?.count | number) ?? '–' }}</td>
                   <td class="number">@if (profile && profile.decisions.acceptancePercent !== null) { {{ profile.decisions.acceptancePercent | number:'1.0-1' }}% } @else { – }</td>
@@ -129,6 +129,8 @@
             }
             @if (model(member); as latest) {
               <dt>Last used model</dt><dd>{{ latest.model }}@if (latest.thinkingLevel) { · {{ latest.thinkingLevel }} }</dd>
+            } @else if (profile?.plannedModel; as planned) {
+              <dt>Model</dt><dd>{{ planned.model }}@if (planned.thinkingLevel) { · {{ planned.thinkingLevel }} } planned</dd>
             }
             @if (modelCategory(member); as category) {
               <dt>Model category</dt><dd>{{ category }}</dd>

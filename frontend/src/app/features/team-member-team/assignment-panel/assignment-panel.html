@@ -1,4 +1,4 @@
-@if (owner()) {
+@if (owner() && (opener() || open())) {
   <section class="assignments" aria-label="Installation assignments">
     @if (!open()) {
       <button type="button" (click)="show()">Assignments</button>

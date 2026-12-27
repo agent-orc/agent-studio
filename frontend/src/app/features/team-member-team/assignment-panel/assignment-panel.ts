@@ -73,6 +73,8 @@ export class AssignmentPanelComponent {
   private readonly auth = inject(AuthService);
   private readonly navigation = inject(TaskReferenceNavigationService);
   readonly defaultTeamMember = input<string>();
+  /** False when the surface around the panel brings its own button to open it. */
+  readonly opener = input(true);
   readonly changed = output<void>();
   readonly owner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly open = signal(false);

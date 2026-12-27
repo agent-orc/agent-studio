@@ -10,6 +10,13 @@ import type { TeamDefinition, TeamEditorState, TeamPublication } from '../../src
 interface CreatedMember { instanceId: string; handle: string }
 interface Workspace { id: string; displayName: string; projects: { id: string; displayName: string }[] }
 
+/** Opens a page from the Manage tab of the Team page; a project row needs its project first. */
+async function openManaged(page: Page, button: string, project?: string): Promise<void> {
+  await page.getByRole('group', { name: 'Team page' }).getByRole('button', { name: 'Manage', exact: true }).click();
+  if (project) await page.getByTestId('manage-project').selectOption({ label: project });
+  await page.getByRole('button', { name: button, exact: true }).click();
+}
+
 const screenshots = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'team-editor');
 
 async function json<T>(response: APIResponse): Promise<T> {
@@ -212,7 +219,7 @@ test('the owner checks and publishes a project team and sees both members of a h
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`/#/workspace/team?workspace=${encodeURIComponent(workspace.id)}`);
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   const surface = page.getByTestId('team-editor');
   const unprovisionedProjectReads = new Set<string>();
   page.on('console', message => {
@@ -277,7 +284,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   expect((await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }))).version).toBe(version);
 
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit workspace team' }).click();
+  await openManaged(page, 'Edit the team of the workspace');
   await expect(currentVersion).toHaveAttribute('title', workspaceVersion.version);
   await surface.getByRole('button', { name: 'Add team member' }).click();
   await surface.getByRole('button', { name: 'Add an existing member' }).click();
@@ -330,7 +337,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   }));
   // Remove the demonstration-only workspace role from the project draft before placing it elsewhere.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   await surface.getByTestId(`team-node-${lead.instanceId}`).click();
   await surface.getByRole('button', { name: 'Remove team member' }).click();
   await saveTemplate(surface, 3);
@@ -338,7 +345,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   const destination = workspace.projects.find(item => item.displayName === 'Demo Platform')!;
   const destinationRoute = `/api/projects/${destination.id}/team`;
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo Platform team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo Platform', 'Demo Platform');
   await surface.getByRole('button', { name: 'Load from catalog', exact: true }).click();
   await surface.getByRole('combobox', { name: 'Template version', exact: true }).selectOption({ label: 'Delivery team · v3' });
   await surface.getByRole('button', { name: 'Load draft' }).click();
@@ -349,7 +356,7 @@ test('the owner checks and publishes a project team and sees both members of a h
     .filter(member => member.place?.id === destination.id)).toHaveLength(0);
 
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Team catalog', exact: true }).click();
+  await openManaged(page, 'Templates');
   const catalog = page.getByTestId('team-template-catalog');
   await expect(catalog.getByRole('heading', { name: 'Delivery team · v3' })).toBeVisible();
   for (const team of ['Software product team', 'Website team', 'Operations and hosting team', 'Research and concept team']) {
@@ -394,7 +401,7 @@ test('the owner checks and publishes a project team and sees both members of a h
 
   // AGT-4985: the project team picks V3; only members added afterwards get an alliterating name.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   const naming = surface.getByTestId('team-naming-strategy');
   await expect(naming).toHaveValue('default');
   await expect(naming.locator('option[value="default"]')).toHaveText('Installation default (V2 · Neutral first names)');
@@ -438,12 +445,12 @@ test('the owner checks and publishes a project team and sees both members of a h
     },
   } }));
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await openManaged(page, 'Edit the team of Demo App', 'Demo App');
   await expect(currentVersion).toHaveAttribute('title', withDesign.version);
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   const draftCheck = surface.getByRole('region', { name: 'Draft check' });
   const addDesignRights = draftCheck.getByTestId('add-design-rights');
-  await expect(draftCheck).toContainText('Add design decision rights for Sasha Reed.');
+  await expect(draftCheck).toContainText('Sasha Reed (design lead) has no rights for design decisions yet.');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
     expect(await draftCheck.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);

@@ -34,11 +34,11 @@ for (const theme of ['light', 'dark'] as const) {
       return { color, bg };
     }
 
-    await page.goto('/#/workspace/team');
+    await page.goto('/#/workspace/team?tab=manage');
     await setTheme(page, theme);
-    await expect(page.getByTestId('team-activate')).toBeEnabled();
+    await expect(page.getByTestId('team-renew')).toBeEnabled();
     const trigger = '[data-testid="studio-attention-trigger"].attention-control__trigger--active';
-    await check('Activate team member', '[data-testid="team-activate"]');
+    await check('Renew for 7 days', '[data-testid="team-renew"]');
     const partial = await check('Partial', `${trigger} [data-testid="attention-trigger-coverage"][data-tone="warning"] .status-indicator__label`);
     const notices = await check('Notices', `${trigger} :text-is("Notices")`);
     expect(notices.color).not.toBe(partial.color);
