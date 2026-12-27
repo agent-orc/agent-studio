@@ -39,8 +39,8 @@
     ],
     "projectedSccs": [
       {
-        "size": 55,
-        "edges": 306,
+        "size": 56,
+        "edges": 311,
         "members": [
           "components",
           "features/acceptance-readiness",
@@ -80,6 +80,7 @@
           "features/structure",
           "features/studio-releases",
           "features/studio-shell",
+          "features/sub-apps",
           "features/summary",
           "features/task-detail",
           "features/task-pipeline",
@@ -98,7 +99,7 @@
           "pipes",
           "services"
         ],
-        "features": 51
+        "features": 52
       }
     ]
   },
