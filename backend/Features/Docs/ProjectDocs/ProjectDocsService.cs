@@ -697,6 +697,10 @@ public class ProjectDocsService
     internal WikiSourceContext? GetWikiSource(string projectName) =>
         _wikiContentCache.GetSnapshot(projectName)?.Source;
 
+    /// <summary>The same source without a fill; null until the warmup has filled the project (AGT-5397).</summary>
+    internal WikiSourceContext? GetPublishedWikiSource(string projectName) =>
+        _wikiContentCache.TryGetPublished(projectName)?.Source;
+
     internal (string Root, IReadOnlyList<WorkbenchListItem> Documents)? ReadGraphDocuments(string projectName)
     {
         if (_wikiContentCache.TryGetPublished(projectName) is { } snapshot)

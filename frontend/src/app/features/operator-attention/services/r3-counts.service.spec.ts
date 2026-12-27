@@ -7,6 +7,7 @@ import { DossierCatalogueService } from '../../../services/dossier-catalogue.ser
 import { ShellAccessService } from '../../../services/shell-access.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import type { OperatorAttentionItem } from '../models/operator-attention.model';
+import { ReadStatus } from '../../../utils/first-load';
 import { OperatorAttentionService } from './operator-attention.service';
 import { R3CountsService } from './r3-counts.service';
 
@@ -25,13 +26,15 @@ function setup() {
   const overview = signal<WorkbenchOverview | null>(null);
   const scope = signal('Alpha');
   const operator = signal(true);
+  const boardRead = new ReadStatus(() => undefined);
+  const factsRead = new ReadStatus(() => undefined);
   TestBed.configureTestingModule({ providers: [
     { provide: DossierCatalogueService, useValue: { overview } },
-    { provide: WorkspaceScopeService, useValue: { grouped, includes: (project: string) => project === scope() } },
-    { provide: OperatorAttentionService, useValue: { decisions: attention } },
+    { provide: WorkspaceScopeService, useValue: { grouped, boardRead, includes: (project: string) => project === scope() } },
+    { provide: OperatorAttentionService, useValue: { decisions: attention, factsRead } },
     { provide: ShellAccessService, useValue: { operator } },
   ] });
-  return { r3: TestBed.inject(R3CountsService), grouped, attention, overview, scope, operator };
+  return { r3: TestBed.inject(R3CountsService), grouped, attention, overview, scope, operator, boardRead, factsRead };
 }
 
 describe('R3CountsService', () => {
@@ -48,6 +51,17 @@ describe('R3CountsService', () => {
     grouped.update(lanes => ({ ...lanes, escalated: lanes.escalated.slice(0, -1) }));
     expect(r3.counts()).toMatchObject({ escalatedCount: 11, humanReviewCount: 15, decisionsTotal: 26 });
     expect(r3.panels().map(panel => panel.count)).toEqual([11, 15, 1]);
+  });
+
+  it('knows the decision counts once the board answered and the attention facts settled (AGT-5403)', () => {
+    const { r3, boardRead, factsRead } = setup();
+    expect(r3.decisionsRead.state()).toBe('not-loaded');
+    boardRead.succeed();
+    expect(r3.decisionsRead.loadedAt()).toBeNull();
+    factsRead.fail();
+    expect(r3.decisionsRead.state()).toBe('loaded');
+    boardRead.fail();
+    expect(r3.decisionsRead.state()).toBe('failed');
   });
 
   it('counts pending releases and sorts them by the Ready cards they hold back (AGT-5389)', () => {

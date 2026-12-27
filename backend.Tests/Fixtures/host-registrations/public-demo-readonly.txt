@@ -270,6 +270,10 @@ AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Hos
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
 AgentStudio.Host.TaskHubBroadcaster | Singleton | AgentStudio.Host.TaskHubBroadcaster
 AgentStudio.Host.WorkbenchHubBroadcaster | Singleton | AgentStudio.Host.WorkbenchHubBroadcaster
+AgentStudio.Improvements.ImprovementEffectService | Singleton | AgentStudio.Improvements.ImprovementEffectService
+AgentStudio.Improvements.ImprovementLiveTimes | Singleton | AgentStudio.Improvements.ImprovementLiveTimes
+AgentStudio.Improvements.ImprovementLossService | Singleton | AgentStudio.Improvements.ImprovementLossService
+AgentStudio.Improvements.ImprovementLossStore | Singleton | factory -> AgentStudio.Improvements.ImprovementLossStore
 AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter | Singleton | AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter
 AgentStudio.Infrastructure.Persistence.IJsonlAppender | Singleton | AgentStudio.Infrastructure.Persistence.JsonlAppender
 AgentStudio.Infrastructure.State.SupervisorAdvisoryStore | Singleton | AgentStudio.Infrastructure.State.SupervisorAdvisoryStore
@@ -374,6 +378,7 @@ AgentStudio.Operator.DeployPreflightService | Singleton | AgentStudio.Operator.D
 AgentStudio.Operator.FailureRecoveryHandoff | Singleton | AgentStudio.Operator.FailureRecoveryHandoff
 AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.FailureRecoveryJournal
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamGrantEndFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
@@ -540,9 +545,11 @@ AgentStudio.Review.DesignReviewDecisions | Singleton | factory -> AgentStudio.Re
 AgentStudio.Review.DesignVerdictRunner | Singleton | AgentStudio.Review.DesignVerdictRunner
 AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
 AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
+AgentStudio.Review.GetRunArtifactContentHandler | Transient | AgentStudio.Review.GetRunArtifactContentHandler
 AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler
 AgentStudio.Review.IReviewPackageAuthority | Singleton | factory -> AgentStudio.Review.IReviewPackageAuthority
 AgentStudio.Review.IReviewPackageDeliveryFacts | Singleton | AgentStudio.Review.ReviewPackageDeliveryFacts
+AgentStudio.Review.ListRunArtifactsHandler | Transient | AgentStudio.Review.ListRunArtifactsHandler
 AgentStudio.Review.ReclaimReviewLeaseHandler | Transient | AgentStudio.Review.ReclaimReviewLeaseHandler
 AgentStudio.Review.RegisterReviewRunnerHandler | Transient | AgentStudio.Review.RegisterReviewRunnerHandler
 AgentStudio.Review.RemoteResultFinalizationService | Singleton | AgentStudio.Review.RemoteResultFinalizationService
@@ -565,6 +572,7 @@ AgentStudio.Review.ReviewPackageShadowReportService | Singleton | AgentStudio.Re
 AgentStudio.Review.ReviewPackageStore | Singleton | factory -> AgentStudio.Review.ReviewPackageStore
 AgentStudio.Review.ReviewProjectionService | Singleton | AgentStudio.Review.ReviewProjectionService
 AgentStudio.Review.ReviewQueueEvidence | Singleton | AgentStudio.Review.ReviewQueueEvidence
+AgentStudio.Review.RunScreenshotCatalog | Transient | AgentStudio.Review.RunScreenshotCatalog
 AgentStudio.Review.SummaryGenerationService | Singleton | AgentStudio.Review.SummaryGenerationService
 AgentStudio.Review.V1ReviewExecutorRegistry | Singleton | AgentStudio.Review.V1ReviewExecutorRegistry
 AgentStudio.Runner.ActiveChoiceAdmissionAdapter | Singleton | AgentStudio.Runner.ActiveChoiceAdmissionAdapter
@@ -583,6 +591,7 @@ AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.Cha
 AgentStudio.Runner.ChatHandovers | Singleton | factory -> AgentStudio.Runner.ChatHandovers
 AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
 AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
+AgentStudio.Runner.ChatOpinionService | Singleton | factory -> AgentStudio.Runner.ChatOpinionService
 AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
 AgentStudio.Runner.ChatSessionRuntime | Singleton | AgentStudio.Runner.ChatSessionRuntime
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
@@ -915,11 +924,13 @@ AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers
 AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.SteeringEvidence
 AgentStudio.TeamMembers.SteeringScopeResolver | Singleton | AgentStudio.TeamMembers.SteeringScopeResolver
 AgentStudio.TeamMembers.TeamArchiveStore | Singleton | AgentStudio.TeamMembers.TeamArchiveStore
+AgentStudio.TeamMembers.TeamBriefReadModel | Singleton | AgentStudio.TeamMembers.TeamBriefReadModel
 AgentStudio.TeamMembers.TeamChangeLog | Singleton | AgentStudio.TeamMembers.TeamChangeLog
 AgentStudio.TeamMembers.TeamDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.TeamDecisionCoordinator
 AgentStudio.TeamMembers.TeamDefinitionEditor | Singleton | AgentStudio.TeamMembers.TeamDefinitionEditor
 AgentStudio.TeamMembers.TeamDefinitionReader | Singleton | AgentStudio.TeamMembers.TeamDefinitionReader
 AgentStudio.TeamMembers.TeamEvaluationService | Singleton | AgentStudio.TeamMembers.TeamEvaluationService
+AgentStudio.TeamMembers.TeamGrantReview | Singleton | factory -> AgentStudio.TeamMembers.TeamGrantReview
 AgentStudio.TeamMembers.TeamHandover | Singleton | AgentStudio.TeamMembers.TeamHandover
 AgentStudio.TeamMembers.TeamHiring | Singleton | AgentStudio.TeamMembers.TeamHiring
 AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore

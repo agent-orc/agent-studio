@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { FirstLoadComponent } from '../../../../components/first-load/first-load';
+import type { FirstLoadRead } from '../../../../utils/first-load';
 import type { TeamDecisionEntry } from '../../../decision-records/decision-record';
 
 @Component({
   selector: 'app-team-decision-list',
-  imports: [StatusIndicatorComponent],
+  imports: [FirstLoadComponent, StatusIndicatorComponent],
   templateUrl: './team-decision-list.html',
   styleUrl: './team-decision-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -12,7 +14,7 @@ import type { TeamDecisionEntry } from '../../../decision-records/decision-recor
 export class TeamDecisionListComponent {
   readonly title = input.required<string>();
   readonly entries = input.required<readonly TeamDecisionEntry[]>();
-  readonly failed = input(false);
+  readonly read = input.required<FirstLoadRead>();
 
   protected readonly labels: Record<TeamDecisionEntry['kind'], string> = {
     'team-change': 'Team change', 'team-hire-approval': 'Hiring approval', 'revert-proposal': 'Revert proposal',

@@ -9,11 +9,35 @@ const profile = { memberSinceUtc: '2026-12-27T10:00:00Z', decisions: { count: 0,
   models: [], lastContext: null, costs: { lastSessionUsd: null, thisWeekPricedUsd: 0, thisWeekUnknownPriceSessions: 0 } };
 
 describe('TeamRosterComponent', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the card elements when a refresh changes the order of the members', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } disconnect() { /* nothing observed */ } });
+    const fixture = TestBed.createComponent(TeamRosterComponent);
+    const card = (id: string) => ({ entry: { id, title: id, aspect: id, descriptor: { charter: '' },
+      activation: { teamMemberId: id, instanceId: id, name: id, state: 'active', activationRevision: 1 } },
+      used: 0, allowance: 0, report: null, highest: null, overdue: false, goals: [] }) as unknown as TeamMemberCard;
+    fixture.componentRef.setInput('workspace', { id: 'ws', displayName: 'Studio', projects: [] } as unknown as RegistryWorkspaceListItem);
+    fixture.componentRef.setInput('cards', [card('first'), card('second')]);
+    fixture.componentRef.setInput('view', 'chart');
+    const host = fixture.nativeElement as HTMLElement;
+    document.body.append(host);
+    fixture.detectChanges();
+    const second = host.querySelector<HTMLElement>('[data-testid="team-node-second"]')!;
+    const tier = second.closest('section');
+    fixture.componentRef.setInput('cards', [card('second'), card('first')]);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="team-node-second"]')).toBe(second);
+    expect(second.closest('section')).toBe(tier);
+    host.remove();
+  });
+
   it.each([
     ['the planned model before the first run', { plannedModel: { model: 'Model A', thinkingLevel: 'high' } }, 'Model A planned'],
     ['the last used model after a run', { plannedModel: null,
       models: [{ model: 'Model B', thinkingLevel: null, fromUtc: '2026-12-27T10:00:00Z', toUtc: null, decisions: 0 }] }, 'Model B'],
-    ['no model line without a known route', { plannedModel: null }, null],
+    ['no model without a known route', { plannedModel: null }, null],
   ])('shows %s', (_, change, expected) => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } disconnect() { /* nothing observed */ } });
@@ -24,15 +48,20 @@ describe('TeamRosterComponent', () => {
       used: 0, allowance: 0, report: null, highest: null, overdue: false, goals: [] } as unknown as TeamMemberCard;
     fixture.componentRef.setInput('workspace', { id: 'ws', displayName: 'Studio', projects: [] } as unknown as RegistryWorkspaceListItem);
     fixture.componentRef.setInput('cards', [card]);
-    fixture.componentRef.setInput('view', 'chart');
+    fixture.componentRef.setInput('view', 'members');
     fixture.componentRef.setInput('owner', true);
     fixture.detectChanges();
     TestBed.inject(HttpTestingController).expectOne('/api/workspaces/ws/team-members/instances/prs_1/profile')
       .flush({ ...profile, ...change });
     fixture.detectChanges();
-    const lines = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.node-meta:not(.node-state) > span')]
-      .map(line => line.textContent?.trim());
-    expect(lines).toEqual(expected ? [expected, 'v1'] : ['v1']);
-    vi.unstubAllGlobals();
+    const cells = [...(fixture.nativeElement as HTMLElement).querySelectorAll('tbody td')].map(cell => cell.textContent?.trim());
+    expect(cells.slice(1, 3)).toEqual([expected ?? '–', 'v1']);
+    fixture.componentRef.setInput('view', 'chart');
+    fixture.componentRef.setInput('departmentIds', new Set(['prs_1']));
+    fixture.detectChanges();
+    const node = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="team-node-design"]')!;
+    expect(node.querySelector('small')?.textContent?.replace('\u00a0', ' ')).toBe('design · Department');
+    expect(node.textContent).toContain('$0.00 / wk');
+    expect(node.textContent).not.toMatch(/Model|v1/);
   });
 });

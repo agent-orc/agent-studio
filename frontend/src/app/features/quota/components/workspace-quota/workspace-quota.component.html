@@ -1,11 +1,99 @@
-<section class="workspace-quota" data-testid="workspace-quota" [attr.data-status]="snapshot()?.status">
-  <header class="workspace-quota__header">
-    <h3>{{ projectId() ? 'Project quota' : 'Workspace quota' }}</h3>
-    @if (state(); as quotaState) {
-      <app-status-indicator [tone]="quotaState.tone" [label]="quotaState.label" [compact]="true" testId="workspace-quota-state" />
+@if (projectId()) {
+  <div class="setting-stack" data-testid="workspace-quota" [attr.data-status]="snapshot()?.status">
+    <sui-setting-group heading="Project quota">
+      @if (state(); as quotaState) {
+        <app-status-indicator settingGroupAside [tone]="quotaState.tone" [label]="quotaState.label" [compact]="true" testId="workspace-quota-state" />
+      }
+      @if (error(); as problem) { <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ problem }}</p></sui-setting-row> }
+      @if (snapshot()) {
+        <sui-setting-row [block]="true">
+          <div class="workspace-quota__usage"><ng-container [ngTemplateOutlet]="usage" /></div>
+        </sui-setting-row>
+      }
+      @if (canEdit()) {
+        <sui-setting-row label="Weekly USD budget" hint="Most model cost per week at catalogue prices. Empty means no limit." controlId="project-quota-usd">
+          <input id="project-quota-usd" type="number" min="0" step="0.01" [ngModel]="limits().weeklyBudgetUsd" (ngModelChange)="update('weeklyBudgetUsd', $event)" />
+        </sui-setting-row>
+        <sui-setting-row label="Tokens per week" hint="Most model tokens per week. Empty means no limit." controlId="project-quota-tokens">
+          <input id="project-quota-tokens" type="number" min="0" [ngModel]="limits().modelTokensPerWeek" (ngModelChange)="update('modelTokensPerWeek', $event)" />
+        </sui-setting-row>
+        <sui-setting-row label="Include cache reads in token limit" hint="Counts tokens read from the prompt cache against the limit above." controlId="project-quota-cache-reads">
+          <input id="project-quota-cache-reads" type="checkbox" [ngModel]="limits().includeCacheReads !== false" (ngModelChange)="setCacheReads($event)" />
+        </sui-setting-row>
+        <sui-setting-row label="Core hours per week" hint="Most compute time per week. Empty means no limit." controlId="project-quota-core-hours">
+          <input id="project-quota-core-hours" type="number" min="0" step="0.01" [ngModel]="limits().computeCoreHoursPerWeek" (ngModelChange)="update('computeCoreHoursPerWeek', $event)" />
+        </sui-setting-row>
+        <sui-setting-row label="Hosting slots" hint="Most environments running at the same time. Empty means no limit." controlId="project-quota-slots">
+          <input id="project-quota-slots" type="number" min="0" [ngModel]="limits().hostingSlots" (ngModelChange)="update('hostingSlots', $event)" />
+        </sui-setting-row>
+        <sui-setting-row>
+          <button type="button" class="studio-button studio-button--primary" [disabled]="saving()" (click)="save()">Save quota</button>
+        </sui-setting-row>
+        @if (snapshot()?.status === 'blocked' && !snapshot()?.overrideActive) {
+          <sui-setting-row label="Override reason" hint="Admits new work until the end of the week." controlId="project-quota-override">
+            <div class="setting-row__fields">
+              <input id="project-quota-override" type="text" [ngModel]="overrideReason()" (ngModelChange)="overrideReason.set($event)" />
+              <div class="setting-row__actions">
+                <button type="button" class="studio-button studio-button--secondary" [disabled]="saving() || !overrideReason().trim()" (click)="override()">Override until week end</button>
+              </div>
+            </div>
+          </sui-setting-row>
+        }
+      }
+    </sui-setting-group>
+    @if (canEdit()) {
+      <sui-setting-group heading="Budget of one card" description="Lifetime card usage across runs. Unpriced usage is outside the USD budget. Blank budgets clear the limit. New work stops at the next admission point.">
+        <sui-setting-row label="Card id or key" hint="Load a card to see and change its budget." controlId="project-quota-card">
+          <div class="setting-row__fields">
+            <input id="project-quota-card" type="text" [ngModel]="cardId()" (ngModelChange)="cardId.set($event)" />
+            <div class="setting-row__actions">
+              <button type="button" class="studio-button studio-button--secondary" [disabled]="!cardId().trim()" (click)="loadCardBudget()">Load card budget</button>
+            </div>
+          </div>
+        </sui-setting-row>
+        <sui-setting-row label="Card USD budget" hint="Most model cost of this card at catalogue prices." controlId="project-quota-card-usd">
+          <input id="project-quota-card-usd" type="number" min="0" step="0.01" [ngModel]="cardUsd()" (ngModelChange)="cardUsd.set($event === '' ? null : $event)" />
+        </sui-setting-row>
+        <sui-setting-row label="Card tokens excluding cache reads" hint="Most uncached tokens of this card." controlId="project-quota-card-tokens">
+          <input id="project-quota-card-tokens" type="number" min="0" [ngModel]="cardTokens()" (ngModelChange)="cardTokens.set($event === '' ? null : $event)" />
+        </sui-setting-row>
+        <sui-setting-row>
+          <button type="button" class="studio-button studio-button--primary" [disabled]="saving() || !cardId().trim()" (click)="saveCardBudget()">Save card budget</button>
+        </sui-setting-row>
+      </sui-setting-group>
     }
-  </header>
-  @if (error(); as problem) { <p role="alert">{{ problem }}</p> }
+  </div>
+} @else {
+  <section class="workspace-quota" data-testid="workspace-quota" [attr.data-status]="snapshot()?.status">
+    <header class="workspace-quota__header">
+      <h3>Workspace quota</h3>
+      @if (state(); as quotaState) {
+        <app-status-indicator [tone]="quotaState.tone" [label]="quotaState.label" [compact]="true" testId="workspace-quota-state" />
+      }
+    </header>
+    @if (error(); as problem) { <p role="alert">{{ problem }}</p> }
+    @if (snapshot()) {
+      <ng-container [ngTemplateOutlet]="usage" />
+    }
+    @if (canEdit()) {
+      <div class="workspace-quota__editor">
+        <label>Weekly USD budget <input type="number" min="0" step="0.01" [ngModel]="limits().weeklyBudgetUsd" (ngModelChange)="update('weeklyBudgetUsd', $event)" /></label>
+        <label>Tokens per week <input type="number" min="0" [ngModel]="limits().modelTokensPerWeek" (ngModelChange)="update('modelTokensPerWeek', $event)" /></label>
+        <label>Include cache reads in token limit <input type="checkbox" [ngModel]="limits().includeCacheReads !== false" (ngModelChange)="setCacheReads($event)" /></label>
+        <label>Core hours per week <input type="number" min="0" step="0.01" [ngModel]="limits().computeCoreHoursPerWeek" (ngModelChange)="update('computeCoreHoursPerWeek', $event)" /></label>
+        <label>Hosting slots <input type="number" min="0" [ngModel]="limits().hostingSlots" (ngModelChange)="update('hostingSlots', $event)" /></label>
+        <button type="button" [disabled]="saving()" (click)="save()">Save quota</button>
+      </div>
+      @if (snapshot()?.status === 'blocked' && !snapshot()?.overrideActive) {
+        <div class="workspace-quota__override">
+          <label>Override reason <input [ngModel]="overrideReason()" (ngModelChange)="overrideReason.set($event)" /></label>
+          <button type="button" [disabled]="saving() || !overrideReason().trim()" (click)="override()">Override until week end</button>
+        </div>
+      }
+    }
+  </section>
+}
+<ng-template #usage>
   @if (snapshot(); as quota) {
     <p data-testid="workspace-quota-week-period">Admission week: {{ quota.weekStartUtc | date:'d MMM y, HH:mm':'UTC' }} UTC to {{ quota.weekEndUtc | date:'d MMM y, HH:mm':'UTC' }} UTC. {{ quota.message }}</p>
     @if (quota.limits && !quota.meterComplete) { <p role="status" data-testid="workspace-quota-meter">Some usage records are unavailable. Admission waits for the meter.</p> }
@@ -39,30 +127,4 @@
       </ul>
     </details>
   }
-  @if (canEdit()) {
-    <div class="workspace-quota__editor">
-      <label>Weekly USD budget <input type="number" min="0" step="0.01" [ngModel]="limits().weeklyBudgetUsd" (ngModelChange)="update('weeklyBudgetUsd', $event)" /></label>
-      <label>Tokens per week <input type="number" min="0" [ngModel]="limits().modelTokensPerWeek" (ngModelChange)="update('modelTokensPerWeek', $event)" /></label>
-      <label>Include cache reads in token limit <input type="checkbox" [ngModel]="limits().includeCacheReads !== false" (ngModelChange)="setCacheReads($event)" /></label>
-      <label>Core hours per week <input type="number" min="0" step="0.01" [ngModel]="limits().computeCoreHoursPerWeek" (ngModelChange)="update('computeCoreHoursPerWeek', $event)" /></label>
-      <label>Hosting slots <input type="number" min="0" [ngModel]="limits().hostingSlots" (ngModelChange)="update('hostingSlots', $event)" /></label>
-      <button type="button" [disabled]="saving()" (click)="save()">Save quota</button>
-    </div>
-    @if (projectId()) {
-      <div class="workspace-quota__editor">
-        <label>Card id or key <input [ngModel]="cardId()" (ngModelChange)="cardId.set($event)" /></label>
-        <button type="button" [disabled]="!cardId().trim()" (click)="loadCardBudget()">Load card budget</button>
-        <label>Card USD budget <input type="number" min="0" step="0.01" [ngModel]="cardUsd()" (ngModelChange)="cardUsd.set($event === '' ? null : $event)" /></label>
-        <label>Card tokens excluding cache reads <input type="number" min="0" [ngModel]="cardTokens()" (ngModelChange)="cardTokens.set($event === '' ? null : $event)" /></label>
-        <button type="button" [disabled]="saving() || !cardId().trim()" (click)="saveCardBudget()">Save card budget</button>
-        <small>Lifetime card usage across runs. Unpriced usage is outside the USD budget. Blank budgets clear the limit. New work stops at the next admission point.</small>
-      </div>
-    }
-    @if (snapshot()?.status === 'blocked' && !snapshot()?.overrideActive) {
-      <div class="workspace-quota__override">
-        <label>Override reason <input [ngModel]="overrideReason()" (ngModelChange)="overrideReason.set($event)" /></label>
-        <button type="button" [disabled]="saving() || !overrideReason().trim()" (click)="override()">Override until week end</button>
-      </div>
-    }
-  }
-</section>
+</ng-template>

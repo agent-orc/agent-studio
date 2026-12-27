@@ -366,18 +366,52 @@ entries, with `credentialHealth` reporting `valid` or `invalid` and `signal`
 reporting `busy`, `ok` or `signed-out`. An invalid credential digest excludes
 that entry from heavy work until its credential changes.
 
-Claude heavy work has two limits of six, both with the reason `claude-parallel-cap`:
+A coding card with a Codex route is claimed only on a host with a free, valid
+sign-in entry. The Studio backend counts the active Codex runs and Codex agent
+reviews of the host, and adds every claim since the last capability report to
+the entries that report calls busy. Two claims within one report therefore
+never take the same entry. When no entry is free, the host is offered the next
+card that it can start. The Codex card keeps its place in Ready, and its
+waiting reason says that all Codex sign-ins on the connected hosts are in use,
+or names the connected host that has a free one. A runner that advertises no
+`codex-sign-in:<entry-number>` capability is not checked. A card that runs on a
+workspace provider account takes no entry. The rule is
+`CodexSignInAdmissionPolicy`.
+
+A claimed run can still find no free process slot (`codex-sign-in-busy`,
+`codex-sign-in-required` or `claude-parallel-cap`). Its lease heartbeat then
+carries `capacityWait` with the reason and the start time, and the card shows
+"Waiting for a free sign-in since ..." instead of a running state. A run whose
+first worker has waited for ten minutes ends without an agent process and
+releases its lease with outcome `provider-capacity-wait-expired`. The backend
+returns the card to its old position in Ready without using an attempt. The
+limit is the code constant `RunCapacityWaitReasons.MaximumWait`. Reviews and
+later workers of the same run wait without this limit.
+
+Claude heavy work has two limits, both with the reason `claude-parallel-cap`:
 
 1. The claim in Studio applies first (AGT-5225). A coding run or a review with
-   a Claude step is claimed only while fewer than six such leases are live for
-   the same Claude sign-in, over all hosts. Studio reads the CLI from the
+   a Claude step is claimed only while fewer such leases than the shared limit
+   are live for the same Claude sign-in, over all hosts. The shared limit is six
+   until the Owner sets another value (see below). Studio reads the CLI from the
    resolved route, after any fallback, and counts in the step that books the
    lease, so two hosts cannot both take the last place. A refused card stays in
    its lane and queue position. The scan continues, so a Codex card behind it is
    still claimed. A coding card can be claimed at the next poll after a lease
    ends or expires. The same review executor retries a refused review after one minute.
 2. The host applies second, when the claimed work starts a process (AGT-5130):
-   six slots per local sign-in home.
+   six slots per local sign-in home. This limit is fixed and applies with every
+   value of the shared limit, also with "No shared limit".
+
+The Owner sets the shared limit in the workspace settings under Quota and
+Guardrails, "Shared Claude limit", or with
+`PUT /api/cli/quota/claude-parallel-limit` (AGT-5482): a whole number from 1 to
+40, or no shared limit, which skips the count across hosts. It is stored as
+`claudeParallel.limit` in the model selection policy; a policy without the entry
+means six, and a stored `null` means no shared limit. The next claim uses a new
+value without a restart. Lowering it ends no run: new claims wait until the
+count is below the new value. The waiting reason names the value in force.
+See the [route reference](../../operations/operator-api.md#shared-claude-limit).
 
 The sign-in is the subscription digest the runner names in its quota claim. A
 host whose sign-in names no account counts together with every other Claude
@@ -389,7 +423,7 @@ not counted by the claim.
 
 The claim counts leases, not processes. One review lease counts once, although
 its Claude steps can run side by side, so review processes on several hosts can
-still exceed six together while each host stays within its own six. Batch gate
+still exceed the shared limit together while each host stays within its own six. Batch gate
 claims run commands without a model CLI and take no place. Chat turns and
 one-shot model calls hold no such lease and are not counted by the claim. A lease taken
 before this rule was installed records no CLI and is not counted until it ends.
@@ -397,5 +431,5 @@ The claims of the standalone Task Server do not apply the first limit.
 
 The independent chat safety brake is twenty turns. A chat turn that becomes
 heavy reserves an additional heavy-process count on its host while keeping its
-chat slot, so it never waits behind heavy work. The limits are code constants in
-`ProviderProcessAdmission`; `ClaudeParallelCap` applies the first one.
+chat slot, so it never waits behind heavy work. The limits per host are code constants in
+`ProviderProcessAdmission`; `ClaudeParallelCap` applies the shared limit.

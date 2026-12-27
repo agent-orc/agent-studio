@@ -312,6 +312,17 @@ missing or multi-line reason `exclusive-reason-required`. The route needs
 `project.cards.write`; an operator session uses it as `card.exclusive` (T1,
 like `card.route`).
 
+### Improvement
+
+A card can name one loss it should reduce and a target in minutes per finished
+card (AGT-5422). `PUT /api/tasks/{id}/improvement` stores
+`task.json.improvement`, `DELETE` removes it, and the create request accepts
+the same object as `improvement`. The rights are those of `PUT
+/api/tasks/{id}/tags`. After the deploy the server measures the loss again,
+stores the result in the field and writes one `improvement_measured` timeline
+row; the card stays in its lane. Fields, refusals and rules:
+[improvements](../../operations/improvements.md#improvement-of-a-card).
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -1886,6 +1897,15 @@ Cross-project `change-project` is also a re-key operation. The state machine
 reserves a destination-project key, stages source and destination folders under
 hidden names, promotes the complete destination, and rolls back on failure.
 This prevents the AGT-2166 archived-orphan/lost-task failure mode.
+While a live run lease exists under the card's visible key or its storage key,
+`POST /api/tasks/{jobId}/change-project` answers `409` with
+`{"error": "live-run", "message": "<KEY> has a running agent (<attempt id>). ..."}`.
+It issues no key and writes nothing, because the run would stay filed under the
+old key. The check and the change share the runner claim gate, so no runner can
+claim the card in between. After the lease has ended, the same request succeeds.
+There is no option that stops the run together with the project change.
+A move of a whole project workspace sends one request per card: refused cards
+stay in the source project and are listed with their key and the reason.
 
 ## Related Concepts
 
@@ -2990,8 +3010,10 @@ records the Owner's decisions for PT-14.
   `SteeringCaseSubscriber` pass measures integrated Steering cards before it
   maps new cases. It reads gate-stage receipts only while the Steering read
   grant admits them. A revoked, paused or lapsed grant stops measurement and
-  every revert effect until the Owner restores it. Standing grants last seven
-  days, so a trial window that outlives the grant needs the Owner's renewal
+  every revert effect until the Owner restores it. Team grants last
+  seven days unless the Owner chose
+  [another duration](../contracts/team-definition.md#duration-of-team-rights), so a
+  trial window that outlives the grant needs the Owner's renewal
   (`POST .../team-members/renew-grants`).
   - **Experiment receipt.** When a Steering card completes with an
     `integrated-delivery` completion claim, the case record gets an

@@ -1,0 +1,6 @@
+.team-pool { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: var(--studio-compat-space-15) 0 var(--studio-compat-space-16); border: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); border-radius: var(--studio-compat-radius-7); background: var(--studio-card-muted-bg, var(--studio-compat-surface-24)); }
+.team-pool > div { display: grid; gap: var(--studio-compat-space-1); padding: var(--studio-compat-space-17) var(--studio-compat-space-8); border-right: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); }
+.team-pool > div:last-child { border-right: 0; }
+.team-pool span { color: var(--studio-text-muted, var(--studio-compat-ink-22)); font-size: var(--studio-font-size-sm); }
+.team-pool strong { font-size: var(--studio-compat-type-51); font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .team-pool { grid-template-columns: repeat(2, 1fr); } .team-pool > div:nth-child(2) { border-right: 0; } .team-pool > div:nth-child(-n+2) { border-bottom: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); } }

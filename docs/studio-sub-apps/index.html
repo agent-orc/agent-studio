@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sub-apps in Agent Studio and the morning round | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific: scores with reason, faces in the member table, four captures per state. */
+    table.cmp td { font-size: 0.88rem; }
+    table.cmp code { overflow-wrap: anywhere; }
+    .matrix .why { display: block; font-size: 0.8rem; line-height: 1.35; font-weight: 400; }
+    .matrix td.heat { text-align: left; vertical-align: top; }
+    .people th[scope="row"] { white-space: nowrap; }
+    .people th small { display: block; font-weight: 400; color: var(--article-muted); }
+    .people th > span { display: inline-block; vertical-align: middle; }
+    .face { width: 44px; height: 44px; border-radius: 50%; vertical-align: middle; margin-right: 8px; }
+    .evidence-capture .capture-theme { position: static; display: inline-block; margin: 8px; }
+    .evidence-captures.four .phone { text-align: center; }
+    @media (max-width: 760px) { .matrix td.heat .why { grid-column: 1 / -1; } }
+    .evidence-captures.four { align-items: start; }
+    .evidence-captures.four .phone > img { max-width: 240px; margin-inline: auto; }
+  </style>
+</head>
+<body data-ref-prefix="Regarding">
+<header class="doc-band" id="top">
+  <h1>A sub-app should be a page of its own inside Studio, and the morning round can start with data Studio already has</h1>
+  <p class="lede">Proposal: build the morning round as an Angular route with its own shell, as the phone view is today. It uses the session, the decision routes and the project chat of Studio. The members' texts arrive as checked data every working day, so agents change the content without a deploy. The first three cards give a usable round on the desktop and on the phone.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-27T16:09:00Z">27 December 2026</time></span><span><b>Sources</b> frontend and backend code on develop at 89e553b647, example in <a href="example/index.html">example/</a></span><span><b>Status</b> ten decisions open</span><span><b>Card</b> AGT-5476</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>6 of 6</b><span>roles of the morning round exist as Studio team members</span></li>
+    <li class="figure"><b>3 of 6</b><span>of them report only once a week, so reports cannot supply a daily text</span></li>
+    <li class="figure"><b>3 cards</b><span>of 13 until a round that can be used and decided in</span></li>
+    <li class="figure"><b>~102,000</b><span>tokens a day for one project once the members write (estimate)</span></li>
+    <li class="figure"><b>0</b><span>accessibility findings (axe) in 20 captures of the example</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections"><a href="#example">Example</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#definition">Sub-app</a><a href="#data">Data access</a><a href="#round">Morning round</a><a href="#conversation">Conversation</a><a href="#evidence">Evidence</a><a href="#open-decisions">Decisions</a><a href="#implementation">Implementation</a></nav>
+</header>
+<main>
+<section id="example" data-document-section="example">
+  <h2>The example can be clicked through</h2>
+  <p><a href="example/index.html">Open the example</a>. It covers one round of an invented project: start, six members, prepared questions, four decisions, minutes. Nothing is sent. The own-question field shows where a question would go.</p>
+  <figure class="evidence-figure media-breakout" data-ref="F2 Start"><div class="evidence-captures four">
+<div class="evidence-capture wide"><span class="capture-theme">Light, 1440 px</span><img loading="lazy" src="assets/example-start-1440-light.png" alt="Start page of the morning round: six figures with small portraits, six members with portrait, role and one sentence each, and the button Start the round. Light theme at 1440 pixels."></div>
+<div class="evidence-capture wide"><span class="capture-theme">Dark, 1440 px</span><img loading="lazy" src="assets/example-start-1440-dark.png" alt="Start page of the morning round: six figures with small portraits, six members with portrait, role and one sentence each, and the button Start the round. Dark theme at 1440 pixels."></div>
+<div class="evidence-capture phone"><span class="capture-theme">Light, 390 px</span><img loading="lazy" src="assets/example-start-390-light.png" alt="Start page of the morning round: six figures with small portraits, six members with portrait, role and one sentence each, and the button Start the round. Light theme at 390 pixels."></div>
+<div class="evidence-capture phone"><span class="capture-theme">Dark, 390 px</span><img loading="lazy" src="assets/example-start-390-dark.png" alt="Start page of the morning round: six figures with small portraits, six members with portrait, role and one sentence each, and the button Start the round. Dark theme at 390 pixels."></div>
+</div><figcaption><span class="figure-claim"><b>F2.</b> The start page shows six figures and six people. On the phone the people become a list, and the portrait bar with the number of open decisions moves to the bottom.</span><span class="figure-as-of"><span><b>All four images:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>example/index.html</code> with <code>example/capture.mjs</code>, Chromium, invented data. The script loads Studio's own Inter font from the repository; the page alone uses the system font.</span></span></figcaption></figure>
+  <figure class="evidence-figure media-breakout" data-ref="F3 Member at depth Evidence"><div class="evidence-captures four">
+<div class="evidence-capture wide"><span class="capture-theme">Light, 1440 px</span><img loading="lazy" src="assets/example-member-evidence-1440-light.png" alt="Page of Casey, release manager, at depth Evidence: main sentence, sources with card states, an objection by Jordan, one question with its answer and proof, and a decision with three options. Light theme at 1440 pixels."></div>
+<div class="evidence-capture wide"><span class="capture-theme">Dark, 1440 px</span><img loading="lazy" src="assets/example-member-evidence-1440-dark.png" alt="Page of Casey, release manager, at depth Evidence: main sentence, sources with card states, an objection by Jordan, one question with its answer and proof, and a decision with three options. Dark theme at 1440 pixels."></div>
+<div class="evidence-capture phone"><span class="capture-theme">Light, 390 px</span><img loading="lazy" src="assets/example-member-evidence-390-light.png" alt="Page of Casey, release manager, at depth Evidence: main sentence, sources with card states, an objection by Jordan, one question with its answer and proof, and a decision with three options. Light theme at 390 pixels."></div>
+<div class="evidence-capture phone"><span class="capture-theme">Dark, 390 px</span><img loading="lazy" src="assets/example-member-evidence-390-dark.png" alt="Page of Casey, release manager, at depth Evidence: main sentence, sources with card states, an objection by Jordan, one question with its answer and proof, and a decision with three options. Dark theme at 390 pixels."></div>
+</div><figcaption><span class="figure-claim"><b>F3.</b> One member at depth Evidence with one question answered. Every claim has a mark, and its sources show the current state of the card.</span><span class="figure-as-of"><span><b>All four images:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>example/index.html</code> with <code>example/capture.mjs</code>, Chromium, invented data. The script loads Studio's own Inter font from the repository; the page alone uses the system font.</span></span></figcaption></figure>
+  <figure class="evidence-figure media-breakout" data-ref="F4 Minutes"><div class="evidence-captures four">
+<div class="evidence-capture wide"><span class="capture-theme">Light, 1440 px</span><img loading="lazy" src="assets/example-minutes-1440-light.png" alt="Minutes: four decisions with chosen answer and consequence, and one button to send four answers. Light theme at 1440 pixels."></div>
+<div class="evidence-capture wide"><span class="capture-theme">Dark, 1440 px</span><img loading="lazy" src="assets/example-minutes-1440-dark.png" alt="Minutes: four decisions with chosen answer and consequence, and one button to send four answers. Dark theme at 1440 pixels."></div>
+<div class="evidence-capture phone"><span class="capture-theme">Light, 390 px</span><img loading="lazy" src="assets/example-minutes-390-light.png" alt="Minutes: four decisions with chosen answer and consequence, and one button to send four answers. Light theme at 390 pixels."></div>
+<div class="evidence-capture phone"><span class="capture-theme">Dark, 390 px</span><img loading="lazy" src="assets/example-minutes-390-dark.png" alt="Minutes: four decisions with chosen answer and consequence, and one button to send four answers. Dark theme at 390 pixels."></div>
+</div><figcaption><span class="figure-claim"><b>F4.</b> The minutes list each decision with answer and consequence. One button sends them; Studio asks for the second factor only where a decision requires it.</span><span class="figure-as-of"><span><b>All four images:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>example/index.html</code> with <code>example/capture.mjs</code>, Chromium, invented data. The script loads Studio's own Inter font from the repository; the page alone uses the system font.</span></span></figcaption></figure>
+</section>
+<section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+  <h2>A route in Studio is the shortest way to a usable round</h2>
+  <p>The morning round needs four things a frame or a separate app does not have: the session, the second factor, the project chat and the phone app. That decides between A and B. B is better where an agent shall design the page itself.</p>
+  <figure data-ref="T1 Four ways to build a sub-app"><table class="matrix cmp"><caption>T1 · Four ways to build a sub-app. 5 is best for the owner. The scores are a judgement from the code on develop at 89e553b647; the reason stands under each score.</caption><thead><tr><th class=id>ID</th><th>Criterion</th><th>A · Route in Studio</th><th>B · Sandboxed frame</th><th>C · Block catalogue</th><th>D · Separate web app</th></tr></thead><tbody>
+<tr><td class="id">K1</td><th scope="row">Freedom of design</th><td class="heat" style="--v:68%"><b>4</b><span class="why">Any layout in Angular, with Studio tokens and components.</span></td><td class="heat" style="--v:85%"><b>5</b><span class="why">Any HTML and script; Studio components are not available.</span></td><td class="heat" style="--v:34%"><b>2</b><span class="why">Only what the blocks allow. Speech bubble, portrait and conversation would be new blocks.</span></td><td class="heat" style="--v:85%"><b>5</b><span class="why">Any technology.</span></td></tr>
+<tr><td class="id">K2</td><th scope="row">Time to the first version</th><td class="heat" style="--v:85%"><b>5</b><span class="why">Two cards to a read-only round; <code>#/m</code> shows the pattern.</span></td><td class="heat" style="--v:51%"><b>3</b><span class="why">Bridge, manifest and host bar first, then the page.</span></td><td class="heat" style="--v:17%"><b>1</b><span class="why">Catalogue, fact reader and renderer do not exist yet.</span></td><td class="heat" style="--v:17%"><b>1</b><span class="why">Sign-in, hosting, release and all calls first.</span></td></tr>
+<tr><td class="id">K3</td><th scope="row">Security</th><td class="heat" style="--v:68%"><b>4</b><span class="why">Same session, routes and second factor. Runs with the full rights of the person, so it needs code review.</span></td><td class="heat" style="--v:85%"><b>5</b><span class="why">No session, no network, only declared data.</span></td><td class="heat" style="--v:85%"><b>5</b><span class="why">Data only; Studio draws everything.</span></td><td class="heat" style="--v:34%"><b>2</b><span class="why">Needs a token or a cookie for a second origin.</span></td></tr>
+<tr><td class="id">K4</td><th scope="row">Use on the phone</th><td class="heat" style="--v:85%"><b>5</b><span class="why">Same address and session; installed app included.</span></td><td class="heat" style="--v:51%"><b>3</b><span class="why">Works, but scrolling and keyboard inside a frame need care.</span></td><td class="heat" style="--v:51%"><b>3</b><span class="why">One column is given; own phone form is not.</span></td><td class="heat" style="--v:51%"><b>3</b><span class="why">Own sign-in on each phone.</span></td></tr>
+<tr><td class="id">K5</td><th scope="row">Change by an agent without a Studio deploy</th><td class="heat" style="--v:51%"><b>3</b><span class="why">Texts, questions and objections daily; layout only by deploy.</span></td><td class="heat" style="--v:85%"><b>5</b><span class="why">The whole page as a new version.</span></td><td class="heat" style="--v:68%"><b>4</b><span class="why">Order, emphasis and notes.</span></td><td class="heat" style="--v:68%"><b>4</b><span class="why">Everything, through a release of its own.</span></td></tr>
+</tbody></table></figure>
+</section>
+<section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+  <h2>Recommendation: route first, frame later for free experiments</h2>
+  <div class="callout" data-tone="accent"><h3>Build the morning round as a route (A)</h3><p>The layout is Studio code and changes with a deploy. Sentences, questions, answers and objections are data and change every day. The same manifest later admits sandboxed pages (B), once there is a wish for an experiment that an agent designs alone.</p></div>
+  <figure data-ref="F1 Data flow of the morning round"><ul class="legend" aria-label="Colours"><li class="c1">Exists in Studio</li><li class="c7">New, text of the members</li><li class="c3">New, the sub-app in the browser</li></ul><div class="diagram-wrap"><svg class="diagram" viewBox="0 0 1000 350" role="img" aria-labelledby="f1t f1d"><title id="f1t">Data flow of the morning round</title><desc id="f1d">Studio read routes give live figures to the sub-app and facts to the member sessions. The sessions write text, the check stores it, the sub-app reads it. Chosen answers go to the existing decision routes with the second factor. Own questions go to the project chat.</desc><defs><marker id="f1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="edge" data-edge="routes app"><path d="M250,60 L688,60" marker-end="url(#f1a)"/><text x="469" y="50" text-anchor="middle">live figures, goals, lanes, questions</text></g><g class="edge" data-edge="routes sess"><path d="M135,106 L135,238" marker-end="url(#f1a)"/><text x="145" y="178" text-anchor="start">facts at 07:00</text></g><g class="edge" data-edge="sess check"><path d="M250,285 L378,285" marker-end="url(#f1a)"/><text x="314" y="275" text-anchor="middle">text</text></g><g class="edge" data-edge="check app"><path d="M600,262 L645,262 L645,130 L688,130" marker-end="url(#f1a)"/><text x="636" y="200" text-anchor="end">checked text</text></g><g class="edge" data-edge="app dec"><path d="M760,186 L760,238" marker-end="url(#f1a)"/><text x="750" y="217" text-anchor="end">answers</text></g><g class="edge" data-edge="app chat"><path d="M905,186 L905,238" marker-end="url(#f1a)"/><text x="895" y="217" text-anchor="end">question</text></g><g class="node" data-node="routes" tabindex="0"><rect class="c1" x="20" y="20" width="230" height="86" rx="6" fill="var(--fill)"/><text x="135.0" y="44" text-anchor="middle">Studio read routes</text><text class="sub" x="135.0" y="64" text-anchor="middle">session of the signed-in</text><text class="sub" x="135.0" y="81" text-anchor="middle">user, as every page</text></g><g class="node" data-node="sess" tabindex="0"><rect class="c7" x="20" y="240" width="230" height="90" rx="6" fill="var(--fill)"/><text x="135.0" y="264" text-anchor="middle">Member sessions</text><text class="sub" x="135.0" y="284" text-anchor="middle">six texts, then</text><text class="sub" x="135.0" y="301" text-anchor="middle">objections, by 07:40</text></g><g class="node" data-node="check" tabindex="0"><rect class="c7" x="380" y="240" width="220" height="90" rx="6" fill="var(--fill)"/><text x="490.0" y="264" text-anchor="middle">Check and store</text><text class="sub" x="490.0" y="284" text-anchor="middle">no claim without a source,</text><text class="sub" x="490.0" y="301" text-anchor="middle">no typed number</text></g><g class="node" data-node="app" tabindex="0"><rect class="c3" x="690" y="20" width="290" height="166" rx="6" fill="var(--fill)"/><text x="835.0" y="44" text-anchor="middle">Morning round</text><text class="sub" x="835.0" y="64" text-anchor="middle">address #/apps/morning-round</text><text class="sub" x="835.0" y="81" text-anchor="middle">start, one page per member, minutes</text><text class="sub" x="835.0" y="98" text-anchor="middle">prepared questions without a model call</text><text class="sub" x="835.0" y="115" text-anchor="middle">holds no token of its own</text><text class="sub" x="835.0" y="132" text-anchor="middle">fills numbers, reads lanes live</text></g><g class="node" data-node="dec" tabindex="0"><rect class="c1" x="672" y="240" width="166" height="90" rx="6" fill="var(--fill)"/><text x="755.0" y="264" text-anchor="middle">Decision routes</text><text class="sub" x="755.0" y="284" text-anchor="middle">second factor as</text><text class="sub" x="755.0" y="301" text-anchor="middle">each one requires</text></g><g class="node" data-node="chat" tabindex="0"><rect class="c1" x="850" y="240" width="140" height="90" rx="6" fill="var(--fill)"/><text x="920.0" y="264" text-anchor="middle">Project chat</text><text class="sub" x="920.0" y="284" text-anchor="middle">recipient is</text><text class="sub" x="920.0" y="301" text-anchor="middle">the member</text></g></svg></div><figcaption><b>F1.</b> Data flow. Nothing leads from the page into a decision or a model run without a tap by the owner.</figcaption></figure>
+</section>
+<section id="definition" data-document-section="definition">
+  <h2>A sub-app is a manifest, an address and a way back</h2>
+  <p>The manifest stands in code next to the sub-app, in <code>frontend/src/app/features/sub-apps/</code>. One list feeds the desktop menu, the phone menu and the start choice.</p>
+  <figure data-ref="T2 The manifest of a sub-app, with the values of the morning round"><table class="cmp"><caption>T2 · The manifest of a sub-app, with the values of the morning round.</caption><thead><tr><th class=id>ID</th><th>Field</th><th>Meaning</th><th>Morning round</th></tr></thead><tbody>
+<tr><td class="id">M1</td><th scope="row"><code>id</code></th><td>Address <code>#/apps/&lt;id&gt;</code> and key for stored choices. Never changes.</td><td><code>morning-round</code></td></tr>
+<tr><td class="id">M2</td><th scope="row"><code>name</code>, <code>icon</code></th><td>Shown in the menus and in the bar.</td><td>Morning round, six dots in a circle</td></tr>
+<tr><td class="id">M3</td><th scope="row"><code>owner</code></th><td>Role or person who answers for it.</td><td>Chief of staff</td></tr>
+<tr><td class="id">M4</td><th scope="row"><code>state</code>, <code>since</code>, <code>reviewOn</code></th><td><code>experiment</code> shows a label and has a review date; <code>adopted</code> has neither.</td><td><code>experiment</code>, review four weeks after delivery</td></tr>
+<tr><td class="id">M5</td><th scope="row"><code>reads</code></th><td>Every route the sub-app reads. For a route it documents and is checked in review; for a frame the bridge enforces it.</td><td>The routes in T4</td></tr>
+<tr><td class="id">M6</td><th scope="row"><code>actions</code></th><td>Every writing route. Empty means read-only.</td><td>The decision routes and the project chat</td></tr>
+<tr><td class="id">M7</td><th scope="row"><code>phone</code></th><td>Whether the phone menu offers it.</td><td><code>true</code></td></tr>
+<tr><td class="id">M8</td><th scope="row"><code>kind</code></th><td><code>route</code> with a component, or later <code>frame</code> with artifact and version.</td><td><code>route</code></td></tr>
+</tbody></table></figure>
+  <figure data-ref="T3 Life of a sub-app"><table class="cmp"><caption>T3 · Life of a sub-app.</caption><thead><tr><th class=id>ID</th><th>Step</th><th>What happens</th><th>Who</th></tr></thead><tbody>
+<tr><td class="id">L1</td><th scope="row">Open</th><td>Menu entry "Morning round" on desktop and phone, or its address.</td><td>Owner</td></tr>
+<tr><td class="id">L2</td><th scope="row">Return</th><td>"Studio" in the bar, always at the same place. Browser Back works too.</td><td>Owner</td></tr>
+<tr><td class="id">L3</td><th scope="row">Remember</th><td>"Open at start on this device" is stored in the browser under <code>atp.studio.sub-app.start</code>. Order at start: address in the link, this choice, phone rule, normal Studio.</td><td>Owner, per device</td></tr>
+<tr><td class="id">L4</td><th scope="row">Adopt</th><td>On the review date Studio asks: adopt, extend or remove. Adopt is a card that sets the state to <code>adopted</code>.</td><td>Owner decides, card delivers</td></tr>
+<tr><td class="id">L5</td><th scope="row">Remove</th><td>A card deletes folder and registry entry. A stored start choice for an unknown id opens the normal Studio. Round texts expire after 90 days; chats and decisions stay, because they live in Studio.</td><td>Card</td></tr>
+</tbody></table></figure>
+</section>
+<section id="data" data-document-section="data-access">
+  <h2>The sub-app has the rights of the signed-in user and no more</h2>
+  <ul>
+    <li><b>Rights.</b> The sub-app calls the same routes with the same session as every Studio page. The server checks each call. There is no service account.</li>
+    <li><b>Read-only by default.</b> An empty <code>actions</code> list means no writing call. A test of the sub-app compares its calls with the manifest.</li>
+    <li><b>Decisions.</b> They go through <code>DecideQuestionService</code> to the route of the decision. If the server asks for the second factor, the page shows Studio's own confirmation.</li>
+    <li><b>Token.</b> An embedded page never holds one. The later frame has no session and no network; it asks the host by message, and the host reads only the declared data.</li>
+  </ul>
+  <figure data-ref="T4 Data sources"><table class="cmp"><caption>T4 · Data sources. All routes in rows R1 to R9 exist today and check the rights of the signed-in user.</caption><thead><tr><th class=id>ID</th><th>Element</th><th>Route today</th><th>Gap</th></tr></thead><tbody>
+<tr><td class="id">R1</td><th scope="row">Members, names, state</th><td><code>GET /api/workspaces/{id}/team-members/instances</code></td><td>No line, voice or portrait (SA-10)</td></tr>
+<tr><td class="id">R2</td><th scope="row">Last report</th><td><code>GET /api/workspaces/{id}/team-members/reports</code></td><td>Three of six roles report weekly</td></tr>
+<tr><td class="id">R3</td><th scope="row">Rowan: waiting questions</th><td><code>GET /api/operator/attention/brief</code></td><td>Member questions are missing in it (SA-9)</td></tr>
+<tr><td class="id">R4</td><th scope="row">Casey: deploys in 7 days</th><td><code>GET /api/projects/{p}/deploy/deployments/page</code></td><td>none</td></tr>
+<tr><td class="id">R5</td><th scope="row">Sam: environments healthy</th><td><code>GET /api/projects/{p}/deploy/operations</code></td><td>none</td></tr>
+<tr><td class="id">R6</td><th scope="row">Jordan: open bugs</th><td><code>GET /api/projects/{p}/bugs?from&amp;to</code></td><td>none</td></tr>
+<tr><td class="id">R7</td><th scope="row">Riley: wait for review</th><td><code>GET /api/projects/{p}/cycle-time?window=7d</code></td><td>none</td></tr>
+<tr><td class="id">R8</td><th scope="row">Quinn: quota of the week</th><td><code>GET /api/usage/cockpit</code></td><td>none</td></tr>
+<tr><td class="id">R9</td><th scope="row">Goals; lanes of cards</th><td><code>GET /api/projects/{p}/goals</code>; <code>POST /api/tasks/reference-status</code></td><td>none</td></tr>
+<tr><td class="id">R10</td><th scope="row">Text of the round</th><td>none</td><td>New read route (SA-4)</td></tr>
+</tbody></table></figure>
+</section>
+<section id="round" data-document-section="morning-round">
+  <h2>Members write sentences, Studio supplies every fact</h2>
+  <figure data-ref="T5 The six members"><table class="cmp people"><caption>T5 · The six members. Names and characters are the proposal of the prototype. Rowan and Sam are new names, and the role of Casey is assumed. Last column: report period and weekly token budget in the role files today.</caption><thead><tr><th class="id">ID</th><th>Member</th><th>Line under the name</th><th>Voice</th><th>Key figure</th><th>Reports today</th></tr></thead><tbody><tr><td class="id">N1</td><th scope="row"><img class="face" src="example/portraits/rowan.svg" alt=""> <span>Rowan<small>Chief of staff</small></span></th><td>Orders what reaches the owner and leaves the rest out.</td><td>Calm, brief, dry. First what stops without the owner.</td><td>Questions waiting for you</td><td class="num">daily, 100,000</td></tr><tr><td class="id">N2</td><th scope="row"><img class="face" src="example/portraits/casey.svg" alt=""> <span>Casey<small>Release manager</small></span></th><td>Counts deploys and never switches anything red.</td><td>Lively, concrete. Times and counts.</td><td>Deploys in 7 days</td><td class="num">weekly, 25,000</td></tr><tr><td class="id">N3</td><th scope="row"><img class="face" src="example/portraits/sam.svg" alt=""> <span>Sam<small>Deployment and hosting</small></span></th><td>Knows every server by name.</td><td>Down to earth, direct. Admits own mistakes.</td><td>Environments healthy</td><td class="num">daily, 70,000</td></tr><tr><td class="id">N4</td><th scope="row"><img class="face" src="example/portraits/jordan.svg" alt=""> <span>Jordan<small>Quality lead</small></span></th><td>Objects when a proof is missing, also to colleagues.</td><td>Sceptical, precise, sometimes sharp.</td><td>Open bugs</td><td class="num">weekly, 120,000</td></tr><tr><td class="id">N5</td><th scope="row"><img class="face" src="example/portraits/riley.svg" alt=""> <span>Riley<small>Review</small></span></th><td>Measures waiting time.</td><td>Impatient with queues, friendly to people.</td><td>Wait for review</td><td class="num">weekly, 60,000</td></tr><tr><td class="id">N6</td><th scope="row"><img class="face" src="example/portraits/quinn.svg" alt=""> <span>Quinn<small>Cost controller</small></span></th><td>Says what is measured and what is calculated.</td><td>Laconic, exact. Number first.</td><td>Quota of the week</td><td class="num">daily, 60,000</td></tr></tbody></table></figure>
+  <p><b>Character and portrait belong to the member.</b> They are stored in the team file under <code>memberSettings.&lt;instance&gt;.presentation</code> with line, voice and portrait name; the SVG lies in the data repository. Until then each role has a default. The voice changes the wording, never facts, rights or marks. The name stays the one from AGT-4968.</p>
+  <figure data-ref="T6 Who supplies which part of the page"><table class="cmp"><caption>T6 · Who supplies which part of the page.</caption><thead><tr><th class=id>ID</th><th>Part</th><th>Written by the member</th><th>Read or done by Studio</th></tr></thead><tbody>
+<tr><td class="id">P1</td><th scope="row">Greeting, bubble, main sentence, details</th><td>Yes, at 07:00</td><td>Fills every number from the stored fact</td></tr>
+<tr><td class="id">P2</td><th scope="row">Key figure, goals</th><td>No</td><td>Live, on every opening</td></tr>
+<tr><td class="id">P3</td><th scope="row">Prepared questions and answers</th><td>Yes, two to four</td><td>Shows them on a tap; no model call</td></tr>
+<tr><td class="id">P4</td><th scope="row">Mark and sources</th><td>Chooses mark and sources</td><td>Refuses proven or derived without a source; reads card lanes live</td></tr>
+<tr><td class="id">P5</td><th scope="row">Objection</th><td>By a colleague, one or none</td><td>Checks source and addressee</td></tr>
+<tr><td class="id">P6</td><th scope="row">Decision: question, options, recommendation</th><td>No, it comes from the stored decision</td><td>Shows and sends it</td></tr>
+<tr><td class="id">P7</td><th scope="row">Decision: consequence, when the option has none</th><td>Yes, shown with the name</td><td>Stores it with the round</td></tr>
+<tr><td class="id">P8</td><th scope="row">Minutes</th><td>No</td><td>Built from the chosen answers</td></tr>
+<tr><td class="id">P9</td><th scope="row">Card states, names, dates</th><td>No</td><td>Always Studio</td></tr>
+</tbody></table></figure>
+  <h3>The round is ready at 07:40 on working days</h3>
+  <ol>
+    <li><b>07:00</b> Five members write at the same time from their facts.</li>
+    <li><b>07:20</b> The chief of staff reads the five texts and writes the opening.</li>
+    <li><b>07:30</b> Each member reads the main sentences of the others and objects once or not at all. If nobody objects, the quality lead looks once more for the weakest proof.</li>
+    <li><b>07:40</b> The round is ready. Times are in the time zone of the workspace.</li>
+  </ol>
+  <figure class="chart" data-ref="C1 Token cost"><ul class="legend"><li class="c1">Weekly budgets of the six roles today (limit)</li><li class="c7">Round texts (estimate)</li><li class="c2">Objections (estimate)</li></ul><div class="stack-rows">
+<div class="stack-row"><span class="stack-label">Existing budgets, one week</span><div class="stack" style="width:85.3%"><span class="seg c1" style="flex:435">435,000</span></div><span class="stack-total">435,000</span></div>
+<div class="stack-row"><span class="stack-label">Round, five working days</span><div class="stack"><span class="seg c7" style="flex:405">405,000</span><span class="seg c2" style="flex:105">105,000</span></div><span class="stack-total">510,000</span></div>
+</div><figcaption><b>C1.</b> Tokens per week for one project. The budgets are read from the role files; the round is an estimate of 13,500 tokens per text and 3,500 per objection, six members, not a measurement.</figcaption></figure>
+  <h3>Three marks say how certain a sentence is</h3>
+  <p><b>Proven</b> needs a source and only numbers from facts. <b>Derived</b> needs at least one source and is a conclusion. <b>Not known</b> is a valid answer. Short is the default depth, More adds details, Evidence adds the sources with the current lane.</p>
+  <figure data-ref="T7 What the page shows when something is missing or old"><table class="cmp"><caption>T7 · What the page shows when something is missing or old.</caption><thead><tr><th class=id>ID</th><th>State</th><th>Text</th><th>Figures and decisions</th><th>Mark</th></tr></thead><tbody>
+<tr><td class="id">S1</td><th scope="row">Written today</th><td>Today's text with its time</td><td>Live</td><td>As written</td></tr>
+<tr><td class="id">S2</td><th scope="row">Being written</th><td>"Casey is writing" and yesterday's text with its date</td><td>Live</td><td>As written, dated</td></tr>
+<tr><td class="id">S3</td><th scope="row">Session failed</th><td>Grey portrait, reason and time in plain words, last text with its date</td><td>Live</td><td>As written, dated</td></tr>
+<tr><td class="id">S4</td><th scope="row">Text older than the facts</th><td>Notice with both values and both times</td><td>Live</td><td>"Proven" becomes "Proven at 07:12"</td></tr>
+<tr><td class="id">S5</td><th scope="row">Role not staffed</th><td>Role title and "Not staffed"; no invented text</td><td>Live figure stays</td><td>none</td></tr>
+<tr><td class="id">S6</td><th scope="row">Weekend or no round today</th><td>Heading names the day: "Round of Friday"</td><td>Live</td><td>As written, dated</td></tr>
+</tbody></table></figure>
+  <figure class="evidence-figure media-breakout" data-ref="F5 Text older than the figure"><div class="evidence-captures"><div class="evidence-capture"><span class="capture-theme">Light</span><img loading="lazy" src="assets/example-member-stale-1440-light.png" alt="Page of a member with a notice that the text is older than the figure, with both values and times. Light theme."></div><div class="evidence-capture"><span class="capture-theme">Dark</span><img loading="lazy" src="assets/example-member-stale-1440-dark.png" alt="Page of a member with a notice that the text is older than the figure, with both values and times. Dark theme."></div></div><figcaption><span class="figure-claim"><b>F5.</b> State S4: the text stays, the notice names both values, and the mark carries its time.</span><span class="figure-as-of"><span><b>Both images:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>example/index.html</code>, invented data. Phone captures are in <code>assets/</code>.</span></span></figcaption></figure>
+  <figure class="evidence-figure media-breakout" data-ref="F6 Session failed"><div class="evidence-captures"><div class="evidence-capture"><span class="capture-theme">Light</span><img loading="lazy" src="assets/example-member-failed-1440-light.png" alt="Page of Riley with a grey portrait, the reason why there is no text today, and live figures. Light theme."></div><div class="evidence-capture"><span class="capture-theme">Dark</span><img loading="lazy" src="assets/example-member-failed-1440-dark.png" alt="Page of Riley with a grey portrait, the reason why there is no text today, and live figures. Dark theme."></div></div><figcaption><span class="figure-claim"><b>F6.</b> State S3: no text today. Figures stay live, and the last text is dated.</span><span class="figure-as-of"><span><b>Both images:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>example/index.html</code>, invented data. Phone captures are in <code>assets/</code>.</span></span></figcaption></figure>
+  <p>Spoken output is a later option and not part of any task here.</p>
+</section>
+<section id="conversation" data-document-section="conversation">
+  <h2>Own questions go to the project chat</h2>
+  <p>A prepared question shows an answer that is already written. It costs nothing and is not stored in the chat. An own question is a chat message to that member and stays in the chat history. A question to the whole team goes to the chief of staff.</p>
+  <figure data-ref="T8 Conversation: what the project chat has and what is missing"><table class="cmp"><caption>T8 · Conversation: what the project chat has and what is missing.</caption><thead><tr><th class=id>ID</th><th>Need</th><th>Today</th><th>Missing</th></tr></thead><tbody>
+<tr><td class="id">C1</td><th scope="row">Ask one member</th><td>A message can name its recipient; the member answers from its role, name and report</td><td>Entry on the page (SA-7)</td></tr>
+<tr><td class="id">C2</td><th scope="row">Know what the owner just read</th><td>The message can carry page title and excerpt</td><td>The round passes them (SA-7)</td></tr>
+<tr><td class="id">C3</td><th scope="row">See steps, stop, wait</th><td>Turn events, stop and a queue; one turn per project at a time</td><td>nothing</td></tr>
+<tr><td class="id">C4</td><th scope="row">Mark and sources on the answer</th><td>none</td><td>Small mark block at the end of an answer (SA-7)</td></tr>
+<tr><td class="id">C5</td><th scope="row">Pass on to a colleague</th><td>Handover offer with one tap (AGT-5102)</td><td>nothing</td></tr>
+<tr><td class="id">C6</td><th scope="row">Ask the whole team</th><td>none; a message has one recipient</td><td>Through the chief of staff (SA-12, decision SA-D7)</td></tr>
+<tr><td class="id">C7</td><th scope="row">Portrait and voice</th><td>Initials and a colour</td><td>Portrait and voice (SA-10)</td></tr>
+</tbody></table></figure>
+</section>
+<section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+  <h2>What was read, what was concluded</h2>
+  <div class="evidence-list"><a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · The phone view already replaces the Studio shell</b><small><code>frontend/src/app/app.html</code> mounts the phone root instead of the shell for <code>#/m/...</code>; <code>mobile-route.service.ts</code> holds the start rule and the choice per device. The address <code>#/apps</code> is free.</small></span></a>
+<a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · All six roles exist, three of them report weekly</b><small><code>backend/Policies/team-members/</code>: chief of staff, deployment and hosting, and cost controller report daily; release manager, quality lead and review lead every seven days.</small></span></a>
+<a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · A member has a name and a handle, but no line, voice or portrait</b><small><code>TeamMemberActivationV1</code> has <code>Name</code>, <code>Handle</code> and <code>PreviousHandles</code> (AGT-4968). The team file has one setting per member, the chat model (AGT-5166), and is read strictly.</small></span></a>
+<a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · One confirmation with the second factor covers one action</b><small><code>ConsumeStepUpLocked</code> in <code>AccessSecurityStore.cs</code>; valid for five minutes, removed on use.</small></span></a>
+<a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 · A member question does not store which option was chosen</b><small><code>TeamMemberItemDecision</code> has outcome, reason, review date and measured result; the options are plain texts without a consequence, and the question is missing in <code>/api/operator/attention/brief</code>.</small></span></a>
+<a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e6">E6 · Two of the six roles may not ask the owner for a decision</b><small>The role files of review lead and cost controller do not list <code>team-member.decision.request</code>. In the example Riley and Quinn therefore have no decision.</small></span></a>
+<a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e7">E7 · The chat answers as a member and runs one turn at a time per project</b><small><code>ChatRecipientResolver</code>, <code>SendOrchestratorChatRequest.Recipient</code>, turn events, queue and handover (AGT-5102).</small></span></a>
+<div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e8">E8 · The example passes its checks</b><small><a href="assets/example-checks.json"><code>assets/example-checks.json</code></a>: 20 captures, no request to another server, no script error, no sideways scroll, no control lower than 44 px on the phone, no axe finding.</small></span></div>
+<a class="evidence" href="#e9"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e9">E9 · White on the light accent colour is below 4.5 : 1</b><small>Found in the first capture of the example with <code>#b65f44</code>, the colour of the primary button in Studio. The example uses <code>--studio-accent-strong</code>; the product is unchanged.</small></span></a>
+<a class="evidence" href="#e10"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e10">E10 · Reports cannot carry a daily round</b><small>Weekly reports are up to six days old, and a daily text at 13,500 tokens uses the release manager's 25,000 tokens in two days.</small></span></a>
+<a class="evidence" href="#e11"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e11">E11 · The first version is for the owner only</b><small><code>ContributorAccessPolicy</code> does not open the team member routes to contributors.</small></span></a>
+<a class="evidence" href="#e12"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e12">E12 · Schedule, format, limits and manifest</b><small>Designed here, not built. Token figures are estimates until SA-5 measures them.</small></span></a>
+</div>
+</section>
+<section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+  <h2>Ten decisions, each with a recommendation</h2>
+  <p>SA-D1 to SA-D3 are needed before SA-1. SA-D6 is needed before SA-3, SA-D4 and SA-D5 before SA-4. The rest can wait until its card.</p>
+  <div class="decision" data-decision-id="sa-d1" data-decision-kind="single" data-decision-label="How to build a sub-app"><h3>SA-D1 &middot; How is a sub-app built?</h3><p class="d">The morning round needs decisions, second factor, chat and the phone. All four exist for a route today. The frame follows as the second kind for experiments that an agent designs (SA-13).</p>
+<label data-option-id="a" data-option-label="A &middot; Angular route with its own shell (recommendation)"><input type="radio" name="sa-d1" value="a" checked><span><b>A &middot; Angular route with its own shell</b> <span class="badge accent">Recommended</span><span class="d">Fastest usable version, full Studio components, session and second factor as they are. A change of the page needs a Studio deploy.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Sandboxed frame with a read-only data bridge"><input type="radio" name="sa-d1" value="b"><span><b>B &middot; Sandboxed frame with a read-only data bridge</b><span class="d">An agent can change the page without a deploy. The bridge comes first, and decisions have to leave the frame.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Block catalogue of the agent-maintained views"><input type="radio" name="sa-d1" value="c"><span><b>C &middot; Block catalogue of the agent-maintained views</b><span class="d">Strong checks. Neither catalogue nor renderer exists, and speech bubbles, portraits and a conversation are not blocks.</span></span></label>
+<label data-option-id="d" data-option-label="D &middot; Separate web app on the public API"><input type="radio" name="sa-d1" value="d"><span><b>D &middot; Separate web app on the public API</b><span class="d">Most freedom. Needs its own sign-in, hosting and release, and a token outside Studio.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D1" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d2" data-decision-kind="single" data-decision-label="Where sub-apps are registered"><h3>SA-D2 &middot; Where is a sub-app registered?</h3><p class="d">A route exists only in the version that carries it, so its entry belongs there.</p>
+<label data-option-id="a" data-option-label="A &middot; Manifest in code, next to the sub-app (recommendation)"><input type="radio" name="sa-d2" value="a" checked><span><b>A &middot; Manifest in code, next to the sub-app</b> <span class="badge accent">Recommended</span><span class="d">Reviewed with the code it describes. A frame sub-app later has its manifest in the data repository.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Studio data repository for all"><input type="radio" name="sa-d2" value="b"><span><b>B &middot; Studio data repository for all</b><span class="d">Can change without a deploy, but can name a route that the installed version does not have.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Settings page"><input type="radio" name="sa-d2" value="c"><span><b>C &middot; Settings page</b><span class="d">The owner edits it; there is no review and no version.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D2" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d3" data-decision-kind="single" data-decision-label="What opens at start"><h3>SA-D3 &middot; What does Studio open by default?</h3><p class="d">An experiment must not stand in the way of work, and the phone and the desktop can differ.</p>
+<label data-option-id="a" data-option-label="A &middot; Normal Studio, choice per device (recommendation)"><input type="radio" name="sa-d3" value="a" checked><span><b>A &middot; Normal Studio, choice per device</b> <span class="badge accent">Recommended</span><span class="d">The owner opts in per device, for example only on the phone. Same rule as decision D6 of the agent-maintained views.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; The morning round before noon"><input type="radio" name="sa-d3" value="b"><span><b>B &middot; The morning round before noon</b><span class="d">No choice needed; a link to the board opens later than expected.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; The last interface used"><input type="radio" name="sa-d3" value="c"><span><b>C &middot; The last interface used</b><span class="d">Simple, but a short look at an experiment changes the next start.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D3" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d4" data-decision-kind="single" data-decision-label="Who writes the round text"><h3>SA-D4 &middot; Who writes the text of the round?</h3><p class="d">The owner wants people who know their field and can be questioned. Option C is the first step (SA-2) and stays the fallback.</p>
+<label data-option-id="a" data-option-label="A &middot; Each member in a short session of its own (recommendation)"><input type="radio" name="sa-d4" value="a" checked><span><b>A &middot; Each member in a short session of its own</b> <span class="badge accent">Recommended</span><span class="d">Real knowledge and voice per member. About 13,500 tokens per text.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; The chief of staff writes all six"><input type="radio" name="sa-d4" value="b"><span><b>B &middot; The chief of staff writes all six</b><span class="d">One session of about 25,000 tokens. The others only seem to speak, and cannot object.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; The existing reports only"><input type="radio" name="sa-d4" value="c"><span><b>C &middot; The existing reports only</b><span class="d">No extra cost. Three of six members write once a week, and there are no questions and answers.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D4" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d5" data-decision-kind="single" data-decision-label="Allowance for the round"><h3>SA-D5 &middot; Which allowance pays for the round?</h3><p class="d">The six weekly budgets are 435,000 tokens together, less than one week of rounds. Goal sessions already work with their own allowance (AGT-5407).</p>
+<label data-option-id="a" data-option-label="A &middot; Own allowance, working days, at most 120,000 tokens a day and project (recommendation)"><input type="radio" name="sa-d5" value="a" checked><span><b>A &middot; Own allowance, working days, at most 120,000 tokens a day and project</b> <span class="badge accent">Recommended</span><span class="d">About 510,000 tokens a week. Reports and other duties keep their budgets.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Inside the weekly budgets of the members"><input type="radio" name="sa-d5" value="b"><span><b>B &middot; Inside the weekly budgets of the members</b><span class="d">No new allowance. The release manager has 25,000 tokens a week and would run out on the second day.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Own allowance, only Monday and Thursday"><input type="radio" name="sa-d5" value="c"><span><b>C &middot; Own allowance, only Monday and Thursday</b><span class="d">About 204,000 tokens a week. No morning round on the other days.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D5" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d6" data-decision-kind="single" data-decision-label="Second factor in the minutes"><h3>SA-D6 &middot; How does the second factor work in the minutes?</h3><p class="d">A confirmation is spent by one action today. Most decisions need none, so a new rule would save little.</p>
+<label data-option-id="a" data-option-label="A &middot; One after the other, as each decision requires (recommendation)"><input type="radio" name="sa-d6" value="a" checked><span><b>A &middot; One after the other, as each decision requires</b> <span class="badge accent">Recommended</span><span class="d">Existing routes and rules. Two protected decisions need two confirmations.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; One confirmation for the whole minutes"><input type="radio" name="sa-d6" value="b"><span><b>B &middot; One confirmation for the whole minutes</b><span class="d">One touch. Needs a new route that spends one confirmation on several kinds of decisions.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Decisions with a second factor stay outside the round"><input type="radio" name="sa-d6" value="c"><span><b>C &middot; Decisions with a second factor stay outside the round</b><span class="d">Simplest. The most important decisions are missing.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D6" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d7" data-decision-kind="single" data-decision-label="Question to the whole team"><h3>SA-D7 &middot; What happens with a question to the whole team?</h3><p class="d">It fits the role and the chat runs one turn at a time per project.</p>
+<label data-option-id="a" data-option-label="A &middot; The chief of staff answers and names who knows more (recommendation)"><input type="radio" name="sa-d7" value="a" checked><span><b>A &middot; The chief of staff answers and names who knows more</b> <span class="badge accent">Recommended</span><span class="d">One or two turns. Uses the handover that exists.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; All six answer"><input type="radio" name="sa-d7" value="b"><span><b>B &middot; All six answer</b><span class="d">Six turns one after the other in one chat, about six times the cost.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; No question to the whole team"><input type="radio" name="sa-d7" value="c"><span><b>C &middot; No question to the whole team</b><span class="d">Only single members can be asked.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D7" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d8" data-decision-kind="single" data-decision-label="Where character and portrait are stored"><h3>SA-D8 &middot; Where are character and portrait stored?</h3><p class="d">The team file already holds a setting per member (AGT-5166) and has history and review.</p>
+<label data-option-id="a" data-option-label="A &middot; Team file per member, portrait in the data repository (recommendation)"><input type="radio" name="sa-d8" value="a" checked><span><b>A &middot; Team file per member, portrait in the data repository</b> <span class="badge accent">Recommended</span><span class="d">Versioned, edited like the chat model, separate per member. All hosts must read the field first.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Agent role in the catalogue"><input type="radio" name="sa-d8" value="b"><span><b>B &middot; Agent role in the catalogue</b><span class="d">Ships with Studio. Two quality leads look the same, and a change needs a deploy.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Activation record, next to name and handle"><input type="radio" name="sa-d8" value="c"><span><b>C &middot; Activation record, next to name and handle</b><span class="d">One place for the identity. No version history of the text and no portrait file.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D8" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d9" data-decision-kind="single" data-decision-label="Names of the members"><h3>SA-D9 &middot; Which names does the round show?</h3><p class="d">One name per member everywhere. A rename is one step on the Team page (AGT-4968).</p>
+<label data-option-id="a" data-option-label="A &middot; The names the members have in Studio (recommendation)"><input type="radio" name="sa-d9" value="a" checked><span><b>A &middot; The names the members have in Studio</b> <span class="badge accent">Recommended</span><span class="d">The round, chat and Team page agree. The prototype names apply only where the owner renames a member.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Rename the six members to the names of the prototype"><input type="radio" name="sa-d9" value="b"><span><b>B &middot; Rename the six members to the names of the prototype</b><span class="d">The round looks like the prototype. Old handles stay as aliases.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; A display name only for the round"><input type="radio" name="sa-d9" value="c"><span><b>C &middot; A display name only for the round</b><span class="d">Two names for one member; an @ mention in the chat would not match.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D9" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="sa-d10" data-decision-kind="single" data-decision-label="End of an experiment"><h3>SA-D10 &middot; How does an experiment end?</h3><p class="d">The question is whether the owner still opens it after four weeks, and the owner knows that.</p>
+<label data-option-id="a" data-option-label="A &middot; Review date after four weeks: adopt, extend or remove (recommendation)"><input type="radio" name="sa-d10" value="a" checked><span><b>A &middot; Review date after four weeks: adopt, extend or remove</b> <span class="badge accent">Recommended</span><span class="d">Every experiment gets an answer. Adopting changes the state; removing is a card that deletes folder and entry.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; It stays until somebody removes it"><input type="radio" name="sa-d10" value="b"><span><b>B &middot; It stays until somebody removes it</b><span class="d">No effort; unused interfaces pile up and must be maintained.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; By fixed measures, as in the agent-maintained views"><input type="radio" name="sa-d10" value="c"><span><b>C &middot; By fixed measures, as in the agent-maintained views</b><span class="d">Comparable, but one person's morning gives few numbers.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on SA-D10" placeholder="Note (optional)"></textarea></div></div>
+
+  <h3>What the round needs beyond earlier decisions</h3>
+  <p>Work apps (AGT-5177) and agent-maintained views (AGT-5157) stay as decided. The round differs in three points, which are open here and not a change there: it has its own shell instead of a place on a page (SA-D1), its own token allowance (SA-D5), and texts of six members instead of one author (SA-D4).</p>
+</section>
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation">
+  <h2>Implementation</h2>
+  <p>After SA-3 the round is usable with today's data. SA-4 to SA-8 bring the members' own texts. The full card texts are in <code>workbench.json</code>. SA-11 changes data and runs only when SA-10 is on all hosts.</p>
+  <figure data-ref="T9 Implementation tasks in delivery order"><table class="cmp"><caption>T9 · Implementation tasks in delivery order. Each one is one card.</caption><thead><tr><th class=id>ID</th><th>Task</th><th>Result for the owner</th><th>After</th></tr></thead><tbody>
+<tr><td class="id">SA-1</td><th scope="row">Sub-apps: own address, registry and switch in Studio</th><td>Address, menu entry and start choice; page still empty</td><td>none</td></tr>
+<tr><td class="id">SA-2</td><th scope="row">Morning round: start page and member pages from data Studio has today</th><td><span class="badge good">Usable</span> People, figures, goals, last report; desktop and phone</td><td>SA-1</td></tr>
+<tr><td class="id">SA-3</td><th scope="row">Morning round: decisions per member and minutes that send them together</th><td><span class="badge good">Usable</span> Decide and send from the minutes</td><td>SA-2</td></tr>
+<tr><td class="id">SA-4</td><th scope="row">Round text: format, checks, storage and read route</th><td>Nothing visible</td><td>none</td></tr>
+<tr><td class="id">SA-5</td><th scope="row">Members write their round text every working day</th><td>Texts are written each working day</td><td>SA-4</td></tr>
+<tr><td class="id">SA-6</td><th scope="row">Morning round: greeting, prepared questions, depth and honest states</th><td>Greeting, questions, depth, honest states</td><td>SA-2, SA-4</td></tr>
+<tr><td class="id">SA-7</td><th scope="row">Morning round: own question to a member through the project chat</th><td>Own question to a member</td><td>SA-6</td></tr>
+<tr><td class="id">SA-8</td><th scope="row">Morning round: members object to each other</th><td>Objections</td><td>SA-5, SA-6</td></tr>
+<tr><td class="id">SA-9</td><th scope="row">Member questions keep the chosen option, and appear under Decide</th><td>Member questions with a chosen option</td><td>SA-3</td></tr>
+<tr><td class="id">SA-10</td><th scope="row">Studio reads a member's line, voice and portrait from the team file</th><td>Line, voice and portrait can be set</td><td>SA-6</td></tr>
+<tr><td class="id">SA-11</td><th scope="row">Set line, voice and portrait of the six core members</th><td>The six members have their character</td><td>SA-10</td></tr>
+<tr><td class="id">SA-12</td><th scope="row">Morning round: a question to the whole team goes through the chief of staff</th><td>Question to the whole team</td><td>SA-7</td></tr>
+<tr><td class="id">SA-13</td><th scope="row">Sandboxed sub-apps that an agent can change without a Studio deploy</th><td>Pages that an agent can change without a deploy</td><td>SA-1, SA-6</td></tr>
+</tbody></table></figure>
+  <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+  </ol>
+</section>
+<!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

@@ -1,5 +1,15 @@
 <header>
-  <h1>Team</h1>
+  <div class="title">
+    <h1>Team</h1>
+    @if (rightsLine(); as line) {
+      <p class="rights" data-testid="team-rights">
+        <span>{{ line }}</span>
+        @if (owner() && page() === 'people' && rights().paused.length) {
+          <button type="button" class="btn" [disabled]="busy()" (click)="continueRights.emit()" data-testid="team-rights-continue">Continue</button>
+        }
+      </p>
+    }
+  </div>
   <div class="page-choice">
     <sui-segmented-control [options]="pages" [value]="page()" ariaLabel="Team page" (valueChange)="pageChanged.emit($event)" />
     @if (workspaces().length > 1) {
@@ -45,7 +55,9 @@
         </p>
       }
       @if (historyError()) {
-        <p role="status">Team changes could not be loaded. <button type="button" class="btn" (click)="reload()">Retry</button></p>
+        <p role="status">Team changes are not available. <button type="button" class="btn" (click)="reload()">Try again</button></p>
+      } @else if (!history()) {
+        <p role="status">Loading team changes…</p>
       } @else {
         <ul>
           @for (change of changes(); track change.decisionId) {

@@ -488,6 +488,14 @@ public static partial class LeaseEndpoints
                         hostPauses.RecordPrepared(CodingPreparationHolds.Host(released.Lease?.Hostname, req.RunnerId),
                             req.AttemptId!, released.Lease?.AcquiredAt);
                     }
+                    if (task is not null && route == RemoteLeaseReleaseRoute.ProviderCapacityWait)
+                    {
+                        var returned = await ReturnWaitingCardAsync(task, req, scanner, transitions, releaseWrite,
+                            loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerRelease"), ct);
+                        if (!returned)
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "The card that waited for a sign-in could not return to Ready. Retry the release.");
+                    }
                     if (task is { State: TaskStates.Progress }
                         && route == RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible)
                     {
@@ -757,12 +765,12 @@ public static partial class LeaseEndpoints
             // AGT-5225: a project's own federated credential is no host sign-in.
             ProviderLeaseUse? HostSignInUse(string project, string? cli)
                 => UsesProviderFederation(project, cli) ? null : signIns.Use(req.RunnerId.Trim(), cli);
-            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, bool leaseRefused = false)
+            void HoldForClaudeCap(TaskInfo task, QuotaAdmissionPlan route, string reason, bool leaseRefused = false)
             {
                 QuotaWaitMarker.Clear(task.FolderPath);
-                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route),
+                quotaAdmissionRecorder.EmitAdmissionDecision(task, ClaudeParallelCap.Hold(route, reason),
                     source: "remote-claim", host: req.RunnerId);
-                RecordRejection(task, ClaudeParallelCap.Code, ClaudeParallelCap.Reason, leaseRefused: leaseRefused);
+                RecordRejection(task, ClaudeParallelCap.Code, reason, leaseRefused: leaseRefused);
             }
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
@@ -1272,7 +1280,7 @@ public static partial class LeaseEndpoints
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
                 string? refusedAcquireMessage = null;
-                var claudeCapHeld = false;
+                string? claudeCapReason = null;
                 // AGT-4692: a card that waits on quota admission keeps its
                 // queue position and the scan continues to the next card in
                 // queue order, bounded so one claim cannot walk an unbounded lane.
@@ -1280,6 +1288,9 @@ public static partial class LeaseEndpoints
                     logger.LogInformation(
                         "remote-runner-coding-claim-scan-bounded runner={Runner} eligible={Eligible} scanned={Scanned}",
                         req.RunnerName, eligible.Count, RemoteClaimScan.MaxCandidates);
+                var codexSignIns = new CodexSignInGate(
+                    context.RequestServices.GetRequiredService<AttemptAuthorityService>(),
+                    capabilityRegistry, liveSnapshot, UsesProviderFederation);
                 // AGT-4774: one bounded window per claim. A card whose lease
                 // acquire is refused records the refusal and the scan resumes
                 // with the next card of the same window, so one card that cannot
@@ -1592,10 +1603,18 @@ public static partial class LeaseEndpoints
                                 capabilityAdmission.Message);
                             continue;
                         }
-                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse && !leases.HasClaudeRoom(signInUse))
+                        if (cliType == CliTypes.Codex && !UsesProviderFederation(task.ProjectName, cliType)
+                            && codexSignIns.Refuse(req.RunnerId.Trim(), (id, name) =>
+                                ProjectExecutionPolicy.IsAssignedRemote(taskProjectSettings, id, name)) is { } noSignIn)
                         {
-                            HoldForClaudeCap(task, quotaPlan);
-                            claudeCapHeld = true;
+                            RecordRejection(task, noSignIn.Code, noSignIn.Reason);
+                            continue;
+                        }
+                        if (HostSignInUse(task.ProjectName, cliType) is { } signInUse
+                            && leases.ClaudeRefusal(signInUse) is { } claudeRefusal)
+                        {
+                            HoldForClaudeCap(task, quotaPlan, claudeRefusal);
+                            claudeCapReason = claudeRefusal;
                             continue;
                         }
                         var registryProject = projects.FindByStorageLocation(task.WatchPath)
@@ -1721,7 +1740,7 @@ public static partial class LeaseEndpoints
                             Message: nonRemoteCapableProject is not null
                                 ? $"project '{nonRemoteCapableProject}' is not remote-capable: repository URL is not configured"
                                 : capabilityMismatch ?? refusedAcquireMessage
-                                    ?? (claudeCapHeld ? ClaudeParallelCap.Reason : null),
+                                    ?? claudeCapReason,
                             ReprobeCapabilities: reprobeCapabilities.Count == 0
                                 ? null
                                 : reprobeCapabilities.ToArray())));
@@ -1924,6 +1943,8 @@ public static partial class LeaseEndpoints
                         ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                         LeaseInstanceId = req.CapabilityInstanceId,
                         BriefVersion = briefVersion,
+                        SignInPool = runSpec.FederatedProviderAuth
+                            ? RunLeaseAcquireRequest.FederatedSignInPool : CliTypes.Normalize(runSpec.CliType),
                     }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType))), out var start);
                     if (acquire is null)
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
@@ -1938,7 +1959,7 @@ public static partial class LeaseEndpoints
                             RecordRejection(candidate, RemoteDispatchRejection.CompletionPendingCode,
                                 CompletionPendingReason(refusedPending), leaseRefused: true);
                         else if (acquire.Outcome == ClaudeParallelCap.Code && candidateQuotaPlan is not null)
-                            HoldForClaudeCap(candidate, candidateQuotaPlan, leaseRefused: true);
+                            HoldForClaudeCap(candidate, candidateQuotaPlan, acquire.Message ?? acquire.Outcome, leaseRefused: true);
                         else
                             RecordRejection(candidate, "lease-acquire-refused",
                                 $"Lease acquire refused: {acquire.Outcome}: {acquire.Message ?? "no detail"}", leaseRefused: true);
@@ -2180,6 +2201,7 @@ public static partial class LeaseEndpoints
                     // record is consumed here so a later, unrelated claim of the
                     // same card can never be prepared on a stale generation. A
                     // review fix-round base (AGT-3056) stays until its run completes.
+                    ClaimReturnStore.Save(claimedFolderPath, candidate, acquire.Lease.AttemptId!);
                     var continuationBase = ContinuationBaseStore.ConsumeForClaim(claimedFolderPath);
                     if (continuationBase is not null)
                     {
@@ -4598,6 +4620,50 @@ public static partial class LeaseEndpoints
             expectedSourceEnteredLaneAt: task.EnteredLaneAt,
             suppressProductExecution: true,
             transitionCause: LaneChangeCauses.ClaimEnvironmentRetry);
+
+    /// <summary>
+    /// AGT-5481: puts a card whose run only waited for a sign-in back at its old
+    /// Ready position. A repeated release finishes a restore that was interrupted
+    /// after the move.
+    /// </summary>
+    private static async Task<bool> ReturnWaitingCardAsync(TaskInfo task, RunLeaseReleaseRequest req,
+        TaskScannerService scanner, TaskTransitionService transitions, AttemptWriteReference? write,
+        ILogger logger, CancellationToken ct)
+    {
+        var folder = task.FolderPath;
+        if (task.State == TaskStates.Progress)
+        {
+            var moved = await transitions.MoveAsync(task.Id, TaskStates.Ready, task.WatchPath, ct,
+                cause: "remote-runner-sign-in-wait-expired",
+                authorityWrite: write,
+                expectedSourceState: TaskStates.Progress,
+                expectedSourceEnteredLaneAt: task.EnteredLaneAt,
+                suppressProductExecution: true,
+                transitionCause: LaneChangeCauses.ClaimEnvironmentRetry,
+                transitionDetail: req.Detail);
+            if (moved.Status == MoveJobStatus.SourceStateMismatch) return true;
+            if (moved.Status != MoveJobStatus.Success) return false;
+            folder = moved.NewFolderPath ?? folder;
+        }
+        else if (task.State != TaskStates.Ready) return true;
+
+        try
+        {
+            if (!ClaimReturnStore.Restore(folder, req.AttemptId!)) return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            logger.LogError(ex, "remote-runner-sign-in-wait-restore-failed task={TaskKey} attempt={AttemptId}",
+                req.TaskKey, req.AttemptId);
+            return false;
+        }
+        scanner.InvalidateCache();
+        scanner.PublishCoreFromKnownFolder(folder);
+        logger.LogInformation(
+            "remote-runner-sign-in-wait-expired task={TaskKey} attempt={AttemptId} reason={Reason}",
+            req.TaskKey, req.AttemptId, req.Detail);
+        return true;
+    }
 
     private static TaskInfo? FindTask(ITaskScanner scanner, string taskKey)
     {

@@ -13,10 +13,20 @@ public sealed class ChatMemberProposals
     private readonly ChatActionService actions;
     private readonly StudioDecisionStore decisions;
     private readonly PeoplePartnerReviews people;
+    private readonly Func<ChatOpinionService?>? opinions;
 
     internal ChatMemberProposals(ITeamChatDecisionCoordinator coordinator, ChatActionService actions,
-        StudioDecisionStore decisions, PeoplePartnerReviews people) =>
-        (this.coordinator, this.actions, this.decisions, this.people) = (coordinator, actions, decisions, people);
+        StudioDecisionStore decisions, PeoplePartnerReviews people, Func<ChatOpinionService?>? opinions = null) =>
+        (this.coordinator, this.actions, this.decisions, this.people, this.opinions) =
+            (coordinator, actions, decisions, people, opinions);
+
+    /// <summary>Starts the second opinion of each proposal the coordinator sent there, once its answer is stored.</summary>
+    internal void StartOpinions(string project, string watchPath, OrchestratorContextKey? context, string contextKey,
+        OrchestratorChatTurn reply, string? clientId, ChatSessionSender? sender)
+    {
+        if (opinions is null || !actions.OpinionProposals(watchPath, contextKey).Any(item => item.TurnId == reply.Id)) return;
+        opinions()?.StartProposals(project, watchPath, context, reply, clientId, sender);
+    }
 
     internal IReadOnlyList<string> Reachable(ChatRecipientContext context, TeamMemberActivationV1 member)
     {
@@ -61,7 +71,15 @@ public sealed class ChatMemberProposals
                 case TeamDecisionRight.OwnerOnly:
                     references.Add(new(decision.DecisionId, decision.Mode, decision.LeadHandle));
                     break;
-                // The second-opinion view arrives in AGT-5103.
+                case TeamDecisionRight.WithSecondOpinion:
+                    // The approval block follows only when the exchange supports the proposal (AGT-5103).
+                    approvals.Add(proposal with
+                    {
+                        DecisionId = decision.DecisionId, Effect = effect, SecondOpinion = true,
+                        Status = ChatActionStatuses.AwaitingOpinion,
+                        RequiresApproval = true, Undoable = check?.Undoable ?? false,
+                    });
+                    break;
             }
         }
 
@@ -78,7 +96,7 @@ public sealed class ChatMemberProposals
         actions.StoreMemberApprovals(watchPath, contextKey, approvals);
         return reply with
         {
-            Proposals = approvals.Count == 0 ? null : approvals,
+            Proposals = approvals.Where(item => !item.SecondOpinion).ToArray() is { Length: > 0 } shown ? shown : null,
             Decisions = references.Count == 0 ? null : references,
         };
     }

@@ -36,87 +36,34 @@
     </div>
   </section>
 } @else {
-  <section class="cli-env" data-testid="project-detail-cli-environment">
-    <div class="cli-env__title">
-      <div>
-        <h3>CLI environment</h3>
-        <p>
-          {{ summary().available }} / {{ summary().total }} CLIs ready;
-          {{ summary().sessions }} project session{{ summary().sessions === 1 ? '' : 's' }} found.
-        </p>
-      </div>
-      <button type="button"
-              class="cli-env__refresh"
-              [disabled]="cliUsageLoading()"
-              (click)="refresh()">
-        {{ cliUsageLoading() ? 'Refreshing...' : 'Refresh' }}
-      </button>
-    </div>
-
+  <sui-setting-group heading="CLI environment" data-testid="project-detail-cli-environment">
+    <button settingGroupAside type="button" class="studio-button studio-button--secondary" [disabled]="cliUsageLoading()" (click)="refresh()">
+      {{ cliUsageLoading() ? 'Refreshing...' : 'Refresh' }}
+    </button>
     @if (cliUsageError(); as err) {
-      <p class="cli-env__warn" data-testid="project-detail-cli-environment-error">
-        <span aria-hidden="true">!</span>
-        <span>{{ err }}</span>
-      </p>
+      <sui-setting-row role="alert" data-testid="project-detail-cli-environment-error">
+        <app-status-indicator settingHint tone="warning" [label]="err" />
+      </sui-setting-row>
     }
-
     @if (cliUsageLoading() && !cliUsageLoaded()) {
-      <p class="studio-empty">CLI environment is loading.</p>
+      <sui-setting-row hint="CLI environment is loading." />
     } @else {
-      <div class="cli-env__grid">
-        @for (row of rows(); track row.cliType) {
-          <article class="cli-env__card"
-                   [class.cli-env__card--offline]="!row.available"
-                   [attr.data-testid]="'project-detail-cli-env-' + row.cliType">
-            <header class="cli-env__head">
-              <app-icon class="cli-env__icon" [name]="row.icon" />
-              <strong>{{ row.label }}</strong>
-              @let availability = availabilityStatus(row);
-              <app-status-indicator class="cli-env__status" [compact]="true"
-                                    [tone]="availability.tone" [label]="availability.label"
-                                    [testId]="'project-detail-cli-env-status-' + row.cliType" />
-            </header>
-
-            <dl class="cli-env__facts">
-              <div>
-                <dt>Version</dt>
-                <dd>{{ row.version || (row.available ? 'unknown' : 'not available') }}</dd>
-              </div>
-              <div>
-                <dt>Executable</dt>
-                <dd [cacTooltip]="row.path || 'No executable resolved'">{{ row.path || 'not resolved' }}</dd>
-              </div>
-              <div>
-                <dt>Session</dt>
-                <dd [cacTooltip]="latestSessionTooltip(row)">
-                  {{ latestSessionLabel(row) }}
-                  @if (row.latestSession?.updatedAt; as updated) {
-                    <span>- {{ formatTime(updated) }}</span>
-                  }
-                </dd>
-              </div>
-              <div>
-                <dt>Project sessions</dt>
-                <dd>{{ row.sessionCount }}</dd>
-              </div>
-              <div>
-                <dt>Permissions</dt>
-                <dd>{{ modeLabel(row.mode) }} <span>({{ sourceLabel(row.modeSource) }})</span></dd>
-              </div>
-              <div>
-                <dt>Context</dt>
-                <dd>
-                  {{ contextModeLabel(row.contextMode) }}
-                  <span>({{ sourceLabel(row.contextSource) }})</span>
-                  @if (!row.contextSupported) {
-                    <span>- shared-only</span>
-                  }
-                </dd>
-              </div>
-            </dl>
-          </article>
-        }
-      </div>
+      <sui-setting-row>
+        <p settingHint>{{ summary().available }} / {{ summary().total }} CLIs ready; {{ summary().sessions }} project session{{ summary().sessions === 1 ? '' : 's' }} found.</p>
+      </sui-setting-row>
+      @for (row of rows(); track row.cliType) {
+        <sui-setting-row [label]="row.label" [attr.data-testid]="'project-detail-cli-env-' + row.cliType">
+          <p settingHint class="cli-env__path">{{ row.version || (row.available ? 'Version unknown' : 'Version not available') }} · {{ row.path || 'Executable not resolved' }}</p>
+          <p settingHint [cacTooltip]="latestSessionTooltip(row)">
+            Permissions: {{ modeLabel(row.mode) }} ({{ sourceLabel(row.modeSource) }}) ·
+            Context: {{ contextModeLabel(row.contextMode) }} ({{ sourceLabel(row.contextSource) }}{{ row.contextSupported ? '' : ', shared-only' }}) ·
+            {{ row.sessionCount }} project session{{ row.sessionCount === 1 ? '' : 's' }}, latest: {{ latestSessionLabel(row) }}
+            @if (row.latestSession?.updatedAt; as updated) { <span>({{ formatTime(updated) }})</span> }
+          </p>
+          @let availability = availabilityStatus(row);
+          <app-status-indicator [tone]="availability.tone" [label]="availability.label" [testId]="'project-detail-cli-env-status-' + row.cliType" />
+        </sui-setting-row>
+      }
     }
-  </section>
+  </sui-setting-group>
 }

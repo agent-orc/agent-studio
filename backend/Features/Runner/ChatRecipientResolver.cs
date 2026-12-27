@@ -65,6 +65,9 @@ internal sealed record ChatRecipientSelection(
     ChatRecipientResponse Response, TeamMemberActivationV1? Member = null,
     string? Refusal = null, string? OpeningLine = null)
 {
+    /// <summary>The second-opinion exchange this member answers for, stored on its reply (AGT-5103).</summary>
+    internal ChatOpinionLink? Opinion { get; init; }
+
     internal static ChatRecipientSelection Studio { get; } = new(new ChatRecipientResponse(null, "studio", []));
 
     internal OrchestratorChatTurn Decorate(OrchestratorChatTurn reply, string? runId)
@@ -79,6 +82,7 @@ internal sealed record ChatRecipientSelection(
             MemberRole = member.Role,
             RecipientReason = Response.Reason,
             RunId = runId,
+            Opinion = Opinion,
         } : reply;
     }
 }

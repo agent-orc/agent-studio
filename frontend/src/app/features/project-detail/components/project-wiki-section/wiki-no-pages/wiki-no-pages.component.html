@@ -1,0 +1,7 @@
+<p class="studio-empty wiki-no-pages">
+  @if (tree().source?.error; as sourceError) {
+    {{ sourceError }}
+  } @else {
+    No pages under <code>{{ tree().baseDir }}</code> yet.
+  }
+</p>

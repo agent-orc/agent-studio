@@ -33,6 +33,12 @@ export function operatorApproval(overrides: Partial<OperatorApproval> = {}): Ope
     resultStatus: null,
     cancelledAt: null,
     cancelReason: null,
+    explanation: {
+      sentence: 'Delete card AGT-12',
+      effect: 'The card and its files are gone from Studio.',
+      undo: 'Can be undone: no.',
+      contentNotice: null,
+    },
     ...overrides,
   };
 }

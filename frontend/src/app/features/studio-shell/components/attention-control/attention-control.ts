@@ -8,6 +8,7 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { parseStudioRoute } from '../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
@@ -67,6 +68,13 @@ export class AttentionControlComponent {
   private readonly r3 = inject(R3CountsService);
   readonly count = computed(() => this.r3.counts().decisionsTotal);
   readonly otherCount = computed(() => this.r3.counts().otherDecisionsCount);
+  /** AGT-5403: each counter stays blank, in its own room, until its sources answered. */
+  protected readonly countKnown = computed(() => this.r3.decisionsRead.loadedAt() !== null);
+  protected readonly otherKnown = computed(() => this.attention.countRead.loadedAt() !== null);
+  protected readonly noticesKnown = computed(() => this.attention.noticesRead.loadedAt() !== null);
+  /** Only a known count or a reported gap tints the control. */
+  protected readonly needsOperator = computed(() => (this.countKnown() && this.count() > 0)
+    || (this.otherKnown() && this.otherCount() > 0) || this.partial());
   readonly reviewHostDrift = computed(() => this.attention.items().some(item => item.type === 'review-host.drift'));
   readonly sections = this.attention.sections;
   readonly enrollmentMemory = enrollmentMemory;
@@ -79,6 +87,7 @@ export class AttentionControlComponent {
     const count = this.count();
     const coverage = this.partial() ? `${this.attention.coverageLabel()} (${this.attention.coverageDetail()})`
       : this.attention.coverageLabel();
+    if (!this.countKnown()) return coverage || 'Decisions are not available';
     if (count === 0 && this.otherCount() === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
     const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No task decisions need you';
     const detail = this.reviewHostDrift() ? `${label}; review host differs from Stable` : label;
@@ -86,9 +95,9 @@ export class AttentionControlComponent {
   });
   /** Starts with the visible "Needs you <count>" (WCAG 2.5.3). */
   readonly accessibleName = computed(() => {
-    const other = this.otherCount();
-    const label = `Needs you ${this.count()}` + (other ? ` Other decisions ${other}` : '')
-      + ` Notices ${this.attention.noticeCount()}`;
+    const other = this.otherKnown() ? this.otherCount() : 0;
+    const label = (this.countKnown() ? `Needs you ${this.count()}` : 'Needs you') + (other ? ` Other decisions ${other}` : '')
+      + (this.noticesKnown() ? ` Notices ${this.attention.noticeCount()}` : ' Notices');
     return nameWithVisibleText(label, this.triggerLabel());
   });
   readonly closeBatch = () => this.batchProject.set(null);
@@ -200,6 +209,11 @@ export class AttentionControlComponent {
           if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;
+      case 'team': {
+        const route = parseStudioRoute('#' + (item.evidence?.[0]?.href ?? ''));
+        this.tabs.open(route?.kind === 'team' ? route : { kind: 'team', teamMemberId: null, tab: 'manage' });
+        return;
+      }
       case 'release':
         this.releases.open(item.cardKey!);
         return;

@@ -19,20 +19,26 @@ export class OrchestratorPanelStateService {
   private readonly _width = signal<number>(this.readInitial());
   private readonly _open = signal(false);
 
+  private readonly handoff = inject(ChatComposerHandoffService);
+
   readonly width = this._width.asReadonly();
   readonly open = this._open.asReadonly();
 
   constructor() {
     // AGT-5177: text handed to the composer (a work-app reference) opens the dock,
     // whose composer then takes it.
-    const handoff = inject(ChatComposerHandoffService);
     effect(() => {
-      if (handoff.pending()) untracked(() => this._open.set(true));
+      if (this.handoff.pending()) untracked(() => this._open.set(true));
     });
   }
 
   setOpen(open: boolean): void {
     this._open.set(open);
+  }
+
+  /** Another view closes the dock, unless the way there brings a text the composer has not taken yet (AGT-5397). */
+  closeOnNavigation(): void {
+    if (!this.handoff.pending()) this._open.set(false);
   }
 
   setWidth(px: number): void {

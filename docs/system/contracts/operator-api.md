@@ -238,10 +238,18 @@ its optional `activation`. Read effective state, autonomy and weekly tokens
 from `activation.state`, `activation.attributes.autonomy` and
 `activation.allowance.tokensPerWeek`. With no activation, use `inactive`,
 `descriptor.attributes.autonomy` and `descriptor.budget.tokensPerWeek`.
-`permissionEndsAtUtc` (AGT-5417) is the earliest end among the current standing
+`permissionEndsAtUtc` (AGT-5417) is the earliest end among the current dated standing
 grants of the active, shadow and paused members. A time in the past means that
 the permission of at least one member has ended. It is null when no such member
-has a grant. `POST .../team-members/renew-grants` moves it.
+has a dated grant. `POST .../team-members/renew-grants` moves it.
+`permissionDuration` (AGT-5466) is the Owner's choice for the workspace:
+`7-days`, `30-days`, `90-days` or `until-ended`. `permissionUntilEnded` is true
+when a serving member holds a grant without an end date. `pausedPermissions`
+lists the members whose such grant paused after 30 days without a completed run,
+as `instanceId` and `pausedAtUtc`. `PUT .../team-members/grant-duration` changes
+the choice ([Duration of team rights](team-definition.md#duration-of-team-rights)).
+Standing grant responses carry `untilEnded` and `pausedAt`, and their `state`
+can be `paused`.
 `GET /api/workspaces/{id}/team-members/reports` returns report rows. The latest
 `publishedAtUtc` for the matching `teamMemberId` is the last report. These reads
 use `workspace.read`.

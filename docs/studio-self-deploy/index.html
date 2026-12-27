@@ -1,0 +1,879 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Agent Studio puts its own version live | Dossier</title>
+<style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+<style>
+.gantt text{fill:var(--article-ink);font-size:13px}.gantt text.sub{fill:var(--article-muted);font-size:12px}.gantt .gl{stroke:var(--article-line);stroke-width:1}
+.gantt .bar{fill:var(--c)}.gantt text.in{fill:var(--c-ink);font-weight:650}
+.hostlabel{fill:var(--article-ink);font-size:14px}.hostbox{fill:none;stroke:var(--article-line);stroke-width:1.5;stroke-dasharray:6 5}
+#page .evidence-captures{grid-template-columns:minmax(0,1fr)}#page .capture-theme{position:static;display:block;border:0;border-radius:0;box-shadow:none;padding:6px 12px}#page .phone .evidence-captures{max-width:640px;margin-inline:auto}#page .phone .evidence-captures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}.phone .evidence-capture{min-width:0}.phone .evidence-capture>img{width:100%;height:auto;max-height:none;object-fit:contain}
+main :is(li,p,td) > b{font-weight:700}main table + p,main .table-scroll + p{margin-top:18px}td.id + th[scope=row]{min-width:5.2em}td .badge{white-space:normal}.msg{max-width:var(--article-measure)}.msg p{margin-bottom:10px}
+@media(max-width:600px){#page .phone .evidence-captures{grid-template-columns:minmax(0,1fr)}}
+td code,li code,p code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header class="doc-band" id="top"><h1>A small service on the Studio server can put green versions live and take them back</h1>
+<p class="lede">Proposal: a separate deploy service prepares, switches, watches and goes back. The Release manager is responsible, the Owner has one switch to hold it.</p>
+<p class="meta"><span><b>Updated</b> <time datetime="2026-12-27">27 December 2026</time></span><span><b>Sources</b> AGT-5492, repository at 7f3335b22b, deploy log of Deploys 78 to 82</span><span><b>Status</b> decision-pending</span></p>
+<ul class="figures" aria-label="Key figures">
+<li class="figure"><b>16</b><span>failures since 1 December that touch a deploy, each placed in the target</span></li>
+<li class="figure"><b>1 of 5</b><span>deploys from 9 to 13 December had a green full check</span></li>
+<li class="figure"><b>73 min</b><span>median for a whole deploy, Deploys 78 to 82</span></li>
+<li class="figure"><b>61 s</b><span>median time without the API, same five deploys</span></li>
+<li class="figure"><b>11 of 24</b><span>days with changes on which the proposed rules would ask the Owner</span></li></ul>
+<nav class="jump" aria-label="Sections"><a href="#short">Short version</a><a href="#today">Today</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#back">Way back</a><a href="#owner">Owner</a><a href="#page">Page</a><a href="#evidence">Evidence</a><a href="#open-decisions">Open decisions</a><a href="#implementation">Cards</a></nav></header>
+<main>
+<section id="short"><h2>Short version</h2>
+<p>Today a person starts each new version of Agent Studio from a laptop. When the laptop loses its network, the work stops.</p>
+<p>In future a small deploy service on the Studio server does it. It takes the newest version that is ready, builds it and runs all tests. If a test is red, nothing happens. If all is green, it waits for a quiet moment and switches. Studio is away for about one minute. Then the service watches for 30 minutes if real work still runs. If not, it brings back the old version by itself.</p>
+<p>Some versions wait for the Owner: when stored data, rights, sign-in or the server setup change. The Owner has one switch to stop all new versions, and can refuse a single one. After each version a short message says what is new and if something is to do.</p>
+<p>Moving the scripts to the server is not enough. The script in the repository also stops after one failed connection. The first card repairs this and switches nothing.</p></section>
+<section id="today"><h2>The way today</h2>
+<p>The repository holds a chain of 13 steps, <code>deploy/compose/scripts/studio-deploy</code>. It must run on the Studio server and refuses other machines. Around it a person still works from a laptop: start the builds, copy the gate worker, compare the catalog, wait, start the chain, watch the result and write the record (card AGT-5492, <code>docs/operations/operator-handbuch.md:35</code>). The laptop scripts are not in the repository. What failed since 1 December is in <a href="#failures">T8</a>.</p>
+<table><caption>T1 · The 13 steps. Measured: operator report in docs/agt-dev-prod/index.html (M2 to M6), T2 and F1, from before the chain was in the repository. Limit: longest time the script allows. Line numbers belong to deploy/compose/scripts/studio-deploy and docs/operations/setup/studio-deploy.md.</caption><thead><tr><th scope="col">Step</th><th scope="col">What happens</th><th scope="col">Who</th><th scope="col" class=num>Measured</th><th scope="col" class=num>Limit</th><th scope="col">Source</th></tr></thead><tbody>
+<tr><td class="id">1</td><th scope="row">Start the builds, wait</th><td><span><b>Operator</b> starts, chain waits</span></td><td class=num><span>15 to 20 min</span></td><td class=num><span>120 min</span></td><td><span><code>studio-deploy:537</code>, <code>studio-deploy.md:18</code></span></td></tr>
+<tr><td class="id">2</td><th scope="row">Full check on the gate host</th><td><span>Chain, over one SSH connection</span></td><td class=num><span>14 min (Deploy 82)</span></td><td class=num><span>100 min</span></td><td><span><code>studio-deploy:609</code></span></td></tr>
+<tr><td class="id">3</td><th scope="row">Build the review image</th><td><span>Chain</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>60 min</span></td><td><span><code>studio-deploy:619</code></span></td></tr>
+<tr><td class="id">4</td><th scope="row">Compare and write the runtime catalog</th><td><span>Chain</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>none</span></td><td><span><code>studio-deploy:679</code></span></td></tr>
+<tr><td class="id">5</td><th scope="row">Wait for a switch window</th><td><span>Chain</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>120 min</span></td><td><span><code>studio-deploy:826</code></span></td></tr>
+<tr><td class="id">6</td><th scope="row">Wait for an idle integration lane</th><td><span>Chain</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>20 min</span></td><td><span><code>studio-deploy:829</code></span></td></tr>
+<tr><td class="id">7</td><th scope="row">Start the new API on a copy of the live data</th><td><span>Chain</span></td><td class=num><span>1 to 2 min</span></td><td class=num><span>5 min</span></td><td><span><code>studio-deploy:832</code></span></td></tr>
+<tr><td class="id">8</td><th scope="row">Save and write the settings</th><td><span>Chain</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>30 s per command</span></td><td><span><code>studio-deploy:882</code></span></td></tr>
+<tr><td class="id">9</td><th scope="row">Switch API, web, then engine</th><td><span>Chain, goes back if not healthy</span></td><td class=num><span>46 to 120 s without the API</span></td><td class=num><span>3 min per part</span></td><td><span><code>studio-deploy:954</code></span></td></tr>
+<tr><td class="id">10</td><th scope="row">Install the agent host on the server</th><td><span>Chain</span></td><td class=num><span>about 2 min</span></td><td class=num><span>15 min</span></td><td><span><code>studio-deploy:1101</code></span></td></tr>
+<tr><td class="id">11</td><th scope="row">Catalog again</th><td><span>Chain</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>none</span></td><td><span><code>studio-deploy:679</code></span></td></tr>
+<tr><td class="id">12</td><th scope="row">Replace review and coding containers when idle</th><td><span>Chain</span></td><td class=num><span>1 to 7 h</span></td><td class=num><span>120 min</span></td><td><span><code>studio-deploy:1123</code></span></td></tr>
+<tr><td class="id">13</td><th scope="row">Final catalog, record</th><td><span>Chain. <b>Operator</b> repeats a failed upload</span></td><td class=num><span><span class="dim">not in the repository</span></span></td><td class=num><span>none</span></td><td><span><code>studio-deploy.md:79</code></span></td></tr>
+</tbody></table>
+<figure data-ref="F1 Deploy 82"><figcaption><b>F1 · Deploy 82 on 13 December, UTC.</b> Blue: work on the server. Teal: check. Orange: a person. Pink: Studio not reachable. Grey: hosts follow. The check was red. A person switched with a written reason. Source: <code>docs/design/prototype-inc3/inc3-pages.js:196</code>, taken from the deploy log.</figcaption><div class="diagram-wrap"><svg class="diagram gantt" viewBox="0 0 1000 226" role="img" aria-label="Deploy 82 on 13 December 2026 in UTC. Builds 6 minutes, full check 14 minutes, decision 2.5 minutes, API not reachable 47 seconds, hosts follow until 11:33."><line x1="150" x2="150" y1="26" y2="218" class="gl"/><text x="150" y="18" text-anchor="middle" class="sub">10:30</text><line x1="276" x2="276" y1="26" y2="218" class="gl"/><text x="276" y="18" text-anchor="middle" class="sub">10:40</text><line x1="402" x2="402" y1="26" y2="218" class="gl"/><text x="402" y="18" text-anchor="middle" class="sub">10:50</text><line x1="528" x2="528" y1="26" y2="218" class="gl"/><text x="528" y="18" text-anchor="middle" class="sub">11:00</text><line x1="654" x2="654" y1="26" y2="218" class="gl"/><text x="654" y="18" text-anchor="middle" class="sub">11:10</text><line x1="780" x2="780" y1="26" y2="218" class="gl"/><text x="780" y="18" text-anchor="middle" class="sub">11:20</text><line x1="906" x2="906" y1="26" y2="218" class="gl"/><text x="906" y="18" text-anchor="middle" class="sub">11:30</text><text x="140" y="52" text-anchor="end">Builds</text><rect class="bar c1" x="187.8" y="34" width="75.6" height="26" rx="4"/><text class="sub" x="271" y="52">6 min, 10:33 to 10:39</text><text x="140" y="89" text-anchor="end">Full check</text><rect class="bar c3" x="187.8" y="71" width="176.4" height="26" rx="4"/><text class="sub" x="372" y="89">14 min, 10:33 to 10:47, 6 tests red</text><text x="140" y="126" text-anchor="end">Decision of a person</text><rect class="bar c2" x="364.2" y="108" width="37.8" height="26" rx="4"/><text class="sub" x="410" y="126">2.5 min, 10:47 to 10:50</text><text x="140" y="163" text-anchor="end">API not reachable</text><rect class="bar c5" x="423.7" y="145" width="9.8" height="26" rx="4"/><text class="sub" x="442" y="163">47 s, 10:51:43 to 10:52:30</text><text x="140" y="200" text-anchor="end">Hosts follow</text><rect class="bar c8" x="433.5" y="182" width="510.3" height="26" rx="4"/><text class="in c8" x="444" y="200">40 min, 10:53 to 11:33</text></svg></div></figure>
+<table><caption>T2 · Measured deploys. "To host" runs from the first build to the updated agent host on the server. "Whole" includes the review hosts.</caption><thead><tr><th scope="col">No.</th><th scope="col">Live since (UTC)</th><th scope="col" class=num>Commits</th><th scope="col">Full check, backend tests</th><th scope="col" class=num>No API</th><th scope="col" class=num>To host, min</th><th scope="col" class=num>Whole, min</th></tr></thead><tbody>
+<tr><td class="id">78</td><th scope="row">9 Dec, 11:08</th><td class=num><span>40</span></td><td><span>1 of 21,177 red</span></td><td class=num><span>46 s</span></td><td class=num><span>30</span></td><td class=num><span>94</span></td></tr>
+<tr><td class="id">79</td><th scope="row">9 Dec, 22:40</th><td class=num><span>not recorded</span></td><td><span>1 of 21,246 red</span></td><td class=num><span>62 s</span></td><td class=num><span>50</span></td><td class=num><span>77</span></td></tr>
+<tr><td class="id">80</td><th scope="row">10 Dec, 12:21</th><td class=num><span>18</span></td><td><span>green, 21,279</span></td><td class=num><span>2 × 60 s</span></td><td class=num><span>28</span></td><td class=num><span>73</span></td></tr>
+<tr><td class="id">81</td><th scope="row">10 Dec, 20:55</th><td class=num><span>21</span></td><td><span>3 of 21,354 red</span></td><td class=num><span>61 s</span></td><td class=num><span>28</span></td><td class=num><span>55</span></td></tr>
+<tr><td class="id">82</td><th scope="row">13 Dec, 10:52</th><td class=num><span>29</span></td><td><span>6 of 21,463 red</span></td><td class=num><span>47 s</span></td><td class=num><span>20.5</span></td><td class=num><span>61</span></td></tr>
+</tbody></table>
+<div class="callout" data-tone="warn"><h3>Gap: the stored deploy records were not readable for this concept</h3><p>They are on the server, behind <code>GET /api/operations/deploy-records</code>, and this run had no access. T2 is the copy of the deploy log in the repository. It ends on 13 December and has no time per step of the 13-step chain, which exists since 16 December. The operator can close the gap with <code>studio-op get '/api/operations/deploy-records?offset=0&amp;limit=100'</code>. Failures after Deploy 86 that are only in those records are missing in T8.</p></div>
+<h3>Weak points of the chain in the repository</h3>
+<p>Moving the chain to the server removes the laptop. It does not remove these points. W1 and W2 were reproduced with the real script and simulated answers, without contact to a host.</p>
+<table><caption>T3 · Weak points found in the code</caption><thead><tr><th scope="col">ID</th><th scope="col">Weak point</th><th scope="col">Effect</th><th scope="col">Source</th></tr></thead><tbody>
+<tr><td class="id">W1</td><th scope="row">One failed SSH call ends the attempt</th><td><span>Only the wait for builds asks again. Review image, catalog and rollout do not.</span></td><td><span>Run on 27 December: <code>review_image()</code> with one simulated SSH timeout stopped after 1 call. <code>deploy/compose/scripts/studio-deploy:619</code></span></td></tr>
+<tr><td class="id">W2</td><th scope="row">One failed API read ends a two-hour wait</th><td><span>The wait for the switch window has no second try.</span></td><td><span>Run on 27 December: first read fine, second read failed, attempt ended. <code>deploy/compose/scripts/studio-deploy:816</code></span></td></tr>
+<tr><td class="id">W3</td><th scope="row">The full check hangs on one connection</th><td><span>Up to 100 minutes. A break loses the whole check.</span></td><td><span><code>deploy/compose/scripts/studio-deploy:612</code></span></td></tr>
+<tr><td class="id">W4</td><th scope="row">A server restart during the switch is not finished</th><td><span>The marker <code>switch-pending</code> stays and blocks the next attempts. A person must compare and restore.</span></td><td><span><code>deploy/compose/scripts/studio-deploy:485</code>, <code>docs/operations/setup/studio-deploy.md</code> "Recover an interrupted attempt"</span></td></tr>
+<tr><td class="id">W5</td><th scope="row">No reaction to a lost terminal</th><td><span>Only two stop signals are handled. A hangup ends the script without the way back (inferred from the code).</span></td><td><span><code>deploy/compose/scripts/studio-deploy:1297</code></span></td></tr>
+<tr><td class="id">W6</td><th scope="row">No watch time</th><td><span>After the health check the server switch counts as done. Nobody checks if cards still flow.</span></td><td><span><code>deploy/compose/scripts/studio-deploy:954</code></span></td></tr>
+<tr><td class="id">W7</td><th scope="row">The chain waits for a quiet moment, it does not make one</th><td><span>The route that closes new integration work exists, but only the networked deploy uses it.</span></td><td><span><code>docs/operations/operator-api.md:822</code></span></td></tr>
+<tr><td class="id">W8</td><th scope="row">Old browser tabs lose their files</th><td><span>The chain does not keep the files of the last version. The networked deploy does. The app loads 84 parts on demand.</span></td><td><span>No match for "retained" in <code>deploy/compose/scripts/studio-deploy</code>, <code>deploy/networked/remote_host.py:334</code></span></td></tr>
+<tr><td class="id">W9</td><th scope="row">No check of free disk space</th><td><span>A full disk shows up in the middle of a step.</span></td><td><span>No disk query in <code>deploy/compose/scripts/studio-deploy</code></span></td></tr>
+</tbody></table>
+</section>
+<section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives"><h2>Alternatives</h2>
+<p>Studio replaces itself. The process that switches must not be part of what is replaced. It must know after a crash what it was doing, and it must be able to go back without the new version and without a network.</p>
+<table class="matrix" style="--matrix-hue: var(--cat-3)"><caption>P1 · Three places for the process that switches. Stronger colour means a better fit. The rating is a judgement of this concept.</caption><thead><tr><th scope="col">Question</th><th scope="col">A · systemd unit on the Studio server</th><th scope="col">B · Job in the cluster</th><th scope="col">C · Deploy worker on the gate host</th></tr></thead><tbody><tr><th scope="row">Survives the switch</th><td class="heat" style="--v:100%">Yes. Not part of the containers.</td><td class="heat" style="--v:60%">Yes, if the cluster is not on the replaced part.</td><td class="heat" style="--v:100%">Yes. Other machine.</td></tr><tr><th scope="row">Holds the state</th><td class="heat" style="--v:100%">Local disk, readable without network.</td><td class="heat" style="--v:60%">Needs a volume on the right server.</td><td class="heat" style="--v:30%">Its claim is renewed every 5 min by the API that is being replaced.</td></tr><tr><th scope="row">Goes back without network</th><td class="heat" style="--v:100%">Yes.</td><td class="heat" style="--v:60%">Yes, on the same server.</td><td class="heat" style="--v:0%">No. A network break is the failure of 27 December.</td></tr><tr><th scope="row">After a power cut</th><td class="heat" style="--v:100%">Starts with the server and reads the journal.</td><td class="heat" style="--v:50%">Waits for the cluster first.</td><td class="heat" style="--v:20%">Runs on, but cannot reach the server.</td></tr><tr><th scope="row">Rights it needs</th><td class="heat" style="--v:60%">Docker and two sudo rules on one server. As today.</td><td class="heat" style="--v:40%">Rights on the host from inside a container.</td><td class="heat" style="--v:20%">Root-like rights on the server, held on another machine.</td></tr><tr><th scope="row">Exists today</th><td class="heat" style="--v:80%">Script yes, unit no. The same timer pattern exists for DEV.</td><td class="heat" style="--v:0%">No. The two-server cluster is a proposal of 27 December.</td><td class="heat" style="--v:40%">Worker and claim route yes, for projects. The host slept from 23 to 26 December.</td></tr></tbody></table>
+<p>Option B becomes useful when Studio itself runs in the cluster. That is the last step of the two-server plan (<code>docs/two-server-cluster/index.html</code>). Then only the step "switch" changes: the service writes image numbers to the environment repository. Journal, checks and Owner rules stay.</p>
+<h3>Existing tools, for comparison only</h3>
+<p>Watchtower and similar tools replace containers when a new image appears. They do not know running cards, the catalog or the hosts. Flux and Argo Rollouts do a gradual change with checks inside Kubernetes. The update service in <code>update-service/</code> is made for a checkout on a workstation and is not used by a hosted Studio (<code>docs/operations/setup/update-service.md</code>). No new product is proposed.</p>
+</section>
+<section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation"><h2>Recommendation</h2>
+<div class="callout" data-tone="accent"><h3>Option A: a deploy service as a systemd unit on the Studio server</h3><p>It is the only place that can go back without a network. It keeps the existing script, adds repeated tries, a journal of phases, a watch time and a start after a power cut. The DEV delivery already uses the same pattern: a timer, a lock and a journal on disk (<code>deploy/k8s/controller/dev-delivery@.timer</code>).</p></div>
+<figure data-ref="F2 What survives"><figcaption><b>F2 · What survives the switch.</b> Blue stays, pink is replaced, teal checks, grey follows.</figcaption><div class="diagram-wrap"><svg class="diagram" viewBox="0 0 1000 392" role="img" aria-labelledby="sv-t sv-d"><title id="sv-t">What survives the switch</title><desc id="sv-d">The deploy service and its journal are on the Studio server outside the containers it replaces. The gate host runs the check, the outage watch asks from a second host, the runner hosts are updated after the watch.</desc><defs><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="edge" data-edge="svc studio"><path d="M290,185 L366,185" marker-end="url(#g)"/><text x="328" y="175" text-anchor="middle">replaces</text></g><g class="edge" data-edge="svc disk"><path d="M170,220 L170,276" marker-end="url(#g)"/><text x="160" y="253" text-anchor="end">writes first</text></g><g class="edge" data-edge="svc gate"><path d="M170,150 C190,40 560,45 736,45" marker-end="url(#g)"/><text x="420" y="36" text-anchor="middle">starts the check, asks again after a break</text></g><g class="edge" data-edge="kori studio"><path d="M740,185 L584,185" marker-end="url(#g)"/><text x="662" y="175" text-anchor="middle">asks from outside</text></g><g class="edge" data-edge="svc hosts"><path d="M250,220 C330,320 560,325 736,325" marker-end="url(#g)"/><text x="500" y="343" text-anchor="middle">updates after the watch</text></g><rect x="20" y="82" width="590" height="290" rx="12" class="hostbox"/><text class="hostlabel" x="34" y="106">Studio server</text><g class="node c1" data-node="svc" tabindex="0"><rect x="50" y="150" width="240" height="70" rx="10"/><text x="62" y="175">Deploy service</text><text class="sub" x="62" y="193">own systemd unit, own release</text><text class="sub" x="62" y="209">survives the switch</text></g><g class="node c5" data-node="studio" tabindex="0"><rect x="370" y="150" width="210" height="70" rx="10"/><text x="382" y="175">API, web, engine</text><text class="sub" x="382" y="193">containers of the version</text><text class="sub" x="382" y="209">replaced</text></g><g class="node c1" data-node="disk" tabindex="0"><rect x="50" y="280" width="240" height="70" rx="10"/><text x="62" y="305">Journal on disk</text><text class="sub" x="62" y="323">phase, old images, old settings</text><text class="sub" x="62" y="339">survives a power cut</text></g><g class="node c3" data-node="gate" tabindex="0"><rect x="740" y="20" width="240" height="70" rx="10"/><text x="752" y="45">Gate host</text><text class="sub" x="752" y="63">full check, own process</text><text class="sub" x="752" y="79">result file per commit</text></g><g class="node c3" data-node="kori" tabindex="0"><rect x="740" y="150" width="240" height="70" rx="10"/><text x="752" y="175">Outage watch</text><text class="sub" x="752" y="193">on a second host (KORI)</text><text class="sub" x="752" y="209">reports when Studio is away</text></g><g class="node c8" data-node="hosts" tabindex="0"><rect x="740" y="290" width="240" height="70" rx="10"/><text x="752" y="315">Runner hosts</text><text class="sub" x="752" y="333">coding and review</text><text class="sub" x="752" y="349">one after the other</text></g></svg></div></figure>
+<figure data-ref="F3 The way of a version"><figcaption><b>F3 · The way of one version.</b> Blue: work of the service. Teal: check. Orange: the Owner may be asked. Pink: Studio not reachable. Grey: hosts.</figcaption><div class="diagram-wrap"><svg class="diagram" viewBox="0 0 1000 412" role="img" aria-labelledby="fl-t fl-d"><title id="fl-t">The way of one studio version</title><desc id="fl-d">Choose, build, full check, try on a copy, Owner rules, drain, switch, watch, hosts follow, record. Switch, watch and hosts can go back to the previous version.</desc><defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="edge" data-edge="choose build"><path d="M170,75 L206,75" marker-end="url(#f)"/></g><g class="edge" data-edge="build check"><path d="M360,75 L396,75" marker-end="url(#f)"/></g><g class="edge" data-edge="check copy"><path d="M550,75 L586,75" marker-end="url(#f)"/></g><g class="edge" data-edge="copy rules"><path d="M740,75 L776,75" marker-end="url(#f)"/></g><g class="edge" data-edge="rules drain"><path d="M880,110 C880,175 95,150 95,206" marker-end="url(#f)"/><text x="490" y="152" text-anchor="middle">no Owner rule applies, no hold</text></g><g class="edge" data-edge="drain switch"><path d="M170,245 L206,245" marker-end="url(#f)"/></g><g class="edge" data-edge="switch watch"><path d="M360,245 L396,245" marker-end="url(#f)"/></g><g class="edge" data-edge="watch hosts"><path d="M550,245 L586,245" marker-end="url(#f)"/></g><g class="edge" data-edge="hosts live"><path d="M740,245 L776,245" marker-end="url(#f)"/></g><g class="edge" data-edge="switch prev"><path d="M285,280 C285,340 330,365 396,365" marker-end="url(#f)"/><text x="290" y="352" text-anchor="end">not healthy in 3 min</text></g><g class="edge" data-edge="watch prev"><path d="M475,280 L475,326" marker-end="url(#f)"/><text x="485" y="308" text-anchor="start">work stops</text></g><g class="edge" data-edge="hosts prev"><path d="M665,280 C665,340 620,365 554,365" marker-end="url(#f)"/><text x="662" y="352" text-anchor="start">first host fails</text></g><g class="node c1" data-node="choose" tabindex="0"><rect x="20" y="40" width="150" height="70" rx="10"/><text x="32" y="65">Choose</text><text class="sub" x="32" y="83">newest good commit</text></g><g class="node c1" data-node="build" tabindex="0"><rect x="210" y="40" width="150" height="70" rx="10"/><text x="222" y="65">Build</text><text class="sub" x="222" y="83">5 parts, same commit</text></g><g class="node c3" data-node="check" tabindex="0"><rect x="400" y="40" width="150" height="70" rx="10"/><text x="412" y="65">Full check</text><text class="sub" x="412" y="83">exact commit</text><text class="sub" x="412" y="99">green, red, no result</text></g><g class="node c3" data-node="copy" tabindex="0"><rect x="590" y="40" width="150" height="70" rx="10"/><text x="602" y="65">Try on a copy</text><text class="sub" x="602" y="83">new start, then</text><text class="sub" x="602" y="99">old start</text></g><g class="node c2" data-node="rules" tabindex="0"><rect x="780" y="40" width="200" height="70" rx="10"/><text x="792" y="65">Owner rules</text><text class="sub" x="792" y="83">data, rights, sign-in,</text><text class="sub" x="792" y="99">server setup</text></g><g class="node c1" data-node="drain" tabindex="0"><rect x="20" y="210" width="150" height="70" rx="10"/><text x="32" y="235">Drain</text><text class="sub" x="32" y="253">no new gate work</text><text class="sub" x="32" y="269">up to 45 min</text></g><g class="node c5" data-node="switch" tabindex="0"><rect x="210" y="210" width="150" height="70" rx="10"/><text x="222" y="235">Switch</text><text class="sub" x="222" y="253">API, web, engine</text><text class="sub" x="222" y="269">about 1 min</text></g><g class="node c3" data-node="watch" tabindex="0"><rect x="400" y="210" width="150" height="70" rx="10"/><text x="412" y="235">Watch</text><text class="sub" x="412" y="253">real work canary</text><text class="sub" x="412" y="269">30 min</text></g><g class="node c8" data-node="hosts" tabindex="0"><rect x="590" y="210" width="150" height="70" rx="10"/><text x="602" y="235">Hosts follow</text><text class="sub" x="602" y="253">one after the other</text><text class="sub" x="602" y="269">up to 7 h</text></g><g class="node c1" data-node="live" tabindex="0"><rect x="780" y="210" width="200" height="70" rx="10"/><text x="792" y="235">Record and message</text><text class="sub" x="792" y="253">plain words</text></g><g class="node c1" data-node="prev" tabindex="0"><rect x="400" y="330" width="150" height="70" rx="10"/><text x="412" y="355">Previous version</text><text class="sub" x="412" y="373">same data, old images</text></g></svg></div></figure>
+<h3>The steps</h3>
+<ol>
+<li><b>Choose.</b> The newest commit on develop with a green check after the merge and no stop on develop. <code>exact_green()</code> in <code>deploy/k8s/scripts/dev_delivery_sources.py:72</code> already decides this for DEV. The commit is then fixed. Newer commits wait for the next version. If an Owner rule applies, the service takes the last commit before that change when it is newer than the live one.</li>
+<li><b>Build.</b> API, web, engine, agent host and gate worker from the same commit. Each result carries the commit.</li>
+<li><b>Full check.</b> The existing check script on the gate host, as its own process with a result file. The service asks for the result and may lose the connection in between.</li>
+<li><b>Try on a copy.</b> The new API starts on a copy of the live data. Then the old API starts on the same copy. Both must be healthy. The catalog must resolve for every reader.</li>
+<li><b>Drain.</b> Close new integration work with the existing route and wait up to 45 min for a quiet moment. Running coding work continues and is adopted. Without a quiet moment: open again, try later.</li>
+<li><b>Switch.</b> API and web, then the engine. The old images and settings are saved first.</li>
+<li><b>Check.</b> Within 10 min: health and commit of all three parts, sign-in page through the public address, board, live updates, delivery check for each project, one claim and one push in a test project, catalog.</li>
+<li><b>Watch.</b> 30 min. The checks repeat every 2 min. Two failures in a row, or CPU or error rate at twice the hour before for 10 min, bring back the old version. After Deploy 79 the refusals began within about 20 min of the switch, so 30 min would have shown them. The same checks run once before the drain and once after a way back. So a fault from outside is not blamed on the version.</li>
+<li><b>Record and message.</b> The journal is the record. Studio gets a copy through the existing route.</li></ol>
+<h3>What green means</h3>
+<table><caption>T4 · Result of the full check. The service has no option to accept red.</caption><thead><tr><th scope="col">ID</th><th scope="col">Result</th><th scope="col">When</th><th scope="col">What follows</th></tr></thead><tbody>
+<tr><td class="id">G1</td><th scope="row"><span class="badge good">Green</span></th><td><span>All builds, tests, guards and lints pass.</span></td><td><span>The version may go on.</span></td></tr>
+<tr><td class="id">G2</td><th scope="row"><span class="badge good">Green after repetition</span></th><td><span>At most 3 tests fail. Each passes 5 of 5 targeted repetitions on the same build.</span></td><td><span>Goes on. One repair card per test. The same test in two versions in a row is red.</span></td></tr>
+<tr><td class="id">G3</td><th scope="row"><span class="badge bad">Red</span></th><td><span>A test fails again, more than 3 fail, or a build, guard or lint fails.</span></td><td><span>Stop. The live version stays. The next version needs a new commit.</span></td></tr>
+<tr><td class="id">G4</td><th scope="row"><span class="badge warn">No result</span></th><td><span>Time limit, memory, lost host.</span></td><td><span>Not green. One new try. Then a message.</span></td></tr>
+</tbody></table>
+<p>With this rule Deploy 80 was green and Deploy 78 probably green after repetition (its one red test was reported as unstable, AGT-4895). Deploys 79, 81 and 82 would have waited for a repair. For Deploy 82 the repair was on develop 1 h 28 min after the switch (AGT-4981).</p>
+<h3>Hosts</h3>
+<p>The server goes first, because a host refuses to speak a newer protocol than its server (<code>.agents/skills/operator-deploy/SKILL.md:41</code>). Hosts start only after the watch time. So a way back in the first 30 min touches one machine.</p>
+<ol><li>Agent host on the Studio server: drain reviews, install, 15 min without a restart.</li><li>One review container on KORI, then the others, each when idle.</li><li>The coding container on KORI, when idle.</li></ol>
+<p>Limit: 7 h, the longest time reported so far (<code>docs/agt-dev-prod/index.html</code>, M6). A host that sleeps is left out. It stays drained and is updated before it takes work again. The next server switch waits only if a working host would be two versions behind.</p>
+<h3>Role of the Release manager</h3>
+<p>The Release manager is responsible for each version: it writes the plain text, can hold, and closes the record. It gets no shell and no token of the server (<code>docs/system/contracts/team-definition.md</code>). The service follows fixed rules. No model decides about a switch.</p>
+<h3>What can go wrong</h3>
+<table><caption>T5 · Risks and answers</caption><thead><tr><th scope="col">ID</th><th scope="col">Risk</th><th scope="col">Answer</th><th scope="col">Card</th></tr></thead><tbody>
+<tr><td class="id">R1</td><th scope="row">The server restarts during the switch</th><td><span>The service starts with the server. Phase "switching": go back. Phase "watching": check health, then start the 30 min again.</span></td><td><span><code>switch-on-server</code></span></td></tr>
+<tr><td class="id">R2</td><th scope="row">The disk is full</th><td><span>Preparation starts only with 20 GB and 15 % free. The service keeps three versions (live, last, next) and removes only its own older files. Space for the way back is reserved before the drain.</span></td><td><span><code>prepare-on-server</code></span></td></tr>
+<tr><td class="id">R3</td><th scope="row">The data change fails</th><td><span>It fails on the copy first, before the drain. A version with a data change never starts by itself.</span></td><td><span><code>old-start-on-copy</code></span></td></tr>
+<tr><td class="id">R4</td><th scope="row">Old browser tabs</th><td><span>The files of the last two versions stay available. The existing notice asks for a reload.</span></td><td><span><code>old-tabs</code></span></td></tr>
+<tr><td class="id">R5</td><th scope="row">A green check for another commit</th><td><span>The result names the commit and the image numbers. The service compares them again right before the switch.</span></td><td><span><code>check-with-repeats</code></span></td></tr>
+<tr><td class="id">R6</td><th scope="row">Two deploys at the same time</th><td><span>One lock on the server. If another hand changed a container, the service stops and does not go back over it. Both exist today.</span></td><td><span><code>switch-on-server</code></span></td></tr>
+<tr><td class="id">R7</td><th scope="row">Studio cannot be asked for the hold</th><td><span>No answer means hold. A running switch is finished or taken back.</span></td><td><span><code>hold-and-refuse</code></span></td></tr>
+<tr><td class="id">R8</td><th scope="row">The deploy service itself is broken</th><td><span>It runs from its own installed release. The version it installs cannot change it. The outage watch on the second host reports Studio.</span></td><td><span><code>switch-on-server</code></span></td></tr>
+<tr><td class="id">R9</td><th scope="row">The new version writes data the old one cannot read</th><td><span>Before the drain the old version starts on the copy that the new one has written.</span></td><td><span><code>old-start-on-copy</code></span></td></tr>
+</tbody></table>
+</section>
+<section id="back"><h2>The way back</h2>
+<p>Going back means: old images and old settings on the same data. Nothing the users entered is lost, because the store number is the same and the old version was started on data of the new one before. The backup is not used. Only the Owner may restore a backup.</p>
+<table><caption>T6 · The way back for every step after the drain begins. Times for the switch are the limits of the script, not measurements.</caption><thead><tr><th scope="col">No.</th><th scope="col">Step</th><th scope="col">Way back</th><th scope="col">Time</th><th scope="col">If this fails too</th></tr></thead><tbody>
+<tr><td class="id">1</td><th scope="row">Drain</th><td><span>Open the closed gate work again.</span></td><td><span>seconds</span></td><td><span>The closing ends by itself at its end time, at most 2 h.</span></td></tr>
+<tr><td class="id">2</td><th scope="row">Quiet moment not found</th><td><span>Same as drain. The version stays prepared.</span></td><td><span>seconds</span></td><td><span>As above.</span></td></tr>
+<tr><td class="id">3</td><th scope="row">Write settings</th><td><span>Put back the saved settings. Nothing was restarted.</span></td><td><span>seconds</span></td><td><span>The next start of the service puts them back.</span></td></tr>
+<tr><td class="id">4</td><th scope="row">Switch API and web</th><td><span>Old settings, start the old images, wait for health. Data stays.</span></td><td><span>up to 3 min to notice, up to 6 min back</span></td><td><span>The service tries again at each start and every 5 min. Message from the second host.</span></td></tr>
+<tr><td class="id">5</td><th scope="row">Switch engine</th><td><span>Engine and server go back together.</span></td><td><span>up to 3 min to notice, up to 9 min back</span></td><td><span>As above.</span></td></tr>
+<tr><td class="id">6</td><th scope="row">Watch, 30 min</th><td><span>Close gate work, wait at most 5 min for a running push, then as switch.</span></td><td><span>about 5 to 10 min</span></td><td><span>As above.</span></td></tr>
+<tr><td class="id">7</td><th scope="row">First host</th><td><span>Install the last agent host release again. The server stays, because it speaks with the old host.</span></td><td><span>about 2 min</span></td><td><span>Host stays drained, message.</span></td></tr>
+<tr><td class="id">8</td><th scope="row">Further hosts, one by one</th><td><span>Only this host goes back. The rollout stops.</span></td><td><span>minutes, when idle</span></td><td><span>Host stays drained, message.</span></td></tr>
+<tr><td class="id">9</td><th scope="row">Catalog</th><td><span>Old entries were never removed. Nothing to undo.</span></td><td><span>none</span></td><td><span>Not needed.</span></td></tr>
+<tr><td class="id">10</td><th scope="row">Record and message</th><td><span>Nothing to undo. Both are sent again until they arrive.</span></td><td><span>none</span></td><td><span>The journal on disk is the record.</span></td></tr>
+</tbody></table>
+<p>After a way back the same version is not tried again, unless the failed check also fails on the old version. Then the cause is outside of the version and the service sets the hold. After two ways back within 24 h the service sets the hold and asks the Owner.</p></section>
+<section id="owner"><h2>How the Owner holds it</h2>
+<h3>Limits</h3><ul><li>At most 3 versions a day, at least 3 h apart. A way back does not count and is always allowed.</li><li>No switch from 21:00 to 07:00 in the time zone of the installation. Preparation goes on. A switch starts only if the watch time ends before 21:00.</li></ul>
+<h3>Controls</h3><ul><li><b>Hold new versions.</b> One switch. Preparation goes on, nothing is switched. A switch that is already running is finished or taken back.</li><li><b>Not this version.</b> Skips this one commit. The page says that the next version contains the same changes unless a card takes them out.</li><li><b>Start this version.</b> Only shown when a version waits for the Owner.</li></ul>
+<h3>Versions that wait for the Owner</h3>
+<p>The service compares facts of the live and the new version. It does not trust a label on a card. Folder names do not work as a rule: with one version a day since 1 December, the security folder alone would have stopped 22 of 24 days.</p>
+<table><caption>T7 · Owner rules, tried on the real history: one version a day, 1 to 27 December, 24 days with changes.</caption><thead><tr><th scope="col">ID</th><th scope="col">Rule</th><th scope="col">How the service sees it</th><th scope="col" class=num>Days</th></tr></thead><tbody>
+<tr><td class="id">S1</td><th scope="row">Stored data changes</th><td><span>The store number in the new version is higher than in the live one, in either of the two stores.</span></td><td class=num><span>2</span></td></tr>
+<tr><td class="id">S2</td><th scope="row">Rights change</th><td><span>The list of roles and permissions differs.</span></td><td class=num><span>2</span></td></tr>
+<tr><td class="id">S3</td><th scope="row">Sign-in changes</th><td><span>Password, second factor or operator sign-in code differs.</span></td><td class=num><span>3</span></td></tr>
+<tr><td class="id">S4</td><th scope="row">Server setup changes</th><td><span>The Compose file or an edge file on the server must change.</span></td><td class=num><span>8</span></td></tr>
+<tr><td class="id">S5</td><th scope="row">The deploy way changes</th><td><span>The new version brings a new deploy service. The version itself may go live with the installed service. Only the update of the service waits.</span></td><td class=num><span>0</span></td></tr>
+</tbody></table>
+<p>Together S1 to S4 stop 11 of 24 days, without S4 it is 7. S5 stops no version. The comparison read <code>CurrentSchemaVersion</code> in <code>task-server/TaskServerStore.cs</code> and <code>AttemptAuthorityService.cs</code>, the role list in <code>IamCatalog.cs</code>, four sign-in files, and <code>compose.yaml</code> with two edge files. A card can also say "wait for the Owner". That can add a stop, never remove one.</p>
+<h3>Two example messages</h3>
+<div class="box msg"><h3>Example 1: nothing to do</h3><p><b>Agent Studio has a new version since 14:12.</b></p><p>New for you: An approval now says in one sentence what will happen. The team chart shows who reports to whom. Project settings have tabs. 12 more cards are repairs you will not notice.</p><p>Studio was not reachable for 52 seconds. No running work was lost.</p><p>You do not have to do anything. Reload open tabs once.</p></div>
+<div class="box msg"><h3>Example 2: the Owner has to do something</h3><p><b>A new version of Agent Studio is ready and waits for you.</b></p><p>It changes how Studio stores cards. After the switch there is no quick way back to the old version. A backup of 11:30 exists and was tested.</p><p>New for you: You can search in archived cards. The change was tried on a copy of your data and worked.</p><p>To do: Open "Studio version" and press "Start this version", or leave it. Without your click nothing happens. Afterwards sign in again once.</p></div>
+</section>
+<section id="page"><h2>The page</h2>
+<p>A new first tab "Studio version" under Run, Delivery. It shows the next version, what is in it, the progress, the hold and the history. The existing tabs stay.</p>
+<figure class="evidence-figure media-breakout " data-ref="F4 Page during preparation"><div class="evidence-captures">
+<div class="evidence-capture"><span class="capture-theme">Light</span><img src="assets/studio-version-progress-light-1440.png" alt="Page Studio version with next version, your part, eight progress steps and history, light theme." loading="lazy"></div>
+<div class="evidence-capture"><span class="capture-theme">Dark</span><img src="assets/studio-version-progress-dark-1440.png" alt="Page Studio version with next version, your part, eight progress steps and history, dark theme." loading="lazy"></div></div>
+<figcaption><span class="figure-claim"><b>F4 · Mockup, 1440 px.</b> The next version, its content in plain words, the running full check, the hold switch and the history are on one page.</span><span class="figure-as-of"><span><b>Light and dark:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>assets/mockups/studio-version.html</code>. Example data, not a state of the product.</span></span></figcaption></figure>
+<figure class="evidence-figure media-breakout phone" data-ref="F5 Page on the phone"><div class="evidence-captures">
+<div class="evidence-capture"><span class="capture-theme">Light</span><img src="assets/studio-version-progress-light-390.png" alt="Phone page Studio version with hold switch, next version, steps and history, light theme." loading="lazy"></div>
+<div class="evidence-capture"><span class="capture-theme">Dark</span><img src="assets/studio-version-progress-dark-390.png" alt="Phone page Studio version with hold switch, next version, steps and history, dark theme." loading="lazy"></div></div>
+<figcaption><span class="figure-claim"><b>F5 · Mockup, 390 px.</b> On the phone the hold switch comes first and the steps are a list.</span><span class="figure-as-of"><span><b>Light and dark:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>assets/mockups/studio-version.html</code>. Example data, not a state of the product.</span></span></figcaption></figure>
+<figure class="evidence-figure media-breakout " data-ref="F6 Page after a way back"><div class="evidence-captures">
+<div class="evidence-capture"><span class="capture-theme">Light</span><img src="assets/studio-version-back-light-1440.png" alt="Page Studio version after a way back, with a notice and the failed watch step, light theme." loading="lazy"></div>
+<div class="evidence-capture"><span class="capture-theme">Dark</span><img src="assets/studio-version-back-dark-1440.png" alt="Page Studio version after a way back, with a notice and the failed watch step, dark theme." loading="lazy"></div></div>
+<figcaption><span class="figure-claim"><b>F6 · Mockup, 1440 px.</b> After a way back the page says first what happened, what is lost and whether something is to do.</span><span class="figure-as-of"><span><b>Light and dark:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>assets/mockups/studio-version.html</code>. Example data, not a state of the product.</span></span></figcaption></figure>
+<figure class="evidence-figure media-breakout phone" data-ref="F7 Phone page after a way back"><div class="evidence-captures">
+<div class="evidence-capture"><span class="capture-theme">Light</span><img src="assets/studio-version-back-light-390.png" alt="Phone page Studio version after a way back, light theme." loading="lazy"></div>
+<div class="evidence-capture"><span class="capture-theme">Dark</span><img src="assets/studio-version-back-dark-390.png" alt="Phone page Studio version after a way back, dark theme." loading="lazy"></div></div>
+<figcaption><span class="figure-claim"><b>F7 · Mockup, 390 px.</b> The same state on the phone.</span><span class="figure-as-of"><span><b>Light and dark:</b> captured <time datetime="2026-12-27">27 December 2026</time> from <code>assets/mockups/studio-version.html</code>. Example data, not a state of the product.</span></span></figcaption></figure>
+</section>
+<section id="evidence" data-concept-section="evidence" data-document-section="evidence"><h2>Evidence</h2>
+<h3 id="failures">Failures since 1 December</h3>
+<table><caption>T8 · Failures that stopped a deploy, came from a deploy, or hit a machine a deploy needs. Times in UTC.</caption><thead><tr><th scope="col">ID</th><th scope="col">Date</th><th scope="col">What failed</th><th scope="col">Source</th><th scope="col">Step of the target that prevents or handles it</th></tr></thead><tbody>
+<tr><td class="id">X1</td><th scope="row">6&nbsp;Dec</th><td><span>Pushes refused after a green gate, because the catalog folder was not set up on the server. Lane blocked for 2 h 14 min.</span></td><td><span>AGT-4749, AGT-4758. <code>docs/concepts/orchestrator-drive-to-conclusion.html:522</code></span></td><td><span><b>Owner rules</b>: a missing server setting stops the version. <b>Watch</b>: the canary pushes a runtime file.</span></td></tr>
+<tr><td class="id">X2</td><th scope="row">7&nbsp;Dec</th><td><span>Deploy 77 needed 4 attempts and 5 h 43 min. A catalog write removed an entry still in use. Pushes failed from 13:49 to 20:04.</span></td><td><span>AGT-4893. <code>docs/agt-dev-prod/index.html:598</code></span></td><td><span><b>Try on a copy</b>: the catalog must resolve for every reader before the drain. The entries now stay (AGT-5032).</span></td></tr>
+<tr><td class="id">X3</td><th scope="row">7&nbsp;Dec</th><td><span>A restart of the review service handed over three reviews without a release name. Runtime pushes failed.</span></td><td><span>AGT-4805. <code>docs/concepts/orchestrator-drive-to-conclusion.html:514</code></span></td><td><span><b>Hosts follow</b>: drain first, then check the catalog after each host.</span></td></tr>
+<tr><td class="id">X4</td><th scope="row">8&nbsp;Dec</th><td><span>Deploy 76 waited for review slots held by an ended review and by a report the server refused.</span></td><td><span>AGT-4827, AGT-4785. <code>docs/concepts/orchestrator-drive-to-conclusion.html:500</code>, <code>docs/concepts/orchestrator-drive-to-conclusion.html:4571</code></span></td><td><span><b>Hosts follow</b>: a deadline per host. A late host never holds the server.</span></td></tr>
+<tr><td class="id">X5</td><th scope="row">9&nbsp;Dec</th><td><span>One unstable test stopped Deploy 78.</span></td><td><span>AGT-4895, commit a54eb27cb5</span></td><td><span><b>Full check</b>: five repetitions, then green with a repair card.</span></td></tr>
+<tr><td class="id">X6</td><th scope="row">9&nbsp;Dec</th><td><span>Since Deploy 78 the API used 2 to 3 cores for one background job.</span></td><td><span>AGT-4912, commit 61548ae115</span></td><td><span><b>Watch</b>: CPU is compared with the hour before.</span></td></tr>
+<tr><td class="id">X7</td><th scope="row">9&nbsp;Dec</th><td><span>Seven planned stops of the coding service ran into the 90 s limit and were killed.</span></td><td><span>AGT-4901. <code>docs/concepts/orchestrator-drive-to-conclusion.html:493</code></span></td><td><span><b>Hosts follow</b>: a stop over the limit stops the rollout to the next host.</span></td></tr>
+<tr><td class="id">X8</td><th scope="row">9 to 10&nbsp;Dec</th><td><span>After Deploy 79 no host could prepare a card of Agent Studio. Up to 18 cards waited, from 22:45 to 07:30. The stored analysis names a check at GitHub as the cause, a commit names a rights change of that version.</span></td><td><span>AGT-4931. <code>docs/concepts/orchestrator-drive-to-conclusion.html:486</code>, commit dccb28f811</span></td><td><span><b>Watch</b>: the canary runs the delivery check and sees it within 30 min. The service goes back and checks again. If it still fails, the cause is outside: hold and message.</span></td></tr>
+<tr><td class="id">X9</td><th scope="row">10&nbsp;Dec</th><td><span>During Deploy 80 the catalog lacked entries for 46 min. A push was refused.</span></td><td><span>AGT-4940. <code>docs/concepts/orchestrator-drive-to-conclusion.html:472</code></span></td><td><span><b>Try on a copy</b> and <b>watch</b>: catalog check for all readers.</span></td></tr>
+<tr><td class="id">X10</td><th scope="row">9 to 15&nbsp;Dec</th><td><span>The full check was red at Deploys 79 and 81 to 85. At least three of them were switched with a written reason.</span></td><td><span><code>docs/design/prototype-inc3/inc3-pages.js:36</code>, AGT-4981, AGT-5074, AGT-5111, AGT-5120</span></td><td><span><b>Full check</b>: red stops. The service has no way to accept red.</span></td></tr>
+<tr><td class="id">X11</td><th scope="row">15&nbsp;Dec</th><td><span>After Deploy 84 one coding host stayed on the old version for three hours, held by two forgotten processes.</span></td><td><span>AGT-5119. <code>docs/concepts/orchestrator-drive-to-conclusion.html:4175</code></span></td><td><span><b>Hosts follow</b>: deadline, then a message with the name of the process.</span></td></tr>
+<tr><td class="id">X12</td><th scope="row">19&nbsp;Dec</th><td><span>Since Deploy 86 the branch sweep refused almost every branch.</span></td><td><span>AGT-5151, commit 841a16e782</span></td><td><span><b>Watch</b>, only in part: found if the job runs within 30 min and its error count is on the list.</span></td></tr>
+<tr><td class="id">X13</td><th scope="row">21&nbsp;Dec</th><td><span>A runner restarted again and again after a refused lease release.</span></td><td><span>AGT-5306, commit 1cd4a53bdd</span></td><td><span><b>Hosts follow</b>: one host first, 15 min without a restart, then the next.</span></td></tr>
+<tr><td class="id">X14</td><th scope="row">22&nbsp;Dec</th><td><span>Power failure of the Studio server from 11:44 to 12:15. The web service and both runner services did not come back.</span></td><td><span>AGT-5350. <code>docs/operations/setup/studio-outage-watch.md:5</code></span></td><td><span><b>Switch</b>: after a start the service reads its journal and goes back or on.</span></td></tr>
+<tr><td class="id">X15</td><th scope="row">23 to 26&nbsp;Dec</th><td><span>The gate host was asleep. Integration stopped.</span></td><td><span>Owner report in AGT-5387, <code>docs/two-server-cluster/index.html</code> "Evidence"</span></td><td><span><b>Full check</b>: no result is not green. The live version stays, a message after 12 h.</span></td></tr>
+<tr><td class="id">X16</td><th scope="row">27&nbsp;Dec</th><td><span>The preparation stopped twice after one failed SSH connection of the laptop.</span></td><td><span>Card AGT-5492</span></td><td><span><b>Preparation on the server</b> with repeated tries for up to 10 min.</span></td></tr>
+</tbody></table>
+<h3>How the statements were checked</h3>
+<div class="evidence-list">
+<a class="evidence" href="#today"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Script and runbook at commit 7f3335b22b</b><small>All 13 steps, limits and weak points were read in the code. The 23 tests of the script pass when PyYAML is installed.</small></span></a>
+<a class="evidence" href="#today"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Two faults simulated</b><small>W1 and W2: the real functions with a simulated SSH timeout and a simulated failed API read. Each ended the attempt at the first failure.</small></span></a>
+<a class="evidence" href="#owner"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Owner rules on the Git history</b><small>24 daily ranges on the first-parent line of develop, and the four known ranges between Deploys 78 and 82. Of these four, Deploys 79 and 82 would have waited.</small></span></a>
+<a class="evidence" href="#today"><span class="evidence-class" data-evidence-class="observed">Reported</span><span><b>Deploy times</b><small>Written by the operator in the deploy log, copied into the prototype of 13 December. The original log is not in the repository.</small></span></a>
+<a class="evidence" href="#recommendation"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>What the watch time would have caught</b><small>Derived from the incident times. It was not replayed.</small></span></a></div>
+<h3>State of AGT-DEV and AGT-PROD</h3>
+<p>A path with a separate test installation is built in the repository but not in use: KORI had no DEV Studio on 21 December (<code>docs/operations/agt-prod/cutover.md:3</code>). It needs 24 h on DEV and an approval. This concept works without it. When DEV runs, it can become one more check before "drain".</p></section>
+<section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions"><h2>Open decisions</h2><p>Five questions for the Owner. The cards use the recommendation until another answer is recorded.</p>
+<div class="decision" data-decision-id="green-goes-live" data-decision-kind="single" data-decision-label="Green goes live"><h3>D1 &middot; Does a green version of Agent Studio go live without a click?</h3><p>Three decisions disagree: click for each deploy (19 December), 24 h on DEV first (13 December), green goes live (27 December).</p>
+<label data-option-id="auto-now" data-option-label="A &middot; Yes, now, with hold and Owner rules (recommendation)"><input type="radio" name="green-goes-live" value="auto-now" checked><span><b>A &middot; Yes, now, with hold and Owner rules</b> <span class="badge accent">Recommended</span><span class="d">Follows the decision of 27 December. The click for class K3 (19 December) ends for the Studio. The 24 h test time on AGT-DEV (13 December) is asked again when AGT-DEV runs.</span></span></label>
+<label data-option-id="auto-after-dev" data-option-label="B &middot; Yes, but only after AGT-DEV runs"><input type="radio" name="green-goes-live" value="auto-after-dev"><span><b>B &middot; Yes, but only after AGT-DEV runs</b><span class="d">Each version first runs 24 h on DEV. Safer. DEV was not installed on 21 December, so the laptop stays longer.</span></span></label>
+<label data-option-id="keep-click" data-option-label="C &middot; No, keep the click"><input type="radio" name="green-goes-live" value="keep-click"><span><b>C &middot; No, keep the click</b><span class="d">The service prepares everything and waits for you. No night or weekend version without you.</span></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="rhythm" data-decision-kind="single" data-decision-label="Rhythm"><h3>D2 &middot; How often, and when not?</h3>
+<label data-option-id="three-quiet-night" data-option-label="A &middot; At most 3 a day, 3 h apart, none from 21:00 to 07:00 (recommendation)"><input type="radio" name="rhythm" value="three-quiet-night" checked><span><b>A &middot; At most 3 a day, 3 h apart, none from 21:00 to 07:00</b> <span class="badge accent">Recommended</span><span class="d">About 3 minutes a day without Studio. Nobody is woken by a failed switch.</span></span></label>
+<label data-option-id="one-a-day" data-option-label="B &middot; Once a day at a fixed time"><input type="radio" name="rhythm" value="one-a-day"><span><b>B &middot; Once a day at a fixed time</b><span class="d">About 1 minute a day. Finished work waits up to a day. More changes in one version, so a cause is harder to find.</span></span></label>
+<label data-option-id="every-green" data-option-label="C &middot; Every green version, day and night"><input type="radio" name="rhythm" value="every-green"><span><b>C &middot; Every green version, day and night</b><span class="d">Shortest wait. Each switch also makes running gate work wait.</span></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="repeated-test" data-decision-kind="single" data-decision-label="Test that passes in a repetition"><h3>D3 &middot; Is a version green when a test fails once and then passes?</h3>
+<label data-option-id="five-of-five" data-option-label="A &middot; Yes, if at most 3 tests fail and each passes 5 of 5 repetitions (recommendation)"><input type="radio" name="repeated-test" value="five-of-five" checked><span><b>A &middot; Yes, if at most 3 tests fail and each passes 5 of 5 repetitions</b> <span class="badge accent">Recommended</span><span class="d">Each such test gets a repair card. The same test in two versions in a row counts as red. This is the rule of the runbook, without the person.</span></span></label>
+<label data-option-id="strict" data-option-label="B &middot; No, any failed test is red"><input type="radio" name="repeated-test" value="strict"><span><b>B &middot; No, any failed test is red</b><span class="d">Simplest. In the five deploys of 9 to 13 December one was green at once.</span></span></label>
+<label data-option-id="once" data-option-label="C &middot; Yes, if it passes once"><input type="radio" name="repeated-test" value="once"><span><b>C &middot; Yes, if it passes once</b><span class="d">Fast, as in the gate for single cards. A real fault that shows up half of the time gets through every second time.</span></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="owner-rules" data-decision-kind="single" data-decision-label="What waits for the Owner"><h3>D4 &middot; Which versions wait for you?</h3>
+<label data-option-id="facts" data-option-label="A &middot; Changes of stored data, rights, sign-in and server setup (recommendation)"><input type="radio" name="owner-rules" value="facts" checked><span><b>A &middot; Changes of stored data, rights, sign-in and server setup</b> <span class="badge accent">Recommended</span><span class="d">Read from the version itself. Since 1 December this would have been 11 of 24 days with changes.</span></span></label>
+<label data-option-id="facts-without-setup" data-option-label="B &middot; The same, without server setup"><input type="radio" name="owner-rules" value="facts-without-setup"><span><b>B &middot; The same, without server setup</b><span class="d">7 of 24 days. The service would then change the edge and Compose files by itself.</span></span></label>
+<label data-option-id="folders" data-option-label="C &middot; Every change in the security folder"><input type="radio" name="owner-rules" value="folders"><span><b>C &middot; Every change in the security folder</b><span class="d">22 of 24 days. In practice this is the click for every version.</span></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="message-channel" data-decision-kind="single" data-decision-label="Message channel"><h3>D5 &middot; Where does the message go when Studio is not reachable?</h3>
+<label data-option-id="chat-webhook" data-option-label="A &middot; To a chat of your choice (recommendation)"><input type="radio" name="message-channel" value="chat-webhook" checked><span><b>A &middot; To a chat of your choice</b> <span class="badge accent">Recommended</span><span class="d">Works today with the outage watch on the second host. You choose the chat and give its address to the operator.</span></span></label>
+<label data-option-id="mail" data-option-label="B &middot; By e-mail"><input type="radio" name="message-channel" value="mail"><span><b>B &middot; By e-mail</b><span class="d">Must be built, about one more card.</span></span></label>
+<label data-option-id="studio-only" data-option-label="C &middot; Only inside Studio"><input type="radio" name="message-channel" value="studio-only"><span><b>C &middot; Only inside Studio</b><span class="d">Nothing to set up. You do not hear about a failed way back until you open Studio.</span></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div></div>
+</section>
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation"><h2>Implementation</h2>
+<p>13 cards, each at most one day. Every card is useful alone. Nothing switches by itself before the last one.</p>
+<table><caption>T9 · Cards in order</caption><thead><tr><th scope="col">No.</th><th scope="col">Card</th><th scope="col">Useful alone, because</th><th scope="col">Needs</th></tr></thead><tbody><tr><td class="id">1</td><th scope="row">The preparation of a studio deploy runs on the server<br><span class="dim">card to be created · <code>prepare-on-server</code></span></th><td>The laptop can be closed. A person still starts the switch.</td><td><span>none</span></td></tr><tr><td class="id">2</td><th scope="row">The full check runs on its own and repeats a failed test<br><span class="dim">card to be created · <code>check-with-repeats</code></span></th><td>A lost connection no longer costs up to 100 min, and an unstable test no longer needs a person.</td><td><span><code>prepare-on-server</code></span></td></tr><tr><td class="id">3</td><th scope="row">The switch and the way back run on the server and continue after a restart<br><span class="dim">card to be created · <code>switch-on-server</code></span></th><td>A power cut during a switch no longer needs a person.</td><td><span><code>prepare-on-server</code></span></td></tr><tr><td class="id">4</td><th scope="row">A new version is watched for 30 minutes and goes back by itself<br><span class="dim">card to be created · <code>watch-and-go-back</code></span></th><td>A version that starts but does not work is taken back without a person.</td><td><span><code>switch-on-server</code></span></td></tr><tr><td class="id">5</td><th scope="row">The deploy service sees which versions need the Owner<br><span class="dim">card to be created · <code>owner-facts</code></span></th><td>The operator sees before each switch if data, rights, sign-in or the server setup change.</td><td><span><code>prepare-on-server</code></span></td></tr><tr><td class="id">6</td><th scope="row">The old version is started on data the new one has written<br><span class="dim">card to be created · <code>old-start-on-copy</code></span></th><td>The way back is proven before each switch, also for a manual deploy.</td><td><span><code>prepare-on-server</code></span></td></tr><tr><td class="id">7</td><th scope="row">Studio stores hold and refused versions<br><span class="dim">card to be created · <code>hold-and-refuse</code></span></th><td>The Owner can stop new versions through one route. The manual switch respects it at once.</td><td><span><code>switch-on-server</code>, <code>owner-facts</code></span></td></tr><tr><td class="id">8</td><th scope="row">Page Studio version<br><span class="dim">card to be created · <code>version-page</code></span></th><td>Everybody sees the next version, its content and the hold on one page.</td><td><span><code>hold-and-refuse</code></span></td></tr><tr><td class="id">9</td><th scope="row">A short message after each version<br><span class="dim">card to be created · <code>plain-messages</code></span></th><td>The Owner reads in plain words what changed, also when Studio does not answer.</td><td><span><code>watch-and-go-back</code>, <code>hold-and-refuse</code></span></td></tr><tr><td class="id">10</td><th scope="row">Runner hosts follow the server one after the other<br><span class="dim">card to be created · <code>hosts-follow</code></span></th><td>A busy or sleeping host no longer delays a version.</td><td><span><code>watch-and-go-back</code></span></td></tr><tr><td class="id">11</td><th scope="row">Open tabs keep working after a new version<br><span class="dim">card to be created · <code>old-tabs</code></span></th><td>An open tab does not break when it loads a part that the new version no longer has.</td><td><span>none</span></td></tr><tr><td class="id">12</td><th scope="row">Rehearsal of the faults on a copy<br><span class="dim">card to be created · <code>fault-rehearsal</code></span></th><td>The way back is proven with real containers before anything starts by itself.</td><td><span><code>watch-and-go-back</code>, <code>old-start-on-copy</code>, <code>hosts-follow</code>, <code>plain-messages</code></span></td></tr><tr><td class="id">13</td><th scope="row">Green versions start by themselves<br><span class="dim">card to be created · <code>automatic-start</code></span></th><td>No person is needed for a usual version.</td><td><span><code>check-with-repeats</code>, <code>version-page</code>, <code>fault-rehearsal</code></span></td></tr></tbody></table>
+<ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+</ol></section>
+<!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body></html>

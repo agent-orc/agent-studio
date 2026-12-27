@@ -4,7 +4,7 @@ Use `import { PaneTabsComponent } from '@studio/ui'` and `<sui-pane-tabs>`. Exis
 
 Purpose: pane tabs primitive, moved with its current appearance.
 
-Inputs: tabs, activeTabId, variant, listModifier, ariaLabel, panelId, minimumTabWidth. The controller contains the input types and defaults.
+Inputs: tabs, activeTabId, variant, listModifier, ariaLabel, panelId, minimumTabWidth, overflow (`menu` collects header tabs that do not fit, `scroll` scrolls the strip). The controller contains the input types and defaults.
 
 States: header, pill. See the adjacent `pane-tabs.catalogue.ts` for reproducible inputs.
 

@@ -54,6 +54,22 @@ export interface CardMove {
   readonly from: SelectionRoute;
 }
 
+/** A review step move of `GET /api/quota-distribution/step-moves`, which also lists ended ones. */
+export interface StepMove {
+  readonly id: string;
+  readonly project: string;
+  readonly pipelineType: string;
+  readonly stepId: string;
+  /** Null, like `from`, in a record written before AGT-5440. */
+  readonly stepName: string | null;
+  readonly from: SelectionRoute | null;
+  readonly targetCli: string;
+  readonly model: string;
+  readonly thinkingLevel: string;
+  readonly until: string;
+  readonly status: string;
+}
+
 interface DistributionWindowState {
   readonly cliType: string;
   readonly subscriptionKey: string | null;
@@ -185,7 +201,17 @@ export function describeRoute(route: SelectionRoute): string {
   return [route.cliType, route.model, route.thinkingLevel].filter(Boolean).join('/');
 }
 
-export function moveTarget(move: CardMove): string {
+export function stepLabel(move: StepMove): string {
+  return move.stepName || move.stepId;
+}
+
+/** The active step moves, soonest end first. */
+export function activeStepMoves(moves: readonly StepMove[]): StepMove[] {
+  return moves.filter(move => move.status === 'active').sort((a, b) => a.until.localeCompare(b.until)
+    || a.project.localeCompare(b.project) || stepLabel(a).localeCompare(stepLabel(b)));
+}
+
+export function moveTarget(move: Pick<CardMove, 'targetCli' | 'model' | 'thinkingLevel'>): string {
   return describeRoute({ cliType: move.targetCli, model: move.model, thinkingLevel: move.thinkingLevel });
 }
 

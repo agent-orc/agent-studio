@@ -74,6 +74,26 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     expect(tabs.activeTab()).toEqual({ kind: 'hub', projectName: 'Beta', section: 'settings' });
   });
 
+  it('shows the settings topics as tabs and opens the chosen one for the same project', () => {
+    TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    });
+    const shell = TestBed.createComponent(StudioShellComponent).componentInstance;
+    const tabs = TestBed.inject(StudioTabStateService);
+    tabs.open({ kind: 'hub', projectName: 'Alpha', section: 'settings' });
+    expect(shell.settingsTopic()).toBe('settings');
+    expect(shell.areaViews().map(view => view.label)).toEqual(['Overview', 'General', 'Repository',
+      'Agents and models', 'Execution and quota', 'Review and integration', 'Deploy and notifications']);
+    shell.onAreaView('settings/review');
+    expect(tabs.activeTab()).toEqual({ kind: 'hub', projectName: 'Alpha', section: 'settings/review' });
+    expect(shell.settingsTopic()).toBe('settings/review');
+    tabs.open({ kind: 'hub', projectName: 'Alpha', section: 'operations' });
+    expect(shell.settingsTopic()).toBeNull();
+    expect(shell.areaViews().map(view => view.label)).not.toContain('Repository');
+  });
+
   function project(id: string): RegistryProjectSummary {
     return {
       id,
@@ -249,6 +269,13 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     expect(titlebar?.textContent).not.toContain('Board');
     expect(root.querySelector('[data-testid="studio-workspace-picker-trigger"]')?.getAttribute('aria-haspopup')).toBe('menu');
     expect(root.querySelector('[data-testid="studio-titlebar-active-tab"]')).toBeNull();
+
+    // AGT-5403: the pickup mode is stated only once the project settings or the runner status answered.
+    const autoToggle = () => root.querySelector('[data-testid="studio-titlebar-auto-toggle"]');
+    expect(autoToggle()).toBeNull();
+    fixture.componentRef.setInput('pickupModes', { 'Agent Task Processor': 'manual' });
+    fixture.detectChanges();
+    expect(autoToggle()?.textContent?.trim()).toBe('Manual');
   });
 });
 

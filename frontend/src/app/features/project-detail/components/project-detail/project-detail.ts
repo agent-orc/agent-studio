@@ -1,6 +1,8 @@
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, OnChanges, OnDestroy, OnInit, SimpleChanges, computed, inject, input, output, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { FormsModule, type NgModel } from '@angular/forms';
 import { Subscription, type Observable } from 'rxjs';
 import { TaskService } from '../../../../services/task.service';
@@ -26,7 +28,6 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { ProjectWorkflowSectionComponent } from '../project-workflow-section/project-workflow-section';
 import { ProjectCliEnvironmentSectionComponent } from '../project-cli-environment-section/project-cli-environment-section';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Live pending decision chip (AGT-3403): a blocked agent is blocked right now
@@ -134,7 +135,7 @@ export type ProjectDetailView =
   selector: 'app-project-detail',
   standalone: true,
   providers: [TASK_REFERENCE_CHAT_PROVIDER],
-  imports: [IconComponent, SegmentedControlComponent,
+  imports: [SettingGroupComponent, SettingRowComponent, SegmentedControlComponent,
     FormsModule,
     TokenSummaryBlockComponent,
     GlobalOrchestratorCardComponent,
@@ -373,19 +374,6 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
     if (health.issueCount === 0) return emptyLabel;
     return `${health.issueCount} ${noun}${health.issueCount === 1 ? '' : 's'}`;
   }
-
-  readonly tokenTotalLabel = computed(() => {
-    const entries = this.recentEntries();
-    let input = 0, output = 0, count = 0;
-    for (const e of entries) {
-      if (!e.tokenUsage) continue;
-      input += e.tokenUsage.inputTokens;
-      output += e.tokenUsage.outputTokens;
-      count++;
-    }
-    if (count === 0) return `${entries.length} entries; no orchestrator LLM calls yet.`;
-    return `${entries.length} entries; ${count} orchestrator LLM call${count === 1 ? '' : 's'}: ↑${input.toLocaleString('en-US')} / ↓${output.toLocaleString('en-US')} tokens.`;
-  });
 
   private pollTimer: VisibleIntervalHandle | null = null;
   private projectScope = new Subscription();
