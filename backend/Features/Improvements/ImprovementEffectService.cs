@@ -12,7 +12,7 @@ public static class ImprovementStates
 /// <summary>One card of <c>GET /api/projects/{projectName}/improvements</c>.</summary>
 public sealed record ImprovementCard(string Key, string Title, string Lane, string LossKey, string Label,
     double? StartMinutesPerCard, DateOnly? StartDay, double TargetMinutesPerCard, DateTime? LiveSince, string State,
-    string? Outcome, double? AfterMinutesPerCard, bool? TargetReached, string? Reason);
+    string? Outcome, double? BeforeMinutesPerCard, double? AfterMinutesPerCard, bool? TargetReached, string? Reason);
 
 public sealed record ImprovementCardsResponse(IReadOnlyList<ImprovementCard> Cards);
 
@@ -79,7 +79,7 @@ public class ImprovementEffectService(
 
     /// <summary>
     /// Closes every check of the project whose lists are complete. False when a
-    /// card could not be written, so the caller tries again.
+    /// card could not be written or a list could not be opened, so the caller tries again.
     /// </summary>
     public virtual bool Run(ProjectRecord project)
     {
@@ -95,8 +95,20 @@ public class ImprovementEffectService(
                 .Select(other => (Key: KeyOf(other), Since: LiveSince(other, live)))
                 .Where(other => other.Since is not null)
                 .Select(other => new ImprovementOtherCard(other.Key, other.Since!.Value));
-            if (ImprovementEffectCalculator.Evaluate(improvement, liveSince, day => store.Read(project.Id, day), others) is not { } effect)
+            var listInaccessible = false;
+            var effect = ImprovementEffectCalculator.Evaluate(improvement, liveSince, day =>
+            {
+                var list = store.Read(project.Id, day, out var inaccessible);
+                listInaccessible |= inaccessible;
+                return list;
+            }, others);
+            if (listInaccessible)
+            {
+                // The result is final, so it must not rest on a list that is only unreadable now.
+                complete = false;
                 continue;
+            }
+            if (effect is null) continue;
             try
             {
                 complete &= Close(card, improvement, effect);
@@ -155,7 +167,7 @@ public class ImprovementEffectService(
             improvement.StartMinutesPerCard, improvement.StartDay, improvement.TargetMinutesPerCard, liveSince,
             effect is not null ? ImprovementStates.Closed
                 : liveSince is not null ? ImprovementStates.Measuring : ImprovementStates.Planned,
-            effect?.Outcome, effect?.AfterMinutesPerCard, effect?.TargetReached, effect?.Reason);
+            effect?.Outcome, effect?.BeforeMinutesPerCard, effect?.AfterMinutesPerCard, effect?.TargetReached, effect?.Reason);
     }
 
     private IReadOnlyList<TaskInfo> Cards(ProjectRecord project)

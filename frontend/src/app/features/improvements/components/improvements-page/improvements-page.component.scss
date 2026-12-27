@@ -1,0 +1,187 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.improvements__section {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.improvements__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.improvements__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block: 1px solid var(--studio-border);
+}
+
+.improvements__item + .improvements__item { border-top: 1px solid var(--studio-border); }
+
+.improvements__note {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.improvements__list > .improvements__note { padding: var(--studio-spacing-3) var(--studio-spacing-2); }
+
+.improvements__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  background: var(--notify-error-tint);
+  color: var(--notify-error-icon-fg);
+  font-size: var(--studio-font-size-sm);
+}
+
+.improvements__section .improvements__more,
+.improvements__error .studio-button { margin: 0; }
+
+.improvements__section .improvements__more {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--studio-spacing-2);
+}
+
+// The marker's inline glyph sits on the text baseline without this.
+app-disclosure-marker { line-height: 0; }
+
+.improvements__examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  margin: 0;
+  padding: 0 var(--studio-spacing-2) var(--studio-spacing-2) var(--studio-spacing-6);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.improvements__key {
+  color: var(--studio-accent-3-strong);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+}
+
+a:hover { text-decoration: underline; }
+
+a:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 1px;
+}
+
+.loss {
+  @include m.disclosure-control;
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 17rem) minmax(4rem, 1fr) 4rem 8rem 8rem;
+  gap: var(--studio-spacing-3);
+  min-height: var(--studio-row-min-h-interactive-default);
+  font-size: var(--studio-font-size-md);
+}
+
+.loss__label { color: var(--studio-fg-strong); }
+
+.loss__track {
+  height: 8px;
+  background: var(--studio-bg-muted);
+}
+
+.loss__bar {
+  display: block;
+  height: 100%;
+  background: var(--studio-accent-3);
+}
+
+.loss__hours,
+.loss__per-card,
+.loss__change {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.loss__hours {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.loss__change { color: var(--studio-fg-dim); }
+.loss__change[data-direction='less'] { color: var(--studio-success); }
+.loss__change[data-direction='more'] { color: var(--studio-warn); }
+
+.card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15rem 12rem 10rem;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  padding: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-md);
+}
+
+.card-row__card {
+  min-width: 0;
+  color: var(--studio-fg-strong);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.card-row__loss,
+.card-row__reason { color: var(--studio-fg-dim); }
+
+.card-row__figures { font-variant-numeric: tabular-nums; }
+
+.card-row__reason {
+  grid-column: 1 / -1;
+  font-size: var(--studio-font-size-sm);
+}
+
+@media (max-width: 699.98px) {
+  .loss {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: var(--studio-spacing-1) var(--studio-spacing-2);
+    min-height: var(--studio-target-coarse-min);
+    padding-block: var(--studio-spacing-2);
+  }
+
+  .loss__label { grid-column: 2 / -1; }
+  .loss__hours { grid-column: 2; }
+  .loss__per-card { text-align: left; }
+
+  .loss__track {
+    grid-row: 3;
+    grid-column: 2 / -1;
+  }
+
+  .card-row { grid-template-columns: minmax(0, 1fr); }
+
+  .card-row__card {
+    display: grid;
+    align-content: center;
+    min-height: var(--studio-target-coarse-min);
+  }
+
+  .improvements__examples a {
+    display: flex;
+    align-items: center;
+    min-width: var(--studio-target-coarse-min);
+    min-height: var(--studio-target-coarse-min);
+  }
+
+  .improvements__more,
+  .improvements__error button { min-height: var(--studio-target-coarse-min); }
+
+  .improvements__project { --filter-select-min-height: var(--studio-target-coarse-min); }
+}

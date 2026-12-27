@@ -902,14 +902,13 @@ public sealed class StagedBuildTestGateBehaviorTests : IDisposable
     {
         var marker = Path.Combine(_root, "work-package-ran.txt");
         var writeMarker = $"touch \"{marker}\"";
+        // The baseline only reports on the lane that is set to the continuous
+        // level. Without a project map a work-package lane runs the full suite,
+        // where every failure blocks (AGT-2924).
         var policy = new TestExecutionPolicy
         {
-            ContinuousCommands = ["exit 9"],
-            ImpactRules = [new TestImpactRule
-            {
-                PathPrefixes = ["src"],
-                TestCommands = [writeMarker],
-            }],
+            LaneLevels = new() { [TaskStates.AutoReview] = TestExecutionLevels.Continuous },
+            ContinuousCommands = ["exit 9", writeMarker],
         };
         var request = new BuildTestGateRequest(_root, null, "test", RequireExactSubject: false)
         {
@@ -926,7 +925,7 @@ public sealed class StagedBuildTestGateBehaviorTests : IDisposable
         var finding = Assert.Single(result.Findings);
         Assert.Equal("out-of-work-package-test-failure", finding.Kind);
         Assert.Equal(TestExecutionLevels.Continuous, finding.Scope);
-        Assert.True(File.Exists(marker), "the selected work-package command must continue after the unrelated failure");
+        Assert.True(File.Exists(marker), "the next command must run after the unrelated failure");
         Assert.Contains("full-suite=not-run", result.Reason);
     }
 
@@ -951,9 +950,11 @@ public sealed class StagedBuildTestGateBehaviorTests : IDisposable
 
         Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
         Assert.True(File.Exists(marker));
-        Assert.Equal(TestExecutionLevels.WorkPackage, result.TestSelection!.Level);
+        // A documentation change that no project map covers runs the full suite
+        // (AGT-2924), and the full suite includes the baseline.
+        Assert.Equal(TestExecutionLevels.Full, result.TestSelection!.Level);
         Assert.Contains(writeMarker, result.TestSelection.SelectedCommands);
-        Assert.Contains("full-suite=not-run", result.Reason);
+        Assert.True(result.TestSelection.FullSuiteRan);
     }
 
     [Fact]
@@ -979,31 +980,47 @@ public sealed class StagedBuildTestGateBehaviorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task IsolatedWorkPackageRunsMeasurablyFasterThanFullSuite()
     {
         var shortWait = WaitCommand(80);
         var longWait = WaitCommand(650);
-        var policy = new TestExecutionPolicy
-        {
-            ContinuousCommands = [shortWait],
-            ImpactRules = [new TestImpactRule
-            {
-                PathPrefixes = ["src/isolated"],
-                TestCommands = [shortWait],
-            }],
-        };
-        var profile = new BuildProfile { TestCmds = [shortWait, longWait] };
+        // The repository's own selection map decides what a work package runs (AGT-2924).
+        Directory.CreateDirectory(Path.Combine(_root, ".agent-studio"));
+        File.WriteAllText(Path.Combine(_root, ".agent-studio/prepare"), "#!/bin/sh\nexit 0\n");
+        File.WriteAllText(Path.Combine(_root, ".agent-studio/project.yml"), $"""
+            schemaVersion: 1
+            stack: [custom]
+            commands:
+              prepare: .agent-studio/prepare
+              build: []
+              test: [{shortWait}, {longWait}]
+              lint: []
+            testSuites:
+              - id: isolated
+                category: routine
+                expectedDurationSeconds: 1
+                command: {shortWait}
+              - id: other
+                category: routine
+                expectedDurationSeconds: 1
+                command: {longWait}
+            testSelection:
+              - paths: [src/isolated/]
+                suites: [isolated]
+              - paths: [src/other/]
+                suites: [other]
+            """);
         var request = new BuildTestGateRequest(_root, null, "test", RequireExactSubject: false)
         {
-            TestExecution = policy,
             Lane = TaskStates.AutoReview,
         };
 
         var workPackage = await _runner.RunAsync(
-            request, ["src/isolated/file.cs"], profile,
+            request, ["src/isolated/file.cs"], profile: null,
             PostStepMode.Fail, TimeSpan.FromSeconds(10), CancellationToken.None);
         var full = await _runner.RunAsync(
-            request with { RequiredTestLevel = TestExecutionLevels.Full }, null, profile,
+            request with { RequiredTestLevel = TestExecutionLevels.Full }, null, profile: null,
             PostStepMode.Fail, TimeSpan.FromSeconds(10), CancellationToken.None);
 
         Assert.Equal(BuildTestGateVerdict.Ok, workPackage.Verdict);

@@ -1508,8 +1508,10 @@ public static partial class LeaseEndpoints
                                     RecordRejection(task, RemoteDispatchRejection.QuotaEvidenceMissingCode, quotaPlan.Reason);
                                     continue;
                                 }
-                                var key = CapabilityProtocol.ModelAcceptance(
-                                    quotaPlan.CliType, quotaPlan.Model!);
+                                // A card without a model waits for the provider itself.
+                                var key = string.IsNullOrWhiteSpace(quotaPlan.Model)
+                                    ? CapabilityProtocol.ProviderAuthentication(quotaPlan.CliType)
+                                    : CapabilityProtocol.ModelAcceptance(quotaPlan.CliType, quotaPlan.Model);
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
                                 RecordRejection(task,

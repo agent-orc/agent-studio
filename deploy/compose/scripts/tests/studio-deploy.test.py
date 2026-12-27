@@ -1,6 +1,7 @@
 """Exercise the CLI against read-only fixtures, without host access."""
 
 from contextlib import redirect_stdout, redirect_stderr
+import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -9,13 +10,16 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 from urllib.request import OpenerDirector
 
 
@@ -27,6 +31,7 @@ STEPS = [
     "Server switch", "Agent host install", "Catalog after the host install", "Review host rollout",
     "Catalog after the rollout",
 ]
+PREPARED_STEPS = [STEPS[index] for index in (0, 1, 2, 3, 6)]
 
 
 class DryRunFixture(unittest.TestCase):
@@ -107,6 +112,10 @@ class DeployDryRunTests(DryRunFixture):
     def test_red_verification(self):
         self.facts["verification"] = "red"
         self.refused("Full verification", "verification red", "--skip-kori")
+
+    def test_check_without_result_cannot_be_accepted(self):
+        self.facts["verification"] = "no-result"
+        self.refused("Full verification", "verification has no result", "--accept-red-verification", "exception")
 
     def test_no_switch_window(self):
         for state in ({"pushWait": {"taskKey": "AGT-1"}, "batches": []},
@@ -407,6 +416,11 @@ class StackComparisonTests(unittest.TestCase):
         self.assertIn("Introduced by this release:", message)
         self.assertIn("Older differences:", message)
         self.assertIn("see record", message)
+        missing = self.namespace["NOT_RETAINED"]
+        message = reporter.message(report + "\n" + missing)
+        self.assertLessEqual(len(message.encode("utf-16-le")), 1024)
+        self.assertIn("Older differences:", message)
+        self.assertTrue(message.endswith(missing))
 
     def test_standalone_command(self):
         config = self.stack / "config.json"
@@ -421,11 +435,12 @@ class StackComparisonTests(unittest.TestCase):
         self.assertNotIn(self.secret, stdout.getvalue())
 
 
-class ServerTransactionTests(unittest.TestCase):
+class ServerTransactionFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))
         cls.installation = namespace["Installation"]
+        cls.namespace = namespace["execute"].__globals__
         cls.refusal = namespace["Refusal"]
 
     def setUp(self):
@@ -455,6 +470,7 @@ class ServerTransactionTests(unittest.TestCase):
         driver.ids = {"api": "api-new", "web": "web-new", "engine": "engine-new"}
         driver.base_images = {"api": "api-old", "frontend": "web-old", "orchestrator-engine": "engine-old"}
         driver.outcome = "stopped-before-switch"
+        driver.web_root, driver.web_releases = None, []
         driver.assert_original = Mock()
         driver.check_candidate_images = Mock()
         driver.gate_is_quiet = Mock(return_value=True)
@@ -465,6 +481,8 @@ class ServerTransactionTests(unittest.TestCase):
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
 
+
+class ServerTransactionTests(ServerTransactionFixture):
     def assert_restored(self):
         for path, contents in self.original.items():
             self.assertEqual(path.read_bytes(), contents)
@@ -497,6 +515,989 @@ class ServerTransactionTests(unittest.TestCase):
         self.driver.up.assert_not_called()
         self.assertTrue(self.driver.pending.exists())
         self.assertEqual(self.driver.outcome, "partial")
+
+
+class RetainedWebAssetTests(ServerTransactionFixture):
+    """Files for open tabs across preflight, switch, way back and cleanup."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent
+        self.assets = self.root / "data/web-assets"
+        (self.assets / "files").mkdir(parents=True)
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        self.volumes = [
+            {"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile", "read_only": True},
+            {"type": "bind", "source": str(self.assets / "files"), "target": "/srv/retained", "read_only": True}]
+        self.driver.studio = {"images": {"api": "repo/api"}, "preflight": "preflight"}
+        self.driver.compose = Mock(side_effect=lambda *_args, **_kwargs: json.dumps({"services": {
+            "api": {"image": "repo/api:old"}, "frontend": {"volumes": self.volumes}}}))
+        self.driver.observe_switch = Mock()
+        self.bundles = {version: {f"chunk-AAAAAAA{version.upper()}.js": version, "media/font-SHAREDAA.woff2": "font",
+                                  "index.html": version, "ngsw.json": version, "favicon.ico": version}
+                        for version in "abcd"}
+
+        def docker(argv, **_kwargs):
+            if argv[1] == "create":
+                return argv[-1]
+            self.assertEqual(argv[1], "cp")
+            for name, content in self.bundles[argv[2].split(":")[1][0]].items():
+                target = Path(argv[3]) / name
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(content)
+            return ""
+
+        shared = self.namespace["stage_web_assets"].__globals__
+        for patcher in (patch.dict(shared, run=docker), patch.object(shared["subprocess"], "run"),
+                        patch.dict(self.namespace, run=Mock(return_value="healthy"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def files(self):
+        root = self.assets / "files"
+        return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+    def expected(self, versions):
+        return {f"chunk-AAAAAAA{version.upper()}.js" for version in versions} | {"media/font-SHAREDAA.woff2"}
+
+    def prepare(self, live, target):
+        self.driver.base_images["frontend"] = "sha256:" + live * 64
+        self.driver.ids["web"] = "sha256:" + target * 64
+        return self.driver.preflight()
+
+    def deploy(self, live, target):
+        self.assertIsNone(self.prepare(live, target))
+        self.driver.override()
+        return self.driver.switch()
+
+    def test_third_version_removes_the_files_of_the_first(self):
+        self.assertIsNone(self.deploy("a", "b"))
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.assertIsNone(self.prepare("b", "c"))
+        # The running frontend serves this directory, so nothing disappears before the switch.
+        self.assertEqual(self.files(), self.expected("abc"))
+        self.driver.override()
+        self.driver.switch()
+        self.assertEqual(self.files(), self.expected("bc"))
+        self.assertEqual({path.stem[0] for path in (self.assets / "releases").glob("*.json")}, {"b", "c"})
+
+    def test_files_are_complete_before_compose_replaces_a_container(self):
+        def observe(_ready):
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.assertEqual(len(list((self.assets / "releases").glob("*.json"))), 2)
+            self.assertEqual((self.assets / "files/media").stat().st_mode & 0o777, 0o755)
+
+        self.driver.observe_switch.side_effect = observe
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        self.deploy("a", "b")
+        self.driver.observe_switch.assert_called_once()
+
+    def test_way_back_serves_the_version_taken_back(self):
+        self.driver.observe_switch.side_effect = self.refusal("API health timed out")
+        with self.assertRaisesRegex(self.refusal, "API health timed out"):
+            self.deploy("a", "b")
+        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.driver.observe_switch.side_effect = None
+        self.deploy("a", "c")
+        self.assertEqual(self.files(), self.expected("ac"))
+
+    def test_different_content_stops_before_the_switch(self):
+        self.deploy("a", "b")
+        self.bundles["c"]["chunk-AAAAAAAB.js"] = "other content"
+        with self.assertRaisesRegex(self.refusal, "not switched.*chunk-AAAAAAAB.js"):
+            self.prepare("b", "c")
+        self.assertEqual((self.assets / "files/chunk-AAAAAAAB.js").read_text(), "b")
+        self.assertFalse(self.driver.pending.exists())
+        self.driver.observe_switch.assert_called_once()
+
+    def test_stop_before_the_switch_keeps_both_earlier_versions(self):
+        self.deploy("a", "b")
+        self.prepare("b", "c")
+        self.prune()
+        self.assertEqual(self.files(), self.expected("ab"))
+
+    def test_missing_mount_is_reported_and_does_not_stop(self):
+        for volumes in (self.volumes[:1], [self.volumes[1]], [self.volumes[0], self.volumes[1] | {"read_only": False}]):
+            with self.subTest(volumes=volumes):
+                self.volumes = volumes
+                self.assertEqual(self.prepare("a", "b"), self.namespace["NOT_RETAINED"])
+                self.driver.override()
+                self.assertIsNone(self.driver.switch())
+                self.assertEqual(self.files(), set())
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        self.prepare("a", "b")
+        self.driver.override()
+        with (patch.dict(self.namespace, prune_web_releases=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("read-only", self.driver.switch())
+        self.assertFalse(self.driver.pending.exists())
+
+    def prune(self):
+        config = self.root / "config.json"
+        config.write_text(json.dumps({"studio": {"stack": str(self.driver.stack)}, "journalDirectory": str(self.root)}))
+        rendered = self.driver.compose()
+        stdout = io.StringIO()
+        with (patch.object(sys, "argv", ["studio-deploy", "--prune-web-assets", "--config", str(config)]),
+              patch.dict(self.namespace, run=Mock(return_value=rendered)), redirect_stdout(stdout)):
+            self.assertEqual(self.namespace["main"](), 0)
+        return stdout.getvalue()
+
+    def test_files_go_after_seven_days(self):
+        self.deploy("a", "b")
+        for days, versions in ((6.9, "ab"), (7.1, "")):
+            for path in (self.assets / "releases").glob("*.json"):
+                manifest = json.loads(path.read_text())
+                manifest["retainedAt"] = time.time() - days * 24 * 3600
+                path.write_text(json.dumps(manifest))
+            self.driver.pending.touch()
+            self.assertIn("unfinished", self.prune())
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.driver.pending.unlink()
+            self.assertIn("pruned", self.prune())
+            self.assertEqual(self.files(), self.expected(versions) if versions else set())
+        self.assertTrue((self.assets / "files").is_dir())
+
+    def test_cleanup_leaves_files_alone_during_a_deploy(self):
+        self.deploy("a", "b")
+        with (self.root / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("a deploy or preparation is running", self.prune())
+
+    def test_only_names_with_a_content_hash_count(self):
+        hashed = self.namespace["hashed_asset"]
+        for name in ("chunk-2ABCDEF7.js", "media/inter-ABCDEFGH.woff2", "catalogue/main-ABCDEFGH.js.map"):
+            self.assertTrue(hashed(name), name)
+        for name in ("index.html", "catalogue/index.html", "ngsw.json", "worker-basic.min.js", "icons/icon-512x512.png",
+                     "chunk-abcdefgh.js", "chunk-ABCDEFGH"):
+            self.assertFalse(hashed(name), name)
+
+
+class PreparedFixtureTests(DryRunFixture):
+    def test_fixture_run_writes_complete_result(self):
+        self.config["journalDirectory"] = str(self.root / "journal")
+        path = self.root / "config.json"
+        path.write_text(json.dumps(self.config))
+        result = subprocess.run([self.script, "--commit", self.facts["commit"], "--config", path, "--prepare-only"],
+                                text=True, capture_output=True, timeout=10, cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(entry.name for entry in (self.root / "journal").iterdir() if entry.is_file()), ["lock"])
+        prepared = json.loads(next((self.root / "journal").glob("prepare-*/prepared.json")).read_text())
+        assert_complete(self, prepared, self.facts["commit"], self.facts["fromCommit"])
+
+    def test_dry_run_plans_five_steps(self):
+        result = self.invoke("--dry-run", "--prepare-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([step["name"] for step in self.record(result)["steps"]], PREPARED_STEPS)
+
+    def test_red_verification_cannot_be_accepted(self):
+        result = self.invoke("--prepare-only", "--accept-red-verification", "exception")
+        self.assertEqual(result.returncode, 2)
+
+
+def assert_complete(case, prepared, commit, live):
+    case.assertEqual((prepared["outcome"], prepared["commit"], prepared["liveCommit"], prepared["workerCommit"]),
+                     ("prepared", commit, live, commit))
+    case.assertEqual(sorted(prepared["images"]), ["api", "engine", "web"])
+    for image in (*prepared["images"].values(), prepared["reviewImage"]):
+        case.assertTrue(image["ref"] and image["id"])
+    case.assertRegex(prepared["agentHostReleaseId"], r"^\d{8}T\d{6}Z-v0\.9\.5-" + commit[:9] + "$")
+    case.assertEqual(prepared["verification"], {"result": "green", "repeatedTests": []})
+    case.assertEqual([step["name"] for step in prepared["steps"]], PREPARED_STEPS)
+    for step in prepared["steps"]:
+        case.assertEqual(step["outcome"], "succeeded")
+        case.assertTrue(step["startedAtUtc"] and step["endedAtUtc"])
+    case.assertTrue(prepared["startedAtUtc"] and prepared["endedAtUtc"])
+
+
+# The fixture hosts are this machine: ssh runs the remote command here. A file
+# "lost" holds shell patterns, and each one drops the first matching connection.
+SSH_STUB = """#!/bin/sh
+while [ "$1" = -o ]; do shift 2; done
+[ "$1" != -- ] || shift
+host=$1; shift
+echo "ssh $host $*" >> "$STUB/calls"
+if [ -e "$STUB/down" ]; then echo "connect to $host: timed out" >&2; exit 255; fi
+for lost in "$STUB"/lost/*; do
+    [ -e "$lost" ] || continue
+    pattern=$(cat "$lost")
+    case "$*" in $pattern)
+        rm "$lost"
+        case "$lost" in *-after) sh -c "$*" >/dev/null 2>&1 ;; esac
+        echo "Connection reset" >&2; exit 255 ;;
+    esac
+done
+exec sh -c "$*"
+"""
+DOCKER_STUB = """#!/bin/sh
+echo "docker $*" >> "$STUB/calls"
+for last; do :; done
+image() { echo "$STUB/images/$(echo "${1#id-}" | tr '/:' '__')"; }
+release() {
+    mkdir -p "$STUB/tar/$1"; echo binary > "$STUB/tar/$1/$2"; tar -C "$STUB/tar" -cf - "$1"
+}
+case "$*" in
+    "info -f"*) echo "$STUB" ;;
+    compose*" ps -aq "*) echo "c-$last" ;;
+    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"},"frontend":{}}}' ;;
+    *"{{json .Config.Env}} c-api") echo '[]' ;;
+    *"{{json .Config.Env}} c-review") echo "[\\"RUNNER_RELEASE_ID=live\\",\\"RUNNER_RELEASE_COMMIT=$LIVE\\"]" ;;
+    *"{{.Image}} c-"*) echo live-image ;;
+    "image inspect"*"image.revision"*live-image) echo "$LIVE" ;;
+    "images -q --filter "*) file=$(image "${last#reference=}"); [ ! -e "$file" ] || cut -d' ' -f1 "$file" ;;
+    "image inspect -f {{.Id}} {{index"*) cat "$(image "$last")" ;;
+    "image inspect -f {{.Id}} "*) cut -d' ' -f1 "$(image "$last")" ;;
+    "image inspect -f {{index"*) cut -d' ' -f2 "$(image "$last")" ;;
+    "image rm "*) rm "$(image "$last")" ;;
+    "build "*)
+        while [ "$1" != --tag ]; do shift; done
+        [ "$last" != - ] || cat > /dev/null
+        echo "id-$2 $TARGET" > "$(image "$2")" ;;
+    create*) echo created ;;
+    "cp created:/app -") release app OrchestratorApi.dll ;;
+    "cp c-review:/opt/agent-host -") release agent-host agent-host.dll ;;
+    "rm created") ;;
+    *) echo "unexpected docker $*" >&2; exit 64 ;;
+esac
+"""
+DOTNET_STUB = """#!/bin/sh
+echo "dotnet $*" >> "$STUB/calls"
+[ "$1" = publish ] || exit 0
+for last; do :; done
+mkdir -p "$last"
+echo binary > "$last/OrchestratorApi.dll"; echo binary > "$last/agent-host.dll"
+printf '#!/bin/sh\\necho 0.9.5+sha.%s\\n' "$TARGET" > "$last/agent-host"; chmod 755 "$last/agent-host"
+"""
+SUDO_STUB = """#!/bin/sh
+echo "sudo $*" >> "$STUB/calls"
+[ "$2" != /usr/local/sbin/studio-deploy-approve ] || touch "$STUB/approvals/$(cat "$STUB/publish/$3/release-id").sha256"
+"""
+OLD, PREVIOUS, LIVE = "c" * 40, "b" * 40, "a" * 40
+
+
+class HostFixture(unittest.TestCase):
+    """Stub programs for the hosts, with real Git, tar and shell commands."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = root = Path(scratch.name)
+        for name in ("bin", "images", "lost", "approvals", "publish", "gate/releases", "source", "home",
+                     "runner/live-release"):
+            (root / name).mkdir(parents=True)
+        for name, body in (("ssh", SSH_STUB), ("docker", DOCKER_STUB), ("dotnet", DOTNET_STUB),
+                           ("sudo", SUDO_STUB), ("node", "#!/bin/sh\n")):
+            (root / "bin" / name).write_text(body)
+            (root / "bin" / name).chmod(0o755)
+        (root / "runner/live-release/COMMIT").write_text(LIVE + "\n")
+        (root / "runner/live-release/agent-host.dll").write_text("binary")
+        (root / "runner/current").symlink_to("live-release")
+        for name, body in (("VERSION", "0.9.5\n"), ("deploy/agy/agy-release.json", '{"version": "1.5.30"}'),
+                           ("deploy/agy/install-image-cli.sh", "true\n"), ("scripts/npm-frontend.sh", "true\n")):
+            path = root / "source" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+        subprocess.run(["git", "init", "-q", "--bare", root / "gate/source"], check=True)
+        # An installed copy holds only the files of the runbook's install command and no Git repository.
+        self.script = root / "opt/deploy/compose/scripts/studio-deploy"
+        self.script.parent.mkdir(parents=True)
+        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-verify.sh"):
+            shutil.copy2(SCRIPTS / name, self.script.parent)
+        for name in ("deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py"):
+            (root / "opt" / name).parent.mkdir(parents=True)
+            shutil.copy2(SCRIPTS.parents[2] / name, root / "opt" / name)
+        self.journal = root / "journal"
+        self.config = root / "config.json"
+        self.config.write_text(json.dumps({
+            "studioUrl": "https://studio.example.invalid", "project": "Studio", "journalDirectory": str(self.journal),
+            "studio": {
+                "hostname": os.uname().nodename, "stack": str(root), "engineStack": str(root / "home"),
+                "sourceRepository": str(root / "source"), "catalogDirectory": str(root / "catalog"),
+                "preflight": "/stack/preflight-start.sh", "buildStatusRoot": str(root / "status"),
+                "runnerBuildRoot": str(root / "publish"), "runnerApprovals": str(root / "approvals"),
+                "runnerCurrent": str(root / "runner/current"),
+                "images": {"api": "api", "web": "web", "engine": "engine"},
+            },
+            "gate": {"ssh": "gate-host", "studioSshHost": "gate-host", "sourceRepository": str(root / "gate/source"),
+                     "releases": str(root / "gate/releases")},
+            "review": {"ssh": "review-host", "stack": "/review", "runnerDirectory": "/opt/agent-host",
+                       "imageRepository": "review", "baseImage": "base@sha256:" + "0" * 64,
+                       "services": {"review": {"clientId": "client", "workRoot": "/work"}}},
+        }))
+        self.now = 1000.0
+        self.disk = SimpleNamespace(total=1000 * 10**9, free=500 * 10**9)
+        environment = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "STUB": str(root), "TARGET": self.commit,
+                       "LIVE": LIVE, "HOME": str(root / "home")}
+
+        real_sleep = time.sleep
+
+        def sleep(seconds):
+            # subprocess polls its children with shorter sleeps.
+            if seconds < 1:
+                real_sleep(seconds)
+            else:
+                self.now += seconds
+                self.while_waiting()
+                # The full check is a real process and needs real time between two reads.
+                real_sleep(0.05)
+
+        for replaced in (patch.dict(os.environ, environment), patch("time.sleep", side_effect=sleep),
+                         patch("time.monotonic", side_effect=lambda: self.now),
+                         patch("shutil.disk_usage", side_effect=lambda _path: self.disk)):
+            replaced.start()
+            self.addCleanup(replaced.stop)
+        self.addCleanup(os.umask, os.umask(0o077))
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+
+    def while_waiting(self):
+        """Tests replace this to change a host while the chain waits."""
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.root / "source", *args], check=True, text=True,
+                              capture_output=True).stdout.strip()
+
+    def prepare(self):
+        stderr = io.StringIO()
+        with (patch.object(sys, "argv", [str(self.script), "--commit", self.commit, "--config", str(self.config),
+                                        "--prepare-only"]),
+              redirect_stdout(io.StringIO()), redirect_stderr(stderr)):
+            with self.assertRaises(SystemExit) as exited:
+                runpy.run_path(str(self.script), run_name="__main__")
+        results = sorted(self.journal.glob("prepare-*/prepared.json"), key=lambda path: path.stat().st_mtime_ns)
+        return exited.exception.code, json.loads(results[-1].read_text()), stderr.getvalue()
+
+    def calls(self):
+        return (self.root / "calls").read_text().splitlines()
+
+
+class PreparationTests(HostFixture):
+    """Run the real preparation."""
+
+    def test_prepares_without_touching_a_running_container(self):
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        assert_complete(self, prepared, self.commit, LIVE)
+        self.assertIn("Open tabs lose their files at this switch", prepared["steps"][-1]["note"])
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertEqual(list(self.journal.glob("*/deploy-record.json")), [])
+        changes = [call for call in self.calls() if "docker" in call
+                   and {"up", "restart", "stop", "start", "kill"} & set(call.split())]
+        self.assertEqual(changes, [])
+        worker = self.root / "gate/releases" / self.commit
+        self.assertEqual((worker / "backend/COMMIT").read_text().strip(), self.commit)
+        for status in (worker / "build.status", *(self.root / "status" / self.commit / f"{name}.status"
+                                                  for name in ("images", "runner"))):
+            self.assertEqual(status.read_text().strip(), "green")
+        rows = json.loads((self.root / "catalog/catalog.json").read_text())
+        self.assertEqual({row["role"] for row in rows if row["revision"] == self.commit}, {"studio", "gate"})
+        # Images and releases must stay readable for the users of the containers.
+        self.assertEqual((self.root / "publish" / self.commit / "agent-host.dll").stat().st_mode & 0o777, 0o644)
+
+    def test_second_preparation_reuses_the_builds(self):
+        self.assertEqual(self.prepare()[0], 0)
+        (self.root / "calls").unlink()
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        assert_complete(self, prepared, self.commit, LIVE)
+        self.assertEqual([call for call in self.calls() if call.startswith(("docker build --file", "dotnet publish"))], [])
+
+    def test_one_lost_connection_is_repeated(self):
+        lost = {"read": "docker images -q *", "ref": "git-receive-pack *", "archive": "docker cp *",
+                "copy": "*tar -xf*", "promote-after": "*OrchestratorApi.dll*mv*", "build-after": "*docker build *",
+                "status": "cat */build.status"}
+        for name, pattern in lost.items():
+            (self.root / "lost" / name).write_text(pattern)
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        assert_complete(self, prepared, self.commit, LIVE)
+        self.assertEqual(list((self.root / "lost").iterdir()), [])
+        self.assertEqual(stderr.count("did not answer, trying again"), len(lost))
+        # The first review build finished although its answer was lost.
+        self.assertEqual(len([call for call in self.calls() if call.startswith("docker build --tag review:")]), 1)
+
+    def test_host_down_ends_after_ten_minutes_with_its_name(self):
+        (self.root / "down").touch()
+        started = self.now
+        code, prepared, stderr = self.prepare()
+        self.assertEqual((code, prepared["outcome"]), (1, "failed"))
+        self.assertIn("gate-host did not answer for 10 minutes", prepared["steps"][-1]["note"])
+        self.assertIn("gate-host did not answer for 10 minutes", stderr)
+        self.assertEqual(self.now - started, 600)
+
+    def test_remote_failure_is_not_repeated(self):
+        namespace = runpy.run_path(str(self.script))
+        with self.assertRaisesRegex(namespace["Refusal"], "exited 3"):
+            namespace["repeat"]("gate-host", lambda: namespace["run"](namespace["ssh"]("gate-host", "sh", "-c", "exit 3")))
+        self.assertEqual(self.now, 1000.0)
+
+    def test_low_disk_space_stops_before_the_builds(self):
+        for free, total in ((19 * 10**9, 100 * 10**9), (140 * 10**9, 1000 * 10**9)):
+            with self.subTest(free=free):
+                self.disk = SimpleNamespace(total=total, free=free)
+                code, prepared, _ = self.prepare()
+                self.assertEqual((code, prepared["outcome"]), (1, "failed"))
+                self.assertIn("the builds need 20 GB and 15 %", prepared["steps"][-1]["note"])
+                self.assertFalse(any("build" in call.split() or "publish" in call.split() for call in self.calls()))
+
+    def test_failed_build_is_red_and_can_be_repeated(self):
+        dotnet = self.root / "bin/dotnet"
+        dotnet.write_text("#!/bin/sh\nexit 1\n")
+        code, prepared, _ = self.prepare()
+        self.assertEqual((code, prepared["steps"][-1]["name"]), (1, "Builds"))
+        self.assertEqual((self.root / "status" / self.commit / "runner.status").read_text(), "red\n")
+        dotnet.write_text(DOTNET_STUB)
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        assert_complete(self, prepared, self.commit, LIVE)
+
+    def old_artifacts(self, commit, *, owned=True):
+        """Files that an older attempt left for a commit."""
+        paths = [self.root / "images" / f"api_{commit}", self.root / "publish" / commit,
+                 self.root / "gate/releases" / commit]
+        paths[0].write_text(f"id {commit}\n")
+        for path in paths[1:]:
+            path.mkdir()
+        if owned:
+            (self.journal / "artifacts").mkdir(parents=True, exist_ok=True)
+            (self.journal / "artifacts" / f"{commit}.json").write_text(json.dumps(
+                [["image", f"api:{commit}"], ["runner", None], ["worker", None], ["ref", None]]))
+        return paths
+
+    def test_cleanup_keeps_live_previous_and_foreign_artifacts(self):
+        old = self.old_artifacts(OLD)
+        kept = [*self.old_artifacts(LIVE), *self.old_artifacts(PREVIOUS), *self.old_artifacts("d" * 40, owned=False)]
+        self.assertEqual(self.prepare()[0], 0)
+        self.assertTrue(all(path.exists() for path in old), "without a deploy record the previous version is unknown")
+        record = self.journal / "deploy-1/deploy-record.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"toCommit": LIVE, "fromCommit": PREVIOUS, "startedAtUtc": "2026-12-20T00:00:00Z",
+                                      "steps": [{"name": "Server switch", "outcome": "succeeded"}]}))
+        code, _, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual([path for path in old if path.exists()], [])
+        self.assertEqual([path for path in kept if not path.exists()], [])
+        self.assertTrue((self.root / "publish" / self.commit).exists())
+        self.assertFalse((self.journal / "artifacts" / f"{OLD}.json").exists())
+
+    def test_switch_reuses_the_prepared_attempt(self):
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        namespace = runpy.run_path(str(self.script))["execute"].__globals__
+        namespace["SOURCE"] = self.root / "source"
+        with patch.dict(os.environ, {"STUDIO_DEPLOY_TOKEN": "fixture"}):
+            driver = namespace["Installation"](json.loads(self.config.read_text()), self.commit, False)
+        driver.use_prepared(prepared["id"])
+        (self.root / "calls").unlink()
+        driver.builds()
+        self.assertIn(prepared["id"], driver.verification(None))
+        self.assertIn(prepared["id"], driver.review_image())
+        self.assertEqual(driver.review_id, prepared["reviewImage"]["id"])
+        self.assertFalse(any("studio-deploy-check.py" in call or "build" in call.split() for call in self.calls()))
+        (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
+        with self.assertRaisesRegex(namespace["Refusal"], "the builds changed after"):
+            driver.builds()
+        with self.assertRaisesRegex(namespace["Refusal"], "needs the name"):
+            driver.use_prepared("../" + prepared["id"])
+
+    def test_missing_commit_is_fetched_after_a_lost_connection(self):
+        repository = self.root / "mirror"
+        subprocess.run(["git", "init", "-q", repository], check=True)
+        subprocess.run(["git", "-C", repository, "remote", "add", "origin", f"origin-host:{self.root / 'source'}"], check=True)
+        (self.root / "lost/fetch").write_text("git-upload-pack *")
+        namespace = runpy.run_path(str(self.script))
+        with patch.dict(os.environ, {"GIT_SSH_COMMAND": "ssh"}), redirect_stderr(io.StringIO()) as stderr:
+            namespace["fetch_commit"](repository, self.commit)
+            self.assertIn("origin-host did not answer, trying again", stderr.getvalue())
+            with self.assertRaisesRegex(namespace["Refusal"], "not our ref"):
+                namespace["fetch_commit"](repository, "e" * 40)
+        self.assertEqual(self.now, 1002.0)
+
+    def test_signal_ends_the_wait_for_builds(self):
+        namespace = runpy.run_path(str(self.script))
+        driver = namespace["Installation"].__new__(namespace["Installation"])
+        driver.studio, driver.commit = {"buildStatusRoot": str(self.root / "status")}, self.commit
+        driver.worker = self.root / "worker"
+        driver.gate_repeat = Mock(side_effect=namespace["Abort"]("deploy interrupted by signal 15"))
+        with self.assertRaisesRegex(namespace["Abort"], "signal 15"):
+            driver.check_builds()
+
+
+# Stands in for .NET and for the frontend scripts of the commit. STUB/plan.json maps a test to
+# the outcomes of its next runs, or a command to its next exit codes. Everything else passes.
+SUITES_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, sys, time
+from pathlib import Path
+from xml.sax.saxutils import quoteattr
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+with (stub / "calls").open("a") as calls: calls.write("suites " + " ".join(args) + "\\n")
+plan = json.loads((stub / "plan.json").read_text())
+def following(name, default):
+    planned = plan.get(name) or [default]
+    value = planned.pop(0)
+    (stub / "plan.json").write_text(json.dumps(plan))
+    return value
+while (stub / "hold").exists(): time.sleep(0.02)
+code = following(" ".join(args[:2]), 0)
+if code: sys.exit(code)
+def option(name): return args[args.index(name) + 1] if name in args else None
+report = os.environ.get("AGENT_STUDIO_GATE_VITEST_REPORT") if args[0] != "test" else option("--results-directory")
+if not report or "Tests" not in args[1] and args[1] != "test:ci": sys.exit(0)
+frontend = args[0] != "test"
+if not frontend and not args[1].startswith("backend.Tests/"): sys.exit(0)
+selected = option("--filter")
+names = ["opens (x) + y"] if frontend else ["Area.Unstable.One", "Area.Unstable.Two", "Area.Rows.All(n: 1)", "Area.Rows.All(n: 2)"]
+if frontend and selected: assert selected == "^opens\\\\ \\\\(x\\\\)\\\\ \\\\+\\\\ y$", selected
+if not frontend and "FullyQualifiedName=" in selected:
+    names = [name for name in names if name.split("(")[0] == selected.split("=")[-1].rstrip(")")]
+outcomes = {name: following(name, "Passed") for name in names}
+failed = "Failed" in outcomes.values()
+if frontend:
+    Path(report).write_text(json.dumps({"testResults": [{"name": str(Path("frontend/src/app/x.spec.ts").resolve()),
+        "status": "failed" if failed else "passed", "message": "", "assertionResults": [
+            {"fullName": name, "status": outcome.lower()} for name, outcome in outcomes.items()]}]}))
+else:
+    results = "".join(f'<UnitTestResult executionId="e{i}" testId="t{i}" testName={quoteattr(name)} duration="00:00:01" '
+                      f'outcome="{outcome}"/>' for i, (name, outcome) in enumerate(outcomes.items()))
+    units = "".join('<UnitTest id="t%d"><TestMethod className="%s" name="%s"/></UnitTest>'
+                    % (i, *name.split("(")[0].rsplit(".", 1)) for i, name in enumerate(names))
+    count = list(outcomes.values()).count("Failed")
+    (Path(report) / option("--logger").split("=")[1]).write_text(
+        '<TestRun><Times start="2026-12-27T10:00:00+00:00" finish="2026-12-27T10:00:01+00:00"/>'
+        f'<Results>{results}</Results><TestDefinitions>{units}</TestDefinitions>'
+        f'<ResultSummary outcome="{"Failed" if failed else "Completed"}"><Counters total="{len(names)}" '
+        f'passed="{len(names) - count}" failed="{count}"/></ResultSummary></TestRun>')
+sys.exit(1 if failed else 0)
+"""
+
+
+class FullCheckTests(HostFixture):
+    """Run the real check process on a simulated gate host."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("dotnet", "npm-suites"):
+            (self.root / "bin" / name).write_text(SUITES_STUB)
+            (self.root / "bin" / name).chmod(0o755)
+        (self.root / "source/scripts/npm-frontend.sh").write_text('exec npm-suites "$@"\n')
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "suites")
+        self.commit = self.git("rev-parse", "HEAD")
+        subprocess.run(["git", "-C", self.root / "source", "push", "-q", self.root / "gate/source", "HEAD:refs/heads/x"],
+                       check=True)
+        self.plan({})
+        (self.root / "calls").touch()
+        self.temporary = self.root / "tmp"
+        self.temporary.mkdir()
+        environment = patch.dict(os.environ, {"TMPDIR": str(self.temporary), "STUDIO_DEPLOY_TOKEN": "fixture"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.checks = self.root / "gate/releases/verification"
+        self.namespace = runpy.run_path(str(self.script))["execute"].__globals__
+        self.namespace["SOURCE"] = self.root / "source"
+        self.driver = self.namespace["Installation"](json.loads(self.config.read_text()), self.commit, False)
+        self.driver.previous = LIVE
+        self.driver.journal = self.journal
+        self.journal.mkdir()
+        self.addCleanup(self.end_check)
+
+    def end_check(self):
+        (self.root / "hold").unlink(missing_ok=True)
+        for lock in self.checks.glob("*/lock"):
+            subprocess.run(["flock", lock, "true"], check=True, timeout=30)
+
+    def plan(self, outcomes):
+        (self.root / "plan.json").write_text(json.dumps(outcomes))
+
+    def result(self, commit=None):
+        return json.loads((self.checks / (commit or self.commit) / "result.json").read_text())
+
+    def saved(self):
+        return json.loads((self.journal / "verification.json").read_text())
+
+    def verify(self, reason=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                return self.driver.verification(reason)
+            finally:
+                self.stdout, self.stderr = stdout.getvalue(), stderr.getvalue()
+
+    def refused(self, message, reason=None):
+        with self.assertRaisesRegex(self.namespace["Refusal"], message):
+            self.verify(reason)
+
+    def runs(self):
+        """Number of started checks."""
+        return self.suites("restore").count("suites restore agent-taskboard.sln")
+
+    def suites(self, text):
+        return [call for call in (self.root / "calls").read_text().splitlines()
+                if call.startswith("suites ") and text in call]
+
+    def live_result(self, commit=LIVE, tests=("Area.Unstable.One",)):
+        path = self.checks / LIVE / "result.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"commit": commit, "run": "live", "result": "green-after-repeat",
+                                    "failedTests": [{"test": test, "passes": 5} for test in tests]}))
+
+    def test_green_result_and_unchanged_test_selection(self):
+        self.assertIsNone(self.verify())
+        result = self.result()
+        self.assertEqual((result["result"], result["commit"], result["exitCode"], result["failedTests"]),
+                         ("green", self.commit, 0, []))
+        self.assertTrue(result["startedAtUtc"] <= result["endedAtUtc"])
+        self.assertEqual(Path(result["log"]).read_text(), (self.journal / "verification.log").read_text())
+        self.assertEqual(list(self.temporary.iterdir()), [], "the scratch directory is removed")
+        projects = ["backend.Tests/OrchestratorApi", "backend.Isolated.Tests/OrchestratorApi.Isolated",
+                    "runner.Tests/AgentRunner", "task-server.Tests/TaskServer", "orchestrator-engine.Tests/OrchestratorEngine"]
+        self.assertEqual([call.split(" --logger")[0] for call in self.suites("suites test ")],
+                         [f"suites test {project}.Tests.csproj --no-build --filter {selection}" for project in projects
+                          for selection in ("Category!=MachineBound", "FullyQualifiedName~.Architecture.|Category=Guard")])
+        self.assertEqual(self.suites("suites run "), ["suites run build", *["suites run test:ci"] * 3, "suites run lint"])
+
+    def test_result_is_read_after_five_minutes_without_a_connection(self):
+        (self.root / "hold").touch()
+
+        def while_waiting():
+            if not (self.root / "down").exists():
+                self.lost_at = self.now
+                (self.root / "down").touch()
+                (self.root / "hold").unlink()
+            elif self.now - self.lost_at >= 300:
+                (self.root / "down").unlink()
+                self.while_waiting = lambda: None
+
+        self.while_waiting = while_waiting
+        self.assertIsNone(self.verify())
+        self.assertGreaterEqual(self.now - self.lost_at, 300)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(self.stderr.count("did not answer, the check goes on"), 1)
+
+    def test_lost_start_does_not_start_twice(self):
+        (self.root / "lost/start-after").write_text("*studio-deploy-check.py*start*")
+        self.assertIsNone(self.verify())
+        self.assertEqual(list((self.root / "lost").iterdir()), [])
+        self.assertEqual(self.runs(), 1)
+
+    def test_one_test_passes_five_of_five(self):
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.assertIn("Area.Unstable.One (5 of 5)", self.verify())
+        self.assertEqual(self.result()["result"], "green-after-repeat")
+        self.assertEqual(self.result()["failedTests"], [
+            {"suite": "backend.Tests/OrchestratorApi.Tests.csproj", "test": "Area.Unstable.One",
+             "cases": ["Area.Unstable.One"], "passes": 5}])
+        self.assertEqual(self.saved()["repeatedTests"], ["Area.Unstable.One"])
+        repeated = self.suites("FullyQualifiedName=Area.Unstable.One")
+        self.assertEqual(len(repeated), 5)
+        self.assertIn("--no-build --filter (Category!=MachineBound)&(FullyQualifiedName=Area.Unstable.One)", repeated[0])
+        self.assertEqual(len(self.suites("suites build ")), 1, "the repetitions use the same build")
+        self.assertIn("No full check of the live version", self.stdout)
+
+    def test_one_test_passes_four_of_five(self):
+        self.plan({"Area.Unstable.One": ["Failed", "Passed", "Passed", "Failed"]})
+        self.refused(r"verification red: .*Area.Unstable.One \(4 of 5\)")
+        self.assertEqual((self.result()["result"], self.saved()["repeatedTests"]), ("red", ["Area.Unstable.One"]))
+        # The result of a commit stays. The manual chain can accept it without another full check.
+        self.assertIn("rerun evidence", self.verify("rerun evidence"))
+        self.assertEqual(self.runs(), 1)
+
+    def test_repetition_without_the_test_is_not_a_pass(self):
+        self.plan({"Area.Unstable.One": ["Failed", *["NotExecuted"] * 5]})
+        self.refused(r"0 of 5")
+
+    def test_frontend_test_is_repeated_in_its_order(self):
+        # It passes in the regular order and fails with the first shuffle seed.
+        self.plan({"opens (x) + y": ["Passed", "Failed"]})
+        self.assertIn("app/x.spec.ts > opens (x) + y (5 of 5)", self.verify())
+        self.assertEqual(self.result()["failedTests"][0]["suite"], "frontend shuffle seed 17")
+        self.assertEqual(len(self.suites("run test:ci -- --include app/x.spec.ts --filter ^opens")), 5)
+
+    def test_four_failed_tests_are_not_repeated(self):
+        self.plan({name: ["Failed"] for name in ("Area.Unstable.One", "Area.Unstable.Two", "Area.Rows.All(n: 1)",
+                                                 "Area.Rows.All(n: 2)")})
+        self.refused("verification red: 4 tests failed")
+        self.assertEqual(self.suites("FullyQualifiedName="), [])
+        self.assertEqual([test["cases"] for test in self.result()["failedTests"]][-1],
+                         ["Area.Rows.All(n: 1)", "Area.Rows.All(n: 2)"])
+
+    def test_failed_lint_build_and_guard_are_red(self):
+        guards = "test runner.Tests/AgentRunner.Tests.csproj"
+        for outcomes, name in (({"run lint": [1]}, "frontend lint"), ({"build agent-taskboard.sln": [1]}, ".NET build"),
+                               ({guards: [0, 1]}, "guards")):
+            with self.subTest(name=name):
+                self.plan({"opens (x) + y": ["Failed"], **outcomes})
+                shutil.rmtree(self.checks, ignore_errors=True)
+                self.refused(f"verification red: .*{name} failed")
+                self.assertEqual(self.suites("--include"), [])
+                if name == "guards":
+                    self.assertIn("exception", self.verify("exception"))
+                else:
+                    self.refused("verification red", "exception")
+
+    def test_suite_that_names_no_test_is_red(self):
+        self.plan({"test backend.Tests/OrchestratorApi.Tests.csproj": [1]})
+        self.refused("without a complete list of failed tests")
+
+    def test_same_test_in_the_live_version_is_red(self):
+        self.live_result()
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.refused("verification red: failed in the live version aaaaaaaaa too: Area.Unstable.One")
+        self.assertEqual((self.saved()["result"], self.saved()["repeatedTests"]), ("red", ["Area.Unstable.One"]))
+
+    def test_other_test_in_the_live_version_is_green(self):
+        self.live_result(tests=("Area.Unstable.Two",))
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.assertIn("green after repetition", self.verify())
+
+    def test_memory_end_gets_one_new_run(self):
+        backend = "test backend.Tests/OrchestratorApi.Tests.csproj"
+        self.plan({backend: [137]})
+        self.assertIsNone(self.verify())
+        self.assertEqual(self.runs(), 2)
+        self.assertIn("the memory ended during backend.Tests", self.stderr)
+        self.assertTrue((self.journal / "verification-rerun.log").exists())
+
+    def test_second_memory_end_stops_without_a_result(self):
+        # The guards use the same command, so every other exit code belongs to the suite.
+        self.plan({"test backend.Tests/OrchestratorApi.Tests.csproj": [137, 0, 137]})
+        self.refused("verification has no result: the memory ended", "exception")
+        self.assertEqual((self.result()["result"], self.saved()["result"], self.runs()), ("no-result", "no-result", 2))
+
+    def test_killed_check_gets_one_new_run(self):
+        (self.root / "hold").touch()
+
+        def while_waiting():
+            run = json.loads((self.checks / self.commit / "run.json").read_text())
+            if "group" in run:
+                self.while_waiting = lambda: None
+                pids = subprocess.run(["pgrep", "-f", f"studio-deploy-check.py run {self.checks / self.commit}"],
+                                      text=True, capture_output=True, check=True).stdout.split()
+                for pid in pids:
+                    os.kill(int(pid), signal.SIGKILL)
+                self.group = run["group"]
+                (self.root / "hold").unlink()
+
+        self.while_waiting = while_waiting
+        self.assertIsNone(self.verify())
+        self.assertIn("the check process ended without a result", self.stderr)
+        self.assertEqual(self.result()["result"], "green")
+        self.assertEqual(list(self.temporary.iterdir()), [], "the new run removes the scratch directory of the old one")
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(self.group, 0)
+
+    def test_gate_down_until_the_limit_has_no_result(self):
+        self.while_waiting = lambda: (self.root / "down").touch()
+        (self.root / "hold").touch()
+        started = self.now
+        self.refused("verification has no result: gate-host did not answer for 10 minutes")
+        self.assertIn("gate-host did not answer until the time limit", self.stderr)
+        self.assertEqual(self.now - started, 6300 + 600)
+
+    def test_time_limit_ends_the_check(self):
+        self.namespace["CHECK_SECONDS"] = 1
+        self.namespace["CHECK_MARGIN"] = 6000
+        (self.root / "hold").touch()
+        self.refused("the time limit of 0 minutes ended the check")
+        self.assertEqual(list(self.temporary.iterdir()), [])
+
+    def test_second_start_joins_the_running_check(self):
+        (self.root / "hold").touch()
+        directory = self.checks / self.commit
+        first = self.driver.start_check(directory, "first")
+        second = self.driver.start_check(directory, "second")
+        self.assertEqual((first["run"], second["run"], second["state"]), ("first", "first", "running"))
+        self.assertEqual([path.name for path in directory.glob("run-*")], ["run-first"])
+        (self.root / "hold").unlink()
+        self.assertIsNone(self.verify())
+        self.assertEqual((self.result()["run"], self.runs()), ("first", 1))
+
+    def test_result_of_another_commit_is_refused(self):
+        self.live_result(commit=PREVIOUS)
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.refused(f"result.json .* another commit than {LIVE}", "exception")
+        result = self.checks / self.commit / "result.json"
+        result.write_text(json.dumps({**self.result(), "commit": PREVIOUS, "result": "green"}))
+        self.refused(f"result.json .* another commit than {self.commit}", "exception")
+
+    def test_preparation_records_the_repeated_test(self):
+        (self.root / "bin/dotnet").write_text(
+            '#!/bin/sh\n[ "$1" != publish ] || exec "$STUB/bin/publish" "$@"\nexec npm-suites "$@"\n')
+        (self.root / "bin/publish").write_text(DOTNET_STUB)
+        (self.root / "bin/publish").chmod(0o755)
+        os.environ["TARGET"] = self.commit
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(prepared["verification"], {"result": "green-after-repeat", "repeatedTests": ["Area.Unstable.One"]})
+        self.assertIn("Area.Unstable.One", prepared["note"])
+        self.assertIn(["verification", None], json.loads((self.journal / "artifacts" / f"{self.commit}.json").read_text()))
+        # Another version became live after the preparation, and the same test failed there.
+        self.driver.use_prepared(prepared["id"])
+        self.assertIn("Area.Unstable.One", self.verify())
+        self.live_result()
+        self.driver.prepared["liveCommit"] = PREVIOUS
+        self.refused("verification red: failed in the live version")
+
+    def test_cleanup_keeps_a_running_check(self):
+        (self.root / "hold").touch()
+        directory = self.checks / self.commit
+        self.driver.start_check(directory, "first")
+        remove = self.namespace["Preparation"].remove
+        with self.assertRaises(self.namespace["Refusal"]):
+            remove(self.driver, "verification", None, self.commit)
+        self.assertTrue(directory.exists())
+        self.end_check()
+        remove(self.driver, "verification", None, self.commit)
+        self.assertFalse(directory.exists())
+
+
+class HttpRepeatTests(unittest.TestCase):
+    def setUp(self):
+        self.namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))
+        self.driver = self.namespace["Installation"].__new__(self.namespace["Installation"])
+        self.driver.origin, self.driver.token = "https://studio.example.invalid", "fixture"
+        self.driver.http = Mock()
+        self.now = 0.0
+
+        def sleep(seconds):
+            self.now += seconds
+
+        for replaced in (patch("time.sleep", side_effect=sleep), patch("time.monotonic", side_effect=lambda: self.now),
+                         redirect_stderr(io.StringIO())):
+            if hasattr(replaced, "start"):
+                replaced.start()
+                self.addCleanup(replaced.stop)
+            else:
+                replaced.__enter__()
+                self.addCleanup(replaced.__exit__, None, None, None)
+
+    def http_error(self, code):
+        error = HTTPError("https://studio.example.invalid", code, "fixture", {}, io.BytesIO())
+        self.addCleanup(error.close)
+        return error
+
+    def test_one_failed_read_is_repeated(self):
+        for failure in (URLError("reset"), TimeoutError("timed out"), self.http_error(502)):
+            with self.subTest(failure=failure):
+                self.driver.http.open = Mock(side_effect=[failure, io.StringIO('{"pushWait": null, "batches": []}')])
+                self.driver.config = {"project": "Studio"}
+                self.assertTrue(self.driver.gate_is_quiet())
+                self.assertEqual(self.driver.http.open.call_count, 2)
+
+    def test_refusal_and_change_are_not_repeated(self):
+        for failure, post in ((self.http_error(403), False), (URLError("reset"), True)):
+            with self.subTest(post=post):
+                self.driver.http.open = Mock(side_effect=failure)
+                with self.assertRaises(URLError):
+                    self.driver.api("/api/fixture", post=post)
+                self.assertEqual(self.driver.http.open.call_count, 1)
+
+    def test_ten_minutes_end_with_the_host(self):
+        self.driver.http.open = Mock(side_effect=URLError("unreachable"))
+        with self.assertRaisesRegex(self.namespace["Abort"], "studio.example.invalid did not answer for 10 minutes"):
+            self.driver.api("/api/fixture")
+        self.assertEqual(self.now, 600)
+
+
+class ApprovalHelperTests(unittest.TestCase):
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        # A caller-owned directory replaces the root-owned ancestors, which a test user cannot create.
+        self.root = Path(scratch.name).resolve()
+        self.publish = self.root / "builds" / self.COMMIT
+        self.approvals = self.root / "approvals"
+        self.publish.mkdir(parents=True, mode=0o755)
+        self.approvals.mkdir()
+        self.release = f"20261227T120000Z-v0.9.5-{self.COMMIT[:9]}"
+        for name, content in (("COMMIT", self.COMMIT), ("release-id", self.release), ("agent-host.dll", "binary")):
+            (self.publish / name).write_text(content + "\n")
+            (self.publish / name).chmod(0o644)
+        config = self.root / "config.json"
+        config.write_text(json.dumps({"studio": {"runnerBuildRoot": str(self.root / "builds"),
+                                                 "runnerApprovals": str(self.approvals)}}))
+        deployer = self.root / "agent-runner-deploy"
+        deployer.write_text(f"#!/bin/sh\necho \"$*\" >> {self.root}/calls\necho {'5' * 64}\n")
+        deployer.chmod(0o755)
+        self.cgroup = self.root / "cgroup"
+        self.enter(f"/system.slice/system-studio.slice/studio-deploy-prepare@{self.COMMIT}.service")
+        self.approver = runpy.run_path(str(SCRIPTS / "studio-deploy-approve"))["approve"]
+        self.namespace = self.approver.__globals__
+        self.protected = Mock()
+        self.namespace.update(CONFIG=config, DEPLOYER=str(deployer), CGROUP=self.cgroup, ROOT_UID=0)
+        self.real_protected, self.namespace["protected"] = self.namespace["protected"], self.protected
+        self.uid = os.getuid() or 1
+
+    def enter(self, path):
+        self.cgroup.write_text(f"0::{path}\n")
+
+    def approve(self, commit=None):
+        # Ancestors such as /tmp are writable for everybody. Only the build root is under test.
+        parents = {str(path) for path in self.root.parents} | {str(self.root)}
+        real = Path.lstat
+
+        def lstat(path):
+            info = real(path)
+            if str(path) in parents:
+                return SimpleNamespace(st_uid=0, st_mode=0o040755)
+            return SimpleNamespace(st_uid=self.uid if info.st_uid == os.getuid() else info.st_uid, st_mode=info.st_mode)
+
+        with patch.object(Path, "lstat", lstat):
+            return self.approver(commit or self.COMMIT, self.uid)
+
+    def test_approves_the_build_of_its_unit_once(self):
+        approval = self.approve()
+        self.assertEqual(approval.name, self.release + ".sha256")
+        self.assertEqual(approval.read_text(), "5" * 64 + "\n")
+        self.assertEqual((approval.stat().st_mode & 0o777, approval.stat().st_nlink), (0o644, 1))
+        self.assertEqual((self.root / "calls").read_text(), f"--release-digest {self.publish}\n")
+        self.assertEqual(self.approve(), approval)
+        approval.write_text("6" * 64 + "\n")
+        self.refused("approves other content")
+        self.assertEqual([call.args[0] for call in self.protected.call_args_list[:2]],
+                         [self.namespace["CONFIG"], self.approvals])
+
+    def refused(self, reason, commit=None):
+        with self.assertRaisesRegex(ValueError, reason):
+            self.approve(commit)
+
+    def test_refuses_every_other_caller(self):
+        for path in ("/user.slice/user-1000.slice/session-1.scope", "/system.slice/ssh.service",
+                     f"/user.slice/user@1000.service/app.slice/studio-deploy-prepare@{self.COMMIT}.service",
+                     f"/system.slice/studio-deploy-prepare@{'a' * 40}.service"):
+            with self.subTest(path=path):
+                self.enter(path)
+                self.refused("can approve its own build")
+        self.assertEqual(list(self.approvals.iterdir()), [])
+
+    def test_refuses_a_foreign_release(self):
+        cases = (
+            ("another commit", lambda: (self.publish / "COMMIT").write_text("a" * 40)),
+            ("does not name this commit", lambda: (self.publish / "release-id").write_text("../x")),
+            ("another account", lambda: (self.publish / "agent-host.dll").chmod(0o666)),
+            ("not a file or directory", lambda: (self.publish / "link").symlink_to("/etc/passwd")),
+        )
+        for reason, change in cases:
+            with self.subTest(reason=reason):
+                self.setUp()
+                change()
+                self.refused(reason)
+                self.assertEqual(list(self.approvals.iterdir()), [])
+        self.refused("full lowercase commit", commit="../etc")
+
+    def test_configuration_must_belong_to_root(self):
+        self.namespace["ROOT_UID"] = os.getuid() + 1
+        with self.assertRaisesRegex(ValueError, "must belong to root"):
+            self.real_protected(self.namespace["CONFIG"])
 
 
 if __name__ == "__main__":

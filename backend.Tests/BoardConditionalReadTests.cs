@@ -9,6 +9,7 @@ using AgentStudio.Tasks;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -787,6 +788,14 @@ public sealed class BoardConditionalReadMachineBoundTests : IDisposable
                         wrapIndexScan(scanner.ScanAllJobsRaw));
                 }));
             }
+            // Test hosts start no product worker unless a test asks for it
+            // (AGT-3862); the quiescence wait needs the Git state index and the
+            // continue request needs the project's runner.
+            b.ConfigureTestServices(services =>
+            {
+                services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
+                services.AddHostedService(provider => provider.GetRequiredService<TaskRunnerService>());
+            });
             b.UseEnvironment("Test");
             b.ConfigureAppConfiguration((_, cfg) =>
             {
@@ -826,6 +835,7 @@ public sealed class BoardConditionalReadMachineBoundTests : IDisposable
     /// </summary>
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task DirtyIndex_BoardReadsServeThePublishedSnapshot_WithoutRunningOrAwaitingTheRefresh()
     {
         Seed("t-1", "First task", TaskStates.Ready);
@@ -921,15 +931,19 @@ public sealed class BoardConditionalReadMachineBoundTests : IDisposable
                 new { prompt = "Continue this task after review." }).WaitAsync(TimeSpan.FromSeconds(30)))
             {
                 Assert.False(writes.IsCompleted, "The burst finished before the continue operation.");
-                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                Assert.True(response.StatusCode == HttpStatusCode.Accepted,
+                    $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
             }
             release.Reset();
             scanEntered.Reset();
             continueFinished.Set();
             Assert.True(identityWriteEntered.Wait(TimeSpan.FromSeconds(10)),
                 "The burst did not reach identity persistence.");
+            // No product worker reads the index in this host (AGT-3862), so the
+            // test starts the refresh that the reads below must not wait for.
+            _ = factory.Services.GetRequiredService<TaskIndexCache>().QueueReconciliation();
             Assert.True(scanEntered.Wait(TimeSpan.FromSeconds(10)),
-                "The burst did not start the held index refresh.");
+                "The held index refresh did not start.");
             Assert.False(writes.IsCompleted, "The identity writer did not remain held.");
 
             RequestFlow.Value = "board-request";
@@ -991,6 +1005,7 @@ public sealed class BoardConditionalReadMachineBoundTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task LeasedBoardRead_DoesNotWaitForIdentityPersistence()
     {
         Seed("t-1", "Leased task", TaskStates.Progress);

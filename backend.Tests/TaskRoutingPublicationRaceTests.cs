@@ -160,7 +160,8 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         var fixture = CreateFixture("""
             {"id":"routing","title":"Routing","state":"2-ready","order":10,
              "agent":"claude","cliType":"claude","model":"claude-opus-5-5","thinkingLevel":"high",
-             "modelExplicit":false,"pinMode":"hard","sessionName":"previous"}
+             "modelExplicit":false,"pinMode":"hard","sessionName":"previous",
+             "remoteDispatchRejection":{"code":"host-capability-missing","capability":"model-acceptance:claude:claude-opus-5-5"}}
             """);
         var mutations = Mutations(fixture);
         var snapshot = Assert.IsType<CardRouteSnapshot>(mutations.PreviewCardRoute("routing", fixture.WatchPath));
@@ -168,6 +169,7 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         var next = mutations.WriteCardRoute("routing", fixture.WatchPath, request, "apply", Clock);
         Assert.Equal("applied", next.Status);
         Assert.Equal("codex", fixture.Scanner.FindJob("routing", fixture.WatchPath)?.CliType);
+        Assert.Null(fixture.Scanner.FindJob("routing", fixture.WatchPath)?.RemoteDispatchRejection);
         Assert.Equal(next, mutations.WriteCardRoute("routing", fixture.WatchPath, request, "apply", Clock));
         Assert.Equal("applied", mutations.WriteCardRoute("routing", fixture.WatchPath, request, "undo", Clock).Status);
         var restored = Assert.IsType<CardRouteSnapshot>(mutations.PreviewCardRoute("routing", fixture.WatchPath));

@@ -83,7 +83,8 @@ public interface IModelSelectionService
     ModelSelectionDecision Select(ModelSelectionCall call);
 
     bool IsOperatorSwitchActive(string? cliType);
-    bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false) => false;
+    /// <param name="cause">One of <see cref="ProviderCallCauses"/>, decided by <see cref="ProviderOutagePolicy"/>.</param>
+    bool RecordExecution(string? selectionId, string? provider, string cause) => false;
     void RecordCodingStart(string? selectionId, DateTime startedAt) { }
 }
 
@@ -164,17 +165,17 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (selectionId is not null) _ledger?.RecordCodingStart(selectionId, startedAt);
     }
 
-    public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)
+    public bool RecordExecution(string? selectionId, string? provider, string cause)
     {
-        var added = selectionId is not null && _ledger?.RecordExecution(selectionId, providerFailure) == true;
-        if ((added || selectionId is null) && !string.IsNullOrWhiteSpace(provider)) _health?.Observe(provider, providerFailure);
+        var added = selectionId is not null && _ledger?.RecordExecution(selectionId, cause) == true;
+        if ((added || selectionId is null) && !string.IsNullOrWhiteSpace(provider)) _health?.Observe(provider, cause);
         return added;
     }
 
     internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionLedger ledger, ModelRouteExecutionReport report)
     {
         var status = ledger.RecordTaskServerExecution(report, out var provider);
-        if (provider is not null) _health?.Observe(provider, report.ProviderFailure);
+        if (provider is not null) _health?.Observe(provider, report.EffectiveCause);
         return status;
     }
 

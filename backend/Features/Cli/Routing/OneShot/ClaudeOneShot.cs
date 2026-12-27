@@ -215,14 +215,16 @@ public sealed class ClaudeOneShot : ICliOneShot
         {
             capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
             var completedAt = DateTime.UtcNow;
-            var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
+            var timedOut = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested;
+            var reason = timedOut
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
                 : "cancelled";
             _logger.LogWarning("Claude one-shot {Reason} (source={Source}, job={Job})",
                 reason, request.Source ?? "(none)", request.JobId ?? "(none)");
             AgentStudio.Diagnostics.CliKillAudit.Trace(p, "ClaudeOneShot:201 timeout/cancel (entireProcessTree)");
             try { p?.Kill(entireProcessTree: true); } catch (Exception __ex) { SilentCatch.Note(__ex, "ClaudeOneShot: best-effort"); /* best-effort */ }
-            var fail = CliOneShotResult.SpawnFailure(reason, requestedAt, completedAt);
+            var fail = CliOneShotResult.SpawnFailure(reason, requestedAt, completedAt) with
+                { Cause = timedOut ? ProviderCallCauses.TimedOut : ProviderCallCauses.Stopped };
             RecordIfRequested(request, fail);
             return fail;
         }

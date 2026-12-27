@@ -6,10 +6,9 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
 using AgentStudio.Security;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -44,17 +43,13 @@ public sealed class RunnerCredentialRenewalEndToEndTests
                     ["AllowedHosts"] = "127.0.0.1",
                     ["TaskServer:BaseUrl"] = null,
                 });
-                builder.UseKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
                 builder.ConfigureTestServices(services =>
                 {
                     services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
                     services.AddSingleton<IStartupFilter>(new ClaimObserver(claimResponses.Writer));
                 });
             });
-            factory.UseKestrel(0);
-            factory.StartServer();
-            var server = factory.Services.GetRequiredService<IServer>();
-            var address = server.Features.Get<IServerAddressesFeature>()!.Addresses.Single(url => url.StartsWith("https://", StringComparison.Ordinal));
+            var address = factory.StartOnFreePort(listen => listen.UseHttps(certificate));
             var fingerprint = Convert.ToHexString(SHA256.HashData(certificate.RawData));
             using var http = new HttpClient(new HttpClientHandler
             {
@@ -142,7 +137,7 @@ public sealed class RunnerCredentialRenewalEndToEndTests
 
     private static Process StartAgent(string root, string address, string fingerprint, string runnerId, string tokenFile)
     {
-        var runnerAssembly = typeof(Runner::AgentRunner.RunnerOptions).Assembly.Location;
+        var runnerAssembly = BuiltProcessLauncher.FindBuilt(RepositoryRoot.Find(), "runner", "agent-host.dll");
         var start = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = root,

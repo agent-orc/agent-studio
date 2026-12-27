@@ -7,13 +7,18 @@ namespace AgentStudio.Tests.Architecture;
 /// <summary>
 /// Finds test methods that reach a known real process or listener boundary.
 /// Uses syntax to recognize boundaries and symbols to resolve types in test source.
-/// The walk covers local calls, named test helpers and fixture initialization.
+/// The member graph covers local calls, named test helpers and fixture initialization.
+/// Each member is scanned once; one backward walk from the boundaries answers for every test.
 /// </summary>
 internal static class MachineBoundProcessGuard
 {
+    // Binding member bodies dominates the run. The cap leaves cores for tests that run beside this one.
+    private static readonly int ScanParallelism = Math.Min(4, Environment.ProcessorCount);
+
     internal static string[] FindRoutineProcessTests(IReadOnlyList<(string Path, string Text)> sources)
     {
-        var trees = sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, path: source.Path)).ToArray();
+        var trees = sources.AsParallel().AsOrdered().WithDegreeOfParallelism(ScanParallelism)
+            .Select(source => CSharpSyntaxTree.ParseText(source.Text, path: source.Path)).ToArray();
         var assembly = typeof(MachineBoundProcessGuard).Assembly;
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
@@ -37,10 +42,17 @@ internal static class MachineBoundProcessGuard
             .Concat(type.Members.OfType<PropertyDeclarationSyntax>()
                 .Select(property => (property.Identifier.ValueText, Type: Name(property.Type))))
             .ToLookup(field => field.ValueText, field => field.Type, StringComparer.Ordinal));
-        return types.SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>()
+        var tests = types.SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>()
                 .Where(method => IsTest(method) && !IsMachineBound(type, method))
-                .Where(method => ReachesBoundary(type, method))
-                .Select(method => $"{names[type]}.{method.Identifier.ValueText}"))
+                .Select(method => (Type: type, Method: method)))
+            .ToArray();
+        var reaching = MembersReachingBoundary(tests.Select(test => test.Method)
+            .Concat(tests.Select(test => test.Type).Distinct().SelectMany(FixtureInitializers)));
+        // Fixture initializers belong to the running test, not to a method that another test calls.
+        var reachingFixtures = tests.Select(test => test.Type).Distinct()
+            .Where(type => FixtureInitializers(type).Any(reaching.Contains)).ToHashSet();
+        return tests.Where(test => reaching.Contains(test.Method) || reachingFixtures.Contains(test.Type))
+            .Select(test => $"{names[test.Type]}.{test.Method.Identifier.ValueText}")
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -49,104 +61,139 @@ internal static class MachineBoundProcessGuard
             => HasMachineBound(method.AttributeLists)
                 || hierarchies[type].Any(part => part is not InterfaceDeclarationSyntax && HasMachineBound(part.AttributeLists));
 
-        bool ReachesBoundary(TypeDeclarationSyntax type, MethodDeclarationSyntax test)
+        IEnumerable<MemberDeclarationSyntax> FixtureInitializers(TypeDeclarationSyntax type)
+            => hierarchies[type].SelectMany(part => initializers[part]);
+
+        HashSet<MemberDeclarationSyntax> MembersReachingBoundary(IEnumerable<MemberDeclarationSyntax> roots)
         {
-            var pending = new Stack<MemberDeclarationSyntax>(hierarchies[type].SelectMany(part => initializers[part]));
-            pending.Push(test);
-            var seen = new HashSet<MemberDeclarationSyntax>();
-            while (pending.TryPop(out var member))
+            var scanned = new HashSet<MemberDeclarationSyntax>();
+            var callers = new Dictionary<MemberDeclarationSyntax, List<MemberDeclarationSyntax>>();
+            var boundaries = new Stack<MemberDeclarationSyntax>();
+            var pending = roots.Where(scanned.Add).ToArray();
+            while (pending.Length > 0)
             {
-                if (!seen.Add(member) || member.Parent is not TypeDeclarationSyntax owner) continue;
-                var containingTypes = owner.AncestorsAndSelf().OfType<TypeDeclarationSyntax>()
-                    .SelectMany(part => hierarchies[part]).Distinct().ToArray();
-                var nodes = member.DescendantNodes().ToArray();
-                var invocations = nodes.OfType<InvocationExpressionSyntax>().ToArray();
-                if (invocations.Any(IsBoundaryCall)) return true;
-
-                var model = models[member.SyntaxTree];
-                var createdTypes = nodes.OfType<BaseObjectCreationExpressionSyntax>()
-                    .Select(creation => creation is ObjectCreationExpressionSyntax explicitCreation
-                        ? Name(explicitCreation.Type)
-                        : model.GetTypeInfo(creation).Type is { TypeKind: not TypeKind.Error } implicitType ? implicitType.Name : "")
-                    .ToArray();
-                if (createdTypes.Any(name => name is "Process" or "TcpListener" or "HttpListener")) return true;
-                foreach (var created in createdTypes.SelectMany(name => byName[name]))
+                // Scans only read the compilation, so the members of one round are independent.
+                var round = pending.AsParallel().WithDegreeOfParallelism(ScanParallelism)
+                    .Select(member => (Member: member, Targets: Targets(member))).ToArray();
+                foreach (var (member, targets) in round)
                 {
-                    foreach (var initializer in hierarchies[created].SelectMany(part => initializers[part])) pending.Push(initializer);
-                }
-
-                var localTypes = nodes.OfType<VariableDeclarationSyntax>()
-                    .SelectMany(declaration => declaration.Variables.Select(variable => (
-                        variable.Identifier.ValueText,
-                        Type: variable.Initializer?.Value is ObjectCreationExpressionSyntax creation
-                            ? Name(creation.Type) : Name(declaration.Type))))
-                    .Concat(nodes.OfType<ParameterSyntax>().Where(parameter => parameter.Type is not null)
-                        .Select(parameter => (parameter.Identifier.ValueText, Type: Name(parameter.Type!))))
-                    .ToLookup(local => local.ValueText, local => local.Type, StringComparer.Ordinal);
-                foreach (var reference in nodes.OfType<IdentifierNameSyntax>()
-                    .Where(reference => propertyNames.Contains(reference.Identifier.ValueText)))
-                {
-                    if (model.GetSymbolInfo(reference).Symbol?.OriginalDefinition is not IPropertySymbol property) continue;
-                    foreach (var declaration in property.DeclaringSyntaxReferences
-                        .Select(syntax => syntax.GetSyntax().AncestorsAndSelf().OfType<PropertyDeclarationSyntax>().FirstOrDefault())
-                        .OfType<PropertyDeclarationSyntax>())
-                        pending.Push(declaration);
-                }
-
-                foreach (var invocation in invocations)
-                {
-                    // The bound overload is exact and also covers helpers imported by using static.
-                    // A bound local function is already scanned with its containing member.
-                    var symbolInfo = model.GetSymbolInfo(invocation);
-                    var bound = (symbolInfo.Symbol is { } symbol ? [symbol] : symbolInfo.CandidateSymbols)
-                        .OfType<IMethodSymbol>()
-                        .Where(method => !method.IsAbstract)
-                        .SelectMany(method => method.OriginalDefinition.DeclaringSyntaxReferences)
-                        .Select(reference => reference.GetSyntax())
-                        .OfType<MethodDeclarationSyntax>()
-                        .ToArray();
-                    foreach (var helper in bound) pending.Push(helper);
-                    if (symbolInfo.Symbol is IMethodSymbol { IsAbstract: false } || bound.Length > 0) continue;
-
-                    var expression = invocation.Expression;
-                    var receiver = expression switch
+                    if (targets is null)
                     {
-                        MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
-                            => access.Expression,
-                        MemberBindingExpressionSyntax => invocation.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
-                            .FirstOrDefault(conditional => conditional.WhenNotNull.Span.Contains(invocation.Span))?.Expression,
-                        _ => null,
-                    };
-                    var candidates = receiver is null
-                        ? containingTypes
-                        : ReceiverTypes(receiver).SelectMany(part => hierarchies[part]);
-                    var name = Name(expression);
-                    foreach (var candidate in candidates.Distinct())
-                    foreach (var helper in methods[candidate][name])
-                        pending.Push(helper);
+                        boundaries.Push(member);
+                        continue;
+                    }
+                    foreach (var target in targets)
+                    {
+                        if (!callers.TryGetValue(target, out var sources)) callers[target] = sources = [];
+                        sources.Add(member);
+                    }
                 }
-
-                IEnumerable<TypeDeclarationSyntax> ReceiverTypes(ExpressionSyntax receiver)
-                {
-                    if (receiver is ObjectCreationExpressionSyntax creation)
-                        return byName[Name(creation.Type)];
-                    if (model.GetTypeInfo(receiver).Type is INamedTypeSymbol { TypeKind: not TypeKind.Error } receiverType
-                        && receiverType.DeclaringSyntaxReferences.Length > 0)
-                        return Declarations(receiverType);
-                    if (receiver is InvocationExpressionSyntax
-                        && models[receiver.SyntaxTree].GetTypeInfo(receiver).Type is INamedTypeSymbol
-                            { TypeKind: not TypeKind.Error } resultType)
-                        return Declarations(resultType);
-                    var name = Name(receiver);
-                    if (localTypes[name].Contains("var", StringComparer.Ordinal)
-                        && models[receiver.SyntaxTree].GetSymbolInfo(receiver).Symbol is ILocalSymbol
-                            { Type: INamedTypeSymbol { TypeKind: not TypeKind.Error } inferred })
-                        return Declarations(inferred);
-                    return localTypes[name].Concat(containingTypes.SelectMany(part => fields[part][name])).Append(name)
-                        .SelectMany(receiverType => byName[receiverType]);
-                }
+                pending = round.SelectMany(scan => scan.Targets ?? []).Where(scanned.Add).ToArray();
             }
-            return false;
+
+            var reaching = new HashSet<MemberDeclarationSyntax>();
+            while (boundaries.TryPop(out var member))
+            {
+                if (!reaching.Add(member) || !callers.TryGetValue(member, out var sources)) continue;
+                foreach (var source in sources) boundaries.Push(source);
+            }
+            return reaching;
+        }
+
+        // The members that one member leads to, or null when it holds a boundary itself.
+        HashSet<MemberDeclarationSyntax>? Targets(MemberDeclarationSyntax member)
+        {
+            var targets = new HashSet<MemberDeclarationSyntax>();
+            if (member.Parent is not TypeDeclarationSyntax owner) return targets;
+            var containingTypes = owner.AncestorsAndSelf().OfType<TypeDeclarationSyntax>()
+                .SelectMany(part => hierarchies[part]).Distinct().ToArray();
+            var nodes = member.DescendantNodes().ToArray();
+            var invocations = nodes.OfType<InvocationExpressionSyntax>().ToArray();
+            if (invocations.Any(IsBoundaryCall)) return null;
+
+            var model = models[member.SyntaxTree];
+            var createdTypes = nodes.OfType<BaseObjectCreationExpressionSyntax>()
+                .Select(creation => creation is ObjectCreationExpressionSyntax explicitCreation
+                    ? Name(explicitCreation.Type)
+                    : model.GetTypeInfo(creation).Type is { TypeKind: not TypeKind.Error } implicitType ? implicitType.Name : "")
+                .ToArray();
+            if (createdTypes.Any(name => name is "Process" or "TcpListener" or "HttpListener")) return null;
+            foreach (var created in createdTypes.SelectMany(name => byName[name]))
+            {
+                foreach (var initializer in hierarchies[created].SelectMany(part => initializers[part])) targets.Add(initializer);
+            }
+
+            var localTypes = nodes.OfType<VariableDeclarationSyntax>()
+                .SelectMany(declaration => declaration.Variables.Select(variable => (
+                    variable.Identifier.ValueText,
+                    Type: variable.Initializer?.Value is ObjectCreationExpressionSyntax creation
+                        ? Name(creation.Type) : Name(declaration.Type))))
+                .Concat(nodes.OfType<ParameterSyntax>().Where(parameter => parameter.Type is not null)
+                    .Select(parameter => (parameter.Identifier.ValueText, Type: Name(parameter.Type!))))
+                .ToLookup(local => local.ValueText, local => local.Type, StringComparer.Ordinal);
+            foreach (var reference in nodes.OfType<IdentifierNameSyntax>()
+                .Where(reference => propertyNames.Contains(reference.Identifier.ValueText)))
+            {
+                if (model.GetSymbolInfo(reference).Symbol?.OriginalDefinition is not IPropertySymbol property) continue;
+                foreach (var declaration in property.DeclaringSyntaxReferences
+                    .Select(syntax => syntax.GetSyntax().AncestorsAndSelf().OfType<PropertyDeclarationSyntax>().FirstOrDefault())
+                    .OfType<PropertyDeclarationSyntax>())
+                    targets.Add(declaration);
+            }
+
+            foreach (var invocation in invocations)
+            {
+                // The bound overload is exact and also covers helpers imported by using static.
+                // A bound local function is already scanned with its containing member.
+                var symbolInfo = model.GetSymbolInfo(invocation);
+                var bound = (symbolInfo.Symbol is { } symbol ? [symbol] : symbolInfo.CandidateSymbols)
+                    .OfType<IMethodSymbol>()
+                    .Where(method => !method.IsAbstract)
+                    .SelectMany(method => method.OriginalDefinition.DeclaringSyntaxReferences)
+                    .Select(reference => reference.GetSyntax())
+                    .OfType<MethodDeclarationSyntax>()
+                    .ToArray();
+                foreach (var helper in bound) targets.Add(helper);
+                if (symbolInfo.Symbol is IMethodSymbol { IsAbstract: false } || bound.Length > 0) continue;
+
+                var expression = invocation.Expression;
+                var receiver = expression switch
+                {
+                    MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
+                        => access.Expression,
+                    MemberBindingExpressionSyntax => invocation.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
+                        .FirstOrDefault(conditional => conditional.WhenNotNull.Span.Contains(invocation.Span))?.Expression,
+                    _ => null,
+                };
+                var candidates = receiver is null
+                    ? containingTypes
+                    : ReceiverTypes(receiver).SelectMany(part => hierarchies[part]);
+                var name = Name(expression);
+                foreach (var candidate in candidates.Distinct())
+                foreach (var helper in methods[candidate][name])
+                    targets.Add(helper);
+            }
+            return targets;
+
+            IEnumerable<TypeDeclarationSyntax> ReceiverTypes(ExpressionSyntax receiver)
+            {
+                if (receiver is ObjectCreationExpressionSyntax creation)
+                    return byName[Name(creation.Type)];
+                if (model.GetTypeInfo(receiver).Type is INamedTypeSymbol { TypeKind: not TypeKind.Error } receiverType
+                    && receiverType.DeclaringSyntaxReferences.Length > 0)
+                    return Declarations(receiverType);
+                if (receiver is InvocationExpressionSyntax
+                    && models[receiver.SyntaxTree].GetTypeInfo(receiver).Type is INamedTypeSymbol
+                        { TypeKind: not TypeKind.Error } resultType)
+                    return Declarations(resultType);
+                var name = Name(receiver);
+                if (localTypes[name].Contains("var", StringComparer.Ordinal)
+                    && models[receiver.SyntaxTree].GetSymbolInfo(receiver).Symbol is ILocalSymbol
+                        { Type: INamedTypeSymbol { TypeKind: not TypeKind.Error } inferred })
+                    return Declarations(inferred);
+                return localTypes[name].Concat(containingTypes.SelectMany(part => fields[part][name])).Append(name)
+                    .SelectMany(receiverType => byName[receiverType]);
+            }
         }
 
         IEnumerable<TypeDeclarationSyntax> Hierarchy(TypeDeclarationSyntax type)

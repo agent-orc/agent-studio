@@ -1,5 +1,8 @@
 :host { display: block; }
 
+/* A refused move lists one card per line. */
+.setting-row__error { white-space: pre-line; overflow-wrap: anywhere; }
+
 /* Destructive at rest: quiet red, the confirmation follows (DR-20). */
 .setting-row .studio-button.pws__delete {
   border-color: color-mix(in srgb, var(--studio-error) 45%, transparent);

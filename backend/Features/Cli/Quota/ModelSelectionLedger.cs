@@ -44,6 +44,8 @@ public sealed record ModelSelectionEvent
     public string? ExecutionId { get; init; }
     public string? ExecutionProvider { get; init; }
     public bool ProviderFailure { get; init; }
+    /// <summary>Why the execution ended, one of <see cref="ProviderCallCauses"/>. Null on entries written before it existed.</summary>
+    public string? Cause { get; init; }
     public bool NearbyResetWait { get; init; }
     public string? AdmissionOutcome { get; init; }
     public SelectionAccountQuota? AccountQuota { get; init; }
@@ -147,11 +149,11 @@ public sealed class ModelSelectionLedger
         }
     }
 
-    public bool RecordExecution(string selectionId, bool providerFailure = false)
+    public bool RecordExecution(string selectionId, string cause)
     {
         lock (_sync)
             return FindLaunchSelection(selectionId) is { ExecutorId: null } selected
-                && AppendExecution(selected, providerFailure);
+                && AppendExecution(selected, cause);
     }
 
     internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelRouteExecutionReport report, out string? provider)
@@ -177,10 +179,11 @@ public sealed class ModelSelectionLedger
 
             var existing = _events.FirstOrDefault(entry => entry.Id == ExecutionIdPrefix + selected.Id);
             if (existing is not null)
-                return existing.AttemptId == assignment.AttemptId && existing.ProviderFailure == report.ProviderFailure
+                return existing.AttemptId == assignment.AttemptId && (existing.Cause is null
+                        ? existing.ProviderFailure == report.ProviderFailure : existing.Cause == report.EffectiveCause)
                     ? ModelSelectionExecutionStatus.Duplicate : ModelSelectionExecutionStatus.Rejected;
 
-            if (!AppendExecution(selected with { AttemptId = assignment.AttemptId }, report.ProviderFailure))
+            if (!AppendExecution(selected with { AttemptId = assignment.AttemptId }, report.EffectiveCause))
                 return ModelSelectionExecutionStatus.Rejected;
             provider = selected.To.CliType;
             return ModelSelectionExecutionStatus.Recorded;
@@ -190,12 +193,13 @@ public sealed class ModelSelectionLedger
     private ModelSelectionEvent? FindLaunchSelection(string selectionId) =>
         _events.FirstOrDefault(entry => entry.Id == selectionId && entry.Kind is ("selected" or "switched" or "returned"));
 
-    private bool AppendExecution(ModelSelectionEvent selected, bool providerFailure) => Append(selected with
+    private bool AppendExecution(ModelSelectionEvent selected, string cause) => Append(selected with
     {
         Id = ExecutionIdPrefix + selected.Id, ExecutionId = selected.Id,
         From = selected.Kind == "returned" ? selected.To : selected.From,
         Kind = "executed", At = _time.GetUtcNow(), Count = 1,
-        ProviderFailure = providerFailure, ExecutionProvider = selected.To?.CliType,
+        ProviderFailure = ProviderOutagePolicy.IsOutage(cause), Cause = ProviderCallCauses.Normalize(cause),
+        ExecutionProvider = selected.To?.CliType,
         ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
     });
 

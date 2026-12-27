@@ -56,6 +56,12 @@
         (openTask)="openTask.emit($event)" />
     }
   </div>
+} @else if (activeRail() === 'improvements') {
+  <div class="project-area" data-testid="project-shell-panel-improvements" data-rail-key="improvements">
+    @defer (on immediate) {
+      <app-improvements-page [projectName]="projectName()" />
+    }
+  </div>
 } @else {
 <app-project-shell class="hub-shell"
   [projectName]="projectName()"

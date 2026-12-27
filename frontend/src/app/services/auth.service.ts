@@ -1,5 +1,5 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, Subject, firstValueFrom, map, tap } from 'rxjs';
 import { getPasskey, PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
 
@@ -104,17 +104,37 @@ function normalizeSession(response: AuthStatus | StandaloneAuthSession): AuthSta
 /** AGT-3668: the one sentence a Product session sees when it has no project. */
 export const PRODUCT_NO_PROJECT_MESSAGE = 'You have no project yet; ask a workspace owner to add you to one.';
 
-/** What the phone reader remembers per document on this device (AGT-5396). Signing out deletes it. */
+/** What the phone reader remembers per document on this device (AGT-5396). */
 export const MOBILE_READING_STORAGE_KEY = 'atp.studio.mobile.reading.v1';
+/** Answers to Dossier questions that are not sent yet. */
+export const DECISION_DRAFTS_STORAGE_KEY = 'atp.workbench-decision-drafts.v1';
+/** The person the two entries above belong to. */
+export const STORAGE_PERSON_KEY = 'atp.studio.person';
+
+/** Deletes what this browser keeps for one person in local storage (AGT-5399). The phone copy deletes itself. */
+export function deletePersonalStorage(): void {
+  for (const key of [MOBILE_READING_STORAGE_KEY, DECISION_DRAFTS_STORAGE_KEY, STORAGE_PERSON_KEY]) {
+    try { localStorage.removeItem(key); } catch { /* Storage blocked: nothing was kept. */ }
+  }
+}
+
+function refused(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && [401, 403, 404].includes(error.status);
+}
 
 /** Credential-free browser auth state shared with the 401 response interceptor. */
 @Injectable({ providedIn: 'root' })
 export class AuthSessionState {
   readonly stepUpRequired = new Subject<void>();
-  /** The person signed out; an expired session does not count. */
+  /** The person signed out, or another person signed in; an expired session does not count. */
   readonly signedOut = new Subject<void>();
   readonly status = signal<AuthStatus | null>(null);
   readonly loading = signal(true);
+  /** The server answered who is signed in, or refused to; a lost connection is no answer. */
+  readonly answered = signal(false);
+  private readonly restored = signal<AuthStatus | null>(null);
+  /** The status comes from the server, not from the copy on this device. */
+  readonly confirmed = computed(() => this.status() !== null && this.status() !== this.restored());
   /** One-time owner recovery code; memory only until the owner acknowledges custody. */
   readonly ownerRecoveryCode = signal<string | null>(null);
   readonly factorRecommendation = signal(false);
@@ -144,6 +164,13 @@ export class AuthSessionState {
     const user = this.status()?.authenticated ? this.status()?.user : null;
     return !!user && user.role !== 'owner' && (user.projects?.length ?? 0) === 0;
   });
+
+  /** AGT-5399: start with the session this device remembers until the server answers. */
+  restore(status: AuthStatus): void {
+    if (this.answered() || this.status() !== null) return;
+    this.restored.set(status);
+    this.status.set(status);
+  }
 
   expireNetworkedSession(): void {
     const status = this.status();
@@ -184,11 +211,10 @@ export class AuthService {
       next: status => {
         if (status.profile === 'networked') {
           this.authRoot = '/api/auth';
-          this.status.set(normalizeStatus(status));
-          this.loading.set(false);
+          this.settle(normalizeStatus(status));
         } else this.loadStandaloneStatus(status);
       },
-      error: () => this.loadStandaloneStatus(null),
+      error: error => this.loadStandaloneStatus(null, refused(error)),
     });
   }
 
@@ -197,14 +223,24 @@ export class AuthService {
     const url = this.status()?.standaloneTaskServer ? '/api/v1/studio/auth/status' : '/api/auth/status';
     return this.http.get<AuthStatus | StandaloneAuthStatus>(url).pipe(
       map(normalizeStatus),
-      tap(status => this.status.set(status)),
+      tap(status => this.settle(status)),
     );
   }
 
-  private loadStandaloneStatus(localStatus: AuthStatus | null): void {
+  private settle(status: AuthStatus | null): void {
+    this.session.answered.set(true);
+    this.status.set(status);
+    this.loading.set(false);
+  }
+
+  private loadStandaloneStatus(localStatus: AuthStatus | null, wasRefused = false): void {
     this.http.get<AuthStatus | StandaloneAuthStatus>('/api/v1/studio/auth/status').subscribe({
-      next: status => { this.status.set(normalizeStatus(status)); this.loading.set(false); },
-      error: () => { this.status.set(localStatus); this.loading.set(false); },
+      next: status => this.settle(normalizeStatus(status)),
+      error: error => {
+        if (localStatus || wasRefused || refused(error)) this.settle(localStatus);
+        // Nobody answered: a session restored from this device stays until somebody does.
+        else this.loading.set(false);
+      },
     });
   }
 
@@ -322,7 +358,7 @@ export class AuthService {
     return this.http.post<void>(`${this.authRoot}/logout`, {})
       .pipe(tap(() => {
         // Here and not in the phone view, so a sign-out on the desktop deletes it too.
-        try { localStorage.removeItem(MOBILE_READING_STORAGE_KEY); } catch { /* Storage blocked: nothing was kept. */ }
+        deletePersonalStorage();
         this.session.signedOut.next();
         this.session.expireNetworkedSession();
       }));

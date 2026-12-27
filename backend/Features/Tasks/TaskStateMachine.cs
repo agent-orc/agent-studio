@@ -111,6 +111,29 @@ public class TaskStateMachine
         }
     }
 
+    /// <summary>
+    /// The delivery chain's reason against an ordinary move of this card, or
+    /// null when the lane rule admits it. Reads only; <see cref="MoveJob"/>
+    /// decides again under the lane lock.
+    /// </summary>
+    internal string? DeliveryLaneRefusal(TaskInfo card, string targetState)
+    {
+        if (!_guardedDelivery || _integrationStatus is null || card.State == targetState) return null;
+        var status = ReadDeliveryStatus(_integrationStatus, card, targetState);
+        var admission = DeliveryLanePolicy.Decide(card.State, targetState,
+            AcceptanceIntegrationPolicy.IsIntegrationRequired(card), status?.Status);
+        return admission.Allowed ? null : DescribeRefusal(admission, status);
+    }
+
+    private static TaskIntegrationStatus? ReadDeliveryStatus(
+        TaskIntegrationStatusService integration, TaskInfo card, string targetState)
+        => targetState is TaskStates.Completed or TaskStates.Archive
+            ? integration.BuildForCompletion(card)
+            : integration.BuildLookup([card]).GetValueOrDefault(card.TaskKey);
+
+    private static string DescribeRefusal(DeliveryLaneDecision admission, TaskIntegrationStatus? status)
+        => $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.";
+
     /// <param name="cause">
     /// T2b: coarse trigger for the lane-change ledger row (the "ausloeser").
     /// One of <see cref="TimelineActors"/> (or <c>human:&lt;email&gt;</c>);
@@ -256,9 +279,7 @@ public class TaskStateMachine
             // Archive reads the card's own status in every lane: a queue-lane
             // card has no board projection, and the guard must still see
             // whether it ever delivered (AGT-4743).
-            var status = targetState is TaskStates.Completed or TaskStates.Archive
-                ? _integrationStatus.BuildForCompletion(recheck)
-                : _integrationStatus.BuildLookup([recheck]).GetValueOrDefault(recheck.TaskKey);
+            var status = ReadDeliveryStatus(_integrationStatus, recheck, targetState);
             var authorizedPark = operatorDecisionPark && cause == "engine-decision"
                 && authorityWrite is not null && expectedSourceState == TaskStates.AutoReview
                 && recheck.State == TaskStates.AutoReview && targetState == TaskStates.HumanReview;
@@ -274,8 +295,7 @@ public class TaskStateMachine
                     _scanner.InvalidateCache();
                     _scanner.PublishCoreFromKnownFolder(recheck.FolderPath);
                 }
-                return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,
-                    $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.");
+                return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, DescribeRefusal(admission, status));
             }
             if (targetState == TaskStates.Archive && !archiveOverride
                 && !DeliveryLanePolicy.IsNeverDelivered(recheck.State, status?.Status)

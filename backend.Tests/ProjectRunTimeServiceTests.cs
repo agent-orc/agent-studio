@@ -144,6 +144,7 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void Report_SevenDaysOfAFullStoreAnswersUnderTwoSeconds()
     {
         var (watch, _, store, _, service) = Setup();

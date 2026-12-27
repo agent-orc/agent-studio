@@ -158,7 +158,9 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                 parsed.Success && !tooLarge, tooLarge ? null : text,
                 tooLarge ? OneShotJobErrors.OutputByteLimit : parsed.ErrorMessage,
                 usage is null ? null : new(usage.InputTokens, usage.OutputTokens,
-                    usage.CacheReadTokens, usage.CacheCreationTokens, usage.Model, usage.ReasoningTokens));
+                    usage.CacheReadTokens, usage.CacheCreationTokens, usage.Model, usage.ReasoningTokens),
+                tooLarge ? ProviderCallCauses.OutputLimitReached : ProviderOutagePolicy.ForCall(parsed.Success, text,
+                    request.Cli, process.ExitCode, process.StdOut, process.StdErr));
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -169,11 +171,15 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         catch (OperationCanceledException)
         {
             completion = new(options.RunnerId, client.RunnerInstanceId, work.JobId, work.ClaimToken, false, null,
-                $"one-shot job timed out after {request.TimeoutSeconds} seconds", null);
+                $"one-shot job timed out after {request.TimeoutSeconds} seconds", null,
+                ProviderCallCauses.TimedOut);
         }
         catch (Exception ex)
         {
-            completion = new(options.RunnerId, client.RunnerInstanceId, work.JobId, work.ClaimToken, false, null, ex.Message, null);
+            completion = new(options.RunnerId, client.RunnerInstanceId, work.JobId, work.ClaimToken, false, null, ex.Message, null,
+                // Thrown by this host or the claim authority. The provider's own errors are in the process output.
+                ex.Message == OneShotJobErrors.RawOutputByteLimit
+                    ? ProviderCallCauses.OutputLimitReached : ProviderCallCauses.Unknown);
         }
         finally
         {

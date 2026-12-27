@@ -1,0 +1,5 @@
+<div class="run-line" role="status" data-testid="team-member-run-line">
+  @if (line(); as current) {
+    <sui-status-indicator [tone]="current.tone" [label]="current.label" [compact]="true" [wrap]="true" />
+  }
+</div>

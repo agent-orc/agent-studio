@@ -116,7 +116,7 @@ export function reconcileBatch(entries: readonly DecisionBatchEntry[], job: Deci
     if (result) {
       const outcome: DecisionBatchOutcome = result.status === 'moved' ? 'applied'
         : result.status === 'skipped' ? 'skipped' : 'failed';
-      return { ...entry, outcome, cause: outcome === 'applied' ? null : result.message || result.status };
+      return { ...entry, outcome, cause: result.message || (outcome === 'applied' ? null : result.status) };
     }
     if (job && (job.status === 'completed' || job.status === 'failed')) {
       return { ...entry, outcome: 'not-run', cause: job.message || 'The batch ended before this card ran.' };

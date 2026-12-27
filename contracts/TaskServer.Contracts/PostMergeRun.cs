@@ -19,6 +19,16 @@ public sealed record PostMergeRunRecord(
     public string? ExecutionHost { get; init; }
     public string? ExecutionPlane { get; init; }
     public IReadOnlyList<PostMergeTestVerdict>? TestVerdicts { get; init; }
+    /// <summary>
+    /// The evidence of every further red suite when a nightly suite failed beside another suite;
+    /// <see cref="Failure"/> keeps the first. Null otherwise and on older receipts.
+    /// </summary>
+    public IReadOnlyList<PostMergeFailureEvidence>? FurtherFailures { get; init; }
+
+    /// <summary>The evidence that belongs to a suite. Receipts with one failure use it for every test.</summary>
+    public PostMergeFailureEvidence? FailureFor(string? suiteId)
+        => FurtherFailures?.FirstOrDefault(failure => failure.SuiteId == suiteId) ?? Failure;
+
     /// <summary>RT-3: every focused run (repeat, control, bisect) and test-project build with its duration.</summary>
     public IReadOnlyList<PostMergeFocusedRun>? FocusedRuns { get; init; }
     /// <summary>RT-3 (RT-D10 B, fingerprint part): the test envelope the run's commands saw.</summary>
@@ -178,6 +188,9 @@ public sealed record PostMergeFailureEvidence(
 {
     /// <summary>RT-3: control and bisect evidence; null when no protocol ran or on older receipts.</summary>
     public PostMergeAttributionEvidence? Attribution { get; init; }
+
+    /// <summary>The red suite this evidence describes; null for a command outside the suites and on older receipts.</summary>
+    public string? SuiteId { get; init; }
 }
 
 public sealed record PostMergeProjectState(

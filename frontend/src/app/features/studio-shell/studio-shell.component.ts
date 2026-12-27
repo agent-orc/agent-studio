@@ -2,6 +2,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
+import { SUB_APPS, SubAppRouteService } from '../sub-apps';
 import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -102,7 +103,7 @@ import { sidebarCounts } from './services/sidebar-counts';
 import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
 import { PROJECT_SETTINGS_TOPICS } from '../../models/project-settings-topic.model';
-import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { resolveStudioNav, studioNavItem, studioNavStartTarget, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
@@ -248,6 +249,9 @@ export class StudioShellComponent {
   readonly chatToggle = output<void>();
   /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
   readonly phoneViewRequested = output<void>();
+  /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
+  readonly subAppList = SUB_APPS;
+  readonly subApps = inject(SubAppRouteService);
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 
@@ -832,8 +836,7 @@ export class StudioShellComponent {
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
     if (this.chatOpen()) this.chatPanel.setOpen(false);
-    const target = studioNavItem(id).views[0]?.target;
-    if (target) this.openNavTarget(target);
+    this.openNavTarget(studioNavStartTarget(id));
   }
 
   onAreaView(viewId: string): void {

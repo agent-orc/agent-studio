@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { MOBILE_MENU } from '../../../../kit/mobile-menu';
 import { MobileStateComponent } from '../../../../kit/mobile-state/mobile-state';
 import { mobileRoutePath } from '../../../../models/mobile-route';
+import { MobileConnectionService } from '../../../../services/mobile-connection.service';
 import { MobileRouteService } from '../../../../services/mobile-route.service';
 import {
   count, isRead, minutesLeft, readingKey, readingOverview, searchReading, type ReadingItem, type ReadingOverview, type ReadingSection,
@@ -20,7 +21,6 @@ const SECTION_ROWS = 6;
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './read-list.html',
   styleUrl: './read-list.scss',
-  host: { '(window:online)': 'store.refresh()' },
 })
 export class ReadListComponent {
   private readonly route = inject(MobileRouteService);
@@ -41,6 +41,9 @@ export class ReadListComponent {
   protected readonly key = readingKey;
 
   constructor() {
+    const connection = inject(MobileConnectionService);
+    connection.describe(this.store.pageState);
+    connection.onReturn(() => this.store.refresh());
     this.store.refresh();
   }
 

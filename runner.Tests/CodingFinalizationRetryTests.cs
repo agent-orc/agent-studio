@@ -46,7 +46,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue);
+        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample);
         var run = daemon.RunAsync(stop.Token);
 
         await WaitForLogAsync(
@@ -124,7 +124,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue);
+        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample);
         var run = daemon.RunAsync(stop.Token);
 
         await WaitForLogAsync(
@@ -183,7 +183,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         using (var firstClient = Client(server, options))
         using (var stopFirst = new CancellationTokenSource(TimeSpan.FromSeconds(90)))
         {
-            var firstDaemon = new RemoteRunnerDaemon(options, firstClient, logs.Enqueue);
+            var firstDaemon = new RemoteRunnerDaemon(options, firstClient, logs.Enqueue, IdleHost.Sample);
             var firstRun = firstDaemon.RunAsync(stopFirst.Token);
             await WaitForLogAsync(
                 logs,
@@ -212,7 +212,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
         using var replacementClient = Client(server, options);
         using var stopReplacement = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var replacement = new RemoteRunnerDaemon(options, replacementClient, logs.Enqueue);
+        var replacement = new RemoteRunnerDaemon(options, replacementClient, logs.Enqueue, IdleHost.Sample);
         var replacementRun = replacement.RunAsync(stopReplacement.Token);
 
         await WaitForLogAsync(
@@ -258,7 +258,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue);
+        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample);
         var run = daemon.RunAsync(stop.Token);
 
         await AwaitCompletionAsync(server, logs, TimeSpan.FromSeconds(45));
@@ -335,7 +335,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var run = new RemoteRunnerDaemon(options, client, logs.Enqueue).RunAsync(stop.Token);
+        var run = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample).RunAsync(stop.Token);
 
         await AwaitCompletionAsync(server, logs, TimeSpan.FromSeconds(45));
         await stop.CancelAsync();
@@ -381,7 +381,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         var logs = new ConcurrentQueue<string>();
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var run = new RemoteRunnerDaemon(options, client, logs.Enqueue).RunAsync(stop.Token);
+        var run = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample).RunAsync(stop.Token);
 
         await AwaitCompletionAsync(server, logs, TimeSpan.FromSeconds(60));
         await WaitForLogAsync(logs,

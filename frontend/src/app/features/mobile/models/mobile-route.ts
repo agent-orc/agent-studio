@@ -1,4 +1,4 @@
-import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
+import { decodeRoutePart, routePathOf, routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
 /** The four pages of the phone view, in the order of the navigation bar. */
 const MOBILE_PAGE_IDS = ['decide', 'read', 'team', 'now'] as const;
@@ -20,29 +20,19 @@ function isMobilePage(value: string | undefined): value is MobilePageId {
   return (MOBILE_PAGE_IDS as readonly string[]).includes(value ?? '');
 }
 
-function safeDecode(segment: string): string {
-  try { return decodeURIComponent(segment); } catch { return segment; }
-}
-
-/** Path of the hash route without its query, or null when the hash names no route. */
-function routePath(hash: string): string | null {
-  const route = routeSegmentOf(hash);
-  return route === null ? null : route.split('?', 1)[0];
-}
-
 /**
  * The phone route the hash names, or null when it names another surface.
  * `#/m` and an unknown page both resolve to the default page; the caller
  * rewrites the address to {@link mobileRoutePath} of the result.
  */
 export function parseMobileRoute(hash: string): MobileRoute | null {
-  const path = routePath(hash);
+  const path = routePathOf(hash);
   if (path === null) return null;
   const segments = path.split('/').filter(Boolean);
   if (segments[0] !== 'm') return null;
   const page = segments[1];
   if (!isMobilePage(page)) return { page: MOBILE_DEFAULT_PAGE, subPath: [] };
-  return { page, subPath: segments.slice(2).map(safeDecode) };
+  return { page, subPath: segments.slice(2).map(decodeRoutePart) };
 }
 
 /** The canonical route path of a phone route, `/m/<page>[/<segment>...]`. */
@@ -52,7 +42,7 @@ export function mobileRoutePath(route: MobileRoute): string {
 
 /** True when the hash's route path differs from the canonical path of the route it names. */
 export function needsCanonicalMobilePath(hash: string, route: MobileRoute): boolean {
-  return routePath(hash) !== mobileRoutePath(route);
+  return routePathOf(hash) !== mobileRoutePath(route);
 }
 
 /** Hash with the route segment replaced, keeping independent segments such as board filters. */

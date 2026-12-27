@@ -75,18 +75,26 @@ public static class BuiltProcessLauncher
         IReadOnlyDictionary<string, string?>? environment,
         params string[] arguments)
     {
+        return StartProcess(
+            "dotnet",
+            new[] { FindBuilt(repositoryRoot, projectDirectory, assemblyName) }.Concat(arguments).ToArray(),
+            workingDirectory,
+            environment);
+    }
+
+    /// <summary>
+    /// The component in its own build output. A copy beside a test assembly is
+    /// not runnable on its own: a test project with an ASP.NET framework reference
+    /// leaves out assemblies that the component must bring along.
+    /// </summary>
+    public static string FindBuilt(string repositoryRoot, string projectDirectory, string assemblyName)
+    {
         var candidates = BuiltAssemblyCandidates(repositoryRoot, projectDirectory, assemblyName);
-        var assembly = candidates.FirstOrDefault(File.Exists)
+        return candidates.FirstOrDefault(File.Exists)
             ?? throw new FileNotFoundException(
                 "Built component was not found. Build the solution before running this harness: "
                 + string.Join(" or ", candidates),
                 candidates[0]);
-
-        return StartProcess(
-            "dotnet",
-            new[] { assembly }.Concat(arguments).ToArray(),
-            workingDirectory,
-            environment);
     }
 
     /// <summary>

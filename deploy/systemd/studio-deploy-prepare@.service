@@ -1,0 +1,22 @@
+# Prepare one version of Agent Studio up to the point before the switch.
+# The instance is the full target commit. Install and rights:
+# docs/operations/setup/studio-deploy.md, "Prepare a version on the server".
+[Unit]
+Description=Prepare Agent Studio version %i without switching it
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=studio-deploy
+# The installed copy of the scripts prepares the target commit, never the target's own scripts.
+WorkingDirectory=/opt/agent-studio-deploy/current
+StateDirectory=agent-studio-deploy
+StateDirectoryMode=0700
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --prepare-only --commit %i --config /etc/agent-studio/studio-deploy.json
+# Three images, two publishes, the full check with one new run, and the review image, with their limits.
+TimeoutStartSec=10h
+TimeoutStopSec=2min
+# No sandbox options here. The preflight and the release approval go through sudo, and most
+# options turn on NoNewPrivileges for a normal user. A private mount namespace would hide
+# the preflight's overlay mounts from the Docker daemon.

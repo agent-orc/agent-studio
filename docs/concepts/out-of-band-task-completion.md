@@ -99,6 +99,10 @@ renamed:
    `concept`) need a proven commit; report-only modes (`planning`, `research`)
    deliver a document rather than commits and carry no claim to prove. An
    unproven claim short-circuits into §3.1 and none of the steps below run.
+   A completion that carries no claim is then checked against the guarded
+   delivery chain (AGT-2920): if the card's own delivery may not enter the target
+   lane, for example an unintegrated coding card into Human Review, the request
+   ends as `MoveConflict` with the reason and the card stays unchanged.
 
 1. **`results/deliverables.md`** — the canonical narrative: date, source, the
    summary, a bullet list of delivered artifacts (paths/URLs + notes), and a
@@ -137,7 +141,7 @@ renamed:
 **Status → HTTP mapping**: `Success` → `200` with `{ jobId, targetState, source,
 evidenceCommitSha }`; `NotFound` → `404`; `InvalidRequest` (missing summary /
 unknown `targetState`) → `400`; `MoveConflict` (target folder exists / directory
-locked) → `409`; `UnverifiedDelivery` → `409` (see §3.1); `NoDelivery` (attempt
+locked / the delivery chain refuses the lane, see step 0) → `409`; `UnverifiedDelivery` → `409` (see §3.1); `NoDelivery` (attempt
 base equals result) → `409`; everything else → `500`. The canonical writes
 (status / deliverables / `task.json`) are treated as
 fatal on hard failure so the caller is never told a half-reconciled card is done;

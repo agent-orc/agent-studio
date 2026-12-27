@@ -12,6 +12,8 @@ import { formatDateTimeUtc } from '../../../../../services/format.util';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
 import { resolveProtocolImageSrc } from '../protocol-image-resolver';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { IconName } from '../../../../../models/icon-name';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 
 const SEVERITY_TONES: Readonly<Record<ReviewEvidenceSeverity, StatusTone>> = {
   high: 'danger',
@@ -54,7 +56,7 @@ const IMAGE_REF_RE = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
   selector: 'app-review-evidence-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, StatusIndicatorComponent],
   templateUrl: './review-evidence-panel.component.html',
   styleUrl: './review-evidence-panel.component.scss',
 })
@@ -119,19 +121,20 @@ export class ReviewEvidencePanelComponent {
   }
 
   /**
-   * A type-specific glyph for a non-image reference so the leading icon
+   * A type-specific icon for a non-image reference (null: the 〈〉 of source
+   * code) so the leading icon
    * actually distinguishes markdown / json / log / config from a plain
    * file, instead of the old generic paperclip/page glyph.
    */
-  refIcon(ref: string): string {
+  refIcon(ref: string): IconName | null {
     const p = (ref ?? '').trim().toLowerCase();
-    if (/\.(md|markdown)$/.test(p)) return '📝';
-    if (/\.jsonl?$/.test(p)) return '🧾';
-    if (/\.(log|txt|out|err)$/.test(p)) return '📋';
-    if (/\.(ya?ml|toml|ini|env|cfg|conf)$/.test(p)) return '⚙️';
-    if (/\.(csv|tsv)$/.test(p)) return '📊';
-    if (/\.(cs|ts|js|py|go|rs|java|rb|cpp|c|h|scss|css|html)(:\d+)?$/.test(p)) return '〈〉';
-    return '📄';
+    if (/\.(md|markdown)$/.test(p)) return 'file-text';
+    if (/\.jsonl?$/.test(p)) return 'box';
+    if (/\.(log|txt|out|err)$/.test(p)) return 'clipboard-list';
+    if (/\.(ya?ml|toml|ini|env|cfg|conf)$/.test(p)) return 'wrench';
+    if (/\.(csv|tsv)$/.test(p)) return 'bar-chart';
+    if (/\.(cs|ts|js|py|go|rs|java|rb|cpp|c|h|scss|css|html)(:\d+)?$/.test(p)) return null;
+    return 'paperclip';
   }
 
   /** Short basename shown under a thumbnail (the full path lives in the tooltip). */

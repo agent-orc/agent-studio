@@ -84,15 +84,10 @@ public static partial class TaskCrudEndpoints
             // whatever the target lane is.
             var revokeFromProgress = intent == RunMoveIntent.Revoke
                 && card.State == TaskStates.Progress && request.TargetState != card.State;
-            // Remote claims file the run under the authority key (the visible
-            // card key). Older callers can still hold a lease under the storage key.
-            var authorityKey = TaskIdentity.AuthorityKey(card);
-            var live = request.TargetState != card.State
-                ? leases.Peek(authorityKey).Lease
-                    ?? (authorityKey != card.TaskKey ? leases.Peek(card.TaskKey).Lease : null)
-                : null;
+            var held = leases.FindLive(card);
+            var live = request.TargetState != card.State ? held.Lease : null;
             var currentRun = revokeToBacklog || revokeFromProgress
-                ? authority.GetTaskProjection(live?.TaskKey ?? authorityKey).CurrentRunAttempt
+                ? authority.GetTaskProjection(held.Key).CurrentRunAttempt
                     ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
                 : null;
             if (live is not null && intent is null)
@@ -205,7 +200,7 @@ public static partial class TaskCrudEndpoints
             if (moved.Status == MoveJobStatus.Success && owner)
                 await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
             if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
-                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
+                WarnReadyWithPendingCompletion(leases, timeline, held.Key,
                     moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
                     OperatorActor(context));
             if (operatorArchive && moved.Status == MoveJobStatus.Success)

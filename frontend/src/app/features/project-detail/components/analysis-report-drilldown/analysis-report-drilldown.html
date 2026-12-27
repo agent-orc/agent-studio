@@ -9,13 +9,13 @@
 
   @if (report()?.parseStatus === 'Unstructured') {
     <div class="ard__warn" data-testid="analysis-report-warn-unstructured">
-      ⚠️ <strong>Unstructured report.</strong>
+      <app-icon name="alert-triangle" /> <strong>Unstructured report.</strong>
       The producer did not write a JSON sidecar; the Markdown body below is the only artifact.
       Structured filters (severity, follow-ups, references) are not promised for this report.
     </div>
   } @else if (report()?.parseStatus === 'MalformedJson') {
     <div class="ard__warn ard__warn--strong" data-testid="analysis-report-warn-malformed">
-      ⚠️ <strong>Malformed JSON sidecar.</strong>
+      <app-icon name="alert-triangle" /> <strong>Malformed JSON sidecar.</strong>
       The Markdown body is still readable below; the sidecar failed to parse:
       <code>{{ report()?.parseError ?? 'unknown' }}</code>
     </div>

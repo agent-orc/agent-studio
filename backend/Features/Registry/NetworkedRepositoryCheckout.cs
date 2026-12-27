@@ -1,19 +1,15 @@
 using System.Diagnostics;
 using AgentStudio.Git;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Registry;
 
 /// <summary>Creates the monolith's authoritative checkout before a URL project is registered.</summary>
 public static class NetworkedRepositoryCheckout
 {
-    public static async Task<string> CloneAsync(string repositoryUrl, string storagePath,
-        string projectId, CancellationToken ct)
-    {
-        return await CloneToPathAsync(repositoryUrl, ManagedPath(storagePath, projectId), null, ct);
-    }
-
+    /// <param name="credentialConfig">Generated Git config that hands this one process its repository token.</param>
     internal static async Task<string> CloneToPathAsync(string repositoryUrl, string checkout,
-        IReadOnlyDictionary<string, string?>? environment, CancellationToken ct)
+        IReadOnlyDictionary<string, string?>? environment, CancellationToken ct, string? credentialConfig = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(checkout)!);
         if (Directory.Exists(checkout) || File.Exists(checkout))
@@ -30,18 +26,21 @@ public static class NetworkedRepositoryCheckout
         };
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
         start.Environment["GCM_INTERACTIVE"] = "Never";
+        // A failure is classified by Git's own words, which are translated otherwise.
+        start.Environment["LC_ALL"] = "C";
         if (environment is not null)
             foreach (var (key, value) in environment)
                 if (value is null) start.Environment.Remove(key);
                 else start.Environment[key] = value;
+        if (credentialConfig is not null) RepositoryGitCredentialFiles.Include(start.Environment, credentialConfig);
         foreach (var argument in new[] { "clone", "--", repositoryUrl, staging })
             start.ArgumentList.Add(argument);
         try
         {
             var result = await GitProcessBoundary.RunAsync(start, null,
                 GitProcessBoundary.LongOperationTimeout, ct);
-            if (result.FailureKind != GitProcessFailureKind.None || result.ExitCode != 0)
-                throw new InvalidOperationException("The Studio server could not clone the repository URL. Check its Git access and try again.");
+            ct.ThrowIfCancellationRequested();
+            if (!result.Success) throw new RepositoryCloneException(GitCloneFailures.Classify(result));
             ProjectRegistry.ValidateRepositoryPath(staging);
             Directory.Move(staging, checkout);
             return checkout;
@@ -68,7 +67,7 @@ public static class NetworkedRepositoryCheckout
             Directory.Delete(managed, recursive: true);
     }
 
-    private static string ManagedPath(string storagePath, string projectId)
+    internal static string ManagedPath(string storagePath, string projectId)
         => TryManagedPath(storagePath, projectId)
             ?? throw new ArgumentException("Project storage path has no task repository root.", nameof(storagePath));
 

@@ -18,6 +18,7 @@ This area covers the surfaces an operator works in every day: the board with its
 | Decisions | Decision Desk tab with Open and Answered views, opened from the header bell |
 | Scripting | `studio-op` board working set and single-card commands; Task API skill for bulk work |
 | Phone view | `#/m` shows the pages Decide, Read, Team and Now with a navigation bar at the bottom; it loads no board |
+| Sub-apps | `#/apps/morning-round` opens the morning round, an experiment, in place of the Studio pages |
 
 ## What it does
 
@@ -64,7 +65,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Address | `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now`, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Decide. Browser Back moves between pages and sub-pages |
 | Opening on a phone | A touch device narrower than 768 px that opens the Studio without an address lands on Decide, unless "Open the full Studio" was chosen on this device |
 | Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page hides it and shows a back button. Each page keeps its scroll position |
-| Menu | "More" in the page header opens a panel from the bottom edge: "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
+| Menu | "More" in the page header opens a panel from the bottom edge: "Morning round", "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
 | Decide, list | Everything that waits for the person, longest wait first, in the segments Questions, Accept and Stuck. The count on the tab is questions plus stuck cards. "Start" goes through the open segment one by one |
 | Decide, one question | The question, its short text, how long it waits and what it holds, and the choices with the recommended one first and selected. "More details" and "Proof" open as panels. "Later" goes to the next item |
 | Answering | The answer waits five seconds behind "Undo", is then sent, and the next question follows. Leaving the page sends it at once; if the server refuses it, the list says so. A changed question loads again and is not answered. An answer that needs the second factor asks for it in a panel |
@@ -78,6 +79,29 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
 | Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
+
+### Sub-apps
+
+A sub-app is another way to look at the same work, next to the normal Studio pages. The first one is the morning round. It is an experiment. The design is in the [sub-apps Dossier](../../studio-sub-apps/index.html).
+
+| Element | Behaviour |
+|---|---|
+| Open | "Morning round" in the account menu, in the header's More menu below 768 px, and in the menu of the phone view; or the address `#/apps/morning-round` |
+| Return | "Studio" at the top right returns to the page before it. Browser Back works too |
+| Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
+| Unknown address | An address without a known sub-app opens the normal Studio |
+
+The morning round shows where one project stands, through the six people who answer for it. It only reads; it changes nothing.
+
+| Element | Behaviour |
+|---|---|
+| Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
+| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six |
+| One person | Portrait, figure, the goals this member leads and the latest report on one page, with the entries behind the figure. Cards, goals, the report and the Studio page of the figure are links |
+| Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
+| Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
+| Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
+| Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
 
 ## How it fits together
 

@@ -23,6 +23,7 @@
     "src/app/features/team-member-team/team-overview/team-overview.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
+    "src/app/features/improvements/components/improvements-page/improvements-page.component.html",
     "src/app/features/project-cycle-time/components/task-journeys/task-journeys.component.html",
     "src/app/features/operator-attention/decision-commit-files/decision-commit-files.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
@@ -86,6 +87,10 @@
     "src/app/features/shell/components/account-control/account-control.html": {
       "kind": "popup-trigger",
       "reason": "The account control opens a text-only overlay menu for theme, Sessions and sign-out; it does not expand content in the titlebar."
+    },
+    "src/app/features/sub-apps/components/sub-app-root/sub-app-root.html": {
+      "kind": "popup-trigger",
+      "reason": "The start options button opens the shared text-only overlay menu beside Studio; nothing expands in the frame bar."
     },
     "src/app/features/studio-shell/components/live-state-control/live-state-control.html": {
       "kind": "popup-trigger",

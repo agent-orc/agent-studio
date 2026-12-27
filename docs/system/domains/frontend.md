@@ -338,7 +338,7 @@ lives in `features/mobile/`:
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
   a history entry, `up()` returns from a sub-path. The app root injects it
-  first, so its entry rule runs before any desktop service reads the hash: a
+  right after `SubAppRouteService`, so its entry rule runs before any desktop service reads the hash: a
   `(pointer: coarse)` device below 768 px without a hash route goes to
   `#/m/decide` unless `atp.studio.mobile.full-studio` is set. "Open the full
   Studio" sets that key; "Phone view" in the compact header's More menu clears it.
@@ -361,8 +361,8 @@ lives in `features/mobile/`:
 - The Now page (`pages/now/`, AGT-5398) reads
   [`GET /api/operator/now`](../../operations/operator-api.md#now) and no other
   route. `MobileNowService` reads it every 20 seconds while the page is open and
-  visible, and at once on return. A failed read keeps the last answer and its
-  age on screen. The server writes the problem sentences; `now-text.ts` holds
+  visible, and at once on return. A failed read keeps the last answer on
+  screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page.
 - The Decide page (AGT-5395) lives in `pages/decide/`. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
@@ -379,7 +379,8 @@ lives in `features/mobile/`:
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   two details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  for every state are in `models/team-brief.ts`, and those of the renewal follow
+  `team.permissionDuration`. "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
@@ -394,7 +395,48 @@ lives in `features/mobile/`:
   sends each card through `DecisionActionService`.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
-  lets its writes through.
+  lets its writes through; `MobileConnectionService` (next section) reports an
+  outage there.
+
+#### Copy on the device, connection and updates (AGT-5399)
+
+- `DeviceCopyStore` keeps the last answers of `attention/brief`,
+  `workbenches?view=brief` and `operator/now`, the last ten opened documents and
+  the answers that were not sent, in the IndexedDB database
+  `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
+  same time, shows the copy first and replaces it when the server answers.
+  `MobileScrollService.keep()` holds the first visible card in its place
+  meanwhile. It is one instance for the whole app, because the stores of the
+  Now and Read pages outlive the phone view that attaches the scroll area. The Team page has no content yet; it adds its own key to
+  `DeviceCopyKey` when it reads data.
+- `MobileDeviceService` ties the copy to the signed-in person and starts the
+  phone view with the remembered session, so the pages do not wait for
+  `/api/auth/status`. The rules, and why the service worker does not cache
+  these answers, are in the
+  [security overview](../../operations/security/overview.md#identity-and-authorization).
+- `serverConnectionInterceptor` notes a request that no server answered: status 0,
+  or 504 from the service worker. `MobileConnectionService` then asks for the
+  access status, after 1 second and at most every 30 seconds, until the server
+  answers. The open page then reads its data again. Its `line` is the text of
+  `app-mobile-state-line`, for example "Offline. State from 14:20.". A page
+  passes its state to `describe()`. Buttons that send are disabled while
+  `offline` is true and show the reason.
+- `DecideOutboxService` stores an answer before it sends it and removes it when
+  the server confirmed it. Otherwise it stays as "Not sent" with "Try again",
+  also after a restart. Nothing is sent again without the person; the repeat
+  uses the same idempotency key.
+- `MobileUpdateService` offers "New version. Reload" when the service worker has
+  a new version ready. It hides the offer while a question or a draft is open
+  or an answer is on its way, and never reloads by itself.
+- `MobileInstallService` offers "Add to home screen" in the menu on the first
+  five visits in the browser: the browser's own prompt where there is one, else
+  the steps for iPhone or Android.
+- `frontend/e2e/mobile/mobile-offline.spec.ts` runs all of this with a real
+  service worker and measures the first load on a simulated Fast 3G connection.
+  With a service worker, Chromium sometimes leaves a stored module unfinished
+  and the page stays blank before any code of the app runs; the base of AGT-5399
+  did the same. The spec's `open()` repeats such a start and counts it in
+  `first-load.json`.
 
 #### Read page (AGT-5396)
 
@@ -415,8 +457,63 @@ of team members at `#/m/read/reports/<workspace>/<report>`.
   document is read again and the answer stays chosen.
 - `ReadingMemoryStore` keeps segment, place, text size and read mark per document
   under `atp.studio.mobile.reading.v1`, at most 300 documents.
-  `AuthService.logout` deletes the key; an expired session does not.
+  Signing out and a change of the person delete the key; an expired session
+  does not.
 - `frontend/e2e/mobile/mobile-read.spec.ts` covers the page at 390x844 and 360x740.
+
+### Sub-apps (AGT-5495)
+
+`#/apps/<id>` is a sub-app: another way to look at the same work, with the
+session and the routes of Studio. The design is the
+[sub-apps Dossier](../../studio-sub-apps/index.html). The code lives in
+`features/sub-apps/`:
+
+- `sub-app.registry.ts` holds one manifest per sub-app: `id`, `name`, `icon`,
+  `owner`, `state` (`experiment` or `adopted`), `since`, `reviewOn` (a day while
+  it is an experiment, else null), `reads`, `actions`, `phone` and the lazy
+  `load`. Update `reads` and `actions` with every route the page starts or stops
+  using. `sub-app.registry.spec.ts` checks the manifests.
+- `SubAppRouteService` reads `#/apps/<id>/<sub-path>`, writes the canonical
+  address and keeps other hash segments such as `filters=`. An `#/apps` address
+  without a registered id opens the normal Studio. `enter()` notes the page it was
+  opened from in the history entry (`subAppFrom`), and a followed link does the
+  same; `leave()` returns there. Without such a page it opens
+  `STUDIO_HOME_ROUTE`: the phone view on a phone, else the desktop.
+- When Studio opens, the order is: an address, the start choice
+  `atp.studio.sub-app.start` (a sub-app id), the phone rule, the desktop. An
+  address is any hash, any query (older `?task=` links, invitations) or a path of
+  its own such as the return from GitHub. A stored id that no longer exists is ignored.
+- `app.html` renders `<app-sub-app-root>` in place of `.app-shell`, with the
+  sign-in notice, the public demo banner and the confirm dialog. As for the
+  phone view, the desktop does not run meanwhile (`App.shellReplaced`).
+- `app-sub-app-root` is the frame of every sub-app: name, Experiment label and
+  the "Studio" control, whose menu holds "Open at start on this device".
+- The account menu, the More menu below 768 px and the phone menu list the
+  registry; the phone menu only entries with `phone: true`.
+- A sub-app page may add to that bar through `SubAppBar`: `subject` stands under
+  the name, `navigation` beside it. It takes link addresses from
+  `SubAppRouteService.href(subPath)`; `open(subPath, replace)` changes the page in
+  code. The frame scrolls to the top and focuses the page when the sub-path changes.
+- `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
+
+The morning round (`features/sub-apps/morning-round/`) is the first sub-app. It
+only reads.
+
+- Addresses: `#/apps/morning-round/<project>/all` and `/<role>`. An incomplete
+  address is completed with the project shown last on this device
+  (`atp.studio.morning-round.project`), else the first one.
+- `models/round-role.ts` holds the six roles: order, line under the name, figure
+  and portrait (`src/assets/portraits/<role>.svg`, served as
+  `assets/portraits/`, only through `<img>`).
+- `MorningRoundService` reads every part on its own, so one failed read shows
+  "Not available" and the others stay. The member of a role is the working instance
+  placed in the project, else the one in the workspace. The sentence is
+  `statusReason` of its newest completed report, else the first open item.
+- The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
+  the median of the cycle-time stage `reviewWait`.
+- `reads` in `sub-app.registry.ts` lists every route the page requests.
+  `frontend/e2e/sub-apps/morning-round.spec.ts` fails for a request that is
+  not listed or is not a GET.
 
 ## Manual task creation
 
@@ -1370,6 +1467,14 @@ occur. It is not a claim about tunnel transfer time.
   model, the run-time classifier, the transition taxonomy, and their data
   sources are documented in
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
+- `frontend/src/app/features/improvements/`: the view Improvements of Insights
+  (AGT-5423), `#/projects/<project>/improvements`. It reads
+  `GET /api/projects/{projectName}/improvements/losses` and
+  `GET /api/projects/{projectName}/improvements` once when it opens, without
+  polling, and shows where the time goes, the cards in work and what helped.
+  Each request fails and retries on its own. The sidebar item Insights still
+  opens Cycle time (`startView` in `studio-nav.model.ts`). See
+  [improvements](../../operations/improvements.md#page).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run
   steps). It joins existing read models only: `GET /api/gate-economics` (7 and

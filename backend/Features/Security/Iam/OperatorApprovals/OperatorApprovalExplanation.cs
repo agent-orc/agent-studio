@@ -25,7 +25,10 @@ public sealed record OperatorApprovalExplanation(string Sentence, string Effect,
 /// <param name="Undo"><c>yes, by ...</c>, <c>yes, because ...</c> or <c>no</c> with an optional remark.</param>
 internal sealed record OperatorApprovalText(string? Method, string? Route, string Sentence, string Effect, string Undo)
 {
-    /// <summary>A value the request must carry for this text, such as <c>@dryRun=true</c>.</summary>
+    /// <summary>
+    /// A value the request must carry for this text, such as <c>@dryRun=true</c>.
+    /// When the body value cannot be read, <see cref="OperatorApprovalTexts.Unreadable"/> stands instead (AGT-5508).
+    /// </summary>
     public string? When { get; init; }
 }
 
@@ -78,13 +81,17 @@ internal static partial class OperatorApprovalExplainer
             if (Segments(text.Route, approval.Path) is not { } segments) continue;
             string? Value(string source) => source[0] switch
             {
-                '@' => BodyValue(body, source[1..]),
+                '@' => TryBodyValue(body, source[1..], out var value) ? value : null,
                 '?' => Shown(Query(approval.Query, source[1..])),
                 _ when source == "target" => Target(approval.Target),
                 _ => Shown(segments.GetValueOrDefault(source)),
             };
-            if (text.When?.Split('=', 2) is [var source, var expected]
-                && !string.Equals(Value(source), expected, StringComparison.OrdinalIgnoreCase)) continue;
+            if (text.When?.Split('=', 2) is [var source, var expected])
+            {
+                // The next text would describe the other case, which can be the opposite of the request.
+                if (source[0] == '@' && !TryBodyValue(body, source[1..], out _)) return (OperatorApprovalTexts.Unreadable, Value);
+                if (!string.Equals(Value(source), expected, StringComparison.OrdinalIgnoreCase)) continue;
+            }
             return (text, Value);
         }
         return (null, _ => null);
@@ -141,32 +148,48 @@ internal static partial class OperatorApprovalExplainer
         return expected.Length == actual.Length ? values : null;
     }
 
-    /// <summary>The body field, or <c>null</c> when its text cannot be read: one stored request must not stop the Owner's list.</summary>
-    private static string? BodyValue(JsonElement? body, string path)
+    /// <summary>
+    /// False when the body field cannot be read: no readable body, a name that stands twice, a hidden value, or
+    /// text that is not valid Unicode (one stored request must not stop the Owner's list). True with a <c>null</c>
+    /// <paramref name="value"/> when the body has no such field, or one that is no clear name.
+    /// </summary>
+    private static bool TryBodyValue(JsonElement? body, string path, out string? value)
     {
-        try { return Field(body, path); }
+        value = null;
+        try { return body is { } root && TryField(root, path, out value); }
         catch (InvalidOperationException exception)
         {
             AgentStudio.Shared.SilentCatch.Note(exception, "OperatorApprovalExplainer: body text is not valid Unicode, the text names no body value");
-            return null;
+            return false;
         }
     }
 
     /// <summary>A body field by its path, as a sentence shows it; every entry's field when the body is a list.</summary>
-    private static string? Field(JsonElement? body, string path)
+    private static bool TryField(JsonElement current, string path, out string? value)
     {
-        if (body is not { } current) return null;
+        value = null;
         if (current.ValueKind == JsonValueKind.Array)
-            return Names(current.EnumerateArray().Select(entry => Field(entry, path)).ToList());
+        {
+            var entries = new List<string?>();
+            foreach (var entry in current.EnumerateArray())
+            {
+                if (!TryField(entry, path, out var field)) return false;
+                entries.Add(field);
+            }
+            value = Names(entries);
+            return true;
+        }
         foreach (var name in path.Split('.'))
         {
-            if (current.ValueKind != JsonValueKind.Object) return null;
+            if (current.ValueKind != JsonValueKind.Object) return true;
             // The handler reads names without regard to case; two spellings of one name are ambiguous.
             var matches = current.EnumerateObject().Where(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (matches is not [var match]) return null;
+            if (matches.Count == 0) return true;
+            if (matches is not [var match]) return false;
             current = match.Value;
         }
-        return current.ValueKind switch
+        if (current.ValueKind == JsonValueKind.String && OperatorApprovalParameters.HasHiddenValues(current.GetString())) return false;
+        value = current.ValueKind switch
         {
             JsonValueKind.String => Shown(current.GetString()),
             JsonValueKind.True => "true",
@@ -176,6 +199,7 @@ internal static partial class OperatorApprovalExplainer
                 .Select(entry => entry.ValueKind == JsonValueKind.String ? entry.GetString() : null).ToList()),
             _ => null,
         };
+        return true;
     }
 
     /// <summary>"A, B, C and 4 more"; <c>null</c> when one entry has no name to show.</summary>

@@ -1,4 +1,3 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal,
   untracked, viewChild,
@@ -6,22 +5,26 @@ import {
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
+import { connectionLost } from '../../../../../services/server-connection.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MOBILE_MENU } from '../../../kit/mobile-menu';
+import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import { OWNER_CHECK_TEXT, heldText, sentenceStart, waitingText } from '../../../models/decide-item';
 import { proofText, type DecideOption, type DecideQuestion, type DecideReply } from '../../../models/decide-question';
+import { OFFLINE_REASON } from '../../../models/state-line';
+import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
 import { DecideListService } from '../../../services/decide-list.service';
 import { DecideQuestionService } from '../../../services/decide-question.service';
+import { MobileConnectionService } from '../../../services/mobile-connection.service';
+import { MobileUpdateService } from '../../../services/mobile-update.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { DecideDeliveryComponent } from '../decide-delivery/decide-delivery';
 
 /** More steps than this do not fit beside each other; the text "14 of 61" stays. */
 const MAX_STEPS = 12;
-const CHANGED = 'This question has changed. Please look again.';
-const FACTOR_MISSING = 'Nothing was sent. This answer needs your second factor.';
 
 interface Answer {
   readonly question: DecideQuestion;
@@ -44,12 +47,13 @@ function historySettled(): Promise<void> {
 /**
  * One question of the walk. The chosen answer waits five seconds behind
  * "Undo", is then sent, and the next question follows. When the person leaves
- * earlier the answer is sent at once, and a refusal shows on the list.
+ * earlier the answer is sent at once, and a refusal shows on the list. An
+ * answer that was not sent stays here and on the list with "Try again".
  */
 @Component({
   selector: 'app-mobile-decide-question',
   imports: [
-    DecideDeliveryComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
+    DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
     RovingFocusDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -61,6 +65,8 @@ export class DecideQuestionComponent {
 
   private readonly list = inject(DecideListService);
   private readonly questions = inject(DecideQuestionService);
+  private readonly outbox = inject(DecideOutboxService);
+  private readonly connection = inject(MobileConnectionService);
   private readonly route = inject(MobileRouteService);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
@@ -70,6 +76,11 @@ export class DecideQuestionComponent {
   protected readonly menu = inject(MOBILE_MENU, { optional: true });
 
   protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
+  protected readonly offline = this.connection.offline;
+  protected readonly offlineReason = OFFLINE_REASON;
+  protected readonly unsent = computed(() => this.outbox.find(this.occurrenceId()));
+  /** What the list knows of a question that cannot be read without a connection. */
+  protected readonly preview = computed(() => this.list.find(this.occurrenceId()));
   protected readonly question = signal<DecideQuestion | null>(null);
   protected readonly selected = signal<readonly string[]>([]);
   protected readonly instruction = signal('');
@@ -112,11 +123,15 @@ export class DecideQuestionComponent {
     if (others.length > 0) return `Choose ${others.length + 1} answers`;
     return ['delivery', 'approval', 'hire'].includes(question.kind) ? choice.label : `Choose “${choice.label}”`;
   });
-  protected readonly canAnswer = computed(() => !this.busy() && !this.readOnly()
+  protected readonly canAnswer = computed(() => !this.busy() && !this.readOnly() && !this.offline()
     && (this.asksInstruction() ? this.instruction().trim().length > 0 : this.choices().length > 0)
     && this.choices().every(option => !option.disabled));
 
   constructor() {
+    this.connection.describe(this.list.pageState);
+    this.connection.onReturn(() => { if (this.state() === 'offline') this.reload(); });
+    // A reload for a new version would lose an answer the person is giving.
+    inject(DestroyRef).onDestroy(inject(MobileUpdateService).holdForAnswer());
     effect(() => {
       this.occurrenceId();
       untracked(() => void this.open());
@@ -152,6 +167,10 @@ export class DecideQuestionComponent {
     this.undo.set({ message: `You chose “${label}”`, send: () => void this.deliver(answer) });
   }
 
+  protected async retry(entry: UnsentAnswer): Promise<void> {
+    await this.deliver({ question: entry.question, reply: entry.reply }, false, entry);
+  }
+
   protected reload(): void {
     void this.open();
   }
@@ -171,7 +190,7 @@ export class DecideQuestionComponent {
   protected factorClosed(open: boolean): void {
     if (open || !this.factor()) return;
     this.factor.set(null);
-    this.notice.set(FACTOR_MISSING);
+    this.notice.set(ANSWER_NEEDS_FACTOR);
   }
 
   private async open(notice: string | null = null): Promise<void> {
@@ -201,35 +220,32 @@ export class DecideQuestionComponent {
       afterNextRender(() => this.heading()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
     } catch (error: unknown) {
       if (read !== this.reads || this.destroyRef.destroyed) return;
-      this.state.set(error instanceof HttpErrorResponse && error.status === 0 && !navigator.onLine ? 'offline' : 'error');
+      this.state.set(connectionLost(error) || this.list.state() === 'offline' ? 'offline' : 'error');
     }
   }
 
-  private async deliver(answer: Answer, verified = false): Promise<void> {
+  private async deliver(answer: Answer, verified = false, repeated?: UnsentAnswer): Promise<void> {
     const { item } = answer.question;
-    const here = () => !this.destroyRef.destroyed && this.question() === answer.question && this.occurrenceId() === item.occurrenceId;
+    const read = this.reads;
+    const here = () => !this.destroyRef.destroyed && this.reads === read && this.occurrenceId() === item.occurrenceId;
     if (here()) {
       this.undo.set(null);
       this.busy.set(true);
     }
-    this.list.hide(item);
-    const outcome = await this.questions.send(answer.question, answer.reply);
+    const outcome = await (repeated ? this.outbox.retry(repeated) : this.outbox.send(answer.question, answer.reply));
+    if (!here()) return;
     if (outcome.kind === 'sent') {
-      void this.list.reload();
-      if (here()) this.later();
-      return;
-    }
-    this.list.show(item);
-    const message = outcome.kind === 'failed' ? outcome.message : outcome.kind === 'changed' ? CHANGED : FACTOR_MISSING;
-    if (!here()) {
-      this.list.fail(item, message);
+      this.later();
       return;
     }
     this.busy.set(false);
+    if (outcome.kind === 'failed') return;
+    // The page asks for the next step itself.
+    this.outbox.drop(item);
     if (outcome.kind === 'changed') {
       void this.list.reload();
-      await this.open(CHANGED);
-    } else if (outcome.kind === 'step-up' && !verified) this.factor.set(answer);
-    else this.notice.set(message);
+      await this.open(ANSWER_CHANGED);
+    } else if (!verified) this.factor.set(answer);
+    else this.notice.set(ANSWER_NEEDS_FACTOR);
   }
 }

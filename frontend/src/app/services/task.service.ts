@@ -116,6 +116,7 @@ import type { RegressionRadarResult } from '../features/regression-radar';
 import { ErrorDialogService } from './error-dialog.service';
 import { ShellAccessService } from './shell-access.service';
 import { JobsHubClient } from './jobs-hub-client.service';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import type {
   ProjectDeploymentSummary,
   ProjectEnvironments,
@@ -444,6 +445,9 @@ export interface BriefCheckSettings {
   } | null;
 }
 
+/** What a successful move answers; `message` says what the move could not do. */
+interface MoveAnswer { message?: string }
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly session = inject(AuthSessionState);
@@ -452,6 +456,7 @@ export class TaskService {
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
   private jobsHub = inject(JobsHubClient);
+  private readonly notifications = inject(NotificationService);
 
   private readonly baseUrl = '/api';
 
@@ -1088,7 +1093,22 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       body,
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, targetState));
+    ).pipe(this.afterMutation(jobId, watchPath, targetState),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
+  }
+
+  /**
+   * AGT-5487: a move can succeed and still not do what the person expects, for
+   * example when the card's delivery is already being merged. The server says
+   * so in one sentence. It stays until it is closed, because the detail may
+   * already show the next card.
+   */
+  private showMoveNotice(jobId: string, message?: string, watchPath?: string): void {
+    if (!message) return;
+    const card = this.jobs().find(job => job.id === jobId && (!watchPath || job.watchPath === watchPath));
+    this.notifications.notify({
+      kind: 'warning', title: card?.key || jobId, message, position: 'bottom-right',
+    });
   }
 
   /**
@@ -1101,7 +1121,8 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       { targetState: TaskState.Archive, archiveOverride: true, reason },
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
   }
 
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {
@@ -2582,7 +2603,7 @@ export class TaskService {
    * One-shot interim summary while a run is in flight. Calls Haiku
    * against the live cli-output.log and returns the markdown directly;
    * status.md on disk is left untouched so the post-run summary still
-   * owns it. Used by the `📊 Interim status` button in the protocol pane.
+   * owns it. Used by the `Interim status` button in the protocol pane.
    */
   requestInterimSummary(jobId: string, watchPath?: string) {
     return this.http.post<{ markdown: string; durationMs: number }>(
@@ -3430,6 +3451,8 @@ export class TaskService {
       recipient?: { instanceId: string | null };
       /** AGT-5102: confirms the handover offer of this reply turn; the offered member answers. */
       handover?: { turnId: string };
+      /** AGT-5437: an artifact request; the turn runs in its own process and may store files. */
+      artifact?: boolean;
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(

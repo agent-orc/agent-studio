@@ -3762,7 +3762,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             task.CreationSource == "review-budget-follow-up"
             && string.Equals(task.Title, title, StringComparison.Ordinal));
         var findings = string.Join("\n\n", report.Verdicts
-            .Where(verdict => verdict.Status != AspectStatus.Pass)
+            .Where(verdict => verdict.Status != AspectStatus.Pass
+                && !ReviewContentClaimPolicy.IsRefuted(verdict.ReviewClassification))
             .Select(verdict => $"### {verdict.Aspect}: {verdict.Summary}\n\n{verdict.Body}"));
         if (created is null)
         {
