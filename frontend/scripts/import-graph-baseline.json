@@ -49,6 +49,7 @@
         "features/github-app",
         "features/goals",
         "features/hover-inspector",
+        "features/improvements",
         "features/magazine",
         "features/operator-attention",
         "features/orchestrator",

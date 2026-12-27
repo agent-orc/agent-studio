@@ -1459,6 +1459,14 @@ occur. It is not a claim about tunnel transfer time.
   model, the run-time classifier, the transition taxonomy, and their data
   sources are documented in
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
+- `frontend/src/app/features/improvements/`: the view Improvements of Insights
+  (AGT-5423), `#/projects/<project>/improvements`. It reads
+  `GET /api/projects/{projectName}/improvements/losses` and
+  `GET /api/projects/{projectName}/improvements` once when it opens, without
+  polling, and shows where the time goes, the cards in work and what helped.
+  Each request fails and retries on its own. The sidebar item Insights still
+  opens Cycle time (`startView` in `studio-nav.model.ts`). See
+  [improvements](../../operations/improvements.md#page).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run
   steps). It joins existing read models only: `GET /api/gate-economics` (7 and

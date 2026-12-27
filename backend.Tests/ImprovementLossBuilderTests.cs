@@ -41,6 +41,7 @@ public sealed class ImprovementLossBuilderTests
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCardBefore));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));
         Assert.Equal(Day, list.Day);
+        Assert.Equal(10, list.FinishedCards);
         Assert.Equal("Extra rounds are part of the coding hours above.", list.OverlapNote);
     }
 
@@ -67,6 +68,7 @@ public sealed class ImprovementLossBuilderTests
     {
         var list = Build(Week(cards: 0), Week());
 
+        Assert.Equal(0, list.FinishedCards);
         Assert.Equal(["wait.coding-slot", "coding.build", "coding.model"], list.Losses.Select(l => l.Key));
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCard));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));
