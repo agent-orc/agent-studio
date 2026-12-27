@@ -65,6 +65,7 @@ export default defineConfig({
       '**/batch-gate/batch-flight-queue.spec.ts',
       '**/mobile/mobile-shell.spec.ts',
       '**/mobile/mobile-decide.spec.ts',
+      '**/mobile/mobile-team.spec.ts',
     ],
     use: { ...devices['Desktop Chrome'], channel: undefined, serviceWorkers: 'block' },
   }],

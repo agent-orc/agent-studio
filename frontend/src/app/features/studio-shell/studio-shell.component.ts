@@ -653,7 +653,7 @@ export class StudioShellComponent {
   private readonly closeChatDockOnNavigation = effect(() => {
     this.chatDockView();
     untracked(() => {
-      if (this.chatOpen()) this.chatPanel.setOpen(false);
+      if (this.chatOpen()) this.chatPanel.closeOnNavigation();
     });
   });
   readonly chatView = viewChild<ChatViewComponent>('chatView');

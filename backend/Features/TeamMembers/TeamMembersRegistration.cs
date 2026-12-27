@@ -63,6 +63,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamMemberProposalLifecycle>();
         registrations.AddSingleton<TeamMemberReportStore>();
         registrations.AddSingleton<TeamMemberHistory>();
+        registrations.AddSingleton<TeamBriefReadModel>();
         registrations.AddSingleton<AgentStudio.Deploy.IDeployResponsibleMembers, ReleaseManagerResponsibility>();
         registrations.AddSingleton<DepartmentSources>();
         registrations.AddSingleton<TeamMemberGoals>();

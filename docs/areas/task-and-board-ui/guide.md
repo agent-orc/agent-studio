@@ -57,7 +57,7 @@ This area covers the surfaces an operator works in every day: the board with its
 
 ### Phone view
 
-On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide is ready; Read, Team and Now are being built (AGT-5396 to AGT-5398); the design is in the [phone Dossier](../../mobile-app/index.html).
+On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide and Team are ready; Read and Now are being built (AGT-5396, AGT-5398); the design is in the [phone Dossier](../../mobile-app/index.html).
 
 | Element | Behaviour |
 |---|---|
@@ -69,6 +69,8 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Decide, one question | The question, its short text, how long it waits and what it holds, and the choices with the recommended one first and selected. "More details" and "Proof" open as panels. "Later" goes to the next item |
 | Answering | The answer waits five seconds behind "Undo", is then sent, and the next question follows. Leaving the page sends it at once; if the server refuses it, the list says so. A changed question loads again and is not answered. An answer that needs the second factor asks for it in a panel |
 | Accepting on the phone | Finished work shows review, tests and result pictures. "Accept" is active only when the server permits it; otherwise one sentence says what is missing. "Send back" and a stuck card ask for one instruction |
+| Team, list | Says first when the team stands still, since when and why, or that its permission ends within 24 hours. "Renew for 7 days" asks for the second factor in a panel; a person without the right sees the notice without the button. Below it: goals with their steps, limits with state and threshold, the members, and the last results |
+| Team, one goal or member | A goal shows its state, the next step and who takes it, all steps with dates, the latest entries and its documents. A member shows its purpose, next run, weekly budget and last five results; "Write to" opens the chat in the full Studio with the message addressed to it. Roles, budgets and new goals stay on the desktop |
 | Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
