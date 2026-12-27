@@ -187,7 +187,7 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
         var origin = await SeedOriginAsync(lockfile: true);
         var fakeCodex = Path.Combine(_root, "fake-codex.sh");
-        await File.WriteAllTextAsync(fakeCodex, "#!/bin/sh\n" + aspect switch
+        ExecutableScript.Write(fakeCodex, "#!/bin/sh\n" + aspect switch
         {
             "passes" => """
                 printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Inspected.]]"}}'
@@ -195,7 +195,6 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
             "fails" => "exit 1\n",
             _ => "rm -rf frontend/node_modules; exit 1\n",
         });
-        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var preparation = new ReviewPreparationCommandDto("prepare", PosixShell.RequirePath(),
             ["-c", $"mkdir -p node_modules; printf 'prepare\\n' >> '{InvocationLog}'"], "frontend",
             DependencyScopes: [new ReviewDependencyScopeDto("frontend", ["package-lock.json"])],

@@ -136,7 +136,6 @@ public sealed class AgyRunnerExecutionTests
     private static async Task WriteExecutableAsync(string path, string body)
     {
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + body + "\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(path, "#!/bin/sh\n" + body + "\n");
     }
 }

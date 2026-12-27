@@ -27,6 +27,7 @@ import { OrchestratorFeedBurstComponent } from '../orchestrator-feed-burst/orche
 import { OrchestratorFeedBurstDetailComponent } from '../orchestrator-feed-burst-detail/orchestrator-feed-burst-detail';
 import { OrchestratorFeedStore } from '../../state/orchestrator-feed.store';
 import { OrchestratorFeedWindow } from './orchestrator-feed-windowing';
+import { FeedEntryTextLoader } from './feed-entry-text';
 import { buildFeedRows, type FeedBurst, type FeedRow } from './feed-bursts';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { laneName } from '../../../../models/lane-presentation';
@@ -40,7 +41,7 @@ export const WATCHER_DECISION_TOPIC = 'watcher-decision-required';
   standalone: true,
   imports: [SegmentedControlComponent, FormsModule, NgTemplateOutlet, CredentialAlertsComponent, GlobalOrchestratorCardComponent, LoadDistributionComponent, OrchestratorFeedEntryComponent, OrchestratorFeedBurstComponent, OrchestratorFeedBurstDetailComponent, TooltipDirective, WatcherDecisionPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  providers: [TASK_REFERENCE_CHAT_PROVIDER, FeedEntryTextLoader],
   templateUrl: './orchestrator-feed.html',
   styleUrl: './orchestrator-feed.scss'
 })
@@ -54,6 +55,7 @@ export class OrchestratorFeedComponent {
   private readonly boardFilters = inject(BoardFiltersService);
   private readonly projectLookup = inject(ProjectLookupService);
   readonly feedStore = inject(OrchestratorFeedStore);
+  readonly entryTexts = inject(FeedEntryTextLoader);
   readonly entries = this.feedStore.entries;
   readonly orchestratorEntries = computed(() => this.entries().filter(entry => entry.kind !== 'owner_action'));
   readonly loading = this.feedStore.loading;
@@ -144,6 +146,8 @@ export class OrchestratorFeedComponent {
     this.selectedEntry.set(entries[0] ?? null);
   });
 
+  private readonly openedTextEffect = effect(() => this.entryTexts.open(this.selectedEntry()));
+
   private readonly feedGrowthEffect = effect(() => {
     const scope = this.filterScope(this.projectFilter(), this.kindFilter());
     const total = this.visibleEntries().length;
@@ -214,6 +218,7 @@ export class OrchestratorFeedComponent {
   selectEntry(entry: OrchestratorLogEntry): void {
     this.selectedBurstKey.set(null);
     this.selectedEntry.set(entry);
+    this.entryTexts.open(entry);
   }
 
   selectProject(project: string): void {

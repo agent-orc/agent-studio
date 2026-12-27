@@ -2164,7 +2164,7 @@ public sealed partial class TaskServerStore
             var diagnostic = (request.Detail ?? request.Outcome).Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (diagnostic.Length > 1000) diagnostic = diagnostic[..1000];
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                $"{request.Outcome}:{diagnostic}".ToLowerInvariant())))[..16].ToLowerInvariant();
+                $"{request.Outcome}:{PreparationFailureText.Normalize(diagnostic)}".ToLowerInvariant())))[..16].ToLowerInvariant();
             var host = (string?)await ScalarAsync(connection,
                 """
                 SELECT COALESCE(coding_host_id, (SELECT host_id FROM runners WHERE id = $runner))

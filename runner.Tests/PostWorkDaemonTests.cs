@@ -118,7 +118,7 @@ public sealed class PostWorkDaemonTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         Directory.CreateDirectory(_root);
         var runtime = Path.Combine(_root, "runtime");
-        await File.WriteAllTextAsync(runtime, $$"""
+        ExecutableScript.Write(runtime, $$"""
             #!/bin/sh
             cd "$(dirname "$0")"
             printf '%s\n' "$1" >> calls
@@ -127,7 +127,6 @@ public sealed class PostWorkDaemonTests : IDisposable
                 inspect) {{inspect}} ;;
             esac
             """);
-        File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var options = new PostWorkHostOptions("container", runtime, "registry/post@sha256:abc", "none", 120);
         var executor = new ContainerPostWorkStepExecutor(options, _ => { });
         var authority = new FakeAuthority();

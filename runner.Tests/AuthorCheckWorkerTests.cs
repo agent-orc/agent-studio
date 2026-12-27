@@ -148,7 +148,7 @@ public sealed class AuthorCheckWorkerTests
         await File.WriteAllTextAsync(Path.Combine(root.Path, "output"), $"fixture build failed\n{token}\n{key}\n");
         const string safeLog = "fixture build failed\n[REDACTED_CREDENTIAL]\n[REDACTED_CREDENTIAL]\n";
         var runtime = Path.Combine(root.Path, "runtime");
-        await File.WriteAllTextAsync(runtime, """
+        ExecutableScript.Write(runtime, """
             #!/bin/sh
             cd "$(dirname "$0")"
             case "$1" in
@@ -156,7 +156,6 @@ public sealed class AuthorCheckWorkerTests
                 ps) if [ ! -e cleanup-retried ]; then touch cleanup-retried; exit 1; fi ;;
             esac
             """);
-        File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var clock = new FakeTimeProvider();
         var now = clock.GetUtcNow().UtcDateTime;
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
@@ -371,7 +370,7 @@ public sealed class AuthorCheckWorkerTests
             "exit-125-before-evidence" => "exit-125-runtime",
             _ => "runtime",
         });
-        await File.WriteAllTextAsync(runtime, """
+        ExecutableScript.Write(runtime, """
             #!/bin/sh
             set -eu
             if [ "${0##*/}" = exit-125-runtime ]; then
@@ -397,7 +396,6 @@ public sealed class AuthorCheckWorkerTests
             fi
             exec /bin/sh -ec "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
             """);
-        File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var options = Options(runtime);
         const int budget = 240;
         var profile = new AuthorCheckProfile("repository", prerequisite, "check.sln", options.Image!, budget, 4, 512,

@@ -273,8 +273,7 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
     private async Task<string> WriteFixtureAsync(string name, string body)
     {
         var path = Path.Combine(_root, name);
-        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + body + "\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(path, "#!/bin/sh\n" + body + "\n");
         return path;
     }
 
@@ -302,7 +301,7 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var path = Path.Combine(_root, "fake-codex");
-        await File.WriteAllTextAsync(path, """
+        ExecutableScript.Write(path, """
             #!/bin/sh
             cat >/dev/null
             printf '{"type":"thread.started","thread_id":"thread-fixture"}\n'
@@ -311,8 +310,6 @@ public sealed partial class RemoteProjectChatRunnerTests : IDisposable
             printf '{"type":"item.completed","item":{"type":"agent_message","text":"tool-output cwd=%s"}}\n' "$PWD"
             printf '{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2,"cached_input_tokens":1}}\n'
             """);
-        var chmod = await ProcessRunner.RunAsync("chmod", ["u+x", path], workingDirectory: _root);
-        Assert.True(chmod.Success, $"chmod failed ({chmod.ExitCode}): {chmod.StdErr}");
         return path;
     }
 

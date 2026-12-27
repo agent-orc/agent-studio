@@ -321,9 +321,8 @@ public sealed class OneShotJobClientTests
         {
             Environment.SetEnvironmentVariable(variable, "runtime-test-" + Guid.NewGuid().ToString("N"));
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 "#!/bin/sh\ncat >/dev/null\nif [ -n \"$CONNECTOR_AGT3505_TEST\" ]; then echo leaked; else echo clean; fi\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
                 ServerUrl = "http://localhost/", RunnerId = "test-runner", RunnerName = "test-runner",
@@ -352,8 +351,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 12_000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -384,8 +382,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 12_000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -442,8 +439,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 270_000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -475,8 +471,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 1000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {

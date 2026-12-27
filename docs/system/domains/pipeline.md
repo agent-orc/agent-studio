@@ -6104,8 +6104,13 @@ An optional repository `integrationBuild` map selects build-command indices
 and preparation shell commands for compile-only integration checks. This does
 not change review plans or post-merge checks. Each row has inline `paths`,
 `build` (zero-based indices of `commands.build`) and `prepare` lists. Every
-changed path must match; unmatched paths, malformed maps, profile overrides
-and missing path evidence retain the full declared build and preparation.
+changed path must match a row or be an added or modified document
+(`DocsOnlyDeliveryPolicy.IsDocsPath`), which selects no build. A row that
+declares `docs/` keeps its own rule. Other unmatched paths, a deleted document,
+malformed maps, profile overrides and missing path evidence retain the full
+declared build and preparation. A deleted document counts as code because some
+documents are embedded in assemblies. A diff that selects no row also retains
+the full build.
 Agent Studio declares frontend and .NET scopes. Backend changes build the
 solution and the Release backend/runner/task-server checks incrementally;
 frontend changes run its declared Angular build. Package installation is
@@ -6143,6 +6148,17 @@ no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
 backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
 other fields under `integration` are reported as `unknown-field`. Agent
 Studio's own definition omits the field because the defaults cover it.
+
+In strategy `fast` with the post-merge run, a merge whose changed paths are all
+documents, none of them deleted, has no build gate. The card records `no gate
+ran: the delivery changes only documents (<n> files); the post-merge run checks
+the repository rules`. The speculative integration gate and a later verification
+of the contained delivery apply the same rule; the verification writes it as a
+`NotApplicable` receipt. An unknown diff keeps the gate, and so do the paths that
+scope recovery adds. A delivery that settles a recorded merge conflict keeps its
+gate, because its publication needs a gate pass. A card that a post-merge train
+covers keeps the train as its evidence. Other strategies and release branches
+keep their gates.
 
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
