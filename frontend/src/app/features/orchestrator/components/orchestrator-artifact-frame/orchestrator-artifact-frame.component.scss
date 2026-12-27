@@ -1,0 +1,14 @@
+:host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.artifact-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 240px;
+  border: 0;
+  background: var(--studio-bg-surface);
+}

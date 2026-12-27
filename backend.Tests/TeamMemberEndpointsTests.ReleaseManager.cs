@@ -16,7 +16,7 @@ namespace AgentStudio.Tests;
 /// in the source refs its run receipt records; without the file the page
 /// shows the hint and the grounds carry no knowledge and no error.
 /// </summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     public void Studio_deploy_knowledge_has_all_required_sections()

@@ -1,0 +1,26 @@
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  min-width: 0;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  color: var(--studio-link-ink);
+  background: transparent;
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+@media (width <= 760px) {
+  button { min-height: 44px; }
+}

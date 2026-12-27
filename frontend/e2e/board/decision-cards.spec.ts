@@ -2,14 +2,14 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectsPage } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2795 decision cards, frontend (Dossier docs/operations/decision-cards).
  *
  * Fully mocked (`--mocked` screenshots): the board shows the Decision kind
- * badge with the decider, the Explorer project header counts open decisions,
+ * badge with the decider, the Projects page portfolio row counts open decisions,
  * the decision detail opens on the question and options and records a choice
  * through `POST /api/tasks/{id}/decision`, a dependant says "blocked by" with
  * a link and its move control explains the block, and the wiki pulse inbox
@@ -301,14 +301,14 @@ test.describe('Decision cards (AGT-2795)', () => {
       await shot(page, `decision-board-dependant-card-desktop-${theme}`, dependantCardEl);
     }
 
-    // The project row's decision count lives on the Projects page since AGT-5019.
-    await openProjectDirectory(page);
-    const decisionsCounter = page.getByTestId(`studio-explorer-project-board-count-decisions-${PROJECT}`);
-    if (!(await decisionsCounter.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
-    await expect(decisionsCounter).toHaveText('1');
+    // The project's open decision count is the Decisions column of the Projects page portfolio (AGT-5388).
+    const projects = await openProjectsPage(page);
+    const projectRow = projects.locator(`[data-testid="work-project-row"][data-project="${PROJECT}"]`);
+    // Cells after the project name: Completed, Open, Decisions.
+    await expect(projectRow.getByRole('cell').nth(2)).toHaveText('1');
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await shot(page, `decision-header-count-desktop-${theme}`, page.getByTestId(`studio-explorer-project-board-${PROJECT}`));
+      await shot(page, `decision-header-count-desktop-${theme}`, projectRow);
     }
     await page.goBack();
     await expect(decisionCardEl).toBeVisible();

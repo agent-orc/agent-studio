@@ -2078,7 +2078,7 @@ public sealed class TaskTransitionService
         }
     }
 
-    private AcceptanceLineageDecision? DecideAcceptanceLineage(TaskInfo reviewed, bool operatorOverride)
+    internal AcceptanceLineageDecision? DecideAcceptanceLineage(TaskInfo reviewed, bool operatorOverride)
     {
         var reviewSubject = TaskIntegrationStatusService.CurrentReviewSubject(reviewed);
         if (reviewSubject is null || _attemptAuthority is null) return null;

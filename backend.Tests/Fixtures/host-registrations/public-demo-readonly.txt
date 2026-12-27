@@ -121,6 +121,8 @@ AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor | Singleton | factor
 AgentStudio.Diagnostics.BackendFileLogSink | Singleton | AgentStudio.Diagnostics.BackendFileLogSink
 AgentStudio.Diagnostics.CrashRecorder | Singleton | AgentStudio.Diagnostics.CrashRecorder
 AgentStudio.Diagnostics.FilesystemLayerSnapshotService | Singleton | AgentStudio.Diagnostics.FilesystemLayerSnapshotService
+AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun | Singleton | AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun
+AgentStudio.Diagnostics.HostRecovery.HostRecoveryStore | Singleton | AgentStudio.Diagnostics.HostRecovery.HostRecoveryStore
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
@@ -382,6 +384,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentS
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorReviewHostDriftFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Operator.OperatorHostDiskFactSource
@@ -570,10 +573,11 @@ AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBre
 AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
 AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
 AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.ChatConfigurationChanges
+AgentStudio.Runner.ChatHandovers | Singleton | factory -> AgentStudio.Runner.ChatHandovers
 AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
 AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
 AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
-AgentStudio.Runner.CodexAppServerChatRuntime | Singleton | AgentStudio.Runner.CodexAppServerChatRuntime
+AgentStudio.Runner.ChatSessionRuntime | Singleton | AgentStudio.Runner.ChatSessionRuntime
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
 AgentStudio.Runner.CompletedPushQueue | Singleton | AgentStudio.Runner.CompletedPushQueue
 AgentStudio.Runner.CompletionPendingWatchdog | Singleton | AgentStudio.Runner.CompletionPendingWatchdog
@@ -893,6 +897,8 @@ AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMe
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
+AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
+AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
 AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds
 AgentStudio.TeamMembers.SkillLibraryService | Singleton | AgentStudio.TeamMembers.SkillLibraryService
 AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
@@ -965,6 +971,7 @@ AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.Integr
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.TaskLaneIntegrationContradictionProbe
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.QuotaProbeSignalProbe
 AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.OperationalStallProbe
+AgentStudio.Watcher.IWatcherSignalProbe | Singleton | AgentStudio.Watcher.CacheWithoutEffectProbe
 AgentStudio.Watcher.ProviderRouteExclusions | Singleton | AgentStudio.Watcher.ProviderRouteExclusions
 AgentStudio.Watcher.QueueEvidenceProjection | Singleton | AgentStudio.Watcher.QueueEvidenceProjection
 AgentStudio.Watcher.StallInterventionEffect | Singleton | AgentStudio.Watcher.StallInterventionEffect

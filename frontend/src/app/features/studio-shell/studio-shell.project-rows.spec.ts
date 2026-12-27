@@ -1,11 +1,5 @@
-import { provideZonelessChangeDetection } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
 import { describe, expect, it } from 'vitest';
 import { buildProjectSidebarRows } from './studio-shell.project-rows';
-import { ExplorerLaneDashboardComponent } from './components/explorer-lane-dashboard/explorer-lane-dashboard.component';
 import type { GroupedJobs, TaskInfo } from '../../models/task.model';
 
 const PROJECT = 'Token Economy';
@@ -47,7 +41,7 @@ function emptyGrouped(): GroupedJobs {
 
 /**
  * The number of cards the flat lane board actually draws for the three lanes
- * the Explorer dashboard mirrors.
+ * the project rows count.
  */
 function visibleBoardLaneCount(grouped: GroupedJobs): number {
   return (
@@ -58,20 +52,8 @@ function visibleBoardLaneCount(grouped: GroupedJobs): number {
   );
 }
 
-function mountDashboard() {
-  TestBed.configureTestingModule({
-    providers: [
-      provideZonelessChangeDetection(),
-      provideHttpClient(),
-      provideHttpClientTesting(),
-      provideRouter([]),
-    ],
-  });
-  return TestBed.createComponent(ExplorerLaneDashboardComponent);
-}
-
-describe('Explorer lane dots mirror the visible board lanes', () => {
-  it('keeps the aggregate equal to the sum of the visible dots (R3)', () => {
+describe('Project rows count the visible board lanes', () => {
+  it('keeps the aggregate equal to the sum of the visible lanes (R3)', () => {
     const grouped = emptyGrouped();
     grouped.ready = [task('TE-1', '2-ready'), task('TE-9', '2-ready')];
     grouped.humanReview = [task('TE-8', '5-human-review'), task('TE-3', '5-human-review')];
@@ -83,10 +65,9 @@ describe('Explorer lane dots mirror the visible board lanes', () => {
     expect(row.totalJobs).toBe(visibleBoardLaneCount(grouped));
   });
 
-  // AGT-2795: open decision cards wait in Preparation for a person. The Board
-  // row shows them as their own counter and the project number includes them,
-  // so the aggregate still equals the sum of its visible children.
-  it('counts open decision cards as a visible fourth counter included in the total', () => {
+  // AGT-2795: open decision cards wait in Preparation for a person. The project
+  // number includes them as their own count.
+  it('counts open decision cards as a fourth count included in the total', () => {
     const grouped = emptyGrouped();
     const pending = { question: 'q', options: [], decider: 'operator', status: 'pending' as const };
     grouped.preparation = [
@@ -100,14 +81,6 @@ describe('Explorer lane dots mirror the visible board lanes', () => {
     expect(row.laneCounts).toEqual({ ready: 1, progress: 0, humanReview: 0, decisions: 1 });
     expect(row.totalJobs).toBe(2);
 
-    const fixture = mountDashboard();
-    fixture.componentRef.setInput('counts', row.laneCounts);
-    fixture.componentRef.setInput('projectName', PROJECT);
-    fixture.detectChanges();
-    const root: HTMLElement = fixture.nativeElement;
-    const counter = root.querySelector(`[data-testid="studio-explorer-project-board-count-decisions-${PROJECT}"]`);
-    expect(counter?.textContent?.trim()).toBe('1');
-    expect(root.querySelector('[aria-label]')?.getAttribute('aria-label')).toContain('1 open decision');
   });
 
   it('does not count stalled or unsatisfiable Ready cards as pullable work', () => {

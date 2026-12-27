@@ -956,7 +956,9 @@ behaviour and never asks.
 rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind
 except `unavailable`), `HostMayExecute` (the reported envelope, else the host's
 latest receipt), `TerminalStatus` (red without the envelope or with a failed
-canary is `inconclusive`) and `LiftRefusal` for the Owner's lift of the current
+canary is `inconclusive`), `FirstMemoryFailure` (a failed command with high
+events and at least ten seconds of full memory stalls makes the receipt
+inconclusive before red-test triage) and `LiftRefusal` for the Owner's lift of the current
 stop. `PostMergeVerification.ForPlacement` measures the newest pending tip
 while a fresh-run request exists.
 
@@ -967,7 +969,11 @@ last-green control, bisect points) and treats an unmeasured envelope canary or
 reference fingerprint as not contradicting; `Classify` and `Decide` remain the
 server's decision. `HoldScopePolicy.UsesSuiteAreaFallback` is the zero or more
 than 12 covering-folder rule that `Create` applies, so the receipt's
-`coveringFallback` cannot drift from the hold scope.
+`coveringFallback` cannot drift from the hold scope. Since AGT-5392 a fallback
+scope holds the test file, the folder of the test file without its subfolders
+and the confirmed suspect paths, never the test project's area;
+`UnprovenByFallback` names the active fallback quarantines for the gate log of
+a delivery that passed.
 
 RT-4 (AGT-4005) adds `TestQuarantineLifecyclePolicy` for explicit quarantine
 mutation admission, UTC expiry, release holds and line-stop integration
@@ -989,8 +995,8 @@ RT-5 (AGT-4006) adopts these hold rules in both integration hosts.
 `HoldScopePolicy.ActiveHolds` projects exact active held entries to typed
 `TestQuarantineHoldFact` values; `IntegrationBlock` applies `MayIntegrate` and
 names the blocking quarantine, test and folder. Scope facts include the test
-file, covering folders, confirmed suspect files, recursive fallback areas,
-expiry and repair, revert and owner exemptions. No latest-red predicate limits
+file, covering folders (the test file's folder for a fallback scope),
+confirmed suspect files, the fallback flag, expiry and repair, revert and owner exemptions. No latest-red predicate limits
 these holds. `IntegrationQueuePriorityPolicy` recognizes the repair card from
 the active held quarantine facts independently of the develop disposition, as
 well as the existing open red-develop incident registration. The local queue

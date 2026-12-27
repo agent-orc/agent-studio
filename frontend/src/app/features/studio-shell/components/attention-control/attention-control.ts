@@ -24,6 +24,7 @@ import {
   type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
+import { PendingReleaseNavigationService } from '../../../../services/pending-release-navigation.service';
 import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
@@ -43,6 +44,7 @@ export class AttentionControlComponent {
   readonly dismissing = signal(false);
   readonly attention = inject(OperatorAttentionService);
   private readonly references = inject(TaskReferenceNavigationService);
+  private readonly releases = inject(PendingReleaseNavigationService);
   private readonly clock = inject(NowTickService);
   private readonly overlays = inject(WorkspaceOverlaysService);
   private readonly tabs = inject(StudioTabStateService);
@@ -194,6 +196,9 @@ export class AttentionControlComponent {
           const href = item.evidence?.[0]?.href;
           if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
+        return;
+      case 'release':
+        this.releases.open(item.cardKey!);
         return;
       case 'operations':
         this.openOperations(item);

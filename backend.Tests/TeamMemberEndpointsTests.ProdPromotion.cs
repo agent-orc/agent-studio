@@ -17,7 +17,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Exact_promotion_runs_one_team_decision_and_honors_owner_hold_and_override()
@@ -126,8 +126,11 @@ public sealed partial class TeamMemberEndpointsTests
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         }
     }
+}
 
-    private sealed class PromotionAnswer : ICliOneShot
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed class PromotionAnswer : ICliOneShot
     {
         public string CliType => "claude";
         public int Calls { get; private set; }

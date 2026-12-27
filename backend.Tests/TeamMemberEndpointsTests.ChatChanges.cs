@@ -15,11 +15,8 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
-    private const string ChangeChatContext = "project:alpha";
-    private const string ChangeChat = "/api/runner/" + ChangeChatContext + "/orchestrator-chat";
-
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Chat_edits_require_their_own_preview_and_keep_it_with_the_human_and_turn_in_each_change_record()
@@ -164,8 +161,14 @@ public sealed partial class TeamMemberEndpointsTests
         static Task<HttpResponseMessage> Propose(HttpClient client, string command) =>
             client.PostAsJsonAsync(ChangeChat + "/actions", new { kind = ChatActionKinds.TeamEdit, args = new { command } });
     }
+}
 
-    private static async Task<HttpResponseMessage> Confirm(HttpClient client, ChatActionProposal proposal, string previewId)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected const string ChangeChatContext = "project:alpha";
+    private protected const string ChangeChat = "/api/runner/" + ChangeChatContext + "/orchestrator-chat";
+
+    private protected static async Task<HttpResponseMessage> Confirm(HttpClient client, ChatActionProposal proposal, string previewId)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{ChangeChat}/proposals/{proposal.Id}/approve");
         request.Headers.Add(StudioChangePreviewScope.Header, previewId);

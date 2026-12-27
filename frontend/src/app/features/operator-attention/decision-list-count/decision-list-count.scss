@@ -1,0 +1,21 @@
+@use '../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: block;
+}
+
+.list-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .list-count .btn { min-height: 44px; }
+}

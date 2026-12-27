@@ -131,6 +131,8 @@ public static class MonolithTransitionAdapter
         => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
     public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
         => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeMemoryFailure(PostMergeRunRecord run)
+        => PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(run.CommandMemory)?.Reason;
     public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
         => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 
@@ -344,6 +346,8 @@ public static class MonolithTransitionAdapter
     public static string? QuarantineIntegrationBlock(IReadOnlyCollection<string> paths,
         IReadOnlyList<TestQuarantineHoldFact> holds, string cardId, IReadOnlyList<string>? aliases = null)
         => HoldScopePolicy.IntegrationBlock(paths, holds, cardId, aliases);
+    public static IReadOnlyList<string> QuarantineUnprovenByFallback(IReadOnlyList<TestQuarantineHoldFact> holds)
+        => HoldScopePolicy.UnprovenByFallback(holds);
     public static IntegrationResultDecision IntegrationResult(string outcome, int attemptsUsed)
         => IntegrationResultPolicy.Decide(outcome, attemptsUsed);
     public static TimeSpan IntegrationHoldRecheckInterval => IntegrationResultPolicy.HoldRecheckInterval;

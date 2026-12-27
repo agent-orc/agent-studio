@@ -6,32 +6,73 @@
     @if (result(); as run) {
       <div class="comparison-head">
         <app-status-indicator [tone]="stateTone(run)" [label]="stateLabel(run)" data-testid="change-comparison-summary" />
-        <p class="numeric">{{ scored() }} of {{ run.cases.length }} {{ run.cases.length === 1 ? 'case' : 'cases' }} scored
-          @if (run.state === 'running') { · {{ run.limit }} sampled }</p>
+        <p class="numeric">
+          @if (run.report; as report) {
+            {{ report.matched }} of {{ run.limit }} pairs matched
+          } @else {
+            {{ scored() }} of {{ run.cases.length }} {{ run.cases.length === 1 ? 'case' : 'cases' }} scored
+            @if (run.state === 'running') { · {{ run.limit }} sampled }
+          }
+        </p>
       </div>
       <dl class="comparison-facts">
         <div><dt>Started</dt><dd class="numeric">{{ run.startedAtUtc | date:'medium':'UTC' }} UTC</dd></div>
         <div><dt>Estimated cost</dt><dd class="numeric">{{ run.estimatedUsd | currency:'USD':'code':'1.2-4' }}</dd></div>
         <div><dt>Actual cost</dt><dd class="numeric" data-testid="change-comparison-actual">{{ run.actualUsd | currency:'USD':'code':'1.2-4' }}</dd></div>
       </dl>
+      @if (run.report; as report) {
+        <h3>Candidate results</h3>
+        @if (blockedBy(); as reason) {
+          <p>More losses than wins on {{ reason }}. Review the cases below before revising the skill.</p>
+        }
+        <p class="muted">Release requires 20 matched pairs. Correctness and completeness must each have at least as many wins as losses.</p>
+        <dl class="criteria numeric">
+          @for (line of report.criteria; track line.criterion) {
+            <div data-testid="skill-criterion">
+              <dt>{{ criteria[line.criterion] }}</dt>
+              <dd>{{ line.wins }} {{ line.wins === 1 ? 'win' : 'wins' }} · {{ line.losses }} {{ line.losses === 1 ? 'loss' : 'losses' }} · {{ line.ties }} {{ line.ties === 1 ? 'tie' : 'ties' }}</dd>
+              <dd>{{ line.cases }} matched · {{ line.failed }} failed · {{ line.missing }} missing</dd>
+              <dd>
+                @if (line.winShare !== null) {
+                  {{ line.winShare | percent:'1.0-1' }} wins · 95% interval {{ line.lower95 | percent:'1.0-1' }} to {{ line.upper95 | percent:'1.0-1' }}
+                } @else { No scored pairs }
+              </dd>
+              <dd class="muted detail"><span [title]="line.beforeVersion">{{ line.beforeVersion.slice(0, 15) }}</span> to
+                <span [title]="line.afterVersion">{{ line.afterVersion.slice(0, 15) }}</span>
+                <span class="detail">Judge {{ line.judgeModels.join(', ') || 'unavailable' }}</span></dd>
+            </div>
+          }
+        </dl>
+      }
       @if (run.cases.length) {
         <table class="comparison-table" aria-labelledby="change-comparison-heading">
           <thead><tr>
             <th scope="col">Case</th>
-            <th scope="col">Old version</th>
-            <th scope="col">New version</th>
+            @if (run.report) {
+              <th scope="col" colspan="2">Candidate verdicts</th>
+            } @else {
+              <th scope="col">Old version</th>
+              <th scope="col">New version</th>
+            }
             <th scope="col" class="number">Cost</th>
           </tr></thead>
           <tbody>
             @for (item of run.cases; track item.run) {
               <tr data-testid="change-comparison-case">
-                <th scope="row">{{ kind(item.kind) }}<span class="muted detail numeric">{{ item.atUtc | date:'mediumDate':'UTC' }} ·
+                <th scope="row">{{ item.kind === 'coding' ? item.run : kind(item.kind) }}<span class="muted detail numeric">{{ item.atUtc | date:'mediumDate':'UTC' }} ·
                   {{ item.model }}{{ item.thinkingLevel ? ' · ' + item.thinkingLevel : '' }}</span></th>
                 @if (item.error) {
                   <td colspan="2" class="error">{{ item.error }}</td>
+                } @else if (item.criteria; as verdicts) {
+                  <td colspan="2">
+                    @for (line of run.report?.criteria; track line.criterion) {
+                      <span class="detail">{{ criteria[line.criterion] }} · {{ verdicts[line.criterion] }}</span>
+                    }
+                  </td>
                 } @else {
-                  @for (side of [item.old, item.new]; track $index) {
-                    <td><span class="phone-label" aria-hidden="true">{{ $index === 0 ? 'Old version' : 'New version' }}</span>
+                  @for (version of versions; track version.key) {
+                    @let side = item[version.key];
+                    <td><span class="phone-label" aria-hidden="true">{{ version.label }}</span>
                       <span class="verdict"><span class="numeric score">{{ side.score }} of 5</span>
                         <app-status-indicator [compact]="true" [tone]="verdictTone(side)" [label]="verdict(side)" /></span>
                       @if (side.note) { <span class="note">{{ side.note }}</span> }</td>
@@ -52,24 +93,36 @@
         <h3>{{ result() ? 'Run again' : 'Before you start' }}</h3>
         <dl class="comparison-facts">
           <div>
-            <dt><label for="change-comparison-cases">Cases</label></dt>
-            <dd><input id="change-comparison-cases" type="number" min="1" [max]="next.maxLimit" [value]="next.limit"
-              data-testid="change-comparison-cases" (change)="setCases($any($event.target).value)" />
-              <span class="muted numeric">{{ next.cases.length }} found, at most {{ next.maxLimit }}</span></dd>
+            @if (next.objectKind === 'skill') {
+              <dt>Coding cases</dt>
+              <dd class="numeric">{{ replayable() }} of {{ next.limit }} ready to replay</dd>
+              @if (replayable() < next.limit) {
+                <dd class="muted">Insufficient for release</dd>
+              }
+            } @else {
+              <dt><label for="change-comparison-cases">Cases</label></dt>
+              <dd><input id="change-comparison-cases" type="number" min="1" [max]="next.maxLimit" [value]="next.limit"
+                data-testid="change-comparison-cases" (change)="setCases($any($event.target).value)" />
+                <span class="muted numeric">{{ next.cases.length }} found, at most {{ next.maxLimit }}</span></dd>
+            }
           </div>
           <div><dt>Model and level</dt><dd>{{ models(next) }}</dd></div>
           <div><dt>Estimated cost</dt><dd class="numeric" data-testid="change-comparison-estimate">
             {{ next.priced ? '' : 'At least ' }}{{ next.estimatedUsd | currency:'USD':'code':'1.2-4' }}</dd></div>
         </dl>
-        <p class="muted">Each case runs three calls on the model and level it ran with: the old version, the new version and
+        <p class="muted">Each available case runs three calls on the model and level it ran with: the old version, the new version and
           the judge.{{ next.priced ? '' : ' A model without a price adds nothing to the estimate.' }}</p>
         <ul class="candidates">
           @for (item of next.cases; track item.run) {
             <li data-testid="change-comparison-candidate">
-              <span>{{ kind(item.kind) }}</span>
+              <span>{{ kind(item.kind) }}{{ item.kind === 'coding' ? ' · ' + item.run : '' }}</span>
               <span class="muted numeric">{{ item.atUtc | date:'mediumDate':'UTC' }}</span>
               <span class="muted">{{ item.model }}{{ item.thinkingLevel ? ' · ' + item.thinkingLevel : '' }}</span>
-              <span class="numeric cost">{{ item.estimatedUsd | currency:'USD':'code':'1.2-4' }}</span>
+              @if (item.replayable === false) {
+                <span class="muted cost">Inputs missing</span>
+              } @else {
+                <span class="numeric cost">{{ item.estimatedUsd | currency:'USD':'code':'1.2-4' }}</span>
+              }
             </li>
           }
         </ul>

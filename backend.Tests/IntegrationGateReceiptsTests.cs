@@ -115,6 +115,28 @@ public sealed class IntegrationGateReceiptsTests : IDisposable
     }
 
     [Fact]
+    public void Record_lists_fallback_quarantines_that_did_not_prove_the_delivery_beside_tolerated_failures()
+    {
+        const string sha = "1123456789abcdef0123456789abcdef01234567";
+        var result = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 1000, "", "Passed.", false, false)
+        {
+            ExpectedSha = sha,
+            TestedSha = sha,
+        };
+
+        IntegrationGateReceipts.Record(_root, "pre-develop-build-gate", result, time: new FakeTimeProvider(Now),
+            fallbackQuarantineUnproven: ["Product.Tests.PromptCoverageGuardTests@quarantine-one"]);
+        IntegrationGateReceipts.Record(_root, "pre-develop-build-gate", result, time: new FakeTimeProvider(Now));
+
+        var first = File.ReadAllLines(Path.Combine(_root, "post-steps", "pre-develop-build-gate-1.log"));
+        var tolerated = Array.FindIndex(first, line => line.StartsWith("guardViolation=", StringComparison.Ordinal));
+        Assert.Equal("fallbackQuarantineUnproven=Product.Tests.PromptCoverageGuardTests@quarantine-one", first[tolerated + 1]);
+        Assert.Contains("fallbackQuarantineUnproven=none",
+            File.ReadAllLines(Path.Combine(_root, "post-steps", "pre-develop-build-gate-2.log")));
+        Assert.NotNull(IntegrationGateReceipts.ReadExact(_root, "pre-develop-build-gate", sha));
+    }
+
+    [Fact]
     public void Economics_counts_legacy_fields_as_unknown_and_uses_gated_merges_for_reuse()
     {
         var firstSha = new string('a', 40);

@@ -48,8 +48,10 @@ internal static class RunnerRegistration
             sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
             sp.GetRequiredService<PeoplePartnerReviews>()));
         registrations.AddSingleton<ChatRecipientResolver>();
+        registrations.AddSingleton(sp => new ChatHandovers(sp.GetRequiredService<ChatRecipientResolver>(),
+            sp.GetRequiredService<TeamDefinitionReader>()));
         registrations.AddSingleton<ChatMemberGrounds>();
-        registrations.AddSingleton<CodexAppServerChatRuntime>();
+        registrations.AddSingleton<ChatSessionRuntime>();
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatFollowUpStore>();
         registrations.AddSingleton<OrchestratorChatTurnService>();

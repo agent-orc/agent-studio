@@ -53,8 +53,10 @@ second call keeps the first marker. An unknown version answers 404 with
 `unknown-skill`. Both routes answer 404 with `unknown-workspace` for an unknown
 workspace.
 
-The catalogue of a workspace is the product catalogue followed by the highest
-non-retired version of each workspace id. A run of a card uses the catalogue of
+The library shows the highest non-retired version of each workspace id.
+New uploads start as candidates. Run selection applies the
+[workspace release status](role-skills.md#workspace-release-status) to product and
+workspace packages before merging them. A run of a card uses the catalogue of
 the workspace that owns the card's project; a card of an unregistered project
 uses the product catalogue. Team member sessions use their workspace's
 catalogue. A workspace package whose id a product package uses (for example
@@ -63,7 +65,7 @@ shadows a product skill. Relation checks run over the merged catalogue, so a
 workspace package can require a product package. A workspace package with any
 error is not selected.
 
-A workspace package is a candidate only when its `roles` list the run's role
+A released workspace package is eligible only when its `roles` list the run's role
 and the role declares its id or the id in its `replaces`. A replacement that
 lists the role fills the role's declaration of the replaced id: the product
 package is not a candidate in that run and stays available to `requires`. The

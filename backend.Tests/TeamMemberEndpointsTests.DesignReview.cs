@@ -12,7 +12,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
     public void Design_verdict_prompt_preserves_the_inline_instructions_and_evidence()
@@ -194,8 +194,11 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(AspectStatus.Pass,
             (await aspects.DecideVisualConcernsAsync(card, sha, repo, concern, () => sha, default)).Status);
     }
+}
 
-    private static void PublishDesignTeam(IServiceProvider services, TeamScope scope, TeamMemberActivationV1 design)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static void PublishDesignTeam(IServiceProvider services, TeamScope scope, TeamMemberActivationV1 design)
     {
         var team = new TeamDefinition(1, [design.InstanceId!], [],
             [
@@ -207,16 +210,16 @@ public sealed partial class TeamMemberEndpointsTests
             StudioDataAuthor.Studio, "Publish test design rights");
     }
 
-    private static DesignReviewDecisions BuildDesignDecisions(IServiceProvider services, ITeamVerdictRunner runner) =>
+    private protected static DesignReviewDecisions BuildDesignDecisions(IServiceProvider services, ITeamVerdictRunner runner) =>
         new(services.GetRequiredService<StudioDecisionStore>(), services.GetRequiredService<TeamDecisionCoordinator>(),
             services.GetRequiredService<ProjectRegistry>(), services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<IConfiguration>(), runner);
 
-    private static AspectRunnerService BuildDesignAspects(IServiceProvider services, DesignReviewDecisions decisions) =>
+    private protected static AspectRunnerService BuildDesignAspects(IServiceProvider services, DesignReviewDecisions decisions) =>
         new(services.GetRequiredService<RuntimePromptService>(),
             services.GetRequiredService<ILogger<AspectRunnerService>>(), designDecisions: decisions);
 
-    private static TaskInfo DesignCard(ProjectRecord project) => new()
+    private protected static TaskInfo DesignCard(ProjectRecord project) => new()
     {
         Id = "alpha-card",
         ProjectName = project.DisplayName,
@@ -224,7 +227,7 @@ public sealed partial class TeamMemberEndpointsTests
         FolderPath = Path.Combine(project.StorageLocation, TaskStates.Backlog, "alpha-card"),
     };
 
-    private string DesignFixture(TaskInfo card)
+    private protected string DesignFixture(TaskInfo card)
     {
         var repo = Path.Combine(_workspace, "design-fixture");
         var root = AppContext.BaseDirectory;
@@ -242,7 +245,7 @@ public sealed partial class TeamMemberEndpointsTests
         return repo;
     }
 
-    private sealed class DesignAnswer(string outcome, TimeProvider clock) : ITeamVerdictRunner
+    private protected sealed class DesignAnswer(string outcome, TimeProvider clock) : ITeamVerdictRunner
     {
         internal const string Reason = "The compact control matches the rest of the board.";
         internal List<TeamVerdictInput> Inputs { get; } = [];

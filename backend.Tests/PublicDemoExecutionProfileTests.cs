@@ -267,8 +267,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // stays unmarked like reading turn events.
         // AGT-5170 adds benchmark provisioning on Start.
         // AGT-5171 adds deployed release checks on Start.
+        // AGT-5130 adds the one-shot capacity update on Continue.
         // AGT-5164 adds fenced chat progress on Continue.
-        Assert.Equal(214, routes.Count);
+        // AGT-5167 adds the steer follow-up route for the three contexts on Chat.
+        Assert.Equal(218, routes.Count);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/runner/project-chat/progress"
             && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Continue);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
@@ -367,6 +369,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
+            ("/api/v1/one-shot-jobs/capacity", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
             ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
             ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
@@ -380,6 +383,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
             ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
             ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups/steer", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups/steer", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups/steer", ExecutionAdmissionPath.Chat),
         })
         {
             var route = Assert.Single(routes, candidate =>
@@ -441,9 +447,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 51,
-                [ExecutionAdmissionPath.Continue] = 45,
+                [ExecutionAdmissionPath.Continue] = 46,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 30,
+                [ExecutionAdmissionPath.Chat] = 33,
                 [ExecutionAdmissionPath.Preview] = 35,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },

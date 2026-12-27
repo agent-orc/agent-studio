@@ -184,6 +184,11 @@ aliases. Optional fields with an unknown type degrade to null/zero. Unknown
 fields are ignored. The stable marker tail remains camelCase-compatible so
 older downstream consumers continue to work.
 
+The typed `RateLimitObserved` event comes from CAR's `ClaudeEventAdapter`, which
+reads the same forms and, since CodingAgentRunner 0.10.0, folds a reset time in
+milliseconds or fractional seconds to unix seconds. Studio's
+`ClaudeRateLimitEventParser` only feeds the marker above.
+
 ## Model handling
 
 Claude has no machine-readable model-list command. Studio opens the interactive
@@ -293,6 +298,22 @@ Unnumbered dialogs (including Claude Code 2.1.354) move off the exit option and
 wait for a fresh selected trust option before sending Enter. A missing dialog
 requires no trust keys. Host probes report an early CLI exit with its numeric
 exit code, without including terminal content.
+
+Both quota readers send `/usage` when the input line or the footer is visible,
+also when the start screen shows news. An open dialog still blocks. They then wait
+up to 25 seconds for a percentage; the tab line alone does not end the wait. A load
+error is retried once with the key that the panel names, or by reopening the panel.
+Each reading has a total limit of 65 seconds. The patterns and the waiting rule live in
+[`ClaudeInteractiveStartup`](../../../../cli-hosting/ClaudeInteractiveStartup.cs).
+
+Claude Code repaints only changed cells, so the readers parse the grid from
+[`TerminalScreen`](../../../../cli-hosting/TerminalScreen.cs). Text with the control
+sequences removed can lose letters ("Current sesion").
+
+A failed reading reports a plain reason, for example "The usage panel was still
+loading." The log line adds the last text line of the screen, at most 80 characters.
+Rules, spinners and the close hint are skipped. The line is left out when it can hold
+account data.
 
 If `/usage` output format changes, update
 [`ClaudeQuotaProbe.ParseUsageWindows`](../../../../backend/Features/Cli/Quota/ClaudeQuotaProbe.cs);

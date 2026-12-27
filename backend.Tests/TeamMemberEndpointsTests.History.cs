@@ -13,7 +13,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task History_operation_and_series_API_use_the_scoped_teamMember_and_support_an_older_range()

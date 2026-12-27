@@ -103,6 +103,9 @@ tokens to the project token ledger as consumer `team member:<id>`. The separate
 team member pool defaults to 10% of `ModelTokensPerWeek`, or 1,200,000 tokens when
 the workspace has no token limit; an Owner can set the pool through
 `PUT /api/workspaces/{id}/team-members/budget`.
+Goal sessions of a team lead use the pool but not the member's weekly
+allowance; their daily limits and the `goals` field of the budget route are
+described in [Goal session limits](../operations/goals.md#goal-session-limits).
 
 New coding runs, review and gate claims, publish and deploy actions check
 quota at admission. The monolith gate store reads the queued subjects'

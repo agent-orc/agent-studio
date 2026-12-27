@@ -38,6 +38,13 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
 {
     public string? RoleContent { get; init; }
 
+    /// <summary>
+    /// AGT-5258: skills whose text came from a project pin during this preparation. Admission
+    /// reads it once; an admitted selection is frozen without it, and workers never receive it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> PinnedSkillIds { get; init; } = [];
+
     public const string Included = "included";
     public const string Extension = "extension";
     public const string RequiredBy = "required-by";
@@ -46,6 +53,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     public const string OmittedSize = "omitted-size";
     public const string SourceMissing = "source-missing";
     public const string Overflow = "skill-context-overflow";
+    public const string PinMissing = "skill-pin-missing";
     public const string Conflict = "skill-conflict";
     public const string DependencyMissing = "skill-dependency-missing";
 

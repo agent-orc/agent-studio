@@ -1,6 +1,8 @@
+using AgentStudio.Diagnostics;
+
 namespace AgentStudio.TestRuns;
 
-public sealed class TestRunService
+public sealed class TestRunService : IBoundedCacheOwner
 {
     internal static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan ShortFallbackTtl = TimeSpan.FromSeconds(5);
@@ -11,6 +13,11 @@ public sealed class TestRunService
     private readonly GitService _git;
     private readonly GenerationSingleFlightCache<Dictionary<string, TaskTestRunEvidence>> _evidenceCache = new();
     private readonly TestRunAncestryCache _ancestry = new();
+
+    public IEnumerable<BoundedCacheReading> BoundedCaches()
+    {
+        yield return _ancestry.Reading();
+    }
 
     internal long AncestryComputations => _ancestry.Computations;
 

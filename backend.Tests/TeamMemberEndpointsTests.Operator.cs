@@ -14,7 +14,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Theory]
     [InlineData(true)]
@@ -146,8 +146,11 @@ public sealed partial class TeamMemberEndpointsTests
         var active = await ReadOk(SendRoleChange(client, changes, change, id));
         Assert.Equal(project.Id, active.GetProperty("steering").GetProperty("projectId").GetString());
     }
+}
 
-    private static HttpClient RoleOperatorClient(WebApplicationFactory<Program> factory, bool apiToken, string ownerId)
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static HttpClient RoleOperatorClient(WebApplicationFactory<Program> factory, bool apiToken, string ownerId)
     {
         var security = factory.Services.GetRequiredService<AccessSecurityStore>();
         var token = apiToken
@@ -160,7 +163,7 @@ public sealed partial class TeamMemberEndpointsTests
         return client;
     }
 
-    private static async Task<string> RequestApproval(HttpClient client, string path, object change)
+    private protected static async Task<string> RequestApproval(HttpClient client, string path, object change)
     {
         using var response = await SendRoleChange(client, path, change);
         var body = await Body(response);
@@ -170,23 +173,23 @@ public sealed partial class TeamMemberEndpointsTests
         return body.GetProperty("approvalId").GetString()!;
     }
 
-    private static async Task AssertApprovalRefusal(HttpClient client, string path, object change, string approval, string code)
+    private protected static async Task AssertApprovalRefusal(HttpClient client, string path, object change, string approval, string code)
     {
         using var response = await SendRoleChange(client, path, change, approval);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(code, (await Body(response)).GetProperty("error").GetString());
     }
 
-    private static async Task<HttpResponseMessage> SendRoleChange(HttpClient client, string path, object change, string? approval = null)
+    private protected static async Task<HttpResponseMessage> SendRoleChange(HttpClient client, string path, object change, string? approval = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(change) };
         if (approval is not null) request.Headers.Add(OperatorApprovalHeaders.Approval, approval);
         return await client.SendAsync(request);
     }
 
-    private static string ApprovalPath(string id) => $"/api/auth/iam/operator-approvals/{id}/approve";
+    private protected static string ApprovalPath(string id) => $"/api/auth/iam/operator-approvals/{id}/approve";
 
-    private async Task Approve(HttpClient owner, string id)
+    private protected async Task Approve(HttpClient owner, string id)
     {
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         await ReadOk(owner.PostAsJsonAsync(ApprovalPath(id), new { }));

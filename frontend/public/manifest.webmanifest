@@ -1,7 +1,8 @@
 {
+  "id": "./",
   "name": "Agent Studio",
   "short_name": "Agent Studio",
-  "description": "Agent Studio – drag & drop jobs across states",
+  "description": "Decide, read and follow the work of your agents.",
   "display": "standalone",
   "background_color": "#0f0f1a",
   "theme_color": "#181825",
@@ -55,6 +56,34 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Decide",
+      "short_name": "Decide",
+      "description": "Answer the questions that wait for you.",
+      "url": "./#/m/decide",
+      "icons": [
+        {
+          "src": "icons/icon-96x96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Read",
+      "short_name": "Read",
+      "description": "Read new documents and reports.",
+      "url": "./#/m/read",
+      "icons": [
+        {
+          "src": "icons/icon-96x96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

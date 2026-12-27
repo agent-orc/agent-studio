@@ -118,12 +118,6 @@
       "template": 298,
       "total": 964
     },
-    "src/app/features/studio-shell/components/explorer-workspace-tree/explorer-workspace-tree.component.ts": {
-      "typeScript": 475,
-      "template": 279,
-      "styles": 186,
-      "total": 940
-    },
     "src/app/features/studio-shell/studio-shell.component.ts": {
       "typeScript": 1333,
       "template": 838,

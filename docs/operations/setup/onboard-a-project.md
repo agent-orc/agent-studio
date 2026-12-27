@@ -31,8 +31,8 @@ provide the repository URL; the selected host resolves its own checkout.
 
 ## UI workflow
 
-1. Open Agent Studio and find the target workspace in the Explorer.
-2. Open its actions and choose **New project**.
+1. Open Agent Studio and go to **Workspace settings > Workspaces**.
+2. On the target workspace row, choose **Add project**.
 3. Under **Identity**, enter the workspace, display name, short code, and
    colour.
 4. Under **Code location**, enter the local checkout, CLI working directory,
@@ -48,8 +48,8 @@ Local project onboarding is the available product workflow. A repository URL
 does not by itself create a managed checkout.
 
 After creation, Studio opens the project's Settings as its setup view. The
-Explorer lists it immediately, including before watch paths refresh, and offers
-a direct **Settings** destination. Setup links lead to checkout and the editable
+Projects page portfolio and the Workspaces list show it immediately, and its
+project page reaches **Settings** again from the rail. Setup links lead to checkout and the editable
 integration branch (empty follows `origin/HEAD`), detected stack and proposed
 build/test/lint commands, execution host and pickup mode, review aspects, and
 release in Deploy. Stack detection previews commands; creating a repository

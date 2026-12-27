@@ -14,7 +14,7 @@ namespace AgentStudio.TeamMembers;
 /// </summary>
 public sealed record SkillLibraryEntry(string Package, string? Id, string? Kind, string? Version, string? OwnerRoleId,
     IReadOnlyList<string> Roles, IReadOnlyList<string> Paths, IReadOnlyList<string> Modes, string? Error,
-    string Scope = SkillCatalogue.ProductScope, string? Replaces = null);
+    string Scope = SkillCatalogue.ProductScope, string? Replaces = null, string? Status = null);
 
 /// <summary>A card whose runs recorded the skill in their version set (AGT-5052).</summary>
 public sealed record SkillUsageCard(string ProjectId, string ProjectName, string CardKey, string? Title, string? State,
@@ -27,8 +27,12 @@ public sealed record SkillFindingView(string ProjectId, string ProjectName, stri
 /// <summary>The findings raised against one skill version, newest first.</summary>
 public sealed record SkillVersionFindings(string? Version, IReadOnlyList<string> Digests, IReadOnlyList<SkillFindingView> Findings);
 
+/// <summary>
+/// The skill, its cards, the pins of readable projects in the workspace (AGT-5258) and the
+/// review findings per version (AGT-5267).
+/// </summary>
 public sealed record SkillLibraryDetail(SkillLibraryEntry Skill, IReadOnlyList<SkillUsageCard> Usage,
-    IReadOnlyList<SkillVersionFindings> Findings);
+    IReadOnlyList<SkillLibraryPin> Pins, IReadOnlyList<SkillVersionFindings> Findings);
 
 /// <summary>A project the revision card can be created in, with its findings on the version.</summary>
 public sealed record SkillRevisionProject(string Id, string Name, int Findings);
@@ -57,7 +61,7 @@ internal static class SkillLibrary
         var sidecar = package.Sidecar!;
         return new(package.Package, sidecar.Id, sidecar.Kind, sidecar.Version, sidecar.OwnerRoleId, sidecar.Roles,
             sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).Distinct(StringComparer.Ordinal).ToArray(),
-            sidecar.Triggers.Modes, null, package.Scope, package.Replacing);
+            sidecar.Triggers.Modes, null, package.Scope, package.Replacing, package.ReleaseStatus);
     }
 
     /// <summary>Findings grouped by the skill version the review received, newest version activity first.</summary>

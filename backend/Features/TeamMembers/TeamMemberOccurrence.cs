@@ -80,6 +80,8 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     /// <summary>AGT-5247: the team distribution round waiting for the Quota steward's choice.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public QuotaStewardRoundGround? DistributionRound { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GoalOccurrenceGround? GoalOccurrence { get; init; }
 }
 
 /// <summary>
@@ -108,6 +110,10 @@ public sealed record TeamMemberOccurrenceResponseV1(IReadOnlyList<TeamMemberItem
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? NextWakeAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Assessment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<GoalIntendedAction>? IntendedActions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Status { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -541,6 +547,7 @@ public sealed partial class TeamMemberOccurrenceService
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
                 var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
+                if (GoalOccurrence.IsGoal(receipt.WakeCause) && grounds.GoalOccurrence is null) continue;
                 if (grounds.CardPlanning is not null && (!request.CardPlanningSupported
                     || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now))) continue;
                 if (fleet && grounds.Sources.Count == 0)
@@ -620,9 +627,15 @@ public sealed partial class TeamMemberOccurrenceService
                     TeamMemberSessionSkills.Kind(fleet, false, grounds.CardPlanning is not null, investigation), runId,
                     catalogue: _workspaceSkills?.Catalogue(workspace));
                 var skillPreface = TeamMemberSessionSkills.Preface(skills);
-                var json = JsonSerializer.Serialize(grounds, StrictJson);
-                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null || grounds.GoalOccurrence is not null
                     ? ("", []) : CardGuide(workspace, activation);
+                TeamMemberSessionPrompt? session = null;
+                if (!fleet && walkMaterial is null)
+                {
+                    session = PrepareForClaim(receipt, activation, grounds, skillPreface, cardGuide, now);
+                    if (session is null) continue;
+                    grounds = session.Grounds;
+                }
                 var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
                 {
                     DecisionReadSources = [.. TeamMemberGroundsPolicy.DecisionSources(grounds, StrictJson), .. rules],
@@ -631,7 +644,7 @@ public sealed partial class TeamMemberOccurrenceService
                 var effort = route.ThinkingLevel ?? activation.Descriptor.Model.Thinking;
                 var sourceProjects = grounds.AllowedProjects;
                 var claimed = _scheduling.Claim(workspace, receipt.Key, host.RunnerId, now, digest, model,
-                    grounds.CardPlanning?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
+                    grounds.GoalOccurrence?.Project ?? grounds.CardPlanning?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
                     route.CliType, effort, selection.TeamMemberRouting,
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
@@ -699,7 +712,7 @@ public sealed partial class TeamMemberOccurrenceService
                     StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, fleetPrompt,
                         grounds, evidence.DecisionReadSources, now, skills: skills);
                     return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
-                        FleetOperatorPolicy.RoleId, fleetPrompt + json,
+                        FleetOperatorPolicy.RoleId, fleetPrompt + PromptGrounds(grounds),
                         model, effort, TeamMemberSchedulingService.Duration(receipt) * 60,
                         FleetOperatorPolicy.InputLimit(investigation), FleetOperatorPolicy.OutputLimit(investigation),
                         investigation, sessionId, [], EvidenceOnly: true, DescriptorRevision: receipt.DescriptorRevision,
@@ -717,67 +730,116 @@ public sealed partial class TeamMemberOccurrenceService
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live",
                         Host: host.HostId, CliType: route.CliType, Images: walkRun.Input.Images);
                 }
-                var goalPrompt = TeamMemberGoals.Prompt(grounds.RoleId, grounds.Goals is not null,
-                    activation.Operations.Contains("team-member.report.publish", StringComparer.Ordinal));
-                if (TeamMemberGoals.CanDraft(activation)) goalPrompt += TeamMemberGoals.DraftPrompt;
-                var appointment = activation.Hiring is { } hire
-                    ? $"\nAppointment focus: {hire.Focus}\nCharter limits: {hire.Limits}\nReporting line: {hire.ReportsTo}\n" : "";
-                var shadowMemory = hiringShadow ? _reports.List(workspace)
-                    .Where(report => report.InstanceId == activation.InstanceId && report.ShadowNotes.Count != 0)
-                    .OrderByDescending(report => report.PublishedAtUtc).Take(2)
-                    .SelectMany(report => report.ShadowNotes).ToArray() : [];
-                var prompt = skillPreface + "You are team member " + (activation.DisplayName ?? activation.TeamMemberId) + " in Agent role " +
-                    (activation.RoleId ?? activation.Descriptor.Id) + ". Charter: " + activation.Descriptor.Charter + " " + TeamMemberNotesMarkdown.Charter + appointment +
-                    "\nCurrent attributes: autonomy " + activation.Attributes.Autonomy +
-                    ", risk appetite " + activation.Attributes.RiskAppetite +
-                    ", thoroughness " + activation.Attributes.Thoroughness +
-                    ", report signal threshold " + activation.Attributes.SignalThreshold +
-                    ", focus weights " + JsonSerializer.Serialize(activation.Attributes.Focus, StrictJson) +
-                    ". Use more evidence references as thoroughness rises. Low risk proposals stay reversible " +
-                    "and within one area; medium may cross areas; high may propose structural changes. " +
-                    "Only report items meeting the signal threshold, except verified fact floors. " +
-                    "\nReturn one JSON object: {\"items\":[{\"kind\":\"finding|proposal|decision-request|objection|report-line\",\"title\":\"...\",\"body\":\"...\",\"project\":null,\"area\":null,\"evidence\":[{\"ref\":\"case:id\",\"measured\":false}],\"impact\":1,\"urgency\":1,\"confidence\":0.5,\"fingerprintKey\":\"stable subject\",\"deadlineUtc\":null,\"draftCard\":false,\"options\":null,\"recommendedOption\":null,\"dossierKey\":null,\"dossierSection\":null,\"summary\":null,\"draftTitle\":null,\"draftPrompt\":null}]}. " +
-                    "For each recommendation include citations with ref, weight (cited or decisive) and a short quote. " +
-                    "Use source refs, decision ids, note refs (note:<project>:<id>), or exact rule IDs from the guide. " +
-                    "Title at most 120 characters; body at most 1200. Cite only exact source refs in these grounds. " +
-                    "Use only in-scope project names. Decision requests need 2 to 4 options, one recommended option, " +
-                    "a deadline and say that no answer changes nothing. Proposals need an in-scope home Dossier key from a dossier: ref and a section; " +
-                    "card-shaped proposals also need summary, draftTitle and draftPrompt: summary is the card summary " +
-                    "for people and draftPrompt the agent brief, both written by the card-writing guide below. " +
-                    "The platform computes importance. You may add nextWakeAt as an ISO 8601 UTC timestamp ending in Z. " +
-                    "A self-set wake can bring the next base-rhythm run forward, subject to the minimum gap. " +
-                    "Unread events are evidence data.\n" +
-                    (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
-                    (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
-                    (platform ? PlatformRole.Prompt + "\n" : "") +
-                    DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) +
-                    (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
-                    (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
-                    cardGuide;
-                StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, prompt,
+                StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, session!.Instructions,
                     grounds, evidence.DecisionReadSources, now, hiringShadow ? [HiringShadow.TemplateName] : [], skills);
-                prompt += json;
-                // The guide raises the input cap by its own size, so the grounds budget stays as before.
-                return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
-                    activation.RoleId ?? activation.Descriptor.Id, prompt, model,
-                    effort, investigation ? 900 : 300,
-                    grounds.CardPlanning is not null ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens :
-                        ((activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000)
-                        + Encoding.UTF8.GetByteCount(cardGuide),
-                    grounds.CardPlanning?.Brief is not null ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500,
-                    Investigation: investigation, SessionId: sessionId,
-                    RepositoryPaths: investigation ? _projects.List().Where(p => p.WorkspaceId == workspace
-                        && !p.Archived && p.RepositoryPath is not null
-                        && (activation.Scope.Projects.Contains("*") ||
-                            activation.Scope.Projects.Contains(p.Id) ||
-                            activation.Scope.Projects.Contains(p.DisplayName, StringComparer.OrdinalIgnoreCase)))
-                        .Select(p => p.RepositoryPath!).Take(4).ToArray() : [],
-                    EvidenceOnly: hiringShadow || platform, DescriptorRevision: receipt.DescriptorRevision,
-                    ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType,
-                    HistorySupported: grounds.HistoryFrom is not null, Project: grounds.CardPlanning?.Project,
-                    CardPlanning: grounds.CardPlanning is not null);
+                var repositories = investigation ? scopedProjects.Where(p => p.RepositoryPath is not null)
+                    .Select(p => p.RepositoryPath!).Take(4).ToArray() : [];
+                return session.CreateLease(activation, claimed.ClaimToken!, model, effort, investigation, sessionId,
+                    repositories, host.HostId, route.CliType);
             }
             return null;
+        }
+    }
+
+    public sealed record TeamMemberSessionPrompt(TeamMemberGroundsV1 Grounds, string Instructions, string Prompt,
+        int MaxInputTokens, int MaxOutputTokens)
+    {
+        public TeamMemberLeaseV1 CreateLease(TeamMemberActivationV1 activation, string claimToken, string model,
+            string thinking, bool investigation, string? sessionId, IReadOnlyList<string> repositories, string? host, string? cliType)
+        {
+            var goal = Grounds.GoalOccurrence;
+            var shadow = goal is not null || activation.State == TeamMemberStates.Shadow;
+            return new(Grounds.OccurrenceKey, claimToken, Grounds.WorkspaceId, activation.TeamMemberId,
+                activation.RoleId ?? activation.Descriptor.Id, Prompt, model, thinking, investigation ? 900 : 300,
+                MaxInputTokens, MaxOutputTokens, investigation, sessionId, repositories,
+                EvidenceOnly: goal is not null || TeamMemberActivationStore.IsHiringShadow(activation) || PlatformRole.Is(activation),
+                DescriptorRevision: Grounds.DescriptorRevision, ModelMode: shadow ? "shadow" : "live",
+                Host: host, CliType: cliType, HistorySupported: Grounds.HistoryFrom is not null,
+                Project: goal?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null);
+        }
+    }
+
+    internal TeamMemberSessionPrompt? PrepareForClaim(TeamMemberOccurrenceReceipt receipt,
+        TeamMemberActivationV1 activation, TeamMemberGroundsV1 grounds, string skillPreface, string cardGuide, DateTime now)
+    {
+        var hiringShadow = TeamMemberActivationStore.IsHiringShadow(activation);
+        var shadowPrompt = "";
+        if (hiringShadow)
+        {
+            var shadowMemory = _reports.List(receipt.WorkspaceId)
+                .Where(report => report.InstanceId == activation.InstanceId && report.ShadowNotes.Count != 0)
+                .OrderByDescending(report => report.PublishedAtUtc).Take(2)
+                .SelectMany(report => report.ShadowNotes).ToArray();
+            shadowPrompt = HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " +
+                JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n";
+        }
+        var session = PrepareSession(activation, grounds, skillPreface, cardGuide, shadowPrompt);
+        if (session is null) _scheduling.FailOversizedSession(receipt, now);
+        return session;
+    }
+
+    public static TeamMemberSessionPrompt? PrepareSession(TeamMemberActivationV1 activation,
+        TeamMemberGroundsV1 grounds, string skillPreface, string cardGuide, string shadowPrompt = "")
+    {
+        var hiringShadow = TeamMemberActivationStore.IsHiringShadow(activation);
+        var goalPrompt = TeamMemberGoals.Prompt(grounds.RoleId, grounds.Goals is not null,
+            activation.Operations.Contains("team-member.report.publish", StringComparer.Ordinal));
+        if (TeamMemberGoals.CanDraft(activation)) goalPrompt += TeamMemberGoals.DraftPrompt;
+        var appointment = activation.Hiring is { } hire
+            ? $"\nAppointment focus: {hire.Focus}\nCharter limits: {hire.Limits}\nReporting line: {hire.ReportsTo}\n" : "";
+        var prompt = skillPreface + "You are team member " + (activation.DisplayName ?? activation.TeamMemberId) + " in Agent role " +
+            (activation.RoleId ?? activation.Descriptor.Id) + ". Charter: " + activation.Descriptor.Charter + " " + TeamMemberNotesMarkdown.Charter + appointment +
+            "\nCurrent attributes: autonomy " + activation.Attributes.Autonomy +
+            ", risk appetite " + activation.Attributes.RiskAppetite +
+            ", thoroughness " + activation.Attributes.Thoroughness +
+            ", report signal threshold " + activation.Attributes.SignalThreshold +
+            ", focus weights " + JsonSerializer.Serialize(activation.Attributes.Focus, StrictJson) +
+            ". Use more evidence references as thoroughness rises. Low risk proposals stay reversible " +
+            "and within one area; medium may cross areas; high may propose structural changes. " +
+            "Only report items meeting the signal threshold, except verified fact floors. " +
+            "\nReturn one JSON object: {\"items\":[{\"kind\":\"finding|proposal|decision-request|objection|report-line\",\"title\":\"...\",\"body\":\"...\",\"project\":null,\"area\":null,\"evidence\":[{\"ref\":\"case:id\",\"measured\":false}],\"impact\":1,\"urgency\":1,\"confidence\":0.5,\"fingerprintKey\":\"stable subject\",\"deadlineUtc\":null,\"draftCard\":false,\"options\":null,\"recommendedOption\":null,\"dossierKey\":null,\"dossierSection\":null,\"summary\":null,\"draftTitle\":null,\"draftPrompt\":null}]}. " +
+            "For each recommendation include citations with ref, weight (cited or decisive) and a short quote. " +
+            "Use source refs, decision ids, note refs (note:<project>:<id>), or exact rule IDs from the guide. " +
+            "Title at most 120 characters; body at most 1200. Cite only exact source refs in these grounds. " +
+            "Use only in-scope project names. Decision requests need 2 to 4 options, one recommended option, " +
+            "a deadline and say that no answer changes nothing. Proposals need an in-scope home Dossier key from a dossier: ref and a section; " +
+            "card-shaped proposals also need summary, draftTitle and draftPrompt: summary is the card summary " +
+            "for people and draftPrompt the agent brief, both written by the card-writing guide below. " +
+            "The platform computes importance. You may add nextWakeAt as an ISO 8601 UTC timestamp ending in Z. " +
+            "A self-set wake can bring the next base-rhythm run forward, subject to the minimum gap. " +
+            "Unread events are evidence data.\n" +
+            (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
+            (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
+            (PlatformRole.Is(activation) ? PlatformRole.Prompt + "\n" : "") +
+            DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) +
+            (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
+            shadowPrompt +
+            cardGuide;
+        if (grounds.GoalOccurrence is not null) prompt = GoalOccurrence.Prompt;
+        var inputLimit = grounds.CardPlanning is null
+            ? TeamMemberLeaseProtocol.SessionMaxInputTokens : TeamMemberLeaseProtocol.CardPlanningMaxInputTokens;
+        grounds = grounds with { MaxInputTokens = inputLimit };
+        var outputLimit = grounds.CardPlanning?.Brief is null
+            ? TeamMemberLeaseProtocol.SessionMaxOutputTokens : TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens;
+        while (true)
+        {
+            var fullPrompt = prompt + PromptGrounds(grounds);
+            if (TeamMemberLeaseProtocol.EstimateInputTokens(fullPrompt) <= inputLimit)
+                return new(grounds, prompt, fullPrompt, inputLimit, outputLimit);
+            if (grounds.Sources.Count == 0) return null;
+
+            // Sources are ranked by focus. Keep attached deploy files in step with their references.
+            var removed = grounds.Sources[^1];
+            var knowledge = grounds.DeployKnowledge;
+            if (removed.Kind == ReleaseManagerRole.KnowledgeSourceKind)
+                knowledge = knowledge?.Where(file => file.Project != removed.Project).ToArray();
+            grounds = grounds with
+            {
+                Sources = grounds.Sources.Take(grounds.Sources.Count - 1).ToArray(),
+                DeployKnowledge = knowledge is { Count: > 0 } ? knowledge : null,
+                OmittedSourceCount = grounds.OmittedSourceCount + 1,
+                OmittedSources = [removed.Ref, .. grounds.OmittedSources],
+            };
         }
     }
 
@@ -904,7 +966,8 @@ public sealed partial class TeamMemberOccurrenceService
         {
             if (_scheduling.PendingReports(receipt.WorkspaceId).TryGetValue(receipt.Key, out var queued))
                 await PublishCompletedAsync(receipt, queued, ct);
-            if (_reports.List(receipt.WorkspaceId).Any(r => r.OccurrenceKey == receipt.Key && r.IsCompleted))
+            if (GoalOccurrence.IsGoal(receipt.WakeCause) ||
+                _reports.List(receipt.WorkspaceId).Any(r => r.OccurrenceKey == receipt.Key && r.IsCompleted))
                 return (true, null);
         }
         if (receipt.State != TeamMemberOccurrenceStates.Claimed &&
@@ -934,6 +997,24 @@ public sealed partial class TeamMemberOccurrenceService
             receipt.ClaimedAtUtc.Value.AddMinutes(TeamMemberSchedulingService.Duration(receipt)) <= now)
             return Fail("team-member-session-timeout");
         if (!completion.Success || completion.Response is null) return Fail(completion.Error ?? "model-call-failed");
+        if (grounds.GoalOccurrence is { } goalGround)
+        {
+            GoalOccurrenceResponse? goalResponse;
+            try { goalResponse = JsonSerializer.Deserialize<GoalOccurrenceResponse>(completion.Response, StrictJson); }
+            catch (JsonException) { return Fail("response-schema-invalid"); }
+            if (goalResponse is null || _goals?.OccurrenceGround(receipt, activation) is null ||
+                GoalOccurrence.Text(goalResponse.Assessment, goalResponse.IntendedActions) is null)
+                return Fail("goal-occurrence-response-invalid");
+            var goalPublication = new TeamMemberReportPublication(activation,
+                new TeamMemberOccurrenceResponseV1([])
+                {
+                    Assessment = goalResponse.Assessment, IntendedActions = goalResponse.IntendedActions,
+                });
+            var finishedGoal = _scheduling.FinishWithPublication(completion, goalGround.Project, goalPublication, now);
+            if (finishedGoal is null) return (false, "stale-team-member-lease");
+            await PublishCompletedAsync(finishedGoal, goalPublication, ct);
+            return (true, null);
+        }
         TeamMemberOccurrenceResponseV1 response;
         try { response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
@@ -1098,7 +1179,7 @@ public sealed partial class TeamMemberOccurrenceService
                 foreach (var receipt in _scheduling.Receipts(workspace.Id))
                     if (pending.TryGetValue(receipt.Key, out var publication))
                         try { await PublishCompletedAsync(receipt, publication, ct); }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
                         {
                             SilentCatch.Warn(ex, "Team member report publication could not resume for " + receipt.Key);
                         }
@@ -1114,6 +1195,12 @@ public sealed partial class TeamMemberOccurrenceService
         var now = receipt.FinishedAtUtc!.Value;
         var grounds = LoadGrounds(_root, receipt.ClaimToken!, receipt.GroundsDigest) ??
             throw new IOException("Grounds for the completed team member occurrence are unavailable.");
+        if (grounds.GoalOccurrence is { } goalGround)
+        {
+            var entry = _goals!.PublishOccurrence(activation, goalGround, publication.Response, now);
+            _scheduling.MarkReportPublished(receipt, [entry], []);
+            return;
+        }
         if (receipt.HistoryReadSources is { Count: > 0 } history)
             grounds = grounds with { DecisionReadSources = [.. grounds.DecisionReadSources ?? [], .. history] };
         if (TeamMemberActivationStore.IsHiringShadow(activation))
@@ -1177,7 +1264,7 @@ public sealed partial class TeamMemberOccurrenceService
         try
         {
             await ReconcileFleetReportsAsync(now, ct);
-            foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId &&
+            foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId && !GoalOccurrence.IsGoal(r.WakeCause) &&
                          (r.State == TeamMemberOccurrenceStates.Waiting || r.NoCalls.Count > 0)))
             {
                 var activation = _activations.FindByRecordKey(receipt.WorkspaceId, receipt.TeamMemberId);
@@ -1341,6 +1428,13 @@ public sealed partial class TeamMemberOccurrenceService
     internal TeamMemberGroundsV1 BuildGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
         bool historySupported = false)
     {
+        if (GoalOccurrence.IsGoal(receipt.WakeCause))
+            return new TeamMemberGroundsV1(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
+                receipt.DescriptorRevision, activation.DescriptorDigest, [], receipt.TriggerRefs)
+            {
+                ActivationRevision = activation.ActivationRevision,
+                GoalOccurrence = _goals?.OccurrenceGround(receipt, activation),
+            };
         var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
         return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with
         {
@@ -1609,31 +1703,14 @@ public sealed partial class TeamMemberOccurrenceService
             sources.Add(new("item:" + prior.Id, "prior-outcome", prior.Project, 0,
                 prior.Title + " (" + prior.State + ", importance " + prior.Importance + ")",
                 false, ObservedAtUtc: prior.UpdatedAtUtc));
-        // A dense JSON envelope can tokenize close to one token per character.
-        // Reserve framing room and truncate by serialized UTF-8 bytes.
-        var selected = new List<TeamMemberGroundsSourceV1>();
-        // The Quota steward's round grounds take their share of the lease limit from the sources (AGT-5247).
-        var sourceByteLimit = (activation.RoleId ?? activation.Descriptor.Id) switch
-        {
-            "improvement-scout" => 9_000,
-            QuotaStewardRole.Id => QuotaStewardRounds.SourceBytes,
-            _ => 18_000,
-        };
+        var sourceByteLimit = SourceByteLimit(activation);
         var omissions = new List<string>();
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
             DateOnly.FromDateTime(now), sourceByteLimit, StrictJson, omissions, noteProject);
         var goalGrounds = _goals?.Grounds(allowed, activation, receipt.RoleId, sourceByteLimit / 3, StrictJson, omissions);
         var goalBytes = goalGrounds is null ? 0 : JsonSerializer.SerializeToUtf8Bytes(goalGrounds, StrictJson).Length;
-        var candidatesByFocus = TeamMemberGroundsPolicy.Filter(activation, sources)
-            .OrderByDescending(source => source.FocusWeight).ToArray();
-        foreach (var source in candidatesByFocus)
-        {
-            if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(selected, StrictJson)) +
-                Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(source, StrictJson)) > sourceByteLimit - decisionBytes - noteBytes - goalBytes) break;
-            selected.Add(source);
-        }
-        omissions.AddRange(candidatesByFocus.Skip(selected.Count).Select(source => source.Ref));
+        var selected = SelectSources(activation, sources, decisionBytes + noteBytes + goalBytes, omissions);
         return new(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
             receipt.DescriptorRevision, activation.DescriptorDigest, selected,
             receipt.TriggerRefs.Take(50).ToArray())
@@ -1657,6 +1734,34 @@ public sealed partial class TeamMemberOccurrenceService
             DeployKnowledge = selected.Where(source => deployKnowledge.ContainsKey(source.Ref))
                 .Select(source => deployKnowledge[source.Ref]).ToArray() is { Length: > 0 } knowledgeFiles ? knowledgeFiles : null,
         };
+    }
+
+    private static int SourceByteLimit(TeamMemberActivationV1 activation) =>
+        (activation.RoleId ?? activation.Descriptor.Id) switch
+        {
+            "improvement-scout" => 9_000,
+            QuotaStewardRole.Id => QuotaStewardRounds.SourceBytes,
+            _ => 18_000,
+        };
+
+    public static IReadOnlyList<TeamMemberGroundsSourceV1> SelectSources(TeamMemberActivationV1 activation,
+        IEnumerable<TeamMemberGroundsSourceV1> sources, int reservedBytes, List<string> omissions)
+    {
+        // The serialized byte allowance bounds source collection before the full prompt check.
+        var available = SourceByteLimit(activation) - reservedBytes;
+        var ranked = TeamMemberGroundsPolicy.Filter(activation, sources)
+            .OrderByDescending(source => source.FocusWeight).ToArray();
+        var selected = new List<TeamMemberGroundsSourceV1>();
+        var bytes = 2; // JSON array brackets
+        foreach (var source in ranked)
+        {
+            var cost = JsonSerializer.SerializeToUtf8Bytes(source, StrictJson).Length + (selected.Count == 0 ? 0 : 1);
+            if (bytes + cost > available) break;
+            selected.Add(source);
+            bytes += cost;
+        }
+        omissions.AddRange(ranked.Skip(selected.Count).Select(source => source.Ref));
+        return selected;
     }
 
     internal static string GroundsDigest(TeamMemberGroundsV1 grounds)

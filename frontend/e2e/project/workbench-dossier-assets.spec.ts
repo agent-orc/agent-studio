@@ -2,7 +2,7 @@ import { expect, test } from '../fixtures/dev-backend';
 import type { Page, TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openDocumentsList } from '../helpers/studio-nav';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -70,18 +70,10 @@ test('the timeline-redesign Dossier renders its assets/ screenshots instead of a
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
 
-  await openProjectDirectory(page);
-  const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
-  await expect(projectRow).toBeVisible();
-  if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
-  const workbenchesRow = page.getByTestId(`studio-explorer-project-workbenches-${projectName}`);
-  await expect(workbenchesRow).toBeVisible();
-  if (await workbenchesRow.getAttribute('aria-expanded') === 'false') {
-    // The row expands the Dossier list and opens the overview; come back to the directory.
-    await workbenchesRow.click();
-    await openProjectDirectory(page);
-  }
-  await page.getByTestId(`studio-explorer-workbench-${projectName}-timeline-redesign`).click();
+  // The Documents list names each Dossier by project; the Dossier opens from its card.
+  await openDocumentsList(page);
+  await page.getByTestId(`workbench-overview-item-${projectName}-timeline-redesign`)
+    .getByRole('button', { name: 'Open full view' }).click();
 
   const frame = page.getByTestId('workbench-viewer-frame');
   await expect(frame).toBeVisible();

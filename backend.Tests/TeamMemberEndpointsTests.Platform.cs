@@ -8,7 +8,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpointsTests
 {
     [Fact]
     public async Task Platform_can_only_be_placed_at_the_workspace_and_receives_proposal_grants()

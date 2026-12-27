@@ -1,0 +1,114 @@
+<section class="lane" data-testid="integration-lane" aria-labelledby="lane-title">
+  <h3 id="lane-title" class="lane__title">Integration lane</h3>
+  <p class="lane__intro">
+    Time from the end of coding to the merge: review slot, review runs, the wait for the integration lane, the card's own integration check, and merge and push.
+  </p>
+
+  <div class="lane__metrics">
+    <div class="lane__metric" data-metric="lane-wait-median">
+      <span>Lane wait median</span>
+      <strong>{{ duration(lane().wait.p50) }}</strong>
+      <small>{{ lane().wait.count }} {{ lane().wait.count === 1 ? 'card' : 'cards' }} waited</small>
+    </div>
+    <div class="lane__metric" data-metric="lane-wait-p90">
+      <span>Lane wait p90</span>
+      <strong>{{ duration(lane().wait.p90) }}</strong>
+      <small>Longest {{ duration(lane().wait.max) }}</small>
+    </div>
+    <div class="lane__metric" data-metric="lane-wait-total">
+      <span>Lane wait total</span>
+      <strong>{{ duration(lane().wait.total) }}</strong>
+      <small>All cards in the window</small>
+    </div>
+  </div>
+
+  <div class="lane__bar" role="img" aria-label="Share of each part of the time after coding" data-testid="integration-lane-bar">
+    @for (part of composition(); track part.id) {
+      @if (part.percent > 0) {
+        <div [class]="'lane__segment lane-fill--' + part.id" [style.flex-basis.%]="part.percent"></div>
+      }
+    }
+  </div>
+
+  <div class="lane__scroll">
+    <table class="lane__table" data-testid="integration-lane-parts">
+      <thead><tr><th scope="col">After coding</th><th scope="col" class="lane__cards">Cards</th><th scope="col">Median</th><th scope="col">p90</th><th scope="col">Total</th></tr></thead>
+      <tbody>
+        @for (part of composition(); track part.id) {
+          <tr [attr.data-part]="part.id">
+            <th scope="row"><span [class]="'lane__swatch lane-fill--' + part.id" aria-hidden="true"></span>{{ part.label }}</th>
+            <td class="lane__cards">{{ part.duration.count }}</td>
+            <td>{{ duration(part.duration.p50) }}</td>
+            <td>{{ duration(part.duration.p90) }}</td>
+            <td>{{ duration(part.duration.total) }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  @if (hasWaits()) {
+    <h4 class="lane__subtitle">Why cards waited for the lane</h4>
+    <div class="lane__scroll">
+      <table class="lane__table" data-testid="integration-lane-reasons">
+        <thead><tr><th scope="col">Reason</th><th scope="col" class="lane__cards">Cards</th><th scope="col">Total</th><th scope="col">Share</th></tr></thead>
+        <tbody>
+          @for (reason of lane().reasons; track reason.reason) {
+            <tr [attr.data-reason]="reason.reason">
+              <th scope="row">{{ reason.label }}</th>
+              <td class="lane__cards">{{ reason.cards }}</td>
+              <td>{{ duration(reason.seconds) }}</td>
+              <td class="lane__share">
+                <span class="lane__share-bar" aria-hidden="true"><span [style.width.%]="reason.share * 100"></span></span>
+                {{ percent(reason.share) }}
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <h4 class="lane__subtitle">Longest waits</h4>
+    <div class="lane__scroll">
+      <table class="lane__table lane__table--longest" data-testid="integration-lane-longest">
+        <thead><tr><th scope="col">Card</th><th scope="col">Wait</th><th scope="col">Reason</th><th scope="col">Held by</th></tr></thead>
+        <tbody>
+          @for (wait of lane().longestWaits; track wait.taskId) {
+            <tr [attr.data-task]="wait.taskKey">
+              <th scope="row">
+                <button type="button" class="lane__task" (click)="open(wait.taskId, wait.watchPath)">{{ wait.taskKey }}</button>
+                <span class="lane__card-title">{{ wait.title }}</span>
+              </th>
+              <td>{{ duration(wait.seconds) }}</td>
+              <td>{{ wait.reasonLabel }}</td>
+              <td class="lane__holder" data-testid="integration-lane-holder">
+                <span class="lane__holder-label">Held by </span>
+                @if (wait.blockingCard; as card) {
+                  @if (card.taskId && card.watchPath) {
+                    <button type="button" class="lane__task" (click)="openRef(card)">{{ card.taskKey }}</button>
+                  } @else {
+                    {{ card.taskKey }}
+                  }
+                } @else if (wait.quarantineTest) {
+                  {{ wait.quarantineTest }}
+                  @if (wait.repairCard; as repair) {
+                    · repair
+                    @if (repair.taskId && repair.watchPath) {
+                      <button type="button" class="lane__task" (click)="openRef(repair)">{{ repair.taskKey }}</button>
+                    } @else {
+                      {{ repair.taskKey }}
+                    }
+                  }
+                } @else {
+                  –
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="lane__empty" data-testid="integration-lane-empty">No card waited for the integration lane in this window.</p>
+  }
+</section>

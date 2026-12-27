@@ -73,6 +73,31 @@ public sealed class TestEnvelopeTests
     }
 
     [Fact]
+    public void Memory_evidence_uses_command_deltas_and_tolerates_missing_or_invalid_files()
+    {
+        var leaf = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(leaf, "cpu.max"), "300000 100000");
+            File.WriteAllText(Path.Combine(leaf, "memory.events"), "high 20\noom_kill 1\n");
+            File.WriteAllText(Path.Combine(leaf, "memory.pressure"), "full avg10=0.00 total=5000000\n");
+            using var envelope = new TestCommandEnvelope(TestEnvelope.EmptyEnvironment, reservedCgroup: leaf);
+            File.WriteAllText(Path.Combine(leaf, "memory.max"), "1000");
+            File.WriteAllText(Path.Combine(leaf, "memory.high"), "900");
+            File.WriteAllText(Path.Combine(leaf, "memory.peak"), "932");
+            File.WriteAllText(Path.Combine(leaf, "memory.events"), "high 29\n");
+            File.WriteAllText(Path.Combine(leaf, "memory.pressure"), "some total=50000000\nfull avg10=0.15 total=15000000\n");
+            var fingerprint = envelope.Fingerprint(TestEnvelope.EmptyEnvironment, "suite=1");
+            Assert.Equal(new TestMemoryEvidence(1000, 900, 932, 9, 10_000_000), fingerprint.Memory);
+            File.Delete(Path.Combine(leaf, "memory.events"));
+            File.Delete(Path.Combine(leaf, "memory.peak"));
+            File.WriteAllText(Path.Combine(leaf, "memory.pressure"), "full total=invalid");
+            Assert.Equal(new TestMemoryEvidence(1000, 900, null, null, null), envelope.MeasureMemory());
+        }
+        finally { Directory.Delete(leaf, recursive: true); }
+    }
+
+    [Fact]
     public void Undelegated_host_records_unavailable_and_still_builds_a_launch()
     {
         var logs = new List<string>();

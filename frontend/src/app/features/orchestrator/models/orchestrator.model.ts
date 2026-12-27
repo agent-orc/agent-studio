@@ -237,6 +237,25 @@ export interface OrchestratorChatTurn {
   memberRole?: string | null;
   /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
   recipientReason?: string | null;
+  /**
+   * AGT-5102: on a member reply, the handover it offers; on a user turn, the
+   * handover the person confirmed with that message.
+   */
+  handover?: ChatHandover | null;
+}
+
+/** A handover between team members (backend `OrchestratorChatHandoverDto`). Handles keep their leading `@`. */
+export interface ChatHandover {
+  fromInstanceId: string;
+  toInstanceId: string;
+  reason: string;
+  summary: string;
+  fromHandle?: string | null;
+  fromName?: string | null;
+  toHandle?: string | null;
+  toName?: string | null;
+  /** The retired member the reply named when the offer went to its successor. */
+  retiredHandle?: string | null;
 }
 
 /** A team member in the recipient preview (backend `ChatRecipient`). `handle` keeps its leading `@`. */
@@ -358,6 +377,14 @@ export interface OrchestratorChatTurnAccepted {
 }
 
 /**
+ * Server delivery state of a follow-up (TM-12): `queued` waits for the next
+ * turn, `in-turn` was handed to the running turn's CLI session, and
+ * `not-delivered` could not reach it. A delivered message leaves the list
+ * and appears in the transcript.
+ */
+type OrchestratorChatFollowUpDelivery = 'queued' | 'in-turn' | 'not-delivered';
+
+/**
  * One message queued while a turn of its context runs (CH-6). `request` is
  * the send body as the composer posted it.
  */
@@ -365,6 +392,9 @@ export interface OrchestratorChatFollowUp {
   id: string;
   queuedAt: string;
   request: { text: string };
+  /** Absent in records written before steering; counts as `queued`. */
+  delivery?: OrchestratorChatFollowUpDelivery | null;
+  deliveryReason?: string | null;
 }
 
 /** Answer of `GET /api/runner/{contextKey}/orchestrator-chat/follow-ups`. */
@@ -373,6 +403,8 @@ export interface OrchestratorChatFollowUpList {
   items: OrchestratorChatFollowUp[];
   /** The context's running turn, so a reloaded browser can follow it. */
   runningTurnId?: string | null;
+  /** True while that turn runs in a CLI session that takes steered messages (TM-12). */
+  steer?: boolean;
 }
 
 /** Answer of `POST .../follow-ups`; `startedTurnId` is set when no turn ran and the queue went out at once. */
@@ -399,6 +431,10 @@ export interface OrchestratorChatSendNowAccepted {
 export interface OrchestratorChatTurnStreamEvent {
   type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
     | 'turn.finished' | 'turn.stopped' | 'turn.failed'
+    /** The turn runs in a CLI session; `status` is `steer` or `queue` (TM-12). */
+    | 'turn.session'
+    /** A follow-up handed to the turn changed state; `stepId` is its id, `status` the state. */
+    | 'follow-up.updated'
     /** AGT-5165: the turn stored an artifact version; the label reads "wrote <name>/v<N>". */
     | 'artifact.version' | 'steering.message';
   contextKey: string;
@@ -464,6 +500,10 @@ export interface StudioChatTurnMetadata {
   queuedAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** First output of any kind of the run (backend `ChatTurnMetadata.FirstEventAt`). */
+  firstEventAt?: string | null;
+  /** First visible answer text of the run (backend `ChatTurnMetadata.FirstTextAt`). */
+  firstTextAt?: string | null;
   inputTokens?: number | null;
   cachedInputTokens?: number | null;
   outputTokens?: number | null;

@@ -132,6 +132,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.IntegrationConflictHold
                 && type != OperatorDecisionTypes.CapacityUnderused
                 && type != OperatorDecisionTypes.ChainHeadHolding
+                && type != OperatorDecisionTypes.ReleasePending
                 && type != OperatorDecisionTypes.OverlapStarved
                 && type != OperatorDecisionTypes.BatchRunningWithoutGate
                 && type != OperatorDecisionTypes.QuotaResetHeadroom

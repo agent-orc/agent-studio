@@ -25,7 +25,8 @@ public partial class ProjectRunner
             capture.StartCodingRun(info.ProjectName ?? ProjectName, jobId,
                 runKey ?? now.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
                 template, cliType, model, thinking, skills, now,
-                AgentStudio.Tasks.BriefVersionStore.ReadCurrent(info.FolderPath), info.Mode, baseCommit, platformRules);
+                AgentStudio.Tasks.BriefVersionStore.ReadCurrent(info.FolderPath), info.Mode, baseCommit, platformRules,
+                File.Exists(Path.Combine(info.FolderPath, "prompt.md")) ? File.ReadAllText(Path.Combine(info.FolderPath, "prompt.md")) : null);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {

@@ -230,7 +230,7 @@ public static class RoutePermissionCatalog
         Add("PUT", IamPermissions.RunnerService, "/api/v1/runners/{}/quota/report");
         Add("POST", IamPermissions.RunnerService, "/api/v1/runners/{}/review-package-claims");
         Add("POST", IamPermissions.RunnerService,
-            "/api/v1/one-shot-jobs/claim", "/api/v1/one-shot-jobs/complete", "/api/v1/one-shot-jobs/usage");
+            "/api/v1/one-shot-jobs/claim", "/api/v1/one-shot-jobs/capacity", "/api/v1/one-shot-jobs/complete", "/api/v1/one-shot-jobs/usage");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/v1/one-shot-jobs");
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/one-shot-jobs/{}");
         Add("R", IamPermissions.RunnerService, "/api/deploy/run-targets/{}/desired-state");
@@ -503,7 +503,7 @@ public static class RoutePermissionCatalog
             "/api/watcher/**", "/api/crash-recovery/**", "/api/cause-breakers/**",
             "/api/workspace/summary", "/api/workspaces/{}/quota/**",
             "/api/workspaces/{}/projects/{}/quota", "/api/auto-review/status",
-            "/api/system/execution-infrastructure", "/api/system/gate-capacity", "/api/system/gate-slots", "/api/system/readiness", "/api/agent-rules", "/api/adhoc-usage/**");
+            "/api/system/execution-infrastructure", "/api/system/gate-capacity", "/api/system/gate-slots", "/api/system/readiness", "/api/system/host-recovery", "/api/agent-rules", "/api/adhoc-usage/**");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/system/readiness/refresh");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/system/gate-capacity");
         Add("W", IamPermissions.WorkspaceOperate,

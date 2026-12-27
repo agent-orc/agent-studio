@@ -45,10 +45,13 @@ public sealed partial class TeamMemberSchedulingService
     }
 
     private static IEnumerable<WakeCandidate> WaitingWakes(TeamMemberActivationV1 activation,
-        IReadOnlyList<TeamMemberOccurrenceReceipt> history, DateTime now, bool retryWaitingOnly)
+        IReadOnlyList<TeamMemberOccurrenceReceipt> history, DateTime now, bool retryWaitingOnly,
+        IReadOnlyList<TeamMemberTrigger> triggers)
         => history.Where(r => r.DescriptorRevision == activation.DescriptorRevision
                 && r.State == TeamMemberOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
                 && (Cause(r) is not null || r.TriggerKinds.Contains(ManualRunTrigger))
+                && (!GoalOccurrence.IsGoal(r.WakeCause) || retryWaitingOnly ||
+                    triggers.Any(trigger => GoalOccurrence.IsGoal(trigger.Type) && trigger.Ref == GoalOccurrence.Target(r)))
                 && (!retryWaitingOnly || IsWaitingForSlot(r, now)))
             .Select(r => new WakeCandidate(r.WindowEndUtc, Cause(r) ?? ManualRunTrigger, r.TriggerRefs, r.Key));
 
@@ -56,13 +59,13 @@ public sealed partial class TeamMemberSchedulingService
         => receipt.DescriptorRevision == activation.DescriptorRevision && Cause(receipt) is not null;
 
     private static string? Cause(TeamMemberOccurrenceReceipt receipt)
-        => receipt.WakeCause is BaseWake or SelfWake or AlarmWake ? receipt.WakeCause
+        => receipt.WakeCause is BaseWake or SelfWake or AlarmWake or GoalOccurrence.Daily or GoalOccurrence.Event ? receipt.WakeCause
             : receipt.TriggerRefs.Contains("cadence") || receipt.TriggerRefs.Contains("investigation") ? BaseWake : null;
 
     private static DateTime? RequestedWake(TeamMemberActivationV1 activation,
         IReadOnlyList<TeamMemberOccurrenceReceipt> history, TimeZoneInfo zone)
     {
-        var lastRun = history.Where(r => r.State == TeamMemberOccurrenceStates.Completed && r.FinishedAtUtc >= activation.ActivatedAt)
+        var lastRun = history.Where(r => !GoalOccurrence.IsGoal(r.WakeCause) && r.State == TeamMemberOccurrenceStates.Completed && r.FinishedAtUtc >= activation.ActivatedAt)
             .MaxBy(r => r.FinishedAtUtc);
         if (lastRun?.RequestedWakeAtUtc is not { } requested || lastRun.FinishedAtUtc is not { } finished ||
             lastRun.DescriptorRevision != activation.DescriptorRevision) return null;
@@ -78,43 +81,34 @@ public sealed partial class TeamMemberSchedulingService
         var cadence = activation.Descriptor.Cadence;
         var localActivation = TimeZoneInfo.ConvertTimeFromUtc(activation.ActivatedAt, zone);
         var localAfter = TimeZoneInfo.ConvertTimeFromUtc(after, zone);
-        if (UsesFridayWalkRhythm(activation))
+        var first = localAfter.Date > localActivation.Date ? localAfter.Date : localActivation.Date;
+        for (var offset = 0; offset <= TeamMemberReportRhythm.HorizonDays(cadence); offset++)
         {
-            var next = localAfter.Date.AddDays(((int)DayOfWeek.Friday - (int)localAfter.DayOfWeek + 7) % 7)
-                .Add(LocalDueTime(cadence));
-            if (next <= localAfter) next = next.AddDays(7);
-            return LocalToUtc(next, zone);
-        }
-        var period = (int)TeamMemberDescriptorValidator.ReportPeriod(cadence).TotalDays;
-        var day = (localAfter.Date - localActivation.Date).Days;
-        var first = day < 0 ? 0 : day - day % period;
-        // Seven periods cover every reachable weekday in the activation's cadence.
-        for (var n = 0; n <= 7; n++)
-        {
-            var local = localActivation.Date.AddDays(first + n * period).Add(LocalDueTime(cadence));
-            if (IsReportDay(cadence, local) && LocalToUtc(local, zone) is { } at &&
+            var local = first.AddDays(offset).Add(LocalDueTime(cadence));
+            if (IsReportDay(activation, local, zone) && LocalToUtc(local, zone) is { } at &&
                 at >= activation.ActivatedAt && at > after)
                 return at;
         }
         return null;
     }
 
-    private static bool UsesFridayWalkRhythm(TeamMemberActivationV1 activation) =>
-        (activation.RoleId ?? activation.Descriptor.Id) == DesignWalkCapture.Role
-        && activation.Descriptor.Cadence.Report == "P7D"
-        && activation.Descriptor.Cadence.Days is ["friday"];
-
     private static TimeSpan LocalDueTime(TeamMemberCadenceV1 cadence)
         => TimeSpan.TryParse(cadence.DueAtLocal, out var time) ? time : TimeSpan.Zero;
 
-    private static bool IsReportDay(TeamMemberCadenceV1 cadence, DateTime local)
-        => cadence.Days is null || cadence.Days.Contains(local.DayOfWeek.ToString().ToLowerInvariant());
+    private static bool IsReportDay(TeamMemberActivationV1 activation, DateTime local, TimeZoneInfo zone)
+    {
+        var cadence = activation.Descriptor.Cadence;
+        var activationDay = TimeZoneInfo.ConvertTimeFromUtc(activation.ActivatedAt, zone).Date;
+        var dueOnActivationDay = LocalToUtc(activationDay.Add(LocalDueTime(cadence)), zone) >= activation.ActivatedAt;
+        return TeamMemberReportRhythm.IsReportDay(cadence, activationDay, dueOnActivationDay, local);
+    }
 
     private static DateTime? LocalToUtc(DateTime local, TimeZoneInfo zone)
         => zone.IsInvalidTime(local) ? null : TimeZoneInfo.ConvertTimeToUtc(local, zone);
 
     private static IReadOnlyList<WakeCandidate> Due(string workspaceId, TeamMemberActivationV1 activation, DateTime now,
-        IReadOnlyList<TeamMemberTrigger> triggers, IReadOnlyList<TeamMemberOccurrenceReceipt> history, TimeZoneInfo zone)
+        IReadOnlyList<TeamMemberTrigger> triggers, IReadOnlyList<TeamMemberOccurrenceReceipt> history, TimeZoneInfo zone,
+        IReadOnlyList<TeamMemberOccurrenceReceipt>? goalHistory = null)
     {
         var wakes = new List<WakeCandidate>();
         void Add(DateTime at, string cause, string reference)
@@ -131,8 +125,7 @@ public sealed partial class TeamMemberSchedulingService
         var elapsed = (local.Date - localActivation.Date).Days;
         if (elapsed >= 0 && LocalToUtc(local, zone) is { } scheduledAt && scheduledAt >= activation.ActivatedAt)
         {
-            if (scheduledAt <= now && (UsesFridayWalkRhythm(activation) || elapsed % TeamMemberDescriptorValidator.ReportPeriod(cadence).TotalDays == 0) &&
-                IsReportDay(cadence, local))
+            if (scheduledAt <= now && IsReportDay(activation, local, zone))
                 Add(scheduledAt, BaseWake, "cadence");
             var investigationAt = scheduledAt.AddSeconds(1);
             if ((activation.Attributes.Thoroughness >= 4 ||
@@ -147,9 +140,22 @@ public sealed partial class TeamMemberSchedulingService
 
         var priorAlarmRefs = history.Where(r => r.WakeCause == AlarmWake)
             .SelectMany(r => r.TriggerRefs.Except(r.UnreadEvents.Select(e => e.Ref))).ToHashSet(StringComparer.Ordinal);
-        foreach (var trigger in triggers.Where(t => t.At >= activation.ActivatedAt && t.At <= now))
+        var currentTriggers = triggers.Where(t => t.At >= activation.ActivatedAt && t.At <= now).ToArray();
+        var goalTriggers = currentTriggers.Where(t => GoalOccurrence.IsGoal(t.Type))
+            .GroupBy(t => (t.Type, t.Ref)).Select(group => group.MaxBy(t => t.At)!);
+        foreach (var trigger in currentTriggers.Where(t => !GoalOccurrence.IsGoal(t.Type)).Concat(goalTriggers))
         {
-            if (trigger.Type == ManualRunTrigger)
+            if (GoalOccurrence.IsGoal(trigger.Type))
+            {
+                var prior = (goalHistory ?? history).Where(row => GoalOccurrence.Target(row) == trigger.Ref && row.WakeCause == trigger.Type).ToArray();
+                if (prior.Any(row => row.WindowEndUtc >= trigger.At) ||
+                    trigger.Type == GoalOccurrence.Event && prior.Any(row => (row.FinishedAtUtc ?? row.ClaimedAtUtc ?? row.CreatedAtUtc) > now.AddHours(-1) ||
+                        row.State == TeamMemberOccurrenceStates.Waiting && row.WindowEndUtc.AddDays(7) > now)) continue;
+                var key = GoalOccurrence.Key(Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, trigger.At, activation.DescriptorRevision),
+                    trigger.Type, trigger.Ref);
+                wakes.Add(new(trigger.At, trigger.Type, [trigger.Ref], key));
+            }
+            else if (trigger.Type == ManualRunTrigger)
                 Add(trigger.At, ManualRunTrigger, trigger.Ref);
             else if (activation.Descriptor.Alarms?.Contains(trigger.Type, StringComparer.Ordinal) == true &&
                      !priorAlarmRefs.Contains(trigger.Ref))
@@ -185,6 +191,7 @@ public sealed partial class TeamMemberSchedulingService
 
     internal TeamMemberOccurrenceReceipt WithUnreadEvents(TeamMemberOccurrenceReceipt receipt, IReadOnlySet<string>? scopedProjects = null)
     {
+        if (GoalOccurrence.IsGoal(receipt.WakeCause)) return receipt;
         lock (_gate)
         {
             var state = Load(receipt.WorkspaceId);

@@ -38,6 +38,16 @@ internal static class OperatorRegistration
         registrations.AddSingleton<CodingCapacityService>();
         registrations.AddSingleton<CodingCapacityWaitReader>();
         registrationOrder.Add(1230, () => registrations.AddSingleton<IOperatorDecisionFactSource>(sp => sp.GetRequiredService<CodingCapacityService>()));
+        registrationOrder.Add(1235, () =>
+        {
+            registrations.AddSingleton<IOperatorDecisionFactSource>(sp => new PendingReleaseFactSource(
+                () => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard(),
+                targets => sp.GetRequiredService<TaskListGitProjectionCache>().ReadDependencyIntegration(targets),
+                project => sp.GetRequiredService<ProjectSettingsService>().Get(project).IntegrationBranch,
+                card => sp.GetRequiredService<TimelineLog>().ReadAll(card.FolderPath)
+                    .LastOrDefault(row => row.Kind == TimelineEventKinds.LaneChanged
+                        && row.Details?.GetValueOrDefault("to") == TaskStates.Completed)?.Ts));
+        });
         registrationOrder.Add(1240, () =>
         {
             registrations.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorOverlapFactSource(

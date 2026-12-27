@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { FIRST_RUN_ORIGIN, prepareFirstRunProject, verifyFirstRunGit } from '../helpers/first-run-setup';
 import { setTheme } from '../helpers/theme';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 /**
  * AGT-3809 (playthrough AGT-3795): a second project added by repository URL on
@@ -64,7 +65,10 @@ test('a second URL project creates its server checkout from the UI and integrate
   // The second project, added next to it by URL only.
   const name = `Checkout Library ${randomBytes(3).toString('hex')}`;
   await page.goto('/');
-  await page.getByTestId('studio-workspace-ws-default-add-project').click();
+  // AGT-5388: a project joins a workspace from Settings > Workspaces.
+  const management = await openWorkspaceManagement(page);
+  await management.locator('[data-testid="settings-workspace-row"][data-workspace-id="ws-default"]')
+    .getByTestId('settings-workspace-add-project').click();
   const dialog = page.getByTestId('onboard-project-dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByTestId('onboard-project-display-name').fill(name);

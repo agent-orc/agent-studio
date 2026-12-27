@@ -1,0 +1,31 @@
+<div class="m-page">
+  @if (back()) {
+    <div class="m-top">
+      <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="backRequest.emit()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+      </button>
+      <span>{{ context() }}</span>
+      <ng-container *ngTemplateOutlet="more" />
+    </div>
+  }
+  <header class="m-head">
+    <div>
+      <h1 class="m-title" data-testid="mobile-page-title">{{ title() }}</h1>
+      @if (lead(); as lead) { <p class="m-lead">{{ lead }}</p> }
+    </div>
+    @if (!back()) { <ng-container *ngTemplateOutlet="more" /> }
+  </header>
+  <ng-content />
+</div>
+<div class="m-actions"><ng-content select="[mobileActions]" /></div>
+
+<ng-template #more>
+  @if (menu; as menu) {
+    <button type="button" class="m-icon-button" aria-label="More" aria-haspopup="dialog" data-testid="mobile-menu-button"
+            (click)="menu.open()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="m-icon-dots" d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+    </button>
+  } @else {
+    <span aria-hidden="true"></span>
+  }
+</ng-template>

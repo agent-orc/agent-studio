@@ -264,7 +264,9 @@ public static class GateEconomicsEndpoints
             retest is { Executed: > 0 } ? retest.SameShaRetestRate : null,
             null, Percentile(lags, .5), Percentile(lags, .95),
             oldest.Length == 0 ? null : oldest.Max(), Percentile(preparation, .5),
-            waiting.Count(e => e.Kind is "enqueued" or "agent-round-re-entry" or "requeued"),
+            // A stored wait reason (AGT-5393) is only written while the delivery is queued.
+            waiting.Count(e => e.Kind is "enqueued" or "agent-round-re-entry" or "requeued"
+                or IntegrationLaneWaitReasons.EventKind),
             waiting.Count(e => e.Kind is "dequeued" or "merge-lock-acquired" or "prepared"),
             waiting.Count(e => e.Kind is "gate-requested" or "gate-token-waiting" or "gate-token-acquired"
                 || e.Kind == "gate-finished" && e.Outcome is not ("Ok" or "Warn")),

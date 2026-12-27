@@ -7,7 +7,8 @@
  *
  * | Retired entry point                  | Increment 3 entry point                      |
  * |--------------------------------------|----------------------------------------------|
- * | activity bar Explorer panel          | `openProjectDirectory` (Projects page)       |
+ * | activity bar Explorer panel          | `openProjectPage`, `openProjectDestination`  |
+ * | Projects page workspace tree         | `openWorkspaceManagement` (Settings)         |
  * | activity bar Filters panel           | `openBoardFilters` (board toolbar Filters)   |
  * | activity bar Activity / Chats panels | Overview area: Activity, Chat sessions tabs  |
  * | activity bar Agents / CLI panel      | Workspace settings (CLI management)          |
@@ -56,12 +57,54 @@ export async function openAreaView(page: Page, item: StudioNavItem, view: string
   }).toPass({ timeout: 15_000 });
 }
 
-/** The project directory: every workspace with its projects (the former Explorer panel). */
-export async function openProjectDirectory(page: Page): Promise<Locator> {
+/** The Projects page: header with filter and board button, then the project portfolio table. */
+export async function openProjectsPage(page: Page): Promise<Locator> {
   await openSidebarItem(page, 'projects');
-  const directory = page.getByTestId('studio-projects');
-  await expect(directory).toBeVisible({ timeout: 20_000 });
-  return directory;
+  const projects = page.getByTestId('work-projects');
+  await expect(projects).toBeVisible({ timeout: 20_000 });
+  return projects;
+}
+
+/**
+ * Open a project's page from the portfolio table. The filter keeps a project
+ * beyond the first rows of its workspace from hiding in the collapsed rest.
+ */
+export async function openProjectPage(page: Page, projectName: string): Promise<Locator> {
+  const projects = await openProjectsPage(page);
+  await projects.getByTestId('work-projects-filter').fill(projectName);
+  await projects.getByRole('button', { name: `Open project ${projectName}`, exact: true }).click();
+  const shell = page.getByTestId('project-shell');
+  await expect(shell).toBeVisible({ timeout: 20_000 });
+  return shell;
+}
+
+export type ProjectDestination = 'board' | 'documents' | 'wiki' | 'deploy' | 'operations' | 'settings';
+
+/**
+ * Reach a project destination the way a person does after the Projects page
+ * workspace tree was removed (AGT-5388): open the project page from the
+ * portfolio table, then use its rail, its overview buttons, or the sidebar,
+ * which scopes to the open project.
+ */
+export async function openProjectDestination(page: Page, projectName: string, destination: ProjectDestination): Promise<void> {
+  await openProjectPage(page, projectName);
+  switch (destination) {
+    case 'board': await openSidebarItem(page, 'taskboard'); return;
+    case 'documents': await openSidebarItem(page, 'documents'); return;
+    case 'wiki': await page.getByTestId('project-shell-rail-wiki').click(); return;
+    case 'settings': await page.getByTestId('project-shell-rail-settings').click(); return;
+    case 'deploy': await page.getByTestId('project-overview-open-deployment').click(); return;
+    case 'operations': await page.getByTestId('project-overview-open-operations').click(); return;
+  }
+}
+
+/** Settings > Workspaces: create, rename, order and delete workspaces; add, move, rename and delete projects. */
+export async function openWorkspaceManagement(page: Page): Promise<Locator> {
+  await openWorkspaceSettings(page);
+  await selectWorkspaceSettingsSection(page, 'security', 'workspaces', { timeout: 10_000 });
+  const management = page.getByTestId('workspace-management');
+  await expect(management).toBeVisible({ timeout: 20_000 });
+  return management;
 }
 
 /** The Taskboard filter panel (the former activity-bar Filters panel). */

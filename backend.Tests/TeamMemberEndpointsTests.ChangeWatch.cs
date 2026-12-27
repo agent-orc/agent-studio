@@ -13,7 +13,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock), which each test moves past its change.
 
 /// <summary>AGT-4980: the Organisation department watches its team's changes.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -226,11 +226,14 @@ public sealed partial class TeamMemberEndpointsTests
         using (var again = await client.PostAsJsonAsync($"/api/decision-records/{proposalId}/revert", new { choice = "keep" }))
             Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
     }
+}
 
-    private sealed record ChangeWatchFixture(string Workspace, string TeamId, string Member, string Organisation);
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected sealed record ChangeWatchFixture(string Workspace, string TeamId, string Member, string Organisation);
 
     /// <summary>A project team of one quality lead and the Organisation department; the hire kept the lead's first settings.</summary>
-    private async Task<ChangeWatchFixture> ChangeWatchTeam(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory)
+    private protected async Task<ChangeWatchFixture> ChangeWatchTeam(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory)
     {
         var services = factory.Services;
         var project = RegisterAlpha(factory);

@@ -268,6 +268,16 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         {
             connection.Open();
             using var schema = Command(connection, null, """
+                CREATE TABLE IF NOT EXISTS skill_packages (
+                    skill TEXT NOT NULL, version TEXT NOT NULL,
+                    package TEXT NOT NULL, initial TEXT NOT NULL,
+                    PRIMARY KEY(skill, version)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS skill_releases (
+                    workspace TEXT NOT NULL, skill TEXT NOT NULL, version TEXT NOT NULL,
+                    status TEXT NOT NULL, role TEXT NOT NULL, reason TEXT NOT NULL,
+                    PRIMARY KEY(workspace, skill, version)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS skill_delivery_events (
                     attempt_id TEXT NOT NULL, task_key TEXT NOT NULL, project_id TEXT NOT NULL,
                     mode TEXT NOT NULL, role_id TEXT NOT NULL, skill_id TEXT NOT NULL,

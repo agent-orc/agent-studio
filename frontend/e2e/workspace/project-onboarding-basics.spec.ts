@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openProjectDestination, openProjectsPage } from '../helpers/studio-nav';
 
 const results = process.env.JOB_RESULTS_DIR
   ? join(process.env.JOB_RESULTS_DIR, 'screenshots')
@@ -233,14 +233,25 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
   }));
 }
 
-async function openOnboarding(page: Page) {
+/**
+ * The default workspace's "Add project" button in Settings > Workspaces, which
+ * replaced the per-workspace "+" of the removed Projects page tree (AGT-5388).
+ * The deep link skips the other settings sections, whose reads are not mocked.
+ */
+async function defaultWorkspaceAddProject(page: Page) {
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await openProjectDirectory(page);
-
-  const addProject = page.getByTestId('studio-workspace-ws-default-add-project');
+  await page.evaluate(() => { window.location.hash = '#/workspace/settings/workspaces'; });
+  const management = page.getByTestId('workspace-management');
+  await expect(management).toBeVisible({ timeout: 20_000 });
+  const addProject = management.locator('[data-testid="settings-workspace-row"][data-workspace-id="ws-default"]')
+    .getByTestId('settings-workspace-add-project');
   await expect(addProject).toBeVisible();
-  await addProject.click();
+  return addProject;
+}
+
+async function openOnboarding(page: Page) {
+  await (await defaultWorkspaceAddProject(page)).click();
 
   const dialog = page.getByTestId('onboard-project-dialog');
   await expect(dialog).toBeVisible();
@@ -297,6 +308,7 @@ test.describe('project onboarding and editable project basics', () => {
       gateTimeoutMinutes: 90, preCheckEnabled: true, advisor: { mode: 'off', cliType: 'codex', timeoutSeconds: 45 },
     };
     const usage = { modelTokens: 0, modelCostUsd: 0, computeCoreHours: 0, hostingSlots: 0 };
+    const reviewMetric = { median: null, p90: null, samples: 0, last7d: [], last30d: [] };
     const optionalReads: [string, unknown][] = [
       ['**/healthz', { status: 'healthy' }],
       ['**/api/projects/*/deploy/lanes', { projectId: 'PROJ-023', releaseDepth: 0, columns: [] }],
@@ -310,6 +322,22 @@ test.describe('project onboarding and editable project basics', () => {
       ['**/api/projects/*/batch-gate/state**', { plan: { decision: 'disabled', reason: 'Batch verification is disabled.',
         targetSize: 0, proposedMembers: [], upcoming: [] }, pending: [], batches: [], members: {} }],
       ['**/api/projects/*/autonomy', { level: 2 }],
+      // The project page opens on its overview before its Settings destination.
+      ['**/api/projects/*/throughput', { project: 'Second Project', capturedAt: '2026-11-23T00:00:00Z',
+        completedLast24h: 0, completedLast7d: 0, recentCompletions: [] }],
+      ['**/api/projects/*/deployment/summary', { project: 'Second Project', available: false, reason: 'No history.',
+        source: 'logs/stable-restarts.jsonl', lastDeployment: null, pendingCount: null, pendingCommits: [] }],
+      ['**/api/projects/*/visual-evidence', { project: 'Second Project', capturedAt: '2026-11-23T00:00:00Z',
+        unseenCount: 0, items: [] }],
+      ['**/api/projects/*/wiki/pulse**', { projectName: 'Second Project', baseDir: '/store/projects/PROJ-024',
+        exists: true, generatedAtUtc: '2026-11-23T00:00:00Z', feed: { available: true, reason: null, items: [] },
+        inbox: { available: true, reason: null, count: 0, items: [] },
+        drift: { available: true, reason: null, overallGrade: 'Fresh', areas: [], counts: { fresh: 0, aging: 0, stale: 0, graded: 0 } },
+        critical: { available: true, reason: null, count: 0, overallGrade: 'none', items: [] } }],
+      ['**/api/projects/*/token-usage/reviews**', { deliveryTokens: reviewMetric, deliveryUsd: reviewMetric,
+        roundsUntilAcceptance: reviewMetric, tokensPerAcceptedCard: reviewMetric, usdPerAcceptedCard: reviewMetric,
+        reviewSharePercent: reviewMetric, byStepTokens: {}, byStepUsd: {}, byModelLevelTokens: {}, byModelLevelUsd: {},
+        acceptedCards: [], reviews: [], warning: null }],
       ['**/api/projects/PROJ-024/server-checkout', { projectId: 'PROJ-024', state: 'present', step: null,
         repositoryUrl: null, repositoryPath: '/work/second-project', branch: 'main', error: null }],
       ['**/api/projects/PROJ-024/url-suggestions', []],
@@ -400,13 +428,10 @@ test.describe('project onboarding and editable project basics', () => {
     await expect(setup.getByTestId('execution-definition-preview')).toContainText('npm test');
     await expect(setup.getByTestId('project-pickup-mode-control')).toBeAttached();
     await expect(setup.getByTestId('project-execution-host-select')).toBeAttached();
-    // The project directory lists the new project, and its Settings destination is independently usable.
-    await openProjectDirectory(page);
-    await expect(page.getByTestId('studio-explorer-project-Second Project')).toBeVisible();
-    const settingsDestination = page.getByTestId('studio-explorer-project-settings-Second Project');
-    if (!await settingsDestination.isVisible())
-      await page.getByTestId('studio-explorer-project-chevron-Second Project').click();
-    await settingsDestination.click();
+    // The Projects page portfolio lists the new project, and its Settings destination is independently usable.
+    const projects = await openProjectsPage(page);
+    await expect(projects.getByRole('button', { name: 'Open project Second Project', exact: true })).toBeVisible();
+    await openProjectDestination(page, 'Second Project', 'settings');
     await expect(page.getByTestId('studio-nav-projects')).toHaveAttribute('aria-current', 'page');
     await expect(setup).toBeVisible();
     for (const width of [1280, 390]) {
@@ -455,11 +480,7 @@ test.describe('project onboarding and editable project basics', () => {
         await fulfillJson(route, clients);
       });
 
-      await page.goto('/');
-      await dismissDevErrorDialog(page);
-      await openProjectDirectory(page);
-      const addProject = page.getByTestId('studio-workspace-ws-default-add-project');
-      await expect(addProject).toBeVisible();
+      const addProject = await defaultWorkspaceAddProject(page);
       countOpeningRequests = true;
       await addProject.click();
       const dialog = page.getByTestId('onboard-project-dialog');
@@ -603,11 +624,7 @@ test.describe('project onboarding and editable project basics', () => {
       submitted = route.request().postDataJSON() as Record<string, unknown>;
       await fulfillJson(route, { ...existingProject(), id: 'PROJ-024', displayName: 'Fresh Site' }, 201);
     });
-    await page.goto('/');
-    await dismissDevErrorDialog(page);
-    await openProjectDirectory(page);
-    await expect(page.getByTestId('studio-workspace-ws-default-add-project')).toBeVisible();
-    await page.getByTestId('studio-workspace-ws-default-add-project').dispatchEvent('click');
+    await (await defaultWorkspaceAddProject(page)).dispatchEvent('click');
     const dialog = page.getByTestId('onboard-project-dialog');
     await expect(dialog).toBeVisible({ timeout: 30_000 });
     await dialog.getByTestId('onboard-project-repository-mode').selectOption('create');

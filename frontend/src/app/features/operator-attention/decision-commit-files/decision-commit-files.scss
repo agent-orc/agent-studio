@@ -1,0 +1,29 @@
+@use '../../../../styles/mixins' as m;
+
+:host { display: block; flex-basis: 100%; }
+
+.disclosure {
+  @include m.disclosure-control;
+
+  font-variant-numeric: tabular-nums;
+}
+
+.commit-files {
+  max-block-size: 20rem;
+  margin: var(--studio-spacing-1) 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  overflow-wrap: anywhere;
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
+}
+
+p { margin: 0; }
+
+@media (max-width: 760px) {
+  .disclosure { min-height: 44px; }
+}

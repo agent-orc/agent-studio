@@ -17,12 +17,8 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock); every time is taken from it.
 
 /// <summary>AGT-4979: the optional comparison run of a prompt change on recent cases with stored inputs.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
-    private static readonly JsonSerializerOptions ComparisonJson = new(JsonSerializerDefaults.Web);
-
-    private sealed record ComparisonView(StudioChangeComparisonPlan Plan, StudioChangeComparison? Result);
-
     [Fact]
     public async Task A_prompt_used_by_team_member_runs_is_compared_in_shadow_and_kept_on_its_change_record()
     {
@@ -137,7 +133,7 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     [Fact]
-    public async Task Coding_launch_references_are_returned_and_listed_without_replay()
+    public async Task Coding_launch_references_with_missing_inputs_are_listed_and_refused()
     {
         using var factory = BuildFactory(configureServices: WithoutOrganisationWorker);
         var project = RegisterAlpha(factory);
@@ -158,6 +154,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.True(JsonSerializer.SerializeToUtf8Bytes(response.CodingInput, ComparisonJson).Length < 16 * 1024);
         var view = (await ReadOk<ComparisonView>(owner.GetAsync($"/api/decision-records/{change}/comparison"), ComparisonJson))!;
         Assert.False(view.Plan.Available);
+        Assert.Equal(20, view.Plan.Limit);
         var candidate = Assert.Single(view.Plan.Cases);
         Assert.Equal(StudioComparisonCaseKinds.Coding, candidate.Kind);
         Assert.False(candidate.Replayable);
@@ -282,18 +279,50 @@ public sealed partial class TeamMemberEndpointsTests
     [InlineData("No scores.")]
     public void A_judge_answer_without_valid_scores_is_no_verdict(string text) =>
         Assert.Null(ChangeComparisonService.ParseJudge(text));
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly JsonSerializerOptions ComparisonJson = new(JsonSerializerDefaults.Web);
+
+    private protected sealed record ComparisonView(StudioChangeComparisonPlan Plan, StudioChangeComparison? Result);
 
     /// <summary>
     /// Stub model: a replay answers by the version it was given, and the judge scores the result of the
     /// new version 5 and the other 2 wherever the blind order put it.
     /// </summary>
-    private sealed class ComparisonModel : IChangeComparisonModel
+    private protected sealed class ComparisonModel : IChangeComparisonModel
     {
+        internal bool Complete { get; set; }
+        internal bool FailNext { get; set; }
         internal ConcurrentQueue<ChangeComparisonCall> Calls { get; } = new();
 
         public Task<ChangeComparisonReply> RunAsync(ChangeComparisonCall call, CancellationToken ct)
         {
             Calls.Enqueue(call);
+            if (call.Worktree is { } checkout)
+            {
+                if (FailNext)
+                {
+                    FailNext = false;
+                    throw new IOException("Fixture call failed.");
+                }
+                var file = Path.Combine(checkout, "fixture.txt");
+                Assert.Equal("Recorded base", File.ReadAllText(file));
+                Assert.Contains("Frozen platform rules", call.Prompt, StringComparison.Ordinal);
+                Assert.Contains("Use the required spacing scale.", call.Prompt, StringComparison.Ordinal);
+                File.WriteAllText(file, call.Prompt.Contains("Short style.", StringComparison.Ordinal) ? "Short" : "Full");
+                return Task.FromResult(new ChangeComparisonReply(true, "Done", 100, 50, 0, 0, call.Model, null));
+            }
+            if (call.Prompt.Contains("Step: coding run", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("Short style.", call.Prompt, StringComparison.Ordinal);
+                var a = call.Prompt.Split("<<<RESULT A", StringSplitOptions.None)[1].Split("RESULT A>>>", StringSplitOptions.None)[0];
+                var style = a.Contains("+Short", StringComparison.Ordinal) ? "a" : "b";
+                var completeness = Complete ? "same" : style == "a" ? "b" : "a";
+                var verdicts = JsonSerializer.Serialize(new { correctness = "same", permissionSafety = "same", completeness, style });
+                return Task.FromResult(new ChangeComparisonReply(true, verdicts, 100, 50, 0, 0, call.Model, null));
+            }
             var text = call.Purpose switch
             {
                 "judge" => Judge(call.Prompt),
@@ -313,7 +342,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private sealed class ComparisonPricing : ITokenPricing
+    private protected sealed class ComparisonPricing : ITokenPricing
     {
         public TokenCostEstimate Estimate(string? modelId, long inputTokens, long outputTokens,
             long cacheReadTokens, long cacheCreationTokens, DateTime? recordedAt = null)

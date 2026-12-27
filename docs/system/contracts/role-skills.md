@@ -128,7 +128,7 @@ the dispatcher has no forecast. Each candidate contains `skillId`,
 `version`, `contentDigest`, `tokenCount` and `reason`. The digest is
 SHA-256 over the delivered UTF-8 text. Reasons are `included`,
 `excluded-trigger`, `excluded-mode`, `not-in-role`, `required-by`,
-`excluded-dependency`, `omitted-budget`, `omitted-size` and `source-missing`.
+`excluded-dependency`, `omitted-budget`, `omitted-size`, `source-missing`, `candidate` and `paused`.
 Fields whose source is unavailable may be null.
 Receipts appear in the card's results and do not count as authored deliverables.
 
@@ -142,6 +142,7 @@ estimated tokens across initial selection and extensions. An optional matched
 skill above 5,000 estimated tokens records `omitted-size`. Any candidate
 that exceeds the remaining allowance records `omitted-budget`. Only required
 budget omissions fail admission or delivery with `skill-context-overflow`.
+A project pin replaces the package text of a skill; see [Pins](#pins).
 
 Required skills need no role declaration, but must list the role in `roles`
 (the catalogue guarantees this for every selectable package). Selection freezes
@@ -247,6 +248,110 @@ and a receipt that cannot be stored finishes it with
 the design rule source for `studio/design`. Team member chat turns are not
 sessions in this map.
 
+## Workspace release status
+
+Studio stores a release decision for each workspace, qualified skill id and semantic
+version (AGT-5264). At the first startup with this feature, the installed product
+versions and every valid, non-retired workspace version already on disk start
+as `released`. Studio records this baseline once in `.metadata/decision-records.sqlite` under
+the task repository. The `skill_packages` table stores the installation baseline
+and immutable product archives. The `skill_releases` table keys workspace
+decisions by workspace, id and version. A version introduced by a later build
+or upload starts as a `candidate`, even in a workspace that has never opened
+the library. Restarting keeps existing decisions.
+Each product version retains its original bundle and sidecar across builds.
+Publish changed instructions under a new version. Workspace packages use their
+digest-checked immutable files. A retired version stays outside selection.
+
+For each new card selection or team member session, consider versions in descending
+semantic version order. Skip candidates. Use the newest `released` version,
+including its retained text, triggers and relations. If the newest non-candidate
+is `paused`, fall back to the newest older release. With no release, omit the
+skill, record `paused` (or `candidate` if every version is a candidate) on the
+receipt and admit the run. An unreleased replacement leaves the product skill
+eligible. A package that requires a paused or candidate-only skill is also
+omitted with the blocking status to keep its requirement closure intact.
+A [project pin](#pins) takes precedence over release status. A retry reuses its frozen selection. If several versions
+are paused and none is released, the receipt names the newest paused version.
+
+`PUT /api/workspaces/{workspaceId}/skills/{namespace}/{name}/versions/{version}/status`
+requires `workspace.administer` or an authenticated occurrence of an active
+team member in that workspace whose role matches that version's `ownerRoleId`.
+Studio derives the deciding role and actor from the caller. Send
+`{ "status": "released", "reason": "The owner reviewed the instructions." }`.
+The allowed statuses are `candidate`, `released` and `paused`. A successful
+request returns 200 with the requested version's [library row](#skill-library),
+including its new `status`. Use the row's `id` and `version` in the path.
+An invalid status or blank reason answers 400 `invalid-skill-status`.
+A caller without the required authority receives 403. An unknown workspace answers 404
+`unknown-workspace` and an unknown or retired version answers 404
+`unknown-skill-version`. Repeating the current status succeeds without a new decision.
+
+A transition to `released` requires the [coding comparison](change-comparisons.md#release-decision)
+of the candidate's delivery digest. A missing, insufficient or losing comparison
+answers 409 `skill-comparison-required`. Only a signed-in human Owner can add
+`"override": true` to a release with a reason. Other override requests answer
+403. A successful override stores `override: true` on the change step.
+
+Each transition saves its deciding role and trimmed reason with a change
+record in the same transaction. `GET /api/versions/history/skill/{namespace}/{name}`
+returns that decision in `entries[].change`. The record identifies the workspace,
+semantic version, old and new status, deciding role, actor and reason. The
+content digest stays the same on both sides of the policy change.
+An upload returns its own version and status in
+`skill`. Replaying an identical upload preserves the current status.
+
+## Pins
+
+A project pin (AGT-5258) fixes the text one skill delivers to new runs of a
+project, independent of the package text of the running build. Studio keeps
+pins in `skill-pins.sqlite` beside the version store in the installation's
+`.metadata` folder. Each pin holds the project ID, skill ID, semantic version,
+content digest, the actor who set it and the UTC time. Only Studio launch
+preparation reads pins; workers receive the result in the frozen
+`RunSpec.SkillSelection`. Pins apply to card runs of the Developer role only;
+team member sessions keep the package text.
+
+| Route | Permission | Result |
+|---|---|---|
+| `GET /api/projects/{projectId}/skill-pins/{namespace}/{name}` | `project.read` | `projectId`, `skillId`, `version`, `digest`, `setBy`, `setAtUtc`; 404 `no-skill-pin` without a pin |
+| `PUT /api/projects/{projectId}/skill-pins/{namespace}/{name}` | `project.settings.write` | Body `{ "version", "digest" }`; stores or replaces the pin and returns it |
+| `DELETE /api/projects/{projectId}/skill-pins/{namespace}/{name}` | `project.settings.write` | 204, also when the project has no pin |
+
+`{projectId}` accepts the project ID or display name; an unknown project answers
+404 `unknown-project`. The digest is the receipt `contentDigest`: 64 lowercase
+hexadecimal characters of SHA-256 over the delivered UTF-8 text. The version
+store form `sha256:<hex>` is accepted and stored without the prefix. `PUT`
+answers 400 with:
+
+- `unknown-skill-digest` when the digest is malformed or the
+  [version store](decision-record-versions.md) keeps no text of that skill ID
+  whose SHA-256 matches it. Run selection retains the text of every delivered
+  version, and Studio keeps the texts of its installed packages at startup.
+- `version-out-of-range` when the version is not a concrete Semantic Versioning
+  2.0.0 version, the Developer role does not declare the skill, or the version
+  lies outside the declared range. Ranges follow npm semver: `^`, `~`,
+  X-ranges, hyphen ranges and `||`, with a prerelease version only inside a
+  comparator set that names a prerelease of the same major, minor and patch.
+
+During run selection, a pinned skill that is installed and declared by the
+role uses the pinned text, version and digest, and takes its token count from
+that text. The candidate otherwise follows the same kind, mode, trigger and
+budget rules. Studio verifies the kept text against the digest at selection;
+when no matching text is kept, the candidate records `source-missing` with the
+pinned version and digest and a null token count. A required skill in that
+state fails admission with `skill-pin-missing` before any budget refusal; an
+optional one is only omitted. Refused admissions write `failed` delivery
+evidence with the refusal code and freeze no selection.
+
+A pin applies to selections made after it is set. A card's frozen selection
+in `intake/developer-skill-selection-<mode>.json`, including its retries and
+fix rounds, keeps the text it froze, whether the pin was set or removed later.
+After `DELETE`, the next new selection follows the
+[workspace release status](#workspace-release-status). The
+design rule revision of the build is attached to a pinned `studio/design`
+text only when that text equals the package text of the build.
+
 ## Skill library
 
 The Skill library (AGT-5076) shows the skill packages runs in a workspace can
@@ -258,18 +363,22 @@ Team catalog. Its read routes declare `workspace.read` and answer
 workspace's catalogue, the installed product packages and the active
 [workspace packages](#workspace-skill-packages):
 `package`, `id`, `kind`, `version`, `ownerRoleId`, `roles`, `paths`,
-`modes`, `error`, `scope` and `replaces`. `scope` is `product` or `workspace`
+`modes`, `error`, `scope` and `replaces`, plus `status` for the newest version of each
+skill. The list and the detail's `skill` show its [release status](#workspace-release-status),
+including when new runs use an older release. Error rows have null status. Older responses can omit the field.
+The library uses the detail status for the same package and version when
+available and shows an unfamiliar status as Unknown. `scope` is `product` or `workspace`
 (AGT-5259); `replaces` is the product id a valid workspace package replaces, or
 null. A workspace row's `package` is `<id>@<version>`. `paths` lists the distinct globs of all `triggers.anyOf`
-selectors; a path matching any of them triggers the skill. Rows come from the
-same catalogue that run selection uses for the workspace's projects. An invalid sidecar, missing
+selectors; a path matching any of them triggers the skill. Rows include candidates awaiting release and paused versions.
+An invalid sidecar, missing
 delivery content or duplicate id answers a row with only `package` and the
 error message in `error`; its other fields are null or empty. Folders without
 a sidecar have no row. Valid rows come first, ordered
 by `id`, then error rows by `package`.
 
 `GET /api/workspaces/{workspaceId}/skills/{namespace}/{name}` returns `skill`,
-the row of the skill id `<namespace>/<name>`, and `usage`. An id without a valid, unique installed package answers 404 with `unknown-skill`. `usage` holds one
+the row of the skill id `<namespace>/<name>`, `usage` and `pins`. An id without a valid, unique installed package answers 404 with `unknown-skill`. `usage` holds one
 entry per card whose coding or review runs recorded the skill in their
 [version set](decision-record-versions.md), newest use first: `projectId`,
 `projectName`, `cardKey`, `title`, `state`, `lastUsedUtc`, `runs` and
@@ -279,6 +388,12 @@ the caller may read count. A card that no longer exists keeps its job id as
 row to `#/tasks/<cardKey>`. Team member, engine and brief check
 runs have no card and do not appear. The detail reads the newest 2,000 runs
 that recorded the skill. An empty `usage` shows as "Not used yet".
+`pins` lists the [pins](#pins) of the skill in readable projects of the
+workspace, ordered by project name: `projectId`, `projectName`, `version`,
+`digest`, `setBy` and `setAtUtc`. The detail shows them read only under
+"Project pins" with the version, the first 12 digest characters (the full
+digest as a tooltip), the actor and the time. Without pins it reads "No project
+pins this skill".
 The detail also returns `findings`, described in
 [Skill review findings](#skill-review-findings).
 
@@ -333,7 +448,61 @@ installation. Workspace packages will use `kind` `workspace` with
 version is `contentDigest`; it is empty when none was recorded. `files` lists
 each exported file of the package in ordinal path order with `path` (relative
 to the package folder), `sha256` (lowercase hexadecimal of the file bytes) and
-`size` in bytes. Import and trust follow in AGT-5269.
+`size` in bytes.
+
+## Skill import
+
+`POST /api/workspaces/{workspaceId}/skills/import` (AGT-5269) requires
+`workspace.administer`. Send the exported ZIP bytes as the request body with
+`Content-Type: application/zip`. The query parameter `dryRun` defaults to
+`true`. Studio validates the whole archive offline on each request.
+Omit `trust` for preview or supply the single value `local`. An unsupported or
+repeated trust value returns 400 `skill-trust-required`, including on a preview.
+
+1. Post the archive with the default query. A successful preview returns 200
+   with `dryRun: true`, `archiveSha256` (lowercase hexadecimal over the entire
+   ZIP) and `packages`, starting with the root. Each row gives `id`, `version`,
+   `contentDigest`, `digestVerified: true`, the `replaces` target, the
+   `installedVersion` for that id, `conflictsWith` for declared conflicts in
+   either direction with installed ids, and a blocking `conflict` code.
+   Review the source and instructions locally. A matching digest verifies
+   the bytes against the manifest. The administrator decides whether to trust
+   the publisher.
+2. Resolve blocking conflicts and preview again. Product ids are reserved
+   (`skill-id-taken`). A stored or retired workspace version is immutable
+   (`skill-version-exists`). A replacement needs a valid product target
+   (`skill-replaces-unknown`) and a free replacement slot
+   (`skill-replacement-taken`). A different workspace version can coexist.
+   Declared run conflicts appear for review and follow the normal run policy.
+3. To accept, post the same bytes with `?dryRun=false&trust=local`.
+   Studio checks the archive and current conflicts again. A successful 200
+   returns `dryRun: false`, the archive hash, the package rows with
+   `status: "candidate"`, and `changeRecordId`. The preview leaves `status`
+   and `changeRecordId` empty. The root skill's change record identifies the
+   caller, UTC time, local trust decision, archive SHA-256 and imported versions.
+   Each workspace manifest links to this decision through `importSource`.
+   All versions become visible together when the decision commits.
+4. Compare the candidate with the previous version and use the
+   [workspace release status](#workspace-release-status) operation for each
+   version, dependencies first. Use the returned `id` split into namespace
+   and name, and its `version`. Import stores data only and executes nothing.
+
+The ZIP and the sum of expanded file sizes must each fit in 2 MiB. The
+200-file limit includes `manifest.json`. Every entry must be a regular file
+with a unique, contained relative path. Studio rejects links, absolute paths,
+backslashes, empty or dot segments, case collisions, missing or unlisted
+files, invalid sidecars, and an incomplete or incompatible dependency closure.
+Package folders and relative file paths are each limited to 200 characters.
+Studio verifies file sizes, SHA-256 values and delivery digests before writing.
+
+Failures return `error` and `message`. A 400 identifies `invalid-dry-run`,
+`skill-trust-required`, `skill-archive-too-large`, `invalid-skill-archive` or
+`skill-hash-mismatch`. Unknown workspaces return 404 `unknown-workspace`.
+A blocked write returns 409 with the preview conflict code. A workspace
+without change history returns 503 `skill-history-unavailable` on acceptance.
+A refusal publishes no versions. After an interrupted import, retry the same
+ZIP. The store ignores folders whose import decision never committed and
+reclaims them on retry. A committed version appears as a conflict on replay.
 
 ## Skill review findings
 

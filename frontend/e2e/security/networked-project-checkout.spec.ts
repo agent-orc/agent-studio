@@ -5,7 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:f
 import { basename, join, resolve } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
-import { openProjectDirectory } from '../helpers/studio-nav';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'networked-project-checkout');
 const originUrl = 'https://github.com/agent-studio/first-run-e2e.git';
@@ -106,8 +106,9 @@ test('URL project creates a server checkout and its first coding card integrates
     await page.waitForTimeout(12_000);
 
     await page.goto('/');
-    await openProjectDirectory(page);
-    await page.getByTestId('studio-workspace-ws-default-add-project').click();
+    const management = await openWorkspaceManagement(page);
+    await management.locator('[data-testid="settings-workspace-row"][data-workspace-id="ws-default"]')
+      .getByTestId('settings-workspace-add-project').click();
     const dialog = page.getByTestId('onboard-project-dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByTestId('onboard-project-display-name').fill('Networked checkout proof');

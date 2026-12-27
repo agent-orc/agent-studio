@@ -30,7 +30,9 @@ internal sealed record RunSkillRole(string Id, string Revision, IReadOnlyList<Ro
             JsonSerializer.Serialize(activation.Descriptor, Json));
 }
 
-internal sealed partial class RunSkillSelector(DispatchStore? dispatch, WorkspaceSkillStore? workspaceSkills = null)
+/// <param name="catalogue">The installed packages; tests replace them to change a package text.</param>
+internal sealed partial class RunSkillSelector(DispatchStore? dispatch, ProjectSkillPinService? pins = null,
+    Func<IReadOnlyList<InstalledSkillPackage>>? catalogue = null, WorkspaceSkillStore? workspaceSkills = null)
 {
     private static string PinPath(string folder, string mode) =>
         Path.Combine(folder, "intake", $"developer-skill-selection-{TaskModes.Normalize(mode)}.json");
@@ -49,35 +51,44 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, Workspac
         var forecast = dispatch?.Read(task.ProjectName, taskKey);
         return Select(task.Key ?? taskKey, TaskModes.Normalize(task.Mode), forecast,
             task.CitedPaths.Concat(BriefPath().Matches(authoredPrompt).Select(match => match.Value.TrimEnd('.'))),
-            workspaceSkills?.Catalogue(task));
+            catalogue?.Invoke() ?? workspaceSkills?.Catalogue(task), pins?.Texts(task.ProjectName));
     }
 
+    /// <param name="pinned">AGT-5258: the project's pinned texts by skill id. A pinned skill
+    /// delivers that text, version and digest instead of the package of the running build.</param>
     internal static RunSkillSelection Select(string taskKey, string mode, TouchForecastV1? forecast,
-        IEnumerable<string> briefPaths, IReadOnlyList<InstalledSkillPackage>? catalogue = null) =>
+        IEnumerable<string> briefPaths, IReadOnlyList<InstalledSkillPackage>? catalogue = null,
+        IReadOnlyDictionary<string, PinnedSkillText>? pinned = null) =>
         Select(RunSkillRole.Developer(), taskKey, mode, forecast,
-            (forecast?.ForecastFiles ?? []).Concat(forecast?.CitedFiles ?? []).Concat(briefPaths), catalogue);
+            (forecast?.ForecastFiles ?? []).Concat(forecast?.CitedFiles ?? []).Concat(briefPaths), catalogue, pinned);
 
     /// <summary>
     /// Selection for a run outside a card, such as a team member session. Null paths match
-    /// on role and mode alone; named paths also apply the path triggers.
+    /// on role and mode alone; named paths also apply the path triggers. Project pins apply
+    /// only to card selections.
     /// </summary>
     internal static RunSkillSelection Select(RunSkillRole role, string runKey, string mode,
         IEnumerable<string>? paths, IReadOnlyList<InstalledSkillPackage>? catalogue = null) =>
-        Select(role, runKey, mode, null, paths, catalogue);
+        Select(role, runKey, mode, null, paths, catalogue, null);
 
     private static RunSkillSelection Select(RunSkillRole role, string taskKey, string mode, TouchForecastV1? forecast,
-        IEnumerable<string>? runPaths, IReadOnlyList<InstalledSkillPackage>? catalogue)
+        IEnumerable<string>? runPaths, IReadOnlyList<InstalledSkillPackage>? catalogue,
+        IReadOnlyDictionary<string, PinnedSkillText>? pinned)
     {
         var paths = runPaths?.Distinct(StringComparer.Ordinal).ToArray();
-        var installed = (catalogue ?? InstalledPackages())
+        var eligible = (catalogue ?? InstalledPackages())
             .Where(package => package.Sidecar is not null && !SkillCatalogue.IsRejected(package))
+            .Where(package => package.Replacing is not { } target || pinned?.ContainsKey(target) != true)
             .OrderBy(package => package.Sidecar!.Id, StringComparer.Ordinal).ToArray();
+        var installed = SkillReleases.ApplyRequirements(eligible, pinned);
         // AGT-5259: a workspace package that replaces a product skill fills the role's
         // declaration of that id. The product package stays available to requirements.
-        var replaced = installed.Select(package => package.Replacing is { } id && package.Sidecar!.Roles.Contains(role.Id) ? id : null)
+        var replaced = installed.Select(package => package.Replacing is { } id
+            && package.ReleaseStatus is null or "released" && package.Sidecar!.Roles.Contains(role.Id) ? id : null)
             .OfType<string>().ToHashSet(StringComparer.Ordinal);
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
+        var pinnedIds = new List<string>();
         foreach (var package in installed)
         {
             var sidecar = package.Sidecar!;
@@ -85,9 +96,11 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, Workspac
             var declaration = role.Skills?.FirstOrDefault(skill => skill.Id == sidecar.Id)
                 ?? role.Skills?.FirstOrDefault(skill => skill.Id == package.Replacing);
             if (declaration is null) continue;
-            var (frozen, candidate) = Freeze(package, installed, "");
+            var pin = pinned?.GetValueOrDefault(sidecar.Id);
+            if (pin is not null) pinnedIds.Add(sidecar.Id);
+            var (frozen, candidate) = Freeze(package, installed, "", pin);
             packages.Add(frozen);
-            candidates.Add(candidate with { Reason = Reason(declaration, frozen, sidecar, mode, paths) });
+            candidates.Add(candidate with { Reason = Omission(package, pin) ?? Reason(declaration, frozen, sidecar, mode, paths) });
         }
 
         // Required skills need no role declaration. Freeze the whole closure so
@@ -101,7 +114,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, Workspac
                 if (packages.Any(package => package.SkillId == id)
                     || installed.FirstOrDefault(package => package.Sidecar!.Id == id
                         && package.Sidecar.Roles.Contains(role.Id)) is not { } required) continue;
-                var (frozen, candidate) = Freeze(required, installed, RunSkillSelection.ExcludedDependency);
+                var pin = pinned?.GetValueOrDefault(id);
+                if (pin is not null) pinnedIds.Add(id);
+                var (frozen, candidate) = Freeze(required, installed,
+                    Omission(required, pin) ?? RunSkillSelection.ExcludedDependency, pin);
                 packages.Add(frozen);
                 candidates.Add(candidate);
                 pending.Enqueue(frozen);
@@ -119,16 +135,23 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, Workspac
         }));
         var selection = new RunSkillSelection(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
             forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, candidates), packages)
-            { RoleContent = role.Content };
+            {
+                RoleContent = role.Content,
+                PinnedSkillIds = pinnedIds,
+            };
         selection = selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.RequireSkills(selection) } };
         return selection with { Receipt = selection.Receipt with { Candidates = MonolithTransitionAdapter.BudgetSkills(selection) } };
     }
 
+    private static string? Omission(InstalledSkillPackage package, PinnedSkillText? pin) =>
+        pin is null && package.ReleaseStatus is "paused" or "candidate" ? package.ReleaseStatus : null;
+
     private static (RunSkillPackage Package, RunSkillCandidate Candidate) Freeze(InstalledSkillPackage installed,
-        IReadOnlyList<InstalledSkillPackage> catalogue, string reason)
+        IReadOnlyList<InstalledSkillPackage> catalogue, string reason, PinnedSkillText? pin = null)
     {
         var sidecar = installed.Sidecar!;
-        var text = installed.Bundle;
+        var text = pin is null ? installed.Bundle : pin.Text;
+        if (Omission(installed, pin) is not null) text = null;
         var package = new RunSkillPackage(sidecar.Id, text, sidecar.Triggers.Modes,
             sidecar.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray())
         {
@@ -136,13 +159,16 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch, Workspac
             ConflictsWith = SkillCatalogue.ConflictsOf(catalogue, sidecar.Id),
             Replaces = installed.Replacing,
         };
-        if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath)
+        // The build's design rule revision describes only the build's own design skill text.
+        if (sidecar.GeneratedFrom == DesignReviewReferences.RulesPath && text is not null
+            && text == SkillCatalogue.Installed.FirstOrDefault(item => item.Sidecar?.Id == sidecar.Id)?.Bundle)
             package = package with
             {
                 RuleVersion = DesignRulesRevision(),
                 RuleContent = SkillCatalogue.ReadDesignRules(),
             };
-        return (package, new(sidecar.Id, sidecar.Version, text is null ? null : Digest(text),
+        // A pin whose kept text is gone still names its version and digest beside source-missing.
+        return (package, new(sidecar.Id, pin?.Version ?? sidecar.Version, pin?.Digest ?? (text is null ? null : Digest(text)),
             text is null ? null : IntakeRunner.EstimateTokens(text.Length), reason));
     }
 

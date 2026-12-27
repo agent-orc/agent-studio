@@ -917,6 +917,8 @@ public sealed partial class GoalService
             Team = Text(goal["team"]),
             TeamLeadRole = Text(goal["teamLeadRole"]),
             TeamLeadInstance = lead?.Handle,
+            Mode = Text(goal["mode"]) ?? "shadow",
+            ShadowSince = Text(goal["shadowSince"]),
             Measure = Text(goal["measure"]),
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),

@@ -80,7 +80,7 @@ A chat turn may create or update an artifact: a prototype, a small app or a repo
 - Claude keeps the checkout as its working directory. Studio replaces the read-only `--permission-mode plan` on a Runner, and `--dangerously-skip-permissions` of the local one-shot, with `--permission-mode default --add-dir <scratch> --allowedTools "Edit(/<scratch>/**)"`. In print mode every other write or shell command needs a permission nobody can grant.
 - Codex runs with the scratch folder as its working directory in `--sandbox workspace-write`, with `sandbox_workspace_write.network_access=false`, `exclude_slash_tmp=true` and `exclude_tmpdir_env_var=true`. It reads the checkout at the path the instructions name.
 - The rewrite (`ChatArtifactSandbox.Narrow`) fails closed: it refuses a launch that does not carry exactly the expected read-only or skip-permissions flag. A Runner also checks the checkout after the turn, restores it, and fails the turn when it changed.
-- Other CLIs (agy) and the opt-in Codex session runtime keep their read-only posture and are not offered the scratch folder. Older Runners ignore the `artifacts` flag of the claimed work item.
+- Other CLIs (agy) keep their read-only posture and are not offered the scratch folder. A Claude or Codex turn offered a scratch folder runs one-shot even when the CLI session runtime is on, because a session keeps the read-only posture it was opened with: the workstation skips the session runtime for it, and a Runner runs a work item flagged `artifacts` one-shot even when the server addressed it to a session. Older Runners ignore the `artifacts` flag of the claimed work item.
 
 The scratch folder is deleted after the turn. A failed or stopped turn stores nothing.
 
@@ -105,7 +105,9 @@ The scratch folder is deleted after the turn. A failed or stopped turn stores no
 
 **Wiki.** The project Wiki lists the artifacts under the tree node "Artifacts" (AGT-5178, owner decision E16 of 7 December 2026: the Wiki is the read view over everything). The list reads the first route and shows kind, owner (`ownerMember`, or Orchestrator when it is null), latest version and date, with filters by kind and owner and a search by name. Opening an artifact reads its versions and shows the chosen version's HTML in the Wiki's sandboxed frame (`buildIsolatedHtmlSrcdoc`), naming `<path>/index.html` as the work-app path, so a work app's selection bar hands its references to the chat composer as on a Wiki page. The Wiki never edits an artifact. "Take into docs" shows a card proposal with the artifact path, the version and a target folder suggestion (`docs/prototypes/`, `docs/work-apps/` or `docs/reports/` by kind, editable, kept inside `docs/`); only Create card sends it as `card.create` into `0-backlog` through the chat directive route `POST /api/runner/project:<project>/orchestrator-chat/actions` ([chat actions](../../concepts/orchestrator-chat.md#chat-actions-ch-7)), and the result names the created card.
 
-The Studio panel next to the chat and dev server previews for apps with a build follow in their own cards.
+**Panel next to the chat.** The Orchestrator chat side sheet lists the project's artifacts beside the conversation once it has one (AGT-5168, decision E3). It reads the first two routes, refreshes on each `artifact.version` turn event, shows each version's HTML in the same sandboxed frame without same-origin and network, and compares two versions side by side. An Alt+click on an element in the frame puts `Comment on <label> [<data-ref>] in <name>/v<N>: ` into the composer, so the next message asks the chat for the next version. See [frontend](../domains/frontend.md).
+
+Dev server previews for apps with a build follow in their own card.
 
 ## Project repository write inventory
 

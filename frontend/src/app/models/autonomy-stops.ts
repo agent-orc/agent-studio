@@ -12,4 +12,3 @@ export const AUTONOMY_STOPS: readonly AutonomyStop[] = [
   { level: 3, name: 'Confident', desc: 'Orchestrator decides on most cases. Cap-exit raises a supervisor advisory instead of bouncing.' },
   { level: 4, name: 'Fully auto', desc: 'Never bounces. Unclear tasks ship to Ready with a [supervisor] chat-note. Queue is never allowed to stall on ambiguity.' },
 ];
-

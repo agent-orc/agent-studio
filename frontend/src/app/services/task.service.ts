@@ -585,37 +585,23 @@ export class TaskService {
    * project setting, so polling it at the 2 s board cadence would be waste.
    */
   readonly laneSortStrategies = signal<Record<string, Record<string, string>>>({});
-  /** Explorer projection of the build-profile admission gate. */
-  readonly projectPickupGates = signal<Record<string, {
-    pickupAllowed: boolean;
-    buildProfileStatus: string | null;
-  }>>({});
   readonly projectPickupModes = signal<Record<string, 'auto' | 'manual' | 'paused'>>({});
   private projectPickupModeRevision = 0;
   private laneSortStrategyTick = 0;
 
-  /** Re-read slow-moving project settings used by the board and Explorer. */
+  /** Re-read slow-moving project settings used by the board. */
   refreshLaneSortStrategies(): void {
     if (!this.shellAccess.operator()) return;
     const pickupModeRevision = this.projectPickupModeRevision;
     this.getAllProjectSettings().subscribe({
       next: (all) => {
         const map: Record<string, Record<string, string>> = {};
-        const pickupGates: Record<string, {
-          pickupAllowed: boolean;
-          buildProfileStatus: string | null;
-        }> = {};
         const pickupModes: Record<string, 'auto' | 'manual' | 'paused'> = {};
         for (const [project, s] of Object.entries(all)) {
           if (s.laneSortStrategies) map[project] = s.laneSortStrategies;
           if (s.pickupMode) pickupModes[project] = s.pickupMode;
-          pickupGates[project] = {
-            pickupAllowed: s.buildProfilePickupAllowed !== false,
-            buildProfileStatus: s.buildProfile?.status ?? null,
-          };
         }
         this.laneSortStrategies.set(map);
-        this.projectPickupGates.set(pickupGates);
         if (pickupModeRevision === this.projectPickupModeRevision) this.projectPickupModes.set(pickupModes);
       },
       // A settings-fetch failure must not surface a dialog — the board still
@@ -3422,6 +3408,8 @@ export class TaskService {
       answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
       /** AGT-5099: the recipient chosen in the composer; a null `instanceId` is the Studio chat. */
       recipient?: { instanceId: string | null };
+      /** AGT-5102: confirms the handover offer of this reply turn; the offered member answers. */
+      handover?: { turnId: string };
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(
@@ -3511,6 +3499,16 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`, body);
   }
 
+  /**
+   * Enter while a turn runs (TM-12): the running turn's CLI session takes the
+   * message when it can steer; otherwise it joins the queue like
+   * {@link queueOrchestratorChatFollowUp}. The item carries the delivery state.
+   */
+  steerOrchestratorChatFollowUp(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<OrchestratorChatFollowUpQueued>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/steer`, body);
+  }
+
   editOrchestratorChatFollowUp(contextKey: string, id: string, text: string) {
     return this.http.put<unknown>(
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`,
@@ -3525,6 +3523,8 @@ export class TaskService {
   /**
    * Send now (CH-6/TM-12): steer a session turn, or stop a one-shot turn and start one turn with its
    * partial answer, finished steps, the other queued messages and this one.
+   * When the running turn's CLI session steers (TM-12), the message goes into
+   * that turn without a stop and `turnId` names the running turn.
    */
   sendOrchestratorChatFollowUpNow(contextKey: string, id: string) {
     return this.http.post<OrchestratorChatSendNowAccepted>(

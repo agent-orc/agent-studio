@@ -1397,6 +1397,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
 | `RUNNER_RUN_TIMEOUT_SECONDS` | none | `86400` (24 hours) | Host fallback for a normal coding CLI launch when the claim supplies no run timeout. See [Coding time limits](#coding-time-limits). |
+| `RUNNER_CHAT_SESSIONS` | `--chat-sessions` | on | Project chat turns run in one open Claude Code or Codex session per conversation (AGT-5167); `0` or `false` keeps one CLI process per turn. A turn that gets no session runs one-shot. |
+| `RUNNER_CHAT_MAX_OPEN_SESSIONS` | none | `8` | Chat sessions this host keeps open at most. Each holds one CLI process and one `project-chat-<n>` checkout until it is idle for 15 minutes. |
 | `RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS` | env only | `120` | Deadline for each coding or review model acceptance probe, in seconds. Positive integers are capped at `600`. A timeout stops the probe tree and records an inconclusive result that expires after ten minutes. |
 | `RUNNER_MAX_PARALLELISM` | `--max-parallelism` | `2` | Bootstrap slot ceiling for both roles. Neither role uses it as the live control any more. Coding is bounded by the centrally managed Execution Hosts ceiling; since AGT-2820 Review adopts the review plane's own `RoleMaxParallelism` recommendation from the minutely capability advertisement and falls back to this value only until the first advertisement is answered. Managed hosts accept only values 1 through 6 through the sanctioned role-config command below. |
 | `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | Review output silence window in seconds. `0` selects the 600-second fallback. The window applies only when it is shorter than the effective command budget. See [Review command watchdogs](#review-command-watchdogs). |
@@ -1910,6 +1912,8 @@ of replacing it.
 | `memory.max` | (`MemTotal` minus a reserve of 10 %, at least 4 GiB) / all declared slots, at least 8 GiB, never more than the host minus its reserve | 14.0 GiB on 62 GiB |
 | `memory.high` | 90 % of `memory.max`: the kernel reclaims and throttles the worker before it kills | 12.6 GiB |
 | `memory.swap.max` | `0`: a worker that outgrows its memory is stopped inside its envelope instead of swapping the host | 0 |
+| Full post-merge suite `memory.max` | 150% of the latest command peak on this host, at least 8 GiB. First measurement uses 16 GiB. Cap either at `MemAvailable` minus the same host reserve and round down to a page. | 18 GiB for a 12 GiB peak with 36 GiB available |
+| Full post-merge suite `memory.high` | 90% of the test leaf maximum, rounded down to a page | 16.2 GiB |
 
 The role aggregate and worker envelope solve different problems. On the
 12-core reference host with 2 coding and 2 review slots, onboarding derives the
@@ -2113,6 +2117,26 @@ remaining residents of the test leaf. Keep `Delegate=cpu pids` and
 delegate, execution continues: the envelope fingerprint records
 `cgroupKind: unavailable` and `cpuMax: null`. Missing delegation does not defer
 the post-merge scheduler or claim that a worker quota was applied.
+
+**Full post-merge suites (AGT-5385).** The coding host sizes each full
+`worker-test-*` leaf at launch. Routine suites, project test commands and
+unfiltered `dotnet test` commands use the table above. A command matches the
+latest peak by project, execution host and command digest. The 16 GiB initial
+budget leaves 14.4 GiB before reclaim, twice the 7.2 GiB high threshold that
+stalled run `61722ec3`. With 62 GiB total and 36 GiB available the budget can
+grow to 29.8 GiB after the 6.2 GiB reserve. A smaller host can give less than
+8 GiB. With no usable page above the reserve the run ends inconclusively.
+The work slice still bounds all leaves together. Coding, review and physical
+gate reservations keep their existing limits. Focused repeats use the worker
+budget on the coding daemon.
+
+Each command samples its own `memory.events` high count and `memory.pressure`
+full total before and after execution. The 15-second sampler and final read
+emit one `memory throttled` line per leaf once both a high event and ten
+seconds of full stalls accumulate. A nonzero exit or timeout with both signals
+ends the run as `inconclusive` before retries or attribution. Check the
+receipt's `reason` for the limits, peak and stall time. A passing command's
+pressure cannot excuse a later failure. Missing counters stay null.
 
 Review, gate and post-merge receipts carry the envelope fingerprint, including
 the allowlist and declared-environment digests, cgroup kind and measured quota,

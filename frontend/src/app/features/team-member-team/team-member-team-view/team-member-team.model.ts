@@ -110,11 +110,14 @@ export interface SteeringActivationPreview {
   }[];
 }
 
+/** Goal sessions of this week; they stay outside the member's own weekly figures. */
+export interface TeamMemberBudgetGoal { instanceId: string; teamMemberId: string; project: string; key: string;
+  sessions: number; tokens: number }
 export interface TeamMemberBudget { poolTokens: number; usedTokens: number; startUtc: string; endUtc: string;
   teamMembers: Record<string, { allowanceTokens: number; usedTokens: number }>;
-  instances?: Record<string, { allowanceTokens: number; usedTokens: number }> }
+  instances?: Record<string, { allowanceTokens: number; usedTokens: number }>; goals?: TeamMemberBudgetGoal[] }
 export interface TeamMemberCard { entry: TeamMemberEntry; used: number; allowance: number; report: TeamMemberReport | null;
-  highest: number | null; overdue: boolean }
+  highest: number | null; overdue: boolean; goals: TeamMemberBudgetGoal[] }
 export const teamMemberItemStateTone = (item: TeamMemberItem): 'warning' | 'neutral' =>
   item.kind === 'decision-request' && item.state === 'open' ? 'warning' : 'neutral';
 
@@ -140,12 +143,16 @@ export function teamMemberCards(entries: TeamMemberEntry[], budget: TeamMemberBu
       ?? budget?.teamMembers[active.teamMemberId];
     const allowance = balance?.allowanceTokens ?? active.allowance.tokensPerWeek;
     const used = balance?.usedTokens ?? 0;
+    const goals = (budget?.goals ?? []).filter(goal => belongsToTeamMember(entry, goal));
     const period = Number(entry.descriptor.cadence.report.match(/^P(\d+)D$/)?.[1] ?? 7);
     const overdue = active.state !== 'inactive' && active.state !== 'paused' && active.state !== 'retired'
       && (!report || now.getTime() - Date.parse(report.publishedAtUtc) > period * 86_400_000);
-    return { entry, report, highest, allowance, used, overdue };
+    return { entry, report, highest, allowance, used, overdue, goals };
   });
 }
+export const goalBudgetLine = (goal: TeamMemberBudgetGoal): string =>
+  `Goal ${goal.key}: ${goal.sessions.toLocaleString('en-US')} ${goal.sessions === 1 ? 'session' : 'sessions'}, `
+  + `${goal.tokens.toLocaleString('en-US')} tokens this week`;
 export function poolTotals(cards: TeamMemberCard[], pool: number) {
   const allocated = cards.reduce((sum, card) => sum + card.allowance, 0);
   const used = cards.reduce((sum, card) => sum + card.used, 0);

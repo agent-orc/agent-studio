@@ -98,6 +98,27 @@ project read access. It returns `200` with newest-first summaries
 run when present. Older receipts can have null `executionHost`. An
 unavailable, archived or inaccessible project returns `404`.
 
+### Command memory evidence
+
+`POST /{project}/runs` accepts optional `commandMemory` in launch order. Each
+entry carries the SHA-256 hex `commandDigest` of the UTF-8 command, `exitCode`,
+`timedOut` and `memory`. The optional `envelope.memory` summarizes the final
+command or the failed throttled command. The reference fingerprint can carry
+the same fields. The server rejects negative measurements and malformed
+digests with `400`. Earlier receipts omit this evidence.
+
+`maxBytes`, `highBytes` and `peakBytes` describe the leaf. `highEvents` and
+`fullStallMicroseconds` are command-local increases in the high event count
+and full pressure total. Unavailable readings are null. The runner state read
+returns this evidence for subsequent sizing. The terminal receipt and retries
+use the measurements saved with the original command.
+
+A failed or timed-out command with at least one high event and at least
+10,000,000 microseconds of full stalls makes the run `inconclusive`. Studio
+reports the limits, peak and stall time in `reason` and `inconclusiveReason`.
+This evidence bypasses regression attribution, quarantine and repair cards.
+An existing independent line stop still applies.
+
 ## Develop disposition
 
 A failed test-envelope canary in command, failure-list or per-test evidence,

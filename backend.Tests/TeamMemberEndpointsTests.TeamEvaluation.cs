@@ -15,10 +15,8 @@ namespace AgentStudio.Tests;
 // clock-independent: the host runs on the class's fake clock (_clock), which the fixture moves past these dates.
 
 /// <summary>AGT-4965: figures per team version, the evaluation page and the Organisation department.</summary>
-public sealed partial class TeamMemberEndpointsTests
+public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpointsTests
 {
-    private static readonly DateTime EvaluationStart = new(2026, 11, 10, 10, 0, 0, DateTimeKind.Utc);
-
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Team_version_figures_come_from_fixture_decisions_ledger_rows_and_overrides()
@@ -111,16 +109,21 @@ public sealed partial class TeamMemberEndpointsTests
             (report.Template, report.Status, report.Figures!.Count));
         Assert.Equal(assessment.Recommendation, Assert.Single(report.OpenItems).Title);
     }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static readonly DateTime EvaluationStart = new(2026, 11, 10, 10, 0, 0, DateTimeKind.Utc);
 
     // The test wakes the department and measures change effects itself; the hourly workers would race it on the fake clock.
-    private static void WithoutOrganisationWorker(IServiceCollection services)
+    private protected static void WithoutOrganisationWorker(IServiceCollection services)
     {
         foreach (var hosted in services.Where(service => service.ImplementationType == typeof(OrganisationWorker)
             || service.ImplementationType == typeof(ChangeEffectWorker)).ToArray())
             services.Remove(hosted);
     }
 
-    private sealed record TeamEvaluationFixture(ProjectRecord Project, HttpClient Owner, string TeamId,
+    private protected sealed record TeamEvaluationFixture(ProjectRecord Project, HttpClient Owner, string TeamId,
         string First, string Second, string OrganisationId);
 
     /// <summary>
@@ -129,7 +132,7 @@ public sealed partial class TeamMemberEndpointsTests
     /// skipped check), one owner decision and a watch report of its department. Version 2 has one
     /// decision. One decision of the project has no version set.
     /// </summary>
-    private async Task<TeamEvaluationFixture> SeedTeamEvaluationAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory)
+    private protected async Task<TeamEvaluationFixture> SeedTeamEvaluationAsync(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory)
     {
         var services = factory.Services;
         var project = RegisterAlpha(factory);
@@ -229,7 +232,7 @@ public sealed partial class TeamMemberEndpointsTests
         }
     }
 
-    private static async Task<T?> ReadOk<T>(Task<HttpResponseMessage> request, JsonSerializerOptions json)
+    private protected static async Task<T?> ReadOk<T>(Task<HttpResponseMessage> request, JsonSerializerOptions json)
     {
         using var response = await request;
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
@@ -237,7 +240,7 @@ public sealed partial class TeamMemberEndpointsTests
     }
 
     /// <summary>Ledger rows: every decision cost 0.10 USD to make; each triggered card 0.05 USD.</summary>
-    private sealed class TeamFigureLedger : HttpMessageHandler
+    private protected sealed class TeamFigureLedger : HttpMessageHandler
     {
         private static ModelCallTotals Usd(decimal usd, long calls = 1) => new(calls, 100, 0, 0, 80, 0, 20, calls, 0, 0, usd);
 

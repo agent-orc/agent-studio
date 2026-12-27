@@ -224,6 +224,9 @@ builder.Services.Configure<HostOptions>(o =>
 // migration corruption. Never fires in production (xunit is not loaded).
 if (underTestHost)
 {
+    // A chat session starts the machine's real Claude Code, Codex or agy.
+    // Test hosts keep chat one-shot unless a test selects the session runtime.
+    builder.Configuration["Orchestrator:ChatSessionRuntime"] = ChatSessionPolicy.Off;
     var configuredRepo = builder.Configuration["TaskRepository"];
     var tempRoot = Path.GetTempPath().Replace('\\', '/');
     var repoIsIsolated = string.IsNullOrWhiteSpace(configuredRepo)
@@ -362,11 +365,13 @@ else
 // death. The detector is a production operational feature - naming how the one
 // long-lived backend died between OS-level restarts - and has no meaning across
 // ephemeral in-process test boots.
+PreviousRunReport? previousRunReport = null;
 if (!underTestHost)
 {
     try
     {
         var previousRun = crashRecorder.ClassifyPreviousRunAndArm();
+        previousRunReport = previousRun;
         if (previousRun.Verdict == PreviousRunVerdict.SilentKill)
             Console.Error.WriteLine(
                 $"[startup] previous backend run died silently (pid={previousRun.PreviousPid}, " +
@@ -378,6 +383,9 @@ if (!underTestHost)
         Log.ForContext("SourceContext", "Program").Warning(ex, "Boot silent-death detector failed");
     }
 }
+
+// AGT-5350: the operations page names the host's stopped services after an unclean stop.
+builder.Services.AddSingleton(new AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun(previousRunReport));
 
 var registrationOrder = new StartupServiceRegistrationOrder();
 builder.Services.AddAdHoc();
@@ -1405,6 +1413,7 @@ var taskRunner = app.Services.GetRequiredService<TaskRunnerService>();
 taskRunner.OnRunnerStatusChanged += (projectName, status) =>
     ProjectEventClients(projectName).SendAsync("runnerStatusChanged", projectName, status.Mode, status.ActiveJobId);
 
+app.Services.GetRequiredService<WorkspaceSkillStore>().InitializeReleases();
 app.MapAllEndpoints();
 app.MapPost("/api/runner/model-calls/invocations",
     (HttpContext http, ClaimedModelInvocation claim, ModelInvocationPublisher publisher, CancellationToken ct) =>

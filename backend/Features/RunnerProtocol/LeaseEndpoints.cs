@@ -614,8 +614,8 @@ public static partial class LeaseEndpoints
             {
                 if (!RunnerMatches(context, req.RunnerId))
                     return Results.Unauthorized();
-                return broker.Renew(req)
-                    ? Results.Ok(new { renewed = true })
+                return broker.Renew(req) is { } renewed
+                    ? Results.Ok(renewed)
                     : Results.Conflict(new { renewed = false, error = "stale project-chat claim" });
             }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
@@ -4259,7 +4259,8 @@ public static partial class LeaseEndpoints
             capture.StartCodingRun(task.ProjectName, task.Id, attemptId,
                 null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel, runSpec.SkillSelection, DateTime.UtcNow,
                 runSpec.BriefVersion ?? BriefVersionStore.ReadCurrent(task.FolderPath), task.Mode,
-                platformRules: runSpec.SkillPlatformRules);
+                platformRules: runSpec.SkillPlatformRules,
+                brief: File.Exists(Path.Combine(task.FolderPath, "prompt.md")) ? File.ReadAllText(Path.Combine(task.FolderPath, "prompt.md")) : null);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {

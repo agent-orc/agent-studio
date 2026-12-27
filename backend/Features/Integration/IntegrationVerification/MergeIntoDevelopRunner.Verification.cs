@@ -159,7 +159,8 @@ public sealed partial class MergeIntoDevelopRunner
                 releaseGate ? PreMainTestGateStep : IntegrationGateJournal.PreDevelopBuildGateStep,
                 gate,
                 _timeline,
-                mergeLockWaitMs: releaseGate ? null : _mergeLockWaitMs.Value);
+                mergeLockWaitMs: releaseGate ? null : _mergeLockWaitMs.Value,
+                fallbackQuarantineUnproven: releaseGate ? null : _fallbackQuarantineUnproven.Value);
             if (!releaseGate)
                 IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "gate-finished",
                     level: "full", durationMs: gate.DurationMs, queueWaitMs: gate.GateQueueWaitMs,
