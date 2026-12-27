@@ -4648,6 +4648,13 @@
           <td>Per-card gate triage exhausted its transport retries and escalated even while the gate host outage monitor was open.</td>
           <td>The per-card delivery chain holds current transport failures in Auto Review with a durable outage start and automatic host-reachable condition. When the host answers, the gate retry sweep replays each current wait with its retained review. A wait beyond the configured outage bound escalates once as <code>gate-environment-exhausted</code>.</td>
         </tr>
+        <tr id="case-agt-5477-worktree-create-timeout">
+          <td>2026-12-27</td>
+          <td><code>AGT-5474</code><br><span class="small">worktree-create-timeout (fix <code>AGT-5477</code>)</span></td>
+          <td>No CLI crashed. On <code>hosting-01</code>, <code>git worktree add</code> exceeded its 45-second deadline for four cards. The second and third preparation attempts failed at once on <code>index.lock: File exists</code>.</td>
+          <td>The stopped command left a partial folder and the lock. The next attempt treated the folder as work to salvage, and so did the next claim, until <code>runner-environment-broken</code>.</td>
+          <td>A creation marker identifies the partial folder. The runner removes the folder and its registration before the next attempt, also after a restart. The failure text names the first cause. A folder with a lease is never removed this way.</td>
+        </tr>
       </tbody>
     </table>
 

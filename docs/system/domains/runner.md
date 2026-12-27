@@ -224,6 +224,33 @@ continuation base when the claim supplies one. A resumed checkout whose
 repository preparation fails is also moved aside. The runner logs
 `worktree-retained-preparation-retry` and runs preparation once on its replacement.
 
+The runner writes a creation marker before `git worktree add` and deletes it
+when the command has succeeded. The marker is
+`<project-cache>/worktrees/.leases/<task-key>.json.creating.json`, next to the
+lease, with `taskKey`, `projectId`, `runAttemptId`, `worktreePath` and
+`startedAtUtc`. The lease is written after the marker is gone, and an agent
+starts only after that. A marker without a lease therefore names a partial
+checkout that holds no work:
+
+- When `git worktree add` fails or its deadline stops it, the runner waits until
+  its processes have ended. It then deletes the folder, the registration under
+  `.git/worktrees/` with its `index.lock`, and the marker, and logs
+  `worktree-create-incomplete-removed task=... reason=...`.
+- When a preparation finds the marker of an earlier run or runner start, it does
+  the same before it creates the folder. A Git process that still creates the
+  folder is stopped first (`worktree-create-process-stop`).
+- The removal has its own budget of 5 minutes and does not hold the repository
+  gate. If it fails after a failed creation, the runner logs
+  `worktree-create-incomplete-removal-failed`, keeps the marker for the next
+  preparation, and still reports the error of the creation.
+- A teardown leaves a marked folder alone (`worktree-create-incomplete-not-salvaged`),
+  because securing it would publish its missing files as deletions.
+- A folder without a marker, or with both a marker and a lease, keeps the normal
+  salvage and quarantine.
+
+After three failed attempts, the failure text names the first error, such as
+`runner-git-timeout`, and the last error if it differs.
+
 When a coding continuation merge leaves an active conflict, the runner logs
 `worktree-continuation-preparation outcome=Conflicted` with the delivery and
 integration SHAs and unresolved paths. Every coding claim with this checkout

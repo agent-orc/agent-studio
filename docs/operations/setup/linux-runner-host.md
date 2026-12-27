@@ -2729,6 +2729,14 @@ it can check the remote and enforce the attempt fence.
   worktree path, attempt, and fence. Legacy worktrees omit the project
   directory. The runner retries from the retained checkout and removes the
   marker when it clears the lease after successful teardown.
+- **Unfinished worktree creation.** While `git worktree add` runs,
+  `.leases/<card>.json.creating.json` marks the folder as incomplete. If the
+  command fails or times out, the runner deletes the folder and its Git
+  registration and logs `worktree-create-incomplete-removed task=... reason=...`.
+  After a runner restart, the next run of the card on this host does the same.
+  Do not delete the marker by hand: without it the partial folder is treated as
+  work to salvage. See
+  [Coding repository preparation](../../system/domains/runner.md#coding-repository-preparation-and-host-holds).
 - **Deferred worktree removal.** Once the result is verified on the remote,
   the runner deletes the folder with a separate budget of 5 minutes, outside
   the shared repository gate. If the deletion fails or runs out of time, the run
