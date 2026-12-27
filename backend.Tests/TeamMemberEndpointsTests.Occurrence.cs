@@ -669,8 +669,8 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Advertise("2.1.293", "unavailable", 3);
         using (var refused = await client.PostAsJsonAsync(claimPath, new { runnerId, instanceId }))
             Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
-        Assert.Equal(TeamMemberOccurrenceStates.Admitted,
-            Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key).State);
+        var skipped = Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key);
+        Assert.Equal((TeamMemberOccurrenceStates.Admitted, "no-model-route"), (skipped.State, skipped.NoCalls[^1].Reason));
 
         Advertise("2.1.293", "ready", 4);
         using (var stale = await client.PostAsJsonAsync(claimPath,
@@ -735,6 +735,33 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         File.Delete(reportPath);
         var (legacy, _, _, _, _) = FleetStores(factory, workspace);
         Assert.Equal((false, "stale-team-member-lease"), await legacy.CompleteAsync(completion, now.AddMinutes(7), default));
+    }
+
+    [Fact]
+    public async Task Fleet_session_on_a_host_without_diagnosis_stays_admitted_without_a_report()
+    {
+        using var factory = BuildFactory();
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var (occurrences, scheduling, reports, _, _) = FleetStores(factory, workspace);
+        const string instance = "fleet-instance";
+        factory.Services.GetRequiredService<V1ReviewExecutorRegistry>().Register("runner", new RegisterRunnerRequest(
+            "runner", "host-a", instance, "test", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var admitted = ScheduleFleet(scheduling, workspace, activation, now);
+
+        Assert.Null(await occurrences.ClaimAsync(new("runner", instance), now, default));
+        await occurrences.PublishRefusalsAsync([], now, default);
+
+        var skipped = Assert.Single(scheduling.Receipts(workspace));
+        Assert.Equal((admitted.Key, TeamMemberOccurrenceStates.Admitted, admitted.ReservedTokens, "fleet-diagnosis-not-supported"),
+            (skipped.Key, skipped.State, skipped.ReservedTokens, Assert.Single(skipped.NoCalls).Reason));
+        Assert.Empty(reports.List(workspace));
+
+        // Nobody took it: the reservation is free and the stub names the condition.
+        var failed = Assert.Single(scheduling.Sweep(workspace, now.AddMinutes(30), null, [activation],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new(WorkspaceQuotaPolicy.Ok, true, ["runner"], true)));
+        Assert.Equal(("runner-lease-unclaimed", 0), (failed.Reason, failed.ReservedTokens));
+        await occurrences.PublishRefusalsAsync([failed], now.AddMinutes(30), default);
+        Assert.Equal("fleet-diagnosis-not-supported", Assert.Single(reports.List(workspace)).Reason);
     }
 
     [Fact]
