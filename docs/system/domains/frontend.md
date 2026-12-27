@@ -482,8 +482,30 @@ session and the routes of Studio. The design is the
   the "Studio" control, whose menu holds "Open at start on this device".
 - The account menu, the More menu below 768 px and the phone menu list the
   registry; the phone menu only entries with `phone: true`.
-- The morning round has an empty page; AGT-5496 fills it.
-  `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
+- A sub-app page may add to that bar through `SubAppBar`: `subject` stands under
+  the name, `navigation` beside it. It takes link addresses from
+  `SubAppRouteService.href(subPath)`; `open(subPath, replace)` changes the page in
+  code. The frame scrolls to the top and focuses the page when the sub-path changes.
+- `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
+
+The morning round (`features/sub-apps/morning-round/`) is the first sub-app. It
+only reads.
+
+- Addresses: `#/apps/morning-round/<project>/all` and `/<role>`. An incomplete
+  address is completed with the project shown last on this device
+  (`atp.studio.morning-round.project`), else the first one.
+- `models/round-role.ts` holds the six roles: order, line under the name, figure
+  and portrait (`src/assets/portraits/<role>.svg`, served as
+  `assets/portraits/`, only through `<img>`).
+- `MorningRoundService` reads every part on its own, so one failed read shows
+  "Not available" and the others stay. The member of a role is the working instance
+  placed in the project, else the one in the workspace. The sentence is
+  `statusReason` of its newest completed report, else the first open item.
+- The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
+  the median of the cycle-time stage `reviewWait`.
+- `reads` in `sub-app.registry.ts` lists every route the page requests.
+  `frontend/e2e/sub-apps/morning-round.spec.ts` fails for a request that is
+  not listed or is not a GET.
 
 ## Manual task creation
 

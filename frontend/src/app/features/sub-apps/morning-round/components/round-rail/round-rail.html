@@ -1,0 +1,13 @@
+<nav class="rail" aria-label="The round" data-testid="morning-round-rail">
+  <a class="rail__stop rail__stop--all" data-testid="morning-round-nav-all" aria-label="All" [href]="start().href" [attr.aria-current]="start().current ? 'page' : null">
+    <app-studio-icon name="grid" [size]="20" aria-hidden="true" />
+    <span class="rail__word">All</span>
+  </a>
+  @for (stop of stops(); track stop.seat.role.id) {
+    <a class="rail__stop" [attr.data-testid]="'morning-round-nav-' + stop.seat.role.id" [href]="stop.href"
+       [attr.aria-label]="seatLabel(stop.seat)" [attr.aria-current]="stop.current ? 'page' : null">
+      <img class="rail__face" [class.rail__face--absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat.role)" alt="" width="34" height="34" />
+      <span class="rail__word">{{ word(stop.seat) }}</span>
+    </a>
+  }
+</nav>

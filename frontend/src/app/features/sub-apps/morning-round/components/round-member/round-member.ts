@@ -1,0 +1,59 @@
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { goalHref, teamHref } from '../../../../../core/navigation/studio-route';
+import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
+import type { RoundProject } from '../../models/round-project';
+import { portraitOf } from '../../models/round-role';
+import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
+import { inSentence } from '../../models/round-text';
+
+/** The page of one role: who holds it, the figure with what stands behind it, the goals and the latest report. */
+@Component({
+  selector: 'app-round-member',
+  imports: [StatusIndicatorComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './round-member.html',
+  styleUrl: './round-member.scss',
+})
+export class RoundMemberComponent {
+  readonly seat = input.required<RoundSeat>();
+  readonly project = input.required<RoundProject>();
+  /** The next person of the round; null on the last page. */
+  readonly next = input<RoundStop | null>(null);
+  readonly startHref = input.required<string>();
+
+  protected readonly member = computed(() => ready(this.seat().member));
+  protected readonly absent = computed(() => notStaffed(this.seat()));
+  protected readonly figure = computed(() => ready(this.seat().figure));
+  protected readonly report = computed(() => {
+    const member = this.member();
+    return member && ready(member.report);
+  });
+  protected readonly goals = computed(() => {
+    const member = this.member();
+    return member && ready(member.goals);
+  });
+  protected readonly inSentence = inSentence;
+  protected readonly portrait = computed(() => portraitOf(this.seat().role));
+  protected readonly nextLabel = computed(() => {
+    const next = this.next();
+    return next && seatLabel(next.seat);
+  });
+  protected readonly reportHref = computed(() => this.teamHref(this.report()?.id));
+  protected readonly memberHref = computed(() => this.teamHref());
+
+  protected studioHref(route: string): string {
+    return withRouteSegment(window.location.hash, route);
+  }
+
+  protected goalHref(key: string): string {
+    return goalHref({ projectName: this.project().id, goalKey: key }, window.location.hash);
+  }
+
+  /** The page of the member, open at one report, or the Team page while nobody holds the role. */
+  private teamHref(reportId?: string): string {
+    return teamHref({
+      kind: 'team', teamMemberId: this.member()?.id ?? null, workspaceId: this.project().workspaceId, ...(reportId ? { reportId } : {}),
+    }, window.location.hash);
+  }
+}

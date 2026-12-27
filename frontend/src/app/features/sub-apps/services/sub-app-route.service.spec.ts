@@ -43,6 +43,23 @@ describe('SubAppRouteService', () => {
     expect(window.location.hash).toBe(`${APP}/Agent%20Studio&filters=abc`);
   });
 
+  it('opens a page inside the sub-app and keeps the way back', () => {
+    setAddress('#/board&filters=abc');
+    const route = create();
+    route.open(['nowhere']);
+    expect(window.location.hash).toBe('#/board&filters=abc');
+    route.enter('morning-round');
+    expect(route.href(['Agent Studio', 'all'])).toBe(`${APP}/Agent%20Studio/all&filters=abc`);
+    const entries = window.history.length;
+    route.open(['one', 'all'], true);
+    expect(window.history.length).toBe(entries);
+    expect(route.route()?.subPath).toEqual(['one', 'all']);
+    route.open(['one', 'review-lead']);
+    expect(window.location.hash).toBe(`${APP}/one/review-lead&filters=abc`);
+    route.leave();
+    expect(window.location.hash).toBe('#/board&filters=abc');
+  });
+
   it('stays inactive for the addresses of other surfaces', () => {
     setAddress('#/m/decide');
     expect(create().active()).toBe(false);

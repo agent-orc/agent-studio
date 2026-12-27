@@ -29,6 +29,16 @@ export type SubAppManifest = SubAppBase & (
   | { readonly state: 'adopted'; readonly reviewOn: null }
 );
 
+/** What Studio itself reads on every page, also while a sub-app is open. */
+const STUDIO_READS: readonly string[] = [
+  'GET /api/auth/status',
+  'GET /api/v1/studio/auth/status',
+  'GET /api/environment',
+  // The state of the provider sign-ins, for operators.
+  'GET /api/v1/management/remote-hosts',
+  'GET /api/v1/management/links',
+];
+
 /** The registry behind the header menu, the phone menu, the addresses and the start choice. */
 export const SUB_APPS: readonly SubAppManifest[] = [
   {
@@ -47,7 +57,22 @@ export const SUB_APPS: readonly SubAppManifest[] = [
     state: 'experiment',
     since: '2026-12-27',
     reviewOn: '2027-01-24',
-    reads: [],
+    reads: [
+      ...STUDIO_READS,
+      // The project list of the picker; which address answers depends on the server.
+      'GET /api/v1/workspaces',
+      'GET /api/workspaces',
+      'GET /api/v1/projects',
+      'GET /api/workspaces/{workspaceId}/team-members/instances',
+      'GET /api/workspaces/{workspaceId}/team-members/reports',
+      'GET /api/operator/attention/brief',
+      'GET /api/projects/{project}/deploy/deployments/page',
+      'GET /api/projects/{project}/deploy/operations',
+      'GET /api/projects/{project}/bugs',
+      'GET /api/projects/{project}/cycle-time',
+      'GET /api/projects/{project}/goals',
+      'GET /api/usage/cockpit',
+    ],
     actions: [],
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
