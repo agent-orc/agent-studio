@@ -62,6 +62,7 @@ export default defineConfig({
       '**/perf/board-bundle-lazy.spec.ts',
       '**/perf/board-window-benchmark.spec.ts',
       '**/batch-gate/batch-flight-queue.spec.ts',
+      '**/mobile/mobile-shell.spec.ts',
     ],
     use: { ...devices['Desktop Chrome'], channel: undefined, serviceWorkers: 'block' },
   }],

@@ -318,3 +318,12 @@
       gap: var(--studio-spacing-2);
       margin: var(--studio-spacing-0);
     }
+
+// AGT-5394: the phone view fills the window; notices stay above its page area.
+.app-phone {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--studio-bg-editor);
+}
