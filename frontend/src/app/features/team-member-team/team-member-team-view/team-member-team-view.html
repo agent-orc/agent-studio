@@ -25,21 +25,11 @@
         <p>{{ person.activation?.handle ?? person.id }}@if (!person.activation?.name && teamMemberPlace(person.activation); as place) { · {{ place }} }</p>
       }
     </div>
-    <div class="team-actions">
-      @if (!departments() && current(); as person) {
-        <button type="button" (click)="ask()" data-testid="team-member-ask">Ask</button>
-        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'run-now')">Run now</button> }
-        @if (person.activation?.state !== 'retired') {
-          @if (person.activation?.state === 'paused') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'resume')">Resume</button> }
-          @else if (person.activation?.state === 'inactive' && person.activation?.place?.kind === 'project' && person.activation?.roleId !== 'steering') {
-            <ng-container *ngTemplateOutlet="verification" />
-            <button type="button" [disabled]="!!busy()" (click)="change(person, 'activate')">Reactivate</button>
-          } @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
-          <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'deactivate')">Deactivate</button>
-          <button type="button" [disabled]="!!busy() || !person.activation" (click)="pendingRetire.set(person)" data-testid="team-member-retire">Retire</button>
-        }
-      }
-    </div>
+    @if (!departments() && current(); as person) {
+      <app-team-member-controls [person]="person" [workspaceId]="workspaceId()" [busy]="!!busy()" [verification]="verification"
+        (asked)="ask()" (changed)="change(person, $event)" (retired)="pendingRetire.set(person)"
+        (runFailed)="actionFailed($event, 'Run now failed. Try again.')" />
+    }
     @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>
   }
@@ -52,7 +42,7 @@
     <app-change-preview class="team-change-preview" [request]="pending.request" [confirmLabel]="pending.label"
       [busy]="!!busy()" (confirmed)="pending.save($event)" (cancelled)="pendingChange.set(null)" />
   }
-  @if (!departments() && teamMemberId() !== 'magazine' && loading() && (teamMemberId() || pageTab() !== 'work')) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (!departments() && teamMemberId() !== 'magazine' && teamMemberId() && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
   @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (departments()) {
     <app-departments-view [workspaces]="workspaces()" />
@@ -89,11 +79,12 @@
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
           [memberCount]="servingCount()" [roleCount]="agentRoles().length" [rights]="rights()" [chosenDuration]="manage.chosenDuration()"
-          [totals]="totals()" [members]="reviewMembers()" [verification]="verification" [busy]="!!busy()"
+          [totals]="totals()" [read]="teamRead()" [members]="reviewMembers()" [verification]="verification" [busy]="!!busy()"
           [pending]="manage.pending()" [verifying]="manage.verifying()" [renewal]="manage.renewal()" [refresh]="overviewRefresh()"
           (openView)="openManaged($event)" (run)="manage.run($event)" (durationChosen)="manage.saveDuration($event)" (changed)="load()" />
       }
     </app-team-overview>
+    @if (pageTab() !== 'work' || !workspaceId()) { <app-first-load kind="list" label="team" [read]="teamRead()" /> }
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
     @if (person.activation?.roleId === 'fleet-operator') {
@@ -167,7 +158,7 @@
           </div>
           } @else if (item.promotedTaskKey) { <small>Promoted to {{ item.promotedTaskKey }}</small> }</article>
       } @empty { <p class="team-message">No proposals yet.</p> }</div> }
-      @case ('budget') { <section class="team-pool"><div><span>Used this week</span><strong>{{ currentCard()?.used ?? 0 | number }}</strong></div><div><span>Allowance</span><strong>{{ currentCard()?.allowance ?? 0 | number }}</strong></div><div><span>Team pool</span><strong>{{ totals().pool | number }}</strong></div></section> }
+      @case ('budget') { <app-team-pool [read]="teamRead()" [figures]="memberFigures()" /> }
       @case ('sheet') {
         @if (person.kind === 'dispatcher') {
           <app-dispatch-review [workspaces]="selectedWorkspaces()" [teamMember]="person" />

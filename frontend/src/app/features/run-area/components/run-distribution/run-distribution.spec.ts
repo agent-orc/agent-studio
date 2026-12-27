@@ -150,6 +150,40 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     expect(text(root, 'distribution-mode-value')).toBe('Team');
   });
 
+  it('states counts and empty lists only from an answer, and reads again after a failure (AGT-5403)', async () => {
+    TestBed.configureTestingModule({
+      imports: [RunDistributionComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(RunDistributionComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const http = TestBed.inject(HttpTestingController);
+    const paths = ['/api/cli/quota/outlook', '/api/quota-distribution/active', '/api/quota-distribution/step-moves',
+      '/api/quota-distribution/rounds?limit=20', '/api/model-selection/policy/quota-distribution'];
+    const nothingClaimed = () => {
+      expect(root.querySelectorAll('.run-count')).toHaveLength(0);
+      expect(root.textContent).not.toMatch(/No card is moved|No review step is moved|No round recorded|No provider reports/);
+    };
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="first-load-skeleton"]')).toHaveLength(5);
+    nothingClaimed();
+
+    paths.forEach(path => http.expectOne(path).flush('down', { status: 500, statusText: 'Error' }));
+    fixture.detectChanges();
+    expect(root.querySelectorAll('[data-testid="first-load-failed"]')).toHaveLength(5);
+    nothingClaimed();
+    // Without earlier values there is no time to name.
+    expect(root.querySelector('[data-testid="distribution-stale"]')).toBeNull();
+
+    root.querySelectorAll<HTMLButtonElement>('[data-testid="first-load-retry"]').forEach(button => button.click());
+    paths.slice(0, 4).forEach(path => http.expectOne(path).flush([]));
+    http.expectOne(paths[4]).flush({ mode: 'rules', canChange: false });
+    fixture.detectChanges();
+    expect(text(root, 'distribution-moves-count')).toBe('0');
+    expect(text(root, 'distribution-moves-empty')).toBe('No card is moved.');
+    expect(text(root, 'distribution-steps-empty')).toBe('No review step is moved.');
+  });
+
   it('shows card and step moves in their groups and undoes a step move (AGT-5440)', async () => {
     const { fixture, root, http } = await render(undefined, [move('m-1', 'AGT-1', '2026-12-15T11:00:00Z')], undefined,
       [stepMove('s-0', 'restored'), stepMove('s-1')]);
@@ -218,21 +252,6 @@ describe('RunDistributionComponent (AGT-5248)', () => {
       fixture.detectChanges();
       expect(root.querySelector('[data-testid="distribution-stale"]')).toBeNull();
       expect(root.querySelectorAll('[data-testid="distribution-step-row"]')).toHaveLength(1);
-    });
-
-    it('reports a first read that fails as failed, without the line', async () => {
-      await TestBed.configureTestingModule({
-        imports: [RunDistributionComponent],
-        providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(RunDistributionComponent);
-      fixture.detectChanges();
-      failAll(TestBed.inject(HttpTestingController));
-      fixture.detectChanges();
-      const root = fixture.nativeElement as HTMLElement;
-      expect(text(root, 'distribution-moves-empty')).toBe('The active moves could not be read.');
-      expect(text(root, 'distribution-steps-empty')).toBe('The moved review steps could not be read.');
-      expect(root.querySelector('[data-testid="distribution-stale"]')).toBeNull();
     });
   });
 });

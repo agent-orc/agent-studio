@@ -168,6 +168,7 @@
 
           <app-orchestrator-chat-waiting [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />
           <app-orchestrator-chat-proposals [turns]="turns()" [contextKey]="contextKey()" [watchPaths]="watchPaths()" [contextSources]="contextAttachments()" (changed)="refresh(true)" (openCard)="openJobDetail.emit($event)" (addContext)="addContextAttachment($event)" />
+          <app-orchestrator-chat-opinions [turns]="turns()" [groups]="opinionGroups()" [contextKey]="contextKey()" [composer]="composer()" [recipients]="chatRecipient" [sending]="sending()" (changed)="refresh(true)" (ask)="onSubmit($event)" />
 
           @if (latestContextReceipt(); as receipt) {
             <app-orchestrator-context-receipt [receipt]="receipt" />
@@ -240,8 +241,11 @@
             (modelCommit)="onModelCommit($event)"
             (modelCatalogRequested)="composerModel.requestCatalog($event)"
             (modelRefreshRequested)="composerModel.requestCatalog($event, true)">
+            @if (chatRecipient.recipient() && !sending()) {
+              <app-orchestrator-chat-opinion-ask chat-foot-start (ask)="opinions()?.askWithDraft()" />
+            }
           </cac-chat>
-          <app-orchestrator-chat-model-source />
+          <app-orchestrator-chat-model-source [artifactAvailable]="artifactSwitch.available()" [artifact]="artifactSwitch.on()" (artifactChange)="artifactSwitch.set($event)" />
         </app-orchestrator-artifact-workspace>
       } @else {
         <div class="sheet__no-project">No watched projects yet.</div>

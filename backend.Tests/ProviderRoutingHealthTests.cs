@@ -45,6 +45,76 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.Null(health.UnavailableReason("claude"));
     }
 
+    [Fact]
+    public async Task Failed_short_versions_reach_the_ledger_but_not_provider_health()
+    {
+        var health = new ProviderRoutingHealth(new Clock());
+        var (registry, ledger) = Dispatch(health, _ => false);
+        for (var call = 0; call < 10; call++)
+            Assert.False((await RunAsync(registry, RuntimePromptService.CardShortVersion)).Ok);
+
+        Assert.Null(health.UnavailableReason("claude"));
+        var executions = ledger.Query().Events.Where(entry => entry.Kind == "executed").ToList();
+        Assert.Equal(10, executions.Count);
+        Assert.All(executions, entry => Assert.True(entry.ProviderFailure));
+    }
+
+    [Fact]
+    public async Task Five_failed_calls_with_another_template_still_block_the_provider()
+    {
+        var health = new ProviderRoutingHealth(new Clock());
+        var (registry, _) = Dispatch(health, _ => false);
+        for (var call = 0; call < 5; call++)
+        {
+            Assert.Null(health.UnavailableReason("claude"));
+            await RunAsync(registry, RuntimePromptService.SummaryProtocol);
+        }
+        Assert.Contains("error rate", health.UnavailableReason("claude"));
+    }
+
+    [Theory]
+    [InlineData(RuntimePromptService.CardShortVersion, true)]
+    [InlineData(RuntimePromptService.SummaryProtocol, false)]
+    public async Task A_successful_short_version_does_not_lift_a_block_that_opened_during_the_call(
+        string template, bool staysBlocked)
+    {
+        var health = new ProviderRoutingHealth(new Clock());
+        var (registry, _) = Dispatch(health, _ =>
+        {
+            for (var failure = 0; failure < 5; failure++) health.Observe("claude", true);
+            return true;
+        });
+
+        Assert.True((await RunAsync(registry, template)).Ok);
+
+        Assert.Equal(staysBlocked, health.UnavailableReason("claude") is not null);
+    }
+
+    private static Task<CliOneShotResult> RunAsync(CliOneShotRegistry registry, string template)
+        => registry.Require("claude").RunAsync(new("claude", ModelIds.ClaudeSonnet5, "bounded prompt")
+            { Source = "result-summary", TemplateRef = template });
+
+    private (CliOneShotRegistry Registry, ModelSelectionLedger Ledger) Dispatch(
+        ProviderRoutingHealth health, Func<CliOneShotRequest, bool> succeeds)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var ledger = new ModelSelectionLedger(config);
+        var selection = new ModelSelectionService(
+            new QuotaService(NullLogger<QuotaService>.Instance, [], config,
+                new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance)),
+            new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config),
+            new CliQuotaFallbackService(config, NullLogger<CliQuotaFallbackService>.Instance),
+            new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config),
+            new AgentStudio.Projects.ProjectSettingsService(
+                NullLogger<AgentStudio.Projects.ProjectSettingsService>.Instance, config),
+            ledger: new LoggingModelSelectionLedger(
+                NullLogger<LoggingModelSelectionLedger>.Instance, config, ledger: ledger),
+            health: health);
+        return (new CliOneShotRegistry([new ScriptedOneShot(request => ScriptedOneShot.Answer(succeeds(request)))],
+            modelSelection: selection), ledger);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

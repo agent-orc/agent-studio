@@ -19,7 +19,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
     TeamMemberSchedulingService scheduling, TeamMemberReportStore reports, TeamMemberItemStore items,
     WorkspaceSettingsService settings, WorkspaceQuotaService quota, ProjectRegistry projects, TaskScannerService scanner,
     GoalService goals, GoalStateService states, GoalJournal journal, GoalJournalStore journalStore, MilestoneStore milestones,
-    ProjectDocsService docs, TeamMemberSweepCoordinator sweeps, TimeProvider clock)
+    ProjectDocsService docs, TimeProvider clock)
 {
     internal const int ActivityLimit = 20;
     internal const int MemberResults = 5;

@@ -3,6 +3,9 @@ namespace AgentStudio.TaskServer.Contracts;
 /// <summary>Selection shared by sealed review planning and the review executor.</summary>
 public static class VisualReviewEvidence
 {
+    /// <summary>Largest single picture the review transfers and opens.</summary>
+    public const long MaximumImageBytes = 2L * 1024 * 1024;
+
     public static bool IsFrontendVisualChange(IEnumerable<string> paths) => paths.Any(path =>
     {
         var normalized = path.Replace('\\', '/');
@@ -18,11 +21,13 @@ public static class VisualReviewEvidence
     /// type is not trusted; the review bundle proves each candidate with its
     /// image header before use.
     /// </summary>
-    public static bool IsScreenshot(ArtifactDto artifact) =>
-        artifact.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-        || artifact.Name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-        || artifact.Name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-        || artifact.Name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
+    public static bool IsScreenshot(ArtifactDto artifact) => IsScreenshot(artifact.Name);
+
+    public static bool IsScreenshot(string name) =>
+        name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Unmarked screenshots represent the delivered view; explicit before images do not.</summary>
     public static bool IsAfterScreenshot(string name)
@@ -36,13 +41,28 @@ public static class VisualReviewEvidence
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase));
     }
 
+    /// <summary>
+    /// Turns a verdict on a frontend change without a readable screenshot into a
+    /// concern. A <paramref name="transferError"/> names the transfer as the
+    /// cause, so the card is not blamed for screenshots it delivered.
+    /// </summary>
     public static ReviewVerdictDto EnforceMissingScreenshots(ReviewVerdictDto verdict,
-        IEnumerable<string> changedPaths, bool hasReadableScreenshot)
+        IEnumerable<string> changedPaths, bool hasReadableScreenshot, string? transferError = null)
     {
         var changed = changedPaths.Where(path => IsFrontendVisualChange([path])).ToArray();
         if (hasReadableScreenshot || changed.Length == 0
             || string.Equals(verdict.Status, "block", StringComparison.OrdinalIgnoreCase))
             return verdict;
+        if (!string.IsNullOrWhiteSpace(transferError))
+            return verdict with
+            {
+                Status = "concerns",
+                Classification = "visual-evidence-transfer-failed",
+                Summary = "The delivered screenshots could not be loaded from the server: "
+                    + transferError.Trim().TrimEnd('.') + ".",
+                EvidenceChecked = string.Join(", ", changed),
+                Missing = "none for the card; the transfer of the screenshots has to work.",
+            };
         return verdict with
         {
             Status = "concerns",

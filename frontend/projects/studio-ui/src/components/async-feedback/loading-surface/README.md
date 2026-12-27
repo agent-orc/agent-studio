@@ -6,7 +6,7 @@ Purpose: loading surface primitive, moved with its current appearance.
 
 Inputs: kind, label. The controller contains the input types and defaults.
 
-States: board, task-detail, list. See the adjacent `loading-surface.catalogue.ts` for reproducible inputs.
+States: board, task-detail, list, rows. Use rows for a list inside a panel: three slim rows, with the label for screen readers only. See the adjacent `loading-surface.catalogue.ts` for reproducible inputs.
 
 Keyboard: native controls keep their keyboard behavior. Menu and tabs own arrow navigation; overlays use the shared modal stack and focus trap, and Escape returns focus to the opener. Static rows and indicators add no Tab stop.
 

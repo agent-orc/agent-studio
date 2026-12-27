@@ -18,11 +18,11 @@ import { EconomyRoutingPreviewComponent } from '../economy-routing-preview/econo
 import { RoutingCostService, type PricedRouteModel } from '../../services/routing-cost.service';
 import { TaskService } from '../../../../services/task.service';
 import { WorkspaceOrchestratorSettingsService } from '../../../../services/workspace-orchestrator-settings.service';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface CliModelGroup {
-  cliType: CliType;
-  label: string;
-  icon: string;
+  cliType: CliType; label: string; icon: IconName;
   models: readonly CliModelInfo[];
   defaultModel: CliModelInfo | null;
 }
@@ -43,7 +43,7 @@ export function fallbackStateTone(state: string | null | undefined): StatusTone 
   selector: 'app-cli-models-panel',
   standalone: true,
   // Defer the migration badge to avoid its CLI barrel evaluation cycle.
-  imports: [FormsModule, EconomyRoutingPreviewComponent, forwardRef(() => ModelMigrationBadgeComponent), DisclosureMarkerComponent, ConsumerModelPolicyComponent, StatusIndicatorComponent],
+  imports: [IconComponent, FormsModule, EconomyRoutingPreviewComponent, forwardRef(() => ModelMigrationBadgeComponent), DisclosureMarkerComponent, ConsumerModelPolicyComponent, StatusIndicatorComponent],
   templateUrl: './cli-models-panel.html',
   styleUrl: './cli-models-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

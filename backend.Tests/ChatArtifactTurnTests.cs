@@ -187,6 +187,50 @@ public sealed class ChatArtifactTurnTests : IDisposable
     }
 
     [Fact]
+    public async Task An_unreachable_runner_leaves_the_artifact_turn_to_the_workstation()
+    {
+        _settings.SetExecutionRunner(ProjectName, "runner-1", remoteExecutionEnabled: true);
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance,
+            TimeSpan.FromMilliseconds(50));
+        var runner = new ArtifactWritingRunner();
+        runner.Writes["pomodoro"] = ChatArtifactRulesTests.Html();
+
+        var (reply, _) = await SendAsync(Service(runner, broker), "Build a pomodoro timer.");
+
+        Assert.Equal("wrote pomodoro/v1", Assert.Single(reply.Artifacts!).Label);
+        Assert.True(reply.ArtifactTurn);
+        Assert.Contains("=== ARTIFACTS ===", Assert.Single(runner.Prompts));
+        Assert.False(Directory.Exists(Assert.Single(runner.Scratches)));
+    }
+
+    [Theory]
+    [InlineData("{\"text\":\"What changed?\",\"attachments\":null}", false)]
+    [InlineData("{\"text\":\"Build a timer\",\"attachments\":null,\"artifact\":true}", true)]
+    public async Task Only_a_request_with_the_artifact_field_creates_artifact_work(string body, bool artifact)
+    {
+        _settings.SetExecutionRunner(ProjectName, "runner-1", remoteExecutionEnabled: true);
+        var broker = new RemoteChatWorkBroker(TokenTestServices.Pricing(), NullLogger<RemoteChatWorkBroker>.Instance,
+            TimeSpan.FromSeconds(30));
+        var request = JsonSerializer.Deserialize<SendOrchestratorChatRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var sent = Service(new ArtifactWritingRunner(), broker).SendAsync(ProjectName, WatchPath, request, CancellationToken.None);
+        RemoteChatWorkItem? work = null;
+        for (var attempt = 0; work is null && attempt < 1000; attempt++)
+        {
+            work = broker.TryClaim(new RemoteChatWorkClaimRequest("runner-1", "runner-1", "runner-host")).Work;
+            if (work is null) await Task.Delay(10);
+        }
+        broker.Complete(new RemoteChatWorkCompletionRequest(work!.WorkId, work.ClaimToken, "runner-1", true, "ok",
+            work.Model, null, null, null));
+        var reply = await sent;
+
+        Assert.Equal(artifact, work.Artifacts);
+        Assert.Equal(artifact, reply.ArtifactTurn);
+        // The Runner adds the artifact section, because only it knows the scratch folder.
+        Assert.DoesNotContain("=== ARTIFACTS ===", work.Prompt);
+        Assert.Equal(!artifact, work.Prompt!.Contains(ChatArtifactRules.SwitchHint, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_remote_turn_offers_a_scratch_folder_and_stores_what_the_runner_hands_in()
     {
         _settings.SetExecutionRunner(ProjectName, "runner-1", remoteExecutionEnabled: true);
@@ -298,11 +342,12 @@ public sealed class ChatArtifactTurnTests : IDisposable
     }
 
     private async Task<(OrchestratorChatTurn Reply, IReadOnlyList<OrchestratorChatTurnEvent> Events)> SendAsync(
-        OrchestratorChatService service, string text, ChatSessionSender? sender = null)
+        OrchestratorChatService service, string text, ChatSessionSender? sender = null, bool artifact = true)
     {
         var stream = new OrchestratorChatTurnStream(ProjectName, Guid.NewGuid().ToString("N")[..12], ProjectName);
         var reply = await service.SendAsync(ProjectName, WatchPath,
-            new SendOrchestratorChatRequest(text, Attachments: null, Model: ModelIds.Gpt56Sol, ThinkingLevel: "medium"),
+            new SendOrchestratorChatRequest(text, Attachments: null, Model: ModelIds.Gpt56Sol, ThinkingLevel: "medium",
+                Artifact: artifact),
             clientId: sender?.ClientId, context: null, stream, CancellationToken.None, sender);
         return (reply, stream.Page(0).Events);
     }

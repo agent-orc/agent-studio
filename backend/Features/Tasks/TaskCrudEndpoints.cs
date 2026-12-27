@@ -1300,7 +1300,7 @@ public static partial class TaskCrudEndpoints
             return Results.Ok(new { priority = req.Priority, position });
         });
 
-        group.MapPost("/{jobId}/change-project", (string jobId, string? project, string? watchPath, ChangeProjectRequest req, HttpContext ctx, TaskStateMachine states, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPost("/{jobId}/change-project", async (string jobId, string? project, string? watchPath, ChangeProjectRequest req, HttpContext ctx, TaskStateMachine states, TaskScannerService scanner, RunLeaseService leases, AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             // The target project is likewise addressable by a path-free handle;
@@ -1314,8 +1314,22 @@ public static partial class TaskCrudEndpoints
             if (!ProjectAccessAuthorization.AllowsTasks(ctx, [target.Id], IamPermissions.ProjectCardsWrite, projects)
                 || ProjectAccessAuthorization.IsProductRoleIn(ctx, target.Id))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            var success = states.ChangeProject(jobId, targetWatchPath, watchPath);
-            return success ? Results.Ok() : Results.BadRequest("Failed to change project");
+            // AGT-5439: a new key would orphan the run filed under the old one.
+            // The claim gate keeps a runner from claiming the card in between.
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            try
+            {
+                if (scanner.FindJob(jobId, watchPath) is { } card && leases.FindLive(card).Lease is { } live)
+                    return Results.Json(new
+                    {
+                        error = "live-run",
+                        message = $"{(string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key)} has a running agent ({live.AttemptId ?? live.LeaseId}). "
+                            + "Stop the run or wait until it has ended, then change the project.",
+                    }, statusCode: StatusCodes.Status409Conflict);
+                var success = states.ChangeProject(jobId, targetWatchPath, watchPath);
+                return success ? Results.Ok() : Results.BadRequest("Failed to change project");
+            }
+            finally { LeaseEndpoints.ClaimGate.Release(); }
         });
 
         static IResult RoutingWriteResult(bool applied, string jobId, string? watchPath, TaskScannerService scanner)
@@ -1586,6 +1600,8 @@ public static partial class TaskCrudEndpoints
             return success ? Results.Ok(new { tags = validation.TagIds }) : Results.NotFound();
         });
 
+        AgentStudio.Improvements.ImprovementCardEndpoints.MapCardImprovement(group);
+
         // F34 / AGT-2029: replace-all write of the structured cross-reference
         // object. Validated against the whole workspace (archive-inclusive so an
         // already-completed/archived waits-on target still resolves): a task may
@@ -1827,7 +1843,7 @@ public static partial class TaskCrudEndpoints
         };
     }
 
-    private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
+    internal static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
     {
         TaskJsonWriteStatus.Missing => Results.NotFound(),
         TaskJsonWriteStatus.Failed => Results.Json(new
@@ -2122,6 +2138,15 @@ public static partial class TaskCrudEndpoints
             req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
         }
 
+        TaskImprovement? improvement = null;
+        if (destination is not null && req.Improvement is { } requestedImprovement)
+        {
+            var decision = ctx.RequestServices.GetRequiredService<AgentStudio.Improvements.ImprovementEffectService>()
+                .Decide(projects.FindByStorageLocation(destination.Path)?.Id, requestedImprovement);
+            if (decision.Refusal is { } refusal) return Results.BadRequest(refusal);
+            improvement = decision.Improvement;
+        }
+
         var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
         var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
         var requestedCli = mutations.ResolveCreationCli(req);
@@ -2213,7 +2238,7 @@ public static partial class TaskCrudEndpoints
                 ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
             };
         }
-        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
+        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination, improvement);
         if (jobId is not null) autoTag.Wake();
         // `taskKey` is the stable card key clients address the card by; `id` stays the folder id.
         return jobId is null

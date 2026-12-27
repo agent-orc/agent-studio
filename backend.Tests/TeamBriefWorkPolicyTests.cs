@@ -117,14 +117,13 @@ public sealed class TeamBriefWorkPolicyTests
 
     [Theory]
     [InlineData("team-member-session-timeout", "The session took too long.")]
-    [InlineData("team-member-lease-expired", "The session took too long.")]
+    [InlineData("team-member-lease-expired", "The host did not report a result in time.")]
     [InlineData(TeamMemberAnswerFormat.Refused, "The answer had the wrong format.")]
-    [InlineData("model-call-failed", "The model gave no answer.")]
-    [InlineData("team-member-route-unavailable", "The host offers no model that this member may use.")]
+    [InlineData("model-call-failed", "The call to the model failed.")]
     [InlineData("a-code-nobody-knows", "The session ended with an error.")]
     [InlineData(null, "The session ended with an error.")]
     public void A_reason_is_a_sentence_and_never_a_code(string? code, string sentence)
-        => Assert.Equal(sentence, TeamBriefReasons.Sentence(code));
+        => Assert.Equal(sentence, TeamBriefWorkPolicy.FailureReason(code));
 
     private static IReadOnlyList<TeamMemberPlannedSession> Planned(TeamMemberActivationV1 member, int days = 7,
         params TeamMemberOccurrenceReceipt[] receipts)

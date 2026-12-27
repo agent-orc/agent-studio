@@ -331,8 +331,11 @@ public sealed partial class PostMergeIncidentService
 
     private static string FailureDetails(PostMergeRunRecord run, PostMergeFailureEvidence? failure)
     {
-        var tests = (failure?.FailingTests ?? []).Concat(run.Verdicts.SelectMany(verdict => verdict.FailedTests ?? []))
-            .Concat(run.TestVerdicts?.Select(test => test.Test) ?? []).Distinct(StringComparer.Ordinal);
+        // With separately attributed suites, each repair names the tests of its own suite.
+        bool Own(string? suite) => run.FurtherFailures is not { Count: > 0 } || suite == failure?.SuiteId;
+        var tests = (failure?.FailingTests ?? []).Concat(run.Verdicts.Where(verdict => Own(verdict.SuiteId))
+                .SelectMany(verdict => verdict.FailedTests ?? []))
+            .Concat(run.TestVerdicts?.Where(test => Own(test.SuiteId)).Select(test => test.Test) ?? []).Distinct(StringComparer.Ordinal);
         return string.Join("\n", tests.Select(test =>
         {
             var message = run.Verdicts.Select(verdict => verdict.FailureMessages?.GetValueOrDefault(test))

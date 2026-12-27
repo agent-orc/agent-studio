@@ -125,8 +125,9 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
         try
         {
             session.Active = observer;
-            var prompt = ChatSessionPrompts.Select(session.Fresh, session.ContextHash, contextHash, turn.Prompt,
-                ChatSessionPrompts.Refresh(turn.Grounds, turn.Member?.Instructions, turn.UserText), turn.UserText);
+            var prompt = session.PromptFor(contextHash, turn.Prompt,
+                ChatSessionPrompts.Refresh(turn.Grounds, turn.Member?.Instructions, turn.UserText), turn.UserText,
+                turn.ArtifactNotes);
             if (!await observer.StartAsync(prompt).ConfigureAwait(false))
             {
                 retire = true;
@@ -151,8 +152,7 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
                 _logger.LogWarning("Chat session could not start {Cli}; the turn runs one-shot", turn.CliType);
                 return await oneShot.RunAsync(turn, ct).ConfigureAwait(false);
             }
-            session.Fresh = false;
-            session.ContextHash = contextHash;
+            session.Received(contextHash, turn.ArtifactNotes);
             if (outcome.Stopped) stream?.MarkRuntimeInterrupted();
             var result = observer.Result();
             capture?.Finish(outcome.Stopped ? "cancelled" : result.Success && !outcome.TimedOut ? "completed" : "failed");
@@ -160,7 +160,7 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
                 result.Usage, null, outcome.TimedOut ? "The chat turn did not finish in time." : result.Error)
             {
                 CliType = turn.CliType,
-                ProviderThreadId = result.ProviderThreadId,
+                ProviderThreadId = result.ProviderThreadId ?? session.ProviderThreadId,
             };
         }
         finally

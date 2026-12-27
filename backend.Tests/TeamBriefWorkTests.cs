@@ -80,6 +80,20 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
     }
 
     [Fact]
+    public async Task A_run_a_person_asked_for_is_next_before_a_sweep_plans_it()
+    {
+        using var factory = BuildFactory();
+        var (project, team, owner, member) = await TeamOfOne(factory);
+        using var client = owner;
+        using var accepted = await owner.PostAsync($"{team}/{member.InstanceId}/run-now", null);
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, accepted.StatusCode);
+
+        var next = (await Work(owner, team)).GetProperty("next")[0];
+        Assert.Equal((member.InstanceId, Now, false, TeamBriefSessionKinds.Asked, project.DisplayName), (Text(next, "member"),
+            next.GetProperty("at").GetDateTime(), next.GetProperty("running").GetBoolean(), Text(next, "kind"), Text(next, "target")));
+    }
+
+    [Fact]
     public async Task Goals_name_their_people_steps_and_last_report_and_plan_a_daily_check()
     {
         using var factory = BuildFactory();

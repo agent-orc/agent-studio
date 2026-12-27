@@ -285,7 +285,14 @@ released, not the dependent waiting for it.
 Terminal completion never sets this flag, so a gated dependent stays blocked
 (`waits for release: <key>` on its card) until this call lands. Each call
 appends one `task_released` timeline event attributed to the request's
-`X-Client-Id`, together with the release-gated dependents it moves.
+`X-Client-Id`, together with the release-gated dependents it moves and the
+`delivery` it was decided on.
+
+Where the Owner switched on **Release finished cards after a green deploy**, the
+server sets the same flag itself once the delivery runs in production and the
+full check of the deployed commit is green. That row carries the actor
+`policy:green-deploy-release`, `commit` and `check`. A withdrawal by a person
+holds until a new delivery is live.
 
 `404` when the job id / watchPath pair does not resolve.
 

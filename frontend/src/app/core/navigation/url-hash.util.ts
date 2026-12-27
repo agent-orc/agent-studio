@@ -78,6 +78,17 @@ export function routeSegmentOf(hash: string): string | null {
   return routeParts(hashSegments(hash))?.route ?? null;
 }
 
+/** Path of the hash route without its query, or null when the hash names no route. */
+export function routePathOf(hash: string): string | null {
+  const route = routeSegmentOf(hash);
+  return route === null ? null : route.split('?', 1)[0];
+}
+
+/** One path segment decoded; a malformed escape stays as it is. */
+export function decodeRoutePart(part: string): string {
+  try { return decodeURIComponent(part); } catch { return part; }
+}
+
 /** The (still encoded) value of a sibling key-value segment, or null. */
 export function kvValueOf(hash: string, key: string): string | null {
   const segments = hashSegments(hash);

@@ -33,4 +33,12 @@ describe('LoadingSurfaceComponent', () => {
     fixture.detectChanges();
     expect(surface.textContent).toContain('Loading board…');
   });
+
+  it('names a rows surface for screen readers', () => {
+    fixture.componentRef.setInput('kind', 'rows');
+    vi.advanceTimersByTime(1000);
+    fixture.detectChanges();
+    const surface = fixture.nativeElement.querySelector('.loading-surface--rows[data-testid="loading-surface-rows"]');
+    expect(surface.textContent).toContain('Loading board…');
+  });
 });

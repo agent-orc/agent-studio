@@ -20,7 +20,7 @@ internal static class VisualReviewScreenshotBundle
     internal const string NoScreenshots = "No delivered screenshots were attached to this run.";
     private const int MaximumImages = 12;
     private const int MaximumFailureDetails = 8;
-    private const long MaximumImageBytes = 2L * 1024 * 1024;
+    private const long MaximumImageBytes = VisualReviewEvidence.MaximumImageBytes;
     private const long MaximumTotalBytes = 100L * 1024 * 1024;
     private const long MaximumImagePixels = 80_000_000;
 
@@ -36,7 +36,7 @@ internal static class VisualReviewScreenshotBundle
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log($"visual screenshot evidence unavailable: {ex.Message}");
-            var index = new VisualScreenshotIndex([], [$"Delivered screenshots could not be loaded: {ex.Message}"]);
+            var index = new VisualScreenshotIndex([], [$"Delivered screenshots could not be loaded: {ex.Message}"], ex.Message);
             try { await WriteIndexAsync(attemptRoot, index, ct); }
             catch (Exception writeEx) when (writeEx is IOException or UnauthorizedAccessException)
             {
@@ -72,6 +72,12 @@ internal static class VisualReviewScreenshotBundle
             failedCount++;
             if (failures.Count < MaximumFailureDetails) failures.Add(detail);
         }
+        // Only an after screenshot that did not arrive explains missing evidence.
+        string? transferError = null;
+        void NoteTransferError(ArtifactDto artifact, string detail)
+        {
+            if (VisualReviewEvidence.IsAfterScreenshot(artifact.Name)) transferError ??= detail;
+        }
         long total = 0;
         var copied = 0;
         var omittedByCount = new List<string>();
@@ -94,6 +100,7 @@ internal static class VisualReviewScreenshotBundle
                 if (content is null)
                 {
                     AddFailure($"- {JsonSerializer.Serialize(artifact.Name)}: unavailable");
+                    NoteTransferError(artifact, "Artifact fetch failed (HTTP 404)");
                     continue;
                 }
                 var bytes = Convert.FromBase64String(content.ContentBase64);
@@ -125,6 +132,7 @@ internal static class VisualReviewScreenshotBundle
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 AddFailure($"- {JsonSerializer.Serialize(artifact.Name)}: unavailable ({ex.GetType().Name})");
+                NoteTransferError(artifact, ex.Message);
             }
             finally
             {
@@ -147,7 +155,7 @@ internal static class VisualReviewScreenshotBundle
             failures.Add($"- Screenshots omitted by the {MaximumImages}-image review limit " +
                 $"({omittedByCount.Count}): {string.Join(", ", omittedByCount.Take(80).Select(name => JsonSerializer.Serialize(name)))}" +
                 (omittedByCount.Count > 80 ? $"; {omittedByCount.Count - 80} further names omitted" : string.Empty) + ".");
-        var captured = new VisualScreenshotIndex(copiedImages, failures);
+        var captured = new VisualScreenshotIndex(copiedImages, failures, transferError);
         await WriteIndexAsync(attemptRoot, captured, ct);
         return Render(captured, directory);
     }
@@ -234,23 +242,29 @@ internal static class VisualReviewScreenshotBundle
             && Directory.EnumerateFiles(directory, "after-image-*", SearchOption.TopDirectoryOnly).Any();
     }
 
+    /// <summary>Why delivered screenshots did not reach this attempt; null when no transfer failed.</summary>
+    internal static string? TransferError(string attemptRoot) => ReadIndex(attemptRoot)?.TransferError;
+
     /// <summary>
     /// Delivered names of the screenshots copied for this attempt, read from
     /// its index; empty when no index exists or it cannot be read.
     /// </summary>
     private static IReadOnlyList<string> CapturedNames(string? attemptRoot)
+        => attemptRoot is null ? []
+            : ReadIndex(attemptRoot)?.Screenshots?.Select(screenshot => screenshot.Name).ToArray() ?? [];
+
+    private static VisualScreenshotIndex? ReadIndex(string attemptRoot)
     {
-        if (attemptRoot is null) return [];
         var indexPath = Path.Combine(attemptRoot, DirectoryName, IndexFileName);
         try
         {
-            if (!File.Exists(indexPath)) return [];
-            return JsonSerializer.Deserialize<VisualScreenshotIndex>(File.ReadAllText(indexPath), IndexJson)?
-                .Screenshots?.Select(screenshot => screenshot.Name).ToArray() ?? [];
+            return File.Exists(indexPath)
+                ? JsonSerializer.Deserialize<VisualScreenshotIndex>(File.ReadAllText(indexPath), IndexJson)
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            return [];
+            return null;
         }
     }
 
@@ -295,10 +309,15 @@ internal static class VisualReviewScreenshotBundle
     }
 }
 
-/// <summary>Persisted form of the screenshots captured for one review attempt.</summary>
+/// <summary>
+/// Persisted form of the screenshots captured for one review attempt.
+/// <c>TransferError</c> is set when the server did not hand over a delivered
+/// screenshot; an index written before AGT-5419 has none.
+/// </summary>
 internal sealed record VisualScreenshotIndex(
     IReadOnlyList<VisualScreenshot> Screenshots,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes,
+    string? TransferError = null);
 
 /// <summary>
 /// One copied screenshot: the delivered artifact name used as citation, the

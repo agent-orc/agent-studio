@@ -129,10 +129,14 @@ public static class ContributorAccessPolicy
             return path.EndsWith("/title", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/summary", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/tags", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/improvement", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/references", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/waits-on", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/files/prompt.md", StringComparison.OrdinalIgnoreCase);
         }
+        if (HttpMethods.IsDelete(method) && path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase))
+            return segments.Length == 4 && segments[3].Equals("improvement", StringComparison.OrdinalIgnoreCase)
+                && cardState is (TaskStates.Backlog or TaskStates.Ready);
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase))
             return path.EndsWith("/preview-comments", StringComparison.OrdinalIgnoreCase)
                 || (path.EndsWith("/move", StringComparison.OrdinalIgnoreCase)

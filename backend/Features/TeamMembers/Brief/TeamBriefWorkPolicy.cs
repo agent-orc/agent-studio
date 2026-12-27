@@ -19,6 +19,11 @@ internal static class TeamBriefWorkPolicy
             : states.Any(state => state is "accepted" or "changed" or "resolved") ? TeamBriefOutcomes.Accepted
             : states.Contains("rejected") ? TeamBriefOutcomes.Rejected : TeamBriefOutcomes.NothingToDo;
 
+    /// <summary>Why a session failed, as a sentence of the shared table; its neutral text speaks of a session that waits.</summary>
+    internal static string FailureReason(string? reason)
+        => reason is not null && TeamMemberRunReasons.Describes(reason)
+            ? TeamMemberRunReasons.Text(reason) : "The session ended with an error.";
+
     /// <summary>The kind of a session; <paramref name="rhythm"/> is the report period of its member.</summary>
     internal static string Kind(string? cause, bool retry, TimeSpan? rhythm)
         => retry ? TeamBriefSessionKinds.SecondTry

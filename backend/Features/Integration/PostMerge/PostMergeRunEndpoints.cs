@@ -198,14 +198,9 @@ public static class PostMergeRunEndpoints
                     || verdict.FlakyTests?.Any(test => string.IsNullOrWhiteSpace(test) || test.Length > 256) == true
                     || verdict.FailedTests?.Count > 64
                     || verdict.FailedTests?.Any(test => test.Length > 256) == true)
-                || run.Failure is { } failure && (string.IsNullOrWhiteSpace(failure.Fingerprint)
-                    || failure.Fingerprint.Length > 64 || failure.LogExcerpt is null
-                    || failure.LogExcerpt.Length > 2000 || failure.FailingTests is null
-                    || failure.FailingTests.Count > 64 || failure.FailingTests.Any(test => test.Length > 256)
-                    || failure.FailingPaths is null
-                    || failure.FailingPaths.Count > 128 || failure.SuspectMerges is null
-                    || failure.SuspectMerges.Count > 512
-                    || failure.Attribution is { } attribution && !ValidAttribution(attribution))
+                || run.Failure is { } failure && !ValidFailure(failure)
+                || run.FurtherFailures is { } further && (run.Failure is null || further.Count > 64
+                    || further.Any(item => item is null || !ValidFailure(item)))
                 || run.Verdicts.Any(verdict => verdict.DurationMs < 0)
                 || !ValidRt3Evidence(run))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
@@ -246,8 +241,8 @@ public static class PostMergeRunEndpoints
                 { OutputTail = verdict.OutputTail is null ? null : CredentialRedactor.Redact(verdict.OutputTail),
                     FailureMessages = verdict.FailureMessages?.ToDictionary(pair => pair.Key,
                         pair => CredentialRedactor.Redact(pair.Value), StringComparer.Ordinal) }).ToArray(),
-                Failure = run.Failure is null ? null : run.Failure with
-                { LogExcerpt = CredentialRedactor.Redact(run.Failure.LogExcerpt) },
+                Failure = run.Failure is null ? null : Redact(run.Failure),
+                FurtherFailures = run.FurtherFailures?.Select(Redact).ToArray(),
             };
             // AGT-4760: a red receipt without the reference envelope is environment evidence.
             var safe = PostMergeEnvironmentFault.Normalize(redacted);
@@ -272,6 +267,17 @@ public static class PostMergeRunEndpoints
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeExecutionAsync);
     }
+
+    private static PostMergeFailureEvidence Redact(PostMergeFailureEvidence failure)
+        => failure with { LogExcerpt = CredentialRedactor.Redact(failure.LogExcerpt) };
+
+    private static bool ValidFailure(PostMergeFailureEvidence failure)
+        => !string.IsNullOrWhiteSpace(failure.Fingerprint) && failure.Fingerprint.Length <= 64
+            && failure.LogExcerpt is { Length: <= 2000 }
+            && failure.FailingTests is { Count: <= 64 } && failure.FailingTests.All(test => test.Length <= 256)
+            && failure.FailingPaths is { Count: <= 128 } && failure.SuspectMerges is { Count: <= 512 }
+            && (failure.SuiteId is null || !string.IsNullOrWhiteSpace(failure.SuiteId) && failure.SuiteId.Length <= 128)
+            && (failure.Attribution is null || ValidAttribution(failure.Attribution));
 
     // RT-3 (AGT-3988) receipt fields. All are optional, so receipts of older
     // runners stay valid; present fields are bounded and use the shared vocabulary.

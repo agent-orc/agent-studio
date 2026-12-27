@@ -3,7 +3,7 @@
   <div class="journal-entry"><app-decision-receipt [entry]="entry" [linkTemplate]="linkTemplate()" /></div>
 }
 @if (error()) {
-  <p role="status">The decision journal is unavailable. Use Refresh to try again.</p>
+  <p role="status">The decision journal is not available. <button type="button" class="studio-button studio-button--secondary" (click)="retry.emit()">Try again</button></p>
 } @else if (!entries()) {
   <p role="status">Loading decision journal…</p>
 }

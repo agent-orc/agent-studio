@@ -708,9 +708,9 @@ entry's `RootPath`, the project's registry `RepositoryPath`, then the operating
 system temporary directory. The final fallback emits a warning containing the
 project and the missing-path reason. Local Codex chat one-shots pass
 `--skip-git-repo-check` because the chat sandbox is read-only and a missing Git
-checkout must not block a Q&A turn. A project chat turn on Claude or Codex may
-write artifacts into one fresh scratch folder outside the checkout; nothing else
-becomes writable. The posture, validation, versions and routes are in
+checkout must not block a Q&A turn. A project chat turn sent with the Artifact
+switch on may, on Claude or Codex, write artifacts into one fresh scratch folder
+outside the checkout; nothing else becomes writable. The posture, validation, versions and routes are in
 [Chat artifacts](../system/contracts/studio-data-repository.md#chat-artifacts) (AGT-5165).
 
 Every side-sheet chat read and send response includes an `executionContext`
@@ -799,8 +799,24 @@ Otherwise only the owner's turns run in a session, on the host's own
 sign-in: a signed-in owner, or the workstation's user when nobody is signed
 in. Every other turn stays one-shot. A remote turn carries a `session` block
 in its work item (`conversationKey`, `contextHash`, `refreshPrompt`,
-`userText`) when the setting is on and the turn is streamed; the Runner runs
-it on its own sign-in, as it runs one-shot turns.
+`userText`, and `artifactNotes` when there are any) when the setting is on and
+the turn is streamed; the Runner runs it on its own sign-in, as it runs
+one-shot turns.
+
+A message sent with the Artifact switch on (`artifact: true`, AGT-5437) runs
+one-shot on Claude and Codex, because a session keeps the read-only posture it
+was opened with. The Runner logs `project-chat-session-skipped …
+reason=artifacts`. The open session stays open and continues with the next
+normal turn, whose prompt starts with a note about each artifact turn the
+session was not told about yet: the user text (at most 300 characters) and
+name, version and kind of each stored artifact. Studio builds the notes from
+the last 60 transcript turns, for the Studio chat and each team member
+separately (`artifactNotes`: `{ turnId, text }`); the session keeps which ones
+it was told, so a note arrives once and survives an API restart. A new session
+reads the transcript instead. An artifact request is never steered into a
+running session turn: Enter queues it, and Send now stops the running turn.
+Queued messages that go out as one turn make an artifact turn when one of them
+is an artifact request.
 
 A conversation is a context plus team member instance, and on the
 workstation also the sign-in binding. It has at most one session. The
@@ -1244,14 +1260,94 @@ for those changes.
 
 A People partner reply can carry `people-partner` references to the open
 monthly review records from the selected team. Their existing Team workflow
-owns accepting and declining them. Second-opinion results stay off the chat
-until AGT-5103. Refused proposals are absent from replies, history and events.
+owns accepting and declining them. A `with-second-opinion` result starts the
+[second-opinion exchange](#second-opinions-agt-5103) first. Refused proposals are absent from replies, history and events.
 For member turns, `turn.finished` includes the shared approval blocks and
 decision references after transcript persistence. The hub and event replay
 carry the same payload. Owner options are only sent with the Owner's HTTP
 reply or transcript. Member answer text is streamed as completed messages
 after stripping proposal blocks. Older turns have no decision references and
 Studio turns keep the CH-7 behavior.
+
+### Second opinions (AGT-5103)
+
+A person asks for a second opinion on request: `Second opinion` beside a
+member's answer, `/second-opinion` for the latest member answer,
+`/second-opinion <question>`, or `Ask with second opinion` in the composer. The
+last two ask the addressed member and the giver at the same time. A proposal
+whose coordinator result is `with-second-opinion` starts the exchange itself.
+
+**Who answers.** The team decision coordinator names the giver
+(`second-opinion-for`) and the dispute decider (`decides-disputes-of`) from the
+[team file](../system/contracts/team-definition.md#second-opinions-in-the-chat).
+Without a giver the chat stores one message that says so and links the team
+editor; no turn starts and an asked question returns to the composer.
+
+**Blind.** The giver gets a member chat turn of its own: own run ID, version
+set and grounds, with the same question and the context envelope the question
+was sent with. The transcript it reads ends before the question, operator-log
+entries written after the question are left out, and the turn runs without the
+conversation's CLI session, so no text of the first answer reaches it. For a
+proposal it sees the action's kind, effect and arguments, not the answer or
+its rationale. Giver and decider turns propose nothing, ask no structured
+question and store no artifact.
+
+**Verdict.** Every member answer ends in one fenced block that Studio removes
+from stored and streamed text:
+
+````text
+```studio-verdict
+{"position": "Ship it this week.", "stance": "yes", "optionId": "a"}
+```
+````
+
+`stance` is `yes`, `no` or `conditional` on the question as asked. `optionId`
+is used when the question lists lettered or numbered options, one per line. An
+answer without a valid block has no verdict to compare. The turn carries the
+parsed block as `verdict`.
+
+**Outcome.** The coordinator compares both verdicts. On `dissent` the named
+decider gets one member turn with the question and both answers. Without a
+decider, or without its verdict, the owner decides. A proposal shows its
+approval block only when the outcome supports it: until then its status is
+`awaiting-opinion`, and an unsupported one becomes `withheld`. Neither status
+is returned in `proposals`.
+
+**Routes.** For `project:`, `task:` and `workbench:` context keys, under
+`/api/runner/{contextKey}/orchestrator-chat`, with `project.chat.write`:
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /opinions/preview` | `turnId`, or `text` and `recipient` | `member`, `giver`, `disputeDecider`, `minTurns`, `maxTurns`, `estimatedCost` (null without a known price), `unavailable` |
+| `POST /opinions` | `turnId`; `decisionId` to continue a proposal's exchange | `202` with `decisionId`; `200` with `notice` when no giver exists; `409 opinion-exists` |
+| `POST /opinions/ask` | the body of `POST /turns` | `202` with `decisionId` and the first answer's `turnId`; `200` with `notice`; `409 turn-running` |
+| `POST /opinions/{decisionId}/override` | `expectedSteps`, `choice`, `reason` (up to 1,600 characters) | Owner session only; `409 decision-changed` or `opinion-override-unavailable` |
+
+The preview counts only the turns that the request starts. The estimate uses
+the token count of the answer, or of the latest measured member turn, and each
+member's chat model. Each giver or decider turn takes one slot of the global
+turn limit and does not wait for the conversation's own turn.
+
+**Transcript.** The context `GET` adds `opinionGroups`, projected from the
+decision record and the stored turns. A giver or decider turn carries
+`opinion: { role, questionTurnId, decisionId, turns }`, where `turns` is the
+member turn count the exchange reached. The hub event `opinion.updated` names
+the decision ID as `turnId` and has `seq` 0; clients read the transcript again.
+The side sheet shows one library `opinion.group` in place of the first answer,
+or after a proposal's message (`chat-opinion.ts`). A restart leaves a started
+exchange `interrupted`; `Continue second opinion` goes on from its recorded
+steps without repeating an answer that has a verdict.
+
+**Override.** When the Owner chooses another outcome, the coordinator appends
+the `owner-override` step and the lesson for each member that gave a verdict.
+The group then shows "Overridden by the owner · lesson recorded", or "Decided
+by the owner" when the members had left it open. The local profile has no
+signed-in Owner, so it shows the outcome without this action.
+
+**Storage.** `verdict`, `opinion` and the question's internal `sendContext` are
+optional turn fields in local JSONL and in the Task Server's
+`member_turn_json`. The chat routes never return `sendContext`. Earlier turns
+load unchanged. The coordinator writes the only decision record.
 
 ### Approving configuration changes in Studio chat (AGT-5101)
 

@@ -118,7 +118,7 @@ internal sealed partial class TeamBriefReadModel
                 {
                     Target = goal is null ? null : GoalTarget(view, goal),
                     Result = TeamBriefOutcomes.Failed,
-                    Reason = TeamBriefReasons.Sentence(receipt.Reason),
+                    Reason = TeamBriefWorkPolicy.FailureReason(receipt.Reason),
                     NextTryAt = TeamBriefWorkPolicy.NextTry(at, goal, own, planned[member.InstanceId!]),
                 });
             }
@@ -128,7 +128,7 @@ internal sealed partial class TeamBriefReadModel
             {
                 Target = view.Target(run.TriggerRefs[0]),
                 Result = TeamBriefOutcomes.Failed,
-                Reason = TeamBriefReasons.Sentence(run.Reason),
+                Reason = TeamBriefWorkPolicy.FailureReason(run.Reason),
             });
     }
 
@@ -141,7 +141,7 @@ internal sealed partial class TeamBriefReadModel
         if (!view.Standing.Members.First(row => row.InstanceId == member.InstanceId).Works) return [];
         var until = view.Now + NextWithin;
         var sessions = TeamMemberSchedulingService.PlannedSessions(member, view.Receipts(scheduling), view.Now, until, zone).ToList();
-        if (sweeps.PendingManualRun(view.WorkspaceId, member.InstanceId!) is { } asked)
+        if (scheduling.RunRequest(view.WorkspaceId, member.InstanceId!) is { } asked)
             sessions.Add(new(asked.At, TeamMemberSchedulingService.ManualRunTrigger, null, false));
         if (!TeamMemberSchedulingService.KeepsRhythm(member)) return sessions;
         var today = TimeZoneInfo.ConvertTimeFromUtc(view.Now, zone).Date;

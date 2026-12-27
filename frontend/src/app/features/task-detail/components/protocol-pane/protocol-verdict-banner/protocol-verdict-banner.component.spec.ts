@@ -9,7 +9,6 @@ function verdict(overrides: Partial<ProtocolVerdict> = {}): ProtocolVerdict {
     kind: 'ok',
     status: 'succeeded',
     signals: [],
-    emoji: '🟢',
     label: 'Success',
     detail: 'Last run completed successfully.',
     tooltip: 'from status.md Result line: Last run completed successfully.',
@@ -102,7 +101,7 @@ describe('ProtocolVerdictBannerComponent', () => {
   });
 
   it('offers an expand toggle for a long reason and unclamps on click (BEFUND 1)', async () => {
-    const fixture = await build(verdict({ kind: 'problem', emoji: '🔴', label: 'Blocked', detail: LONG_REASON }));
+    const fixture = await build(verdict({ kind: 'problem', label: 'Blocked', detail: LONG_REASON }));
     const c = fixture.componentInstance;
     const html = fixture.nativeElement as HTMLElement;
     expect(c.expandable()).toBe(true);

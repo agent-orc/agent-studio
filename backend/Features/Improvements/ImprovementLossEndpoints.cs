@@ -3,7 +3,8 @@ namespace AgentStudio.Improvements;
 /// <summary>
 /// <c>GET /api/projects/{projectName}/improvements/losses[?day=YYYY-MM-DD]</c>:
 /// the stored list "where the time goes" of a day, or the newest one. The
-/// route reads only the stored file; see <c>docs/operations/improvements.md</c>.
+/// route reads only the stored file. <c>GET /api/projects/{projectName}/improvements</c>
+/// lists the cards that name a loss (AGT-5422). See <c>docs/operations/improvements.md</c>.
 /// </summary>
 public static class ImprovementLossEndpoints
 {
@@ -28,6 +29,14 @@ public static class ImprovementLossEndpoints
             var list = selected is { } value ? store.Read(project.Id, value) : store.ReadNewest(project.Id);
             return Results.Ok(list ?? ImprovementLossList.Empty);
         });
+
+        app.MapGet("/api/projects/{projectName}/improvements", (
+            string projectName,
+            ImprovementEffectService effects,
+            ProjectRegistry projects,
+            TaskScannerService scanner) => Resolve(projectName, projects, scanner) is { } project
+                ? Results.Ok(effects.List(project))
+                : Results.NotFound(new { error = $"Unknown project '{projectName}'" }));
     }
 
     /// <summary>The same handles as the cycle-time routes: registry id, name, short code or watch-path name.</summary>

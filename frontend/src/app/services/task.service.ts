@@ -4,6 +4,7 @@ import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
+import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
 import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
@@ -73,6 +74,8 @@ import type {
   OrchestratorChatFollowUpList,
   OrchestratorChatFollowUpQueued,
   OrchestratorChatSendNowAccepted,
+  ChatOpinionAccepted,
+  ChatOpinionPreview,
   ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
@@ -113,6 +116,7 @@ import type { RegressionRadarResult } from '../features/regression-radar';
 import { ErrorDialogService } from './error-dialog.service';
 import { ShellAccessService } from './shell-access.service';
 import { JobsHubClient } from './jobs-hub-client.service';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import type {
   ProjectDeploymentSummary,
   ProjectEnvironments,
@@ -441,6 +445,9 @@ export interface BriefCheckSettings {
   } | null;
 }
 
+/** What a successful move answers; `message` says what the move could not do. */
+interface MoveAnswer { message?: string }
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly session = inject(AuthSessionState);
@@ -449,6 +456,7 @@ export class TaskService {
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
   private jobsHub = inject(JobsHubClient);
+  private readonly notifications = inject(NotificationService);
 
   private readonly baseUrl = '/api';
 
@@ -575,7 +583,11 @@ export class TaskService {
   readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Whether `grouped` and `jobs` come from an answer (AGT-5403); an empty board before that says nothing. */
+  readonly boardRead = new ReadStatus(() => this.refresh(true));
   readonly runnerStatus = signal<RunnerStatus>({ projects: {} });
+  /** The same for `runnerStatus`. */
+  readonly runnerRead = new ReadStatus(() => this.refreshRunnerStatus(true));
 
   /**
    * F35: resolved per-lane sort strategy for every project, keyed
@@ -710,6 +722,7 @@ export class TaskService {
           this.gitStateAt.set(body.gitStateAt ?? null);
           this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
+          this.boardRead.succeed();
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
           // The optimistic guards discarded this snapshot, so the rendered board
@@ -728,6 +741,7 @@ export class TaskService {
         if (err instanceof HttpErrorResponse && err.status === 304) {
           if (rejectRacedSnapshot()) return;
           if (this.groupedETag) this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
+          this.boardRead.succeed();
           if (silent) this.error.set(null);
           return;
         }
@@ -738,6 +752,7 @@ export class TaskService {
             : err.error?.error || err.message || 'Failed to load jobs';
 
         this.groupedETag = null;
+        this.boardRead.fail();
         this.error.set(message);
         if (!silent) {
           this.errorDialog.show(err, {
@@ -1078,7 +1093,22 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       body,
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, targetState));
+    ).pipe(this.afterMutation(jobId, watchPath, targetState),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
+  }
+
+  /**
+   * AGT-5487: a move can succeed and still not do what the person expects, for
+   * example when the card's delivery is already being merged. The server says
+   * so in one sentence. It stays until it is closed, because the detail may
+   * already show the next card.
+   */
+  private showMoveNotice(jobId: string, message?: string, watchPath?: string): void {
+    if (!message) return;
+    const card = this.jobs().find(job => job.id === jobId && (!watchPath || job.watchPath === watchPath));
+    this.notifications.notify({
+      kind: 'warning', title: card?.key || jobId, message, position: 'bottom-right',
+    });
   }
 
   /**
@@ -1091,7 +1121,8 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       { targetState: TaskState.Archive, archiveOverride: true, reason },
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
   }
 
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {
@@ -2572,7 +2603,7 @@ export class TaskService {
    * One-shot interim summary while a run is in flight. Calls Haiku
    * against the live cli-output.log and returns the markdown directly;
    * status.md on disk is left untouched so the post-run summary still
-   * owns it. Used by the `📊 Interim status` button in the protocol pane.
+   * owns it. Used by the `Interim status` button in the protocol pane.
    */
   requestInterimSummary(jobId: string, watchPath?: string) {
     return this.http.post<{ markdown: string; durationMs: number }>(
@@ -3420,6 +3451,8 @@ export class TaskService {
       recipient?: { instanceId: string | null };
       /** AGT-5102: confirms the handover offer of this reply turn; the offered member answers. */
       handover?: { turnId: string };
+      /** AGT-5437: an artifact request; the turn runs in its own process and may store files. */
+      artifact?: boolean;
     },
   ) {
     return this.http.post<OrchestratorChatTurnAccepted>(
@@ -3434,6 +3467,33 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/recipient`,
       { text },
     );
+  }
+
+  /** AGT-5103: giver, dispute decider, turn count and estimated cost of a second opinion, before it starts. */
+  previewChatOpinion(contextKey: string,
+    body: { turnId?: string; text?: string; recipient?: { instanceId: string | null } }) {
+    return this.http.post<ChatOpinionPreview>(this.chatOpinionsUrl(contextKey) + '/preview', body);
+  }
+
+  /** Ask for a second opinion on a stored member answer, or continue an interrupted one. */
+  startChatOpinion(contextKey: string, turnId: string, decisionId?: string) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey), { turnId, decisionId });
+  }
+
+  /** Send a new question to its member and to the second-opinion giver at the same time. */
+  askWithSecondOpinion(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey) + '/ask', body);
+  }
+
+  /** The owner's own choice for a finished exchange; the coordinator records it as an override. */
+  overrideChatOpinion(contextKey: string, decisionId: string,
+    body: { expectedSteps: number; choice: string; reason: string }) {
+    return this.http.post<ChatOpinionAccepted>(
+      `${this.chatOpinionsUrl(contextKey)}/${encodeURIComponent(decisionId)}/override`, body);
+  }
+
+  private chatOpinionsUrl(contextKey: string): string {
+    return `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/opinions`;
   }
 
   /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */
@@ -3612,8 +3672,12 @@ export class TaskService {
     this.getRunnerStatus().pipe(
       finalize(() => this.finishRunnerRefresh()),
     ).subscribe({
-      next: (status) => this.runnerStatus.set(status),
+      next: (status) => {
+        this.runnerStatus.set(status);
+        this.runnerRead.succeed();
+      },
       error: (err) => {
+        this.runnerRead.fail();
         if (!silent && !(err instanceof HttpErrorResponse && err.status === 403)) {
           this.errorDialog.show(err, {
             title: 'Failed to load runner status',

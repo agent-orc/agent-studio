@@ -338,6 +338,11 @@ URL. Each move confirmation ends with its card's URL. With `--json`, read
 `link` in each `card` summary, `snap` progress, escalation and accept-verdict
 entry, and `deps` edge. For `move`, read `items[].answer.link`.
 
+A move cannot stop a delivery whose push has started. `move` then prints the
+sentence from Studio below the confirmation and exits 0: "This delivery is
+already being merged into develop. Moving the card does not stop it." With
+`--json`, read `items[].answer.notice`; the field is absent otherwise.
+
 ```text
 escalated AGT-5114 2026-12-15T10:00:00Z https://studio.example.com/#/tasks/AGT-5114 Needs an Owner decision.
 ```
@@ -587,6 +592,7 @@ The existing advanced operator commands remain available:
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
 | `unpark <card>` | `.../attention`, `POST /api/tasks/{card}/unpark` | Returns the card to dispatch; says so when it was not parked. Operation `card.requeue`. |
 | `exclusive <card> on --reason <text>` / `exclusive <card> off` | `.../attention`, `PUT /api/tasks/{card}/exclusive` | `on` marks the card to run alone in its project with a one-line reason (8 to 500 characters); `off` clears the mark and says so when there was none. Operation `card.exclusive`. See [Single-card operations](#single-card-operations). |
+| `improvement <card> --loss <key> --target <minutes>` / `improvement <card> --clear` | `.../attention`, `PUT` or `DELETE /api/tasks/{card}/improvement` | Names the loss the card should reduce and the target in minutes per finished card, or removes both. An unknown key prints the known ones; `improvement-fixed` (6) once the card is live. The routes have the rights of the tags route: they need `project.cards.write` and are not catalogued for an operator session, which is refused. See [Improvements](../improvements.md#improvement-of-a-card). |
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
 | `short-version <card> [text]` | `GET /api/tasks/{card}` to read, `.../attention` and `PUT /api/tasks/{card}/short-version` to replace | Optional project flag. The command prints the text and marks generated text. Manual text takes priority. |

@@ -127,6 +127,26 @@ describe('standalone Studio identity projection', () => {
     request.flush(null);
     expect(auth.studioAllowed()).toBe(true);
   });
+
+  it('keeps a session restored from this device while nobody answers, and ends it when the server refuses it', () => {
+    const restored = { profile: 'networked' as const, bootstrapRequired: false, authenticated: true,
+      user: { id: 'owner-1', username: 'owner', displayName: 'Owner', role: 'owner' as const, projects: [], disabled: false, mustChangePassword: false } };
+    const session = TestBed.inject(AuthSessionState);
+    auth.initialize();
+    session.restore(restored);
+    http.expectOne('/api/auth/status').error(new ProgressEvent('error'));
+    http.expectOne('/api/v1/studio/auth/status').error(new ProgressEvent('error'));
+    expect(auth.studioAllowed()).toBe(true);
+    expect(session.confirmed()).toBe(false);
+    expect(auth.loading()).toBe(false);
+
+    auth.initialize();
+    http.expectOne('/api/auth/status').flush(null, { status: 401, statusText: 'Unauthorized' });
+    http.expectOne('/api/v1/studio/auth/status').error(new ProgressEvent('error'));
+    expect(auth.studioAllowed()).toBe(false);
+    session.restore(restored);
+    expect(auth.status(), 'the server has answered').toBeNull();
+  });
 });
 
 describe('AGT-3668 session without a project', () => {

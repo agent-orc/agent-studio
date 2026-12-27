@@ -14,6 +14,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 export class RunDispositionBadgesComponent {
   readonly execution = input<TaskExecutionLocation | null>(null);
   readonly hostNamedElsewhere = input(false);
+  readonly waiting = input(false);
   readonly state = input.required<string>();
   readonly olderBriefPending = input(false);
 }
