@@ -26,6 +26,7 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { ProjectWorkflowSectionComponent } from '../project-workflow-section/project-workflow-section';
 import { ProjectCliEnvironmentSectionComponent } from '../project-cli-environment-section/project-cli-environment-section';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Live pending decision chip (AGT-3403): a blocked agent is blocked right now
@@ -133,7 +134,7 @@ export type ProjectDetailView =
   selector: 'app-project-detail',
   standalone: true,
   providers: [TASK_REFERENCE_CHAT_PROVIDER],
-  imports: [SegmentedControlComponent,
+  imports: [IconComponent, SegmentedControlComponent,
     FormsModule,
     TokenSummaryBlockComponent,
     GlobalOrchestratorCardComponent,

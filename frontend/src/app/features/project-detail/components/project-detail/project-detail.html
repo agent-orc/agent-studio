@@ -323,7 +323,7 @@
     <section class="proj-detail__group">
       <h3>CLI permission modes</h3>
       <p class="proj-detail__warn" data-testid="project-detail-cli-mode-warning">
-        <span class="proj-detail__warn-icon" aria-hidden="true">⚠</span>
+        <app-icon class="proj-detail__warn-icon" name="alert-triangle" />
         <span><strong>YOLO is the default for agent-orchestrated operation.</strong> It skips every
         permission and sandbox prompt so unattended pipeline runs never hang. Only pick a more
         restrictive mode if you understand the implications — a sandboxed agent may stall waiting
@@ -334,7 +334,7 @@
           <div class="proj-detail__cli-row"
                [attr.data-testid]="'cli-mode-row-' + row.cliType">
             <span class="proj-detail__cli-name">
-              <span class="proj-detail__cli-icon" aria-hidden="true">{{ row.icon }}</span>
+              <app-icon class="proj-detail__cli-icon" [name]="row.icon" />
               {{ row.label }}
             </span>
             <span class="proj-detail__cli-source"
@@ -381,7 +381,7 @@
           <div class="proj-detail__cli-row"
                [attr.data-testid]="'cli-context-mode-row-' + row.cliType">
             <span class="proj-detail__cli-name">
-              <span class="proj-detail__cli-icon" aria-hidden="true">{{ row.icon }}</span>
+              <app-icon class="proj-detail__cli-icon" [name]="row.icon" />
               {{ row.label }}
             </span>
             <span class="proj-detail__cli-source"

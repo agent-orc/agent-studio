@@ -19,7 +19,7 @@
     <div class="load__quota-grid">
       @for (row of store.quotaRows(); track row.cliType) {
         <article class="load__quota-card">
-          <header><span aria-hidden="true">{{ row.icon }}</span><strong>{{ row.label }}</strong><small>{{ row.freshness }}</small></header>
+          <header><app-icon [name]="row.icon" /><strong>{{ row.label }}</strong><small>{{ row.freshness }}</small></header>
           @for (label of ['5h', '7d']; track label) {
             <div class="load__window">
               <div><strong>{{ label }}</strong><span class="load__num">{{ windowPct(row, $any(label)) === null ? 'unavailable' : windowPct(row, $any(label)) + '% used' }}</span><small>{{ resetLabel(row, $any(label)) }}</small></div>

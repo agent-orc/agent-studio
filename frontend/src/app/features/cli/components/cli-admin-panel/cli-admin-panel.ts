@@ -17,6 +17,8 @@ import { CliContractsPanelComponent } from '../cli-contracts-panel/cli-contracts
 import { WatcherContingentStripComponent } from '../../../../features/watcher';
 import { ModelSelectionViewComponent } from '../model-selection-view/model-selection-view.component';
 import { WorkspaceBillingComponent } from '../workspace-billing/workspace-billing.component';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface CapsResponse {
   defaultCapPct: number;
@@ -52,7 +54,7 @@ interface CapRow {
 @Component({
   selector: 'app-cli-admin-panel',
   standalone: true,
-  imports: [EvidenceTargetDirective, FormsModule, SegmentedControlComponent, DatePipe, NgTemplateOutlet, LoadingSurfaceComponent, PendingButtonDirective, CliModelsPanelComponent, CliContractsPanelComponent, WatcherContingentStripComponent, QuotaForecastPanelComponent, ModelSelectionViewComponent, WorkspaceBillingComponent],
+  imports: [IconComponent, EvidenceTargetDirective, FormsModule, SegmentedControlComponent, DatePipe, NgTemplateOutlet, LoadingSurfaceComponent, PendingButtonDirective, CliModelsPanelComponent, CliContractsPanelComponent, WatcherContingentStripComponent, QuotaForecastPanelComponent, ModelSelectionViewComponent, WorkspaceBillingComponent],
   templateUrl: './cli-admin-panel.html',
   styleUrl: './cli-admin-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -375,7 +377,7 @@ export class CliAdminPanelComponent implements OnInit, OnDestroy {
     return Math.max(0, Math.min(100, pct));
   }
 
-  icon(t: CliType): string { return cliTypeIcon(t); }
+  icon(t: CliType): IconName { return cliTypeIcon(t); }
   label(t: CliType): string { return cliTypeLabel(t); }
 
   slugify(label: string): string {

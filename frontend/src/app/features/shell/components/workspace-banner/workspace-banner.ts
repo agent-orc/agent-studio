@@ -86,17 +86,6 @@ export class WorkspaceBannerComponent implements OnInit, OnDestroy {
     }
   }
 
-  private iconFor(topic: string): string {
-    switch (topic) {
-      case 'reissue':   return '↺';
-      case 'escalate':  return '⚠';
-      case 'decision':  return '✓';
-      case 'giveup':    return '✕';
-      case 'heuristic': return '~';
-      default:          return '🤖';
-    }
-  }
-
   private headlineFor(msg: DisplayDecision): string {
     if (msg.summary && msg.summary.trim().length > 0) return msg.summary;
     const target = msg.jobId || '(unknown task)';

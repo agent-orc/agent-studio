@@ -11,6 +11,8 @@ import { ReviewAttemptHistoryComponent } from './review-attempt-history/review-a
 import { runTriggerLabel, runTriggerReportHref } from './run-trigger-presentation.util';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { runCardStatusLabel, runCardStatusTone } from './run-timeline-status';
+import type { IconName } from '../../../../../models/icon-name';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 /**
  * Run timeline panel rendered above the activity log in the protocol
  * pane. Each card represents one CLI invocation between user inputs
@@ -36,7 +38,7 @@ import { runCardStatusLabel, runCardStatusTone } from './run-timeline-status';
 @Component({
   selector: 'app-run-timeline',
   standalone: true,
-  imports: [TooltipDirective, ExecutionLocationBadgeComponent, RunExecutionContextComponent, ReviewAttemptHistoryComponent, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, ExecutionLocationBadgeComponent, RunExecutionContextComponent, ReviewAttemptHistoryComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-timeline.component.html',
   styleUrl: './run-timeline.component.scss'
@@ -238,9 +240,9 @@ export class RunTimelineComponent {
     }
   }
 
-  cliIcon(cli: string | null): string {
+  cliIcon(cli: string | null): IconName | null {
     const type = this.cliType(cli);
-    return type ? cliTypeIcon(type) : 'CLI';
+    return type ? cliTypeIcon(type) : null;
   }
 
   cliLabel(cli: string | null): string {

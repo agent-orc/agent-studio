@@ -16,7 +16,6 @@ function verdict(overrides: Partial<ProtocolVerdict> = {}): ProtocolVerdict {
     kind: 'ok',
     status: 'succeeded',
     signals: [],
-    emoji: '🟢',
     label: 'Success',
     detail: 'Last run completed successfully.',
     tooltip: 'from status.md Result line: Last run completed successfully.',
@@ -234,7 +233,7 @@ describe('buildResultDocument', () => {
   });
 
   it('does not repeat the authoritative case verdict as a metric', () => {
-    const doc = buildResultDocument(detail(), verdict({ kind: 'problem', label: 'Blocked', emoji: '🔴' }));
+    const doc = buildResultDocument(detail(), verdict({ kind: 'problem', label: 'Blocked' }));
     expect(doc.metrics.some((x) => x.id === 'verdict')).toBe(false);
   });
 

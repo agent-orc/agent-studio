@@ -159,7 +159,7 @@
             @for (cli of capRows(); track cli.cliType) {
               <li class="ps-settings__cap-cli" [attr.data-cli]="cli.cliType">
                 <span class="ps-settings__cap-name">
-                  <span class="ps-settings__cap-icon" aria-hidden="true">{{ cli.icon }}</span>
+                  <app-icon class="ps-settings__cap-icon" [name]="cli.icon" />
                   {{ cli.label }}
                 </span>
                 <span class="ps-settings__cap-windows">

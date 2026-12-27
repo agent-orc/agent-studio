@@ -69,7 +69,7 @@
                    [class.cli-env__card--offline]="!row.available"
                    [attr.data-testid]="'project-detail-cli-env-' + row.cliType">
             <header class="cli-env__head">
-              <span class="cli-env__icon" aria-hidden="true">{{ row.icon }}</span>
+              <app-icon class="cli-env__icon" [name]="row.icon" />
               <strong>{{ row.label }}</strong>
               @let availability = availabilityStatus(row);
               <app-status-indicator class="cli-env__status" [compact]="true"

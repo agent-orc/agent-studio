@@ -4,7 +4,7 @@ import type { TaskCommitInfo } from '../../../../features/git';
 import type { StructuredTooltip } from 'coding-agent-chat/shared';
 import type { MenuItem } from '@studio/ui/components/menu/index';
 import type { AutoReviewStatusView } from '../../../../services/auto-review-status.store';
-import { cliTypeLabel, shortModelName, taskModeLabel } from '../../../../services/format.util';
+import { cliTypeLabel, shortModelName, taskModeIcon, taskModeLabel } from '../../../../services/format.util';
 import { shouldShowFailureToast } from '../../../task-detail/services/run-outcome.util';
 import { buildThinkingLevelIndicator, type ThinkingLevelIndicator } from '../../../../services/thinking-level.util';
 import { phaseStaticLabel } from '../../../../services/lifecycle-phase.util';
@@ -84,12 +84,6 @@ const MODE_TOOLTIP: Record<Exclude<TaskMode, 'coding'>, string> = {
   concept: 'Concept mode: one docs-only Dossier awaiting human review.',
 };
 
-const MODE_ICON: Record<Exclude<TaskMode, 'coding'>, IconName> = {
-  planning: 'clipboard-list',
-  research: 'search',
-  concept: 'file-text',
-};
-
 /**
  * Mode badge for the card. Only non-coding modes get a badge so that the board
  * stays quiet for the common case (coding is the default) while planning and
@@ -101,7 +95,7 @@ export function buildModeBadge(mode: TaskInfo['mode']): ModeBadge | null {
   return {
     mode,
     label: taskModeLabel(mode),
-    icon: MODE_ICON[mode],
+    icon: taskModeIcon(mode),
     tooltip: MODE_TOOLTIP[mode],
   };
 }

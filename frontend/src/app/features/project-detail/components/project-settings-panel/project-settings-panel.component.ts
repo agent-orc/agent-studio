@@ -23,8 +23,7 @@ import { QuotaApiService, type ProjectCliQuotaWaitPolicy } from '../../../../fea
 // which closes a runtime cycle when Project Settings mounts in Project Hub.
 import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
-import type { CliType } from '../../../../models/task.model';
-import { CLI_TYPES } from '../../../../models/task.model';
+import { CLI_TYPES, type CliType } from '../../../../models/task.model';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import {
   WorkspaceOrchestratorSettingsService,
@@ -51,13 +50,14 @@ import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workl
 import { AcceptanceRailSettingsComponent } from '../acceptance-rail-settings/acceptance-rail-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutStore } from '../../../server-checkout';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
 const STORAGE_DEFAULT_THINKING_PREFIX = 'defaultThinkingLevel:';
 interface CapSummaryRow {
   cliType: CliType;
-  label: string;
-  icon: string;
+  label: string; icon: IconName;
   windows: { windowLabel: string; capPct: number }[];
 }
 interface ProjectSummaryLite {
@@ -79,6 +79,7 @@ interface WorkspaceListItemLite {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    IconComponent,
     StatusIndicatorComponent,
     DeployClassSettingsComponent,
     AcceptanceRailSettingsComponent,

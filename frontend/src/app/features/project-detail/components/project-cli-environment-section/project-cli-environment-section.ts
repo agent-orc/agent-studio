@@ -5,6 +5,8 @@ import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import type { CliSessionInfo, CliUsageReport, CliUsageSection } from '../../../../features/cli';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface ProjectCliEnvironmentPaths {
   path: string;
@@ -28,7 +30,7 @@ interface ProjectCliContextModeRow {
 interface ProjectCliEnvironmentRow {
   cliType: string;
   label: string;
-  icon: string;
+  icon: IconName;
   available: boolean;
   version: string | null;
   path: string | null;
@@ -56,7 +58,7 @@ interface ProjectCliOnboardingTile {
 @Component({
   selector: 'app-project-cli-environment-section',
   standalone: true,
-  imports: [TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, StatusIndicatorComponent],
   templateUrl: './project-cli-environment-section.html',
   styleUrl: './project-cli-environment-section.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
