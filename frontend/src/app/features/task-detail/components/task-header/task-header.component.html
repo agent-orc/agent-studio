@@ -42,7 +42,7 @@
         </span>
       }
       @if (executionLocation(); as execution) {
-        <app-execution-location-badge data-testid="studio-execution-location" [execution]="execution" />
+        <app-execution-location-badge data-testid="studio-execution-location" [execution]="execution" [waiting]="capacityWait()" />
       }
       @if (info().attentionHolder; as holder) {
         <span class="td-chip" data-testid="studio-attention-holder">Attention: {{ holder }}</span>
@@ -147,7 +147,7 @@
       <app-task-goal-link [projectName]="info().projectName" [goal]="info().goal" />
       @if (modeBadge(); as badge) {
         <span class="td-chip" data-testid="detail-mode-badge" [attr.data-mode]="badge.mode">
-          <span aria-hidden="true">{{ badge.icon }}</span> {{ badge.label }}
+          <app-icon [name]="badge.icon" /> {{ badge.label }}
         </span>
       }
     </div>

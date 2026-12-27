@@ -483,6 +483,13 @@ public abstract partial class TeamMemberEndpointsTests
 
         public IReadOnlySet<string> Reachable(TeamScope team, TeamMemberActivationV1 member, IEnumerable<string> operations) =>
             ((ITeamChatDecisionCoordinator)real).Reachable(team, member, operations);
+        public TeamChatOpinionRelations ReadOpinionRelations(TeamScope team, TeamMemberActivationV1 member) =>
+            ((ITeamChatDecisionCoordinator)real).ReadOpinionRelations(team, member);
+        public string? OpenOpinion(TeamChatOpinionRequest request) => ((ITeamChatDecisionCoordinator)real).OpenOpinion(request);
+        public Task<TeamDecisionResult> DecideOpinionAsync(TeamChatOpinionRequest request, string decisionId,
+            ITeamVerdictRunner runner, CancellationToken ct) =>
+            ((ITeamChatDecisionCoordinator)real).DecideOpinionAsync(request, decisionId, runner, ct);
+        public bool OverrideOpinion(TeamChatOpinionOverride request) => ((ITeamChatDecisionCoordinator)real).OverrideOpinion(request);
 
         public TeamChatProposalResult? Propose(TeamChatProposalRequest request)
         {

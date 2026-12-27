@@ -15,6 +15,8 @@ import {
   quotaFallbackStatus,
   quotaTone,
 } from '../../quota-forecast.util';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 const HISTORY_HOURS = 48;
 const REFRESH_MS = 5 * 60_000;
@@ -64,7 +66,7 @@ interface ForecastCard {
 @Component({
   selector: 'app-quota-forecast-panel',
   standalone: true,
-  imports: [QuotaCurveComponent, StatusIndicatorComponent],
+  imports: [IconComponent, QuotaCurveComponent, StatusIndicatorComponent],
   templateUrl: './quota-forecast-panel.html',
   styleUrl: './quota-forecast-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -141,7 +143,7 @@ export class QuotaForecastPanelComponent implements OnInit {
     });
   }
 
-  icon(t: CliType): string { return cliTypeIcon(t); }
+  icon(t: CliType): IconName { return cliTypeIcon(t); }
   label(t: CliType): string { return cliTypeLabel(t); }
   rate(value: number | null): string { return formatRate(value); }
   tone(pct: number | null): string { return quotaTone(pct); }

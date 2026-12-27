@@ -118,10 +118,16 @@ POST /api/runner/project:{projectId}/orchestrator-chat | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups/steer | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups/{followUpId}/send-now | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/opinions | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/opinions/ask | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/opinions/preview | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve | Start
 POST /api/runner/project:{projectId}/orchestrator-chat/recipient | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/turns | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/stop | Chat
+POST /api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions | Chat
+POST /api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask | Chat
+POST /api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview | Chat
 POST /api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve | Start
 POST /api/runner/task:{projectId}/{taskKey}/orchestrator-chat | Chat
 POST /api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups | Chat
@@ -133,6 +139,9 @@ POST /api/runner/task:{projectId}/{taskKey}/orchestrator-chat/turns/{turnId}/sto
 POST /api/runner/team-members/claim | Claim
 POST /api/runner/team-members/complete | Continue
 POST /api/runner/team-members/history | Continue
+POST /api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions | Chat
+POST /api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask | Chat
+POST /api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview | Chat
 POST /api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve | Start
 POST /api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat | Chat
 POST /api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups | Chat

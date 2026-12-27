@@ -8,6 +8,7 @@ import { formatCompactTokens, formatCompactUsd } from '../../token-number-format
 
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /**
  * Per-project token rollup block. Three rows:
  *
@@ -20,7 +21,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
  *    comparison and a sanity check, *not* because the user pays it.
  *    The disclaimer line is always shown.
  * 3. **Subscription quota link.** Pointer to the existing CLI Usage
- *    sheet (the 🪙 Usage button in the toolbar) which surfaces the
+ *    sheet (the Usage button in the toolbar) which surfaces the
  *    real billing dimension - the user's Pro / Max plan windows.
  *
  * Mounted by `OrchestratorFeedComponent` (header) and
@@ -29,7 +30,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 @Component({
   selector: 'app-token-summary-block',
   standalone: true,
-  imports: [TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './token-summary-block.html',
   styleUrl: './token-summary-block.scss'

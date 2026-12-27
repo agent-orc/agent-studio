@@ -277,6 +277,21 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get("/api/operator/attention/brief");
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
+        Scenario("Team view: cold and published catalogue", "R13",
+            ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
+             "/api/workspaces/{id}/team-members/brief/members/{instanceId}"],
+            async host =>
+            {
+                // TeamBriefEndpointsTests reads an existing goal and member under the same strict guard.
+                var url = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/brief";
+                await host.GetCold(url);
+                await host.GetCold($"{url}/goals/{host.ProjectId}/ALPHA-G1");
+                await host.GetCold($"{url}/members/prs_unknown");
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
         Scenario("R13 Wiki pinned to a fixed branch commit", "R13",
             [Wiki + "/wiki/recent", Wiki + "/wiki/history/{**relPath}", Wiki + "/wiki/revisions/{sha}/{**relPath}"],
             async host =>

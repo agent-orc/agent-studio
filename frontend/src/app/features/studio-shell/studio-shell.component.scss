@@ -306,6 +306,8 @@
   }
 
   &__decision-sum {
+    // Room for the sentence, so the tabs beside it do not move when it arrives.
+    min-width: 34ch;
     color: var(--studio-fg-muted);
     font-size: var(--studio-font-size-sm);
     font-variant-numeric: tabular-nums;

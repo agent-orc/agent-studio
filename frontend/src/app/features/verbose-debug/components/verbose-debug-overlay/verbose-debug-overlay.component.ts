@@ -34,6 +34,8 @@ import { formatTokens as fmtTokens } from '../../../../services/format.util';
 import { OverlayPortalDirective } from '@studio/ui/directives/overlay-portal.directive';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { TOOL_LABELS, artifactStatusTone, debugRunStatusTone, decisionSeverityTone, warningRowTone } from './verbose-debug-status';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 export type VerboseDebugTab =
   | 'overview'
   | 'actors'
@@ -49,7 +51,7 @@ interface ActorRow {
   key: string;
   label: string;
   count: number;
-  glyph: string;
+  icon: IconName;
 }
 
 interface ToolRow {
@@ -98,7 +100,7 @@ interface ArtifactRow {
   selector: 'app-verbose-debug-overlay',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [OverlayPortalDirective, StatusIndicatorComponent],
+  imports: [IconComponent, OverlayPortalDirective, StatusIndicatorComponent],
   templateUrl: './verbose-debug-overlay.component.html',
   styleUrl: './verbose-debug-overlay.component.scss',
 })
@@ -122,16 +124,16 @@ export class VerboseDebugOverlayComponent {
 
   readonly activeTab = signal<VerboseDebugTab>('overview');
 
-  readonly tabs: { id: VerboseDebugTab; label: string; icon: string }[] = [
-    { id: 'overview', label: 'Overview', icon: '📊' },
-    { id: 'actors', label: 'Actors', icon: '🎭' },
-    { id: 'phases', label: 'Phases', icon: '🧭' },
-    { id: 'orchestrator', label: 'Orchestrator', icon: '🛰' },
-    { id: 'tools', label: 'Tools', icon: '🛠' },
-    { id: 'warnings', label: 'Warnings', icon: '⚠' },
-    { id: 'tasks', label: 'Tasks', icon: '🎯' },
-    { id: 'tokens', label: 'Tokens', icon: '🪙' },
-    { id: 'artifacts', label: 'Artifacts', icon: '🖼' },
+  readonly tabs: { id: VerboseDebugTab; label: string; icon: IconName }[] = [
+    { id: 'overview', label: 'Overview', icon: 'bar-chart' },
+    { id: 'actors', label: 'Actors', icon: 'users' },
+    { id: 'phases', label: 'Phases', icon: 'clipboard-list' },
+    { id: 'orchestrator', label: 'Orchestrator', icon: 'network' },
+    { id: 'tools', label: 'Tools', icon: 'wrench' },
+    { id: 'warnings', label: 'Warnings', icon: 'alert-triangle' },
+    { id: 'tasks', label: 'Tasks', icon: 'clipboard-check' },
+    { id: 'tokens', label: 'Tokens', icon: 'coins' },
+    { id: 'artifacts', label: 'Artifacts', icon: 'image' },
   ];
 
   constructor() {
@@ -343,13 +345,14 @@ export class VerboseDebugOverlayComponent {
   readonly actorRows = computed<ActorRow[]>(() => {
     const a = this.debugEvent()?.actorCounts;
     if (!a) return [];
-    return [
-      { key: 'user', label: 'You', count: a.user, glyph: '🧑' },
-      { key: 'taskAgent', label: 'Task agent', count: a.taskAgent, glyph: '🤖' },
-      { key: 'orchestrator', label: 'Orchestrator', count: a.orchestrator, glyph: '🛰' },
-      { key: 'supervisor', label: 'Supervisor', count: a.supervisor, glyph: '🛡' },
-      { key: 'supportingAgent', label: 'Supporting agents', count: a.supportingAgent, glyph: '🧰' },
-    ].filter((r) => r.count > 0 || r.key === 'user' || r.key === 'taskAgent');
+    const rows: ActorRow[] = [
+      { key: 'user', label: 'You', count: a.user, icon: 'user' },
+      { key: 'taskAgent', label: 'Task agent', count: a.taskAgent, icon: 'bot' },
+      { key: 'orchestrator', label: 'Orchestrator', count: a.orchestrator, icon: 'network' },
+      { key: 'supervisor', label: 'Supervisor', count: a.supervisor, icon: 'eye' },
+      { key: 'supportingAgent', label: 'Supporting agents', count: a.supportingAgent, icon: 'users' },
+    ];
+    return rows.filter((r) => r.count > 0 || r.key === 'user' || r.key === 'taskAgent');
   });
 
   readonly maxActorCount = computed(() => {

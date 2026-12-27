@@ -78,6 +78,17 @@ public sealed partial class GoalService
 
     internal GoalList? ListForOrdering(string projectName) => List(projectName, includeReports: false);
 
+    /// <summary>
+    /// The goals beside the published Wiki catalogue. It never fills the catalogue and never starts Git;
+    /// a goal has no documents, and a goal that still lies in the project repository is missing, until
+    /// the warmup has published the project.
+    /// </summary>
+    internal GoalList? ListPublished(string projectName) =>
+        ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry) is { } project
+            ? ListFromSource(projectName, project, _docs.GetPublishedWikiSource(projectName)?.BaseDir, includeReports: true,
+                catalogueItems: _docs.GetPublishedWikiWorkbenches(projectName))
+            : null;
+
     private GoalList? List(string projectName, bool includeReports)
     {
         var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);

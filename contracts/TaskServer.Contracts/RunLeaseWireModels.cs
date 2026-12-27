@@ -39,6 +39,35 @@ public sealed record RunLeaseAcquireRequest(
     /// <summary>SHA-256 version of the authored brief captured when this attempt was claimed.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BriefVersion { get; init; }
+    /// <summary>
+    /// AGT-5481: the sign-in pool of the run's host that this run occupies, for
+    /// example <c>codex</c>, or <see cref="FederatedSignInPool"/> for a run that
+    /// uses no sign-in of the host. The claim count of free sign-ins reads it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SignInPool { get; init; }
+
+    public const string FederatedSignInPool = "federated";
+}
+
+/// <summary>
+/// AGT-5481: a started run whose agent process has no provider sign-in yet.
+/// <paramref name="Reason"/> is one of <see cref="RunCapacityWaitReasons"/>.
+/// </summary>
+public sealed record RunCapacityWaitDto(string Reason, DateTime SinceUtc);
+
+/// <summary>Reasons and the ending of a wait for a provider sign-in on the runner host.</summary>
+public static class RunCapacityWaitReasons
+{
+    public const string CodexSignInBusy = "codex-sign-in-busy";
+    public const string CodexSignInRequired = "codex-sign-in-required";
+    public const string ClaudeParallelCap = "claude-parallel-cap";
+
+    /// <summary>Release outcome of a run that waited the full limit before its first agent process.</summary>
+    public const string Expired = "provider-capacity-wait-expired";
+
+    /// <summary>Longest time a run may hold its slot before its first agent process starts.</summary>
+    public static readonly TimeSpan MaximumWait = TimeSpan.FromMinutes(10);
 }
 
 /// <summary>Heartbeat: extends the lease only when lease id + fencing token + runner still match the current holder.</summary>
@@ -55,7 +84,11 @@ public sealed record RunLeaseHeartbeatRequest(
     bool Finalizing = false,
     RunnerProcessInventory? Inventory = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? CodingBaseCommit = null);
+    string? CodingBaseCommit = null,
+    // AGT-5481: set while the worker waits for a provider sign-in. A heartbeat
+    // without it ends the wait on the card.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RunCapacityWaitDto? CapacityWait = null);
 
 /// <summary>
 /// Release: drops the lease only for the matching current holder; the fencing

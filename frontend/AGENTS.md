@@ -263,7 +263,7 @@ Regression coverage (run with `PW_TARGET=stable`):
 
 ## Icons: `app-icon`, no emoji (AGT-5426)
 
-Lanes and board controls draw their icon with `<app-icon name="...">`
+Every template draws its icons with `<app-icon name="...">`
 ([`src/app/components/icon/`](src/app/components/icon/)). The names are the
 fixed set in `icon-paths.ts`; the Style system page shows them all. The icon
 takes its size from the font size and its colour from the text. Leave `label`
@@ -271,10 +271,15 @@ out when text beside the icon says the same; the icon is then `aria-hidden`.
 
 **Enforced by `npm run lint:structure`** →
 [`scripts/check-emoji.mjs`](scripts/check-emoji.mjs). It fails on an emoji in a
-template or TypeScript file, also when written as an escape. Files outside the
-board that still hold emoji stand in
-[`scripts/emoji-allowlist.json`](scripts/emoji-allowlist.json) with their number.
-Only lower a number there; do not add or raise one.
+template or TypeScript file, also when written as an escape. The allow list
+[`scripts/emoji-allowlist.json`](scripts/emoji-allowlist.json) is empty
+(AGT-5427); do not add a file to it.
+
+A function that picks an icon returns its `IconName` apart from the text
+(`IconText` in `src/app/models/icon-name.ts`), and the template renders both.
+Copy buttons take icon and words from `copyFeedback` in
+`src/app/services/copy-feedback.util.ts`. An icon-only button has an
+`aria-label` and a tooltip with the same words.
 
 ## Lane presentation: one name, one tone, one source (AGT-2715)
 

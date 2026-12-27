@@ -35,6 +35,8 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts/lookup` | Read green verification receipts for the attempt's tree (AGT-4753, below). Runner scope `runner.claim`. |
 | `POST /api/v1/reviews/attempts/{attemptId}/verify-receipts` | Publish the attempt's executed verification results (AGT-4753, below). Runner scope `runner.completion`. |
 | `GET /api/v1/reviews/attempts/{attemptId}` | Read the current attempt state. |
+| `GET /api/v1/runs/{runId}/artifacts` | List the pictures of the card for the review of this run (AGT-5419, below). Runner scope `runner.artifacts`. |
+| `GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` | Read one listed picture (AGT-5419, below). Runner scope `runner.artifacts`. |
 | `POST /api/v1/runners/{runnerId}/review-package-claims` | Claim a queued shadow review package (AGT-3400 S4). |
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
 | `POST /api/v1/review-packages/attempts/{attemptId}/report` | Report per-member verdicts and attributed findings of a package attempt. |
@@ -45,6 +47,35 @@ the monolith; `review_attempts` in the standalone store) is the single writer;
 a request whose fence or epoch does not match the current record fails closed
 (`StaleFence`, `AuthorityEpochMismatch`, `Superseded`) rather than silently
 applying.
+
+## Pictures for the visual review (AGT-5419)
+
+The monolith answers `GET /api/v1/runs/{runId}/artifacts` with an `ArtifactDto`
+array of the `.png`, `.jpg`, `.jpeg` and `.webp` files under `results/` of the
+run's card, sorted by `name`. `runId` is the `sourceRunId` of the review
+subject. If the card has pictures written since the run was created, the list
+has only those; otherwise it has all pictures of the card, and `[]` when there
+are none. `name` is the path from the card folder, `artifactId` and
+`idempotencyKey` are the first 32 characters of the lower-case hex SHA-256 of
+`name`, and `fence` is the last fence of the run. Links are not listed.
+`GET /api/v1/runs/{runId}/artifacts/{artifactId}/content` answers with an
+`ArtifactContentDto` for a listed id.
+
+| Refusal | When |
+|---|---|
+| 404 `run-not-found` | The run or its card is unknown. |
+| 403 `runner-project-denied` | The runner credential is not bound to the project of the card. |
+| 403 `review-lease-required` | The runner does not hold a valid lease on a review attempt of this run. |
+| 404 `artifact-not-found` | The id is not in the list. |
+| 413 `artifact-too-large` | The picture is above 2 MiB. The list still names it with its size. |
+
+The standalone Task Server serves the same two addresses from its run ledger,
+with every artifact of the run instead of only pictures.
+
+When a frontend change has no readable after screenshot, the runner reports a
+concern. Its classification is `visual-evidence-transfer-failed`, with the HTTP
+status in the summary, if the server did not hand over the pictures, and
+`missing-visual-evidence` if the card delivered none.
 
 ## Empty claims and checkout-read recovery
 

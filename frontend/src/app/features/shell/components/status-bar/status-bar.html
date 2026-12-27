@@ -4,9 +4,15 @@
             data-testid="status-bar-summary" aria-controls="status-bar-details"
             [attr.aria-expanded]="detailsOpen()" (click)="detailsOpen.update(open => !open)"
             (keydown.escape)="closeDetails(summary, stale)">
-      <span>{{ recoveryCount() }} {{ recoveryCount() === 1 ? 'recovery' : 'recoveries' }}</span>
-      <span>{{ reviewSummary() }}</span>
-      <span>{{ lowestRemaining() === null ? 'Quota unknown' : lowestRemaining() + '% left' }}</span>
+      @if (planesSettled()) {
+        <span>{{ recoveryCount() }} {{ recoveryCount() === 1 ? 'recovery' : 'recoveries' }}</span>
+        <span>{{ boardKnown() ? reviewSummary() : 'Review not available' }}</span>
+        @if (usage.snapshot() || usage.readFailed()) {
+          <span>{{ lowestRemaining() === null ? 'Quota unknown' : lowestRemaining() + '% left' }}</span>
+        }
+      } @else {
+        <span>Loading status…</span>
+      }
       @if (staleUsageClis().length) { <span>{{ staleUsageClis().length }} stale</span> }
       <span class="statusbar__summary-caret" aria-hidden="true">{{ detailsOpen() ? '▾' : '▴' }}</span>
     </button>
@@ -19,28 +25,36 @@
       <div class="statusbar__group statusbar__group--left">
         <!-- Renders only while recoveries are pending; its dialog code loads with it. -->
         @defer (on immediate) { <app-crash-recovery-prompt #recovery /> }
-        <app-statusbar-item
-          bullet="●"
-          [signalTone]="hostLoad()?.tone ?? 'unknown'"
-          [signalCorrelation]="hostLoad()?.correlation ?? 'unknown'"
-          [label]="runningLabel()"
-          [tooltip]="runningTooltip()"
-          [warning]="runningSourcesDiverge()"
-          testid="status-bar-running"
-          (activated)="openRunnerEntry()" />
-        <app-statusbar-item class="statusbar__review"
-          bullet="◎"
-          [signalTone]="reviewAttention() ? 'mismatch' : (reviewActiveSlots() > 0 ? 'working' : null)"
-          [label]="reviewLabel()"
-          [tooltip]="reviewTooltip()"
-          [button]="false"
-          testid="status-bar-review" />
-        <app-statusbar-item class="statusbar__automation"
-          [button]="false"
-          icon="refresh"
-          [iconSize]="11"
-          [label]="'auto ' + autoCount() + '/' + projectCount()"
-          [tooltip]="autoTooltip()" />
+        @if (planesSettled()) {
+          @if (boardKnown()) {
+            <app-statusbar-item
+              bullet="●"
+              [signalTone]="hostLoad()?.tone ?? 'unknown'"
+              [signalCorrelation]="hostLoad()?.correlation ?? 'unknown'"
+              [label]="runningLabel()"
+              [tooltip]="runningTooltip()"
+              [warning]="runningSourcesDiverge()"
+              testid="status-bar-running"
+              (activated)="openRunnerEntry()" />
+            <app-statusbar-item class="statusbar__review"
+              bullet="◎"
+              [signalTone]="reviewAttention() ? 'mismatch' : (reviewActiveSlots() > 0 ? 'working' : null)"
+              [label]="reviewLabel()"
+              [tooltip]="reviewTooltip()"
+              [button]="false"
+              testid="status-bar-review" />
+          } @else {
+            <app-statusbar-item [button]="false" bullet="●" label="cards not available"
+              tooltip="The board could not be read. It is read again automatically." testid="status-bar-board-unavailable" />
+          }
+          <app-statusbar-item class="statusbar__automation"
+            [button]="false"
+            icon="refresh"
+            [iconSize]="11"
+            [label]="runnerKnown() ? 'auto ' + autoCount() + '/' + projectCount() : 'auto not available'"
+            [tooltip]="runnerKnown() ? autoTooltip() : 'The runner status could not be read. It is read again automatically.'"
+            testid="status-bar-auto" />
+        }
         @if (latestCliRepair(); as repair) {
           <app-statusbar-item
             [button]="false"

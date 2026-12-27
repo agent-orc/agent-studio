@@ -194,6 +194,8 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     app-status-indicator { font-size: var(--studio-mobile-small); }
   }
 
+  .m-row app-status-indicator svg { width: 18px; height: 18px; }
+
   // The indicator brings a desktop size; on the phone it takes the size of its place.
   app-status-indicator .status-indicator--compact { font-size: inherit; line-height: inherit; }
   app-status-indicator .status-indicator--compact:not(.status-indicator--wrap) .status-indicator__icon { line-height: 0; }
@@ -205,6 +207,26 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--studio-fg-strong);
+  }
+
+  // A card or row that opens something: its title is the link, and the hit area covers all of it.
+  .m-open {
+    position: relative;
+
+    a {
+      color: inherit;
+      text-decoration: none;
+
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: var(--studio-mobile-radius);
+      }
+
+      &:focus-visible { outline: none; }
+      &:focus-visible::after { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+    }
   }
 
   .m-clamp {

@@ -1249,9 +1249,16 @@ one. Renewal neither creates nor enables an identity; deactivate and activate
 the member to get one. When no member has an identity, the route answers `404
 team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
-team member records; an account that already has an id keeps it. The SM-2 End
-all operator access action also disables team member principals and revokes
-their sessions and grants.
+team member records; an account that already has an id keeps it.
+
+`GET .../team-members/brief` and its details
+`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`workspace.read` as the other team member reads do; they return only goals,
+card titles and documents of projects the person may read, no grant ids, and
+whether the person is the Owner who may renew.
+
+The SM-2 End all operator access action also disables team member principals
+and revokes their sessions and grants.
 
 The Owner sets the team duration with one fresh step-up:
 `PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,

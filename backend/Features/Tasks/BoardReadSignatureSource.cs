@@ -258,6 +258,9 @@ public sealed class BoardReadSignatureSource(
                 hash.Add(activity);
                 hash.Add(runners.ResolveRunnerBadge(job));
                 hash.Add(runners.GetQuotaFallbackForJob(job.Id, job.ProjectName));
+                // AGT-5481: a heartbeat starts and ends the sign-in wait line.
+                authority ??= attemptAuthority.ReadBoardAuthoritySnapshot();
+                hash.Add(TaskLiveStatusProjection.CapacityWaitOf(job, authority, _time.GetUtcNow().UtcDateTime));
             }
             if (job.State == TaskStates.AutoReview)
             {

@@ -13,7 +13,7 @@
   @for (card of cards(); track card.cliType) {
     <article class="quota-forecast__cli" data-testid="quota-forecast-cli" [attr.data-cli]="card.cliType">
       <header class="quota-forecast__head">
-        <span class="quota-forecast__icon" aria-hidden="true">{{ icon(card.cliType) }}</span>
+        <app-icon class="quota-forecast__icon" [name]="icon(card.cliType)" />
         <span class="quota-forecast__name">{{ label(card.cliType) }}</span>
 
         @if (card.session; as session) {

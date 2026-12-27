@@ -592,6 +592,51 @@ public sealed class HostQuotaIngestionTests : IDisposable
     }
 
     [Fact]
+    public void ARunReadingFromBeforeAFailedTryStillReplacesTheOlderGoodReading()
+    {
+        var coordinator = new HostQuotaCoordinator();
+        var quota = NewService();
+        var start = _clock.GetUtcNow().UtcDateTime;
+        var request = new HostQuotaClaimRequest("instance", "codex", new string('a', 64));
+        var hosts = new HashSet<string> { "host-a" };
+        Report(start, 80, null);
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        var failedAt = _clock.GetUtcNow().UtcDateTime;
+        Report(failedAt, null, "Host quota probe failed.");
+        var printedAt = failedAt.AddSeconds(-10);
+
+        quota.IngestHostReading(coordinator.ObserveRun("host-a", "codex", request.SubscriptionKey, printedAt,
+            [new("Weekly", 82, null, null)], failedAt)!);
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var snapshot = quota.GetRoutingEvidence("codex", request.SubscriptionKey).Snapshot!;
+        Assert.Equal((printedAt, (DateTime?)failedAt), (snapshot.FetchedAt, snapshot.ProbeFailedAt));
+        Assert.Equal(82, Assert.Single(snapshot.Windows).UsedPct);
+
+        void Report(DateTime at, double? used, string? error)
+        {
+            var claim = coordinator.Claim("host-a", request, at, true, hosts);
+            Assert.True(coordinator.Report("host-a", new("instance", "codex", request.SubscriptionKey, claim.ProbeId!,
+                at, null, null, used is null ? [] : [new("Weekly", used, null, null)], error), at, true));
+            quota.IngestHostReading(Assert.Single(coordinator.Readings()));
+        }
+    }
+
+    [Fact]
+    public void ALateRunReadingDoesNotReplaceANewerReadingLoadedFromDisk()
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        NewService().IngestHostReading(Reading('a', 30, now));
+        var restarted = NewService();
+
+        restarted.IngestHostReading(Reading('a', 29, now.AddMinutes(-3)));
+
+        var snapshot = Assert.Single(restarted.GetCached().Snapshots);
+        Assert.Equal((now, false), (snapshot.FetchedAt, snapshot.Suspicious));
+        Assert.Equal(30, Assert.Single(snapshot.Windows).UsedPct);
+    }
+
+    [Fact]
     public void ExplicitAccountSnapshotOverrideDoesNotUseProviderCacheEvidence()
     {
         var now = _clock.GetUtcNow().UtcDateTime;
