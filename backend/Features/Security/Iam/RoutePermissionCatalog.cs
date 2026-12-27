@@ -242,6 +242,9 @@ public static class RoutePermissionCatalog
             "/api/runner/artifacts/**", "/api/runner/lease/**", "/api/pull-gates/**", "/api/gate-artifacts/**");
         Add("R", IamPermissions.ProjectRead, "/api/v1/reviews/attempts/{}");
         Add("W", IamPermissions.RunnerService, "/api/v1/reviews/attempts/**");
+        // A session reads the unfiltered history of every project; a runner sees its bound projects.
+        Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/failure-fingerprints");
+        Add("POST", IamPermissions.RunnerService, "/api/v1/failure-fingerprints");
         // Package attempt writes are runner-host operations, like per-card review attempts.
         Add("POST", IamPermissions.RunnerService,
             "/api/v1/review-packages/attempts/{}/lease/renew",

@@ -595,6 +595,7 @@
 /api/update-service/token	free	-	-	-
 /api/usage-reader-tokens/	free	-	-	-
 /api/usage/cockpit	free	-	-	-
+/api/v1/failure-fingerprints	free	-	-	-
 /api/v1/gates/subjects/{subjectId}	free	-	-	-
 /api/v1/management/backups	free	-	-	-
 /api/v1/management/backups/{id}/contents	free	-	-	-

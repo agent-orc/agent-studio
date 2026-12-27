@@ -200,6 +200,53 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
         }
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Supplied_history_makes_a_passing_repeat_intermittent()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+              build:
+                - sh verify
+              test: []
+              lint: []
+            """);
+        Write(".agent-studio/prepare", "#!/bin/sh\ntrue\n");
+        Write("verify", "#!/bin/sh\ntrue\n");
+        SeedBaseline();
+        // Red on the first run of the delivery only.
+        Write("verify", $"#!/bin/sh\n[ -f '{VerifyLog}' ] && exit 0\ntouch '{VerifyLog}'\necho 'timing failure' >&2\nexit 1\n");
+        Git("add", ".");
+        Git("commit", "-m", "candidate");
+        var reporter = new FingerprintReporter();
+        var runner = new BuildTestGateRunner(NullLogger<BuildTestGateRunner>.Instance,
+            BuildTestMachineGateMode.BypassForHermeticTest, CacheRoot, reporter);
+        var request = new BuildTestGateRequest(Repository, Git("rev-parse", "HEAD").Trim(), "test-executor")
+        {
+            JobId = "card-one", DiffBaseSha = Git("rev-parse", "integration-baseline").Trim(), DisableVerdictCache = true,
+            FailureHistory = [],
+        };
+
+        var first = await runner.RunAsync(request, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+        File.Delete(VerifyLog);
+        var second = await runner.RunAsync(request with
+        {
+            FailureHistory = [new(first.FailureFingerprint!, DateTime.UnixEpoch, DateTime.UnixEpoch, 1, ["merge-gate"], ["card-one"])],
+        }, null, null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(AgentStudio.TaskServer.Contracts.DeliveryFailureDiagnosis.FirstOccurrence, first.Diagnosis?.Classification);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.DeliveryFailureDiagnosis.Intermittent, second.Diagnosis?.Classification);
+        Assert.Contains("history-24h: other-cards=0; prior=1", second.Diagnosis!.Evidence);
+        Assert.Equal(first.FailureFingerprint, second.FailureFingerprint);
+        Assert.StartsWith(BuildTestGateRunner.DiagnosticFingerprintPrefix, first.FailureFingerprint);
+        // The dispatcher owns the ledger for a supplied history.
+        Assert.Equal((0, 0), (reporter.Reads, reporter.Writes));
+    }
+
     [Theory]
     [InlineData("passes", "green", "product")]
     [InlineData("fails", "red", "integration-branch")]
