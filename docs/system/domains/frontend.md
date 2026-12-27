@@ -356,6 +356,14 @@ lives in `features/mobile/`:
   `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
   The menu sets the theme through the `MOBILE_THEME` token the app root provides,
   which keeps the desktop shell's modules out of the phone chunk.
+  `app-mobile-page` takes its lead line as the `lead` input, or as projected
+  `[mobileLead]` content when the line carries a status indicator.
+- The Now page (`pages/now/`, AGT-5398) reads
+  [`GET /api/operator/now`](../../operations/operator-api.md#now) and no other
+  route. `MobileNowService` reads it every 20 seconds while the page is open and
+  visible, and at once on return. A failed read keeps the last answer and its
+  age on screen. The server writes the problem sentences; `now-text.ts` holds
+  the other wording of the page.
 
 ## Manual task creation
 

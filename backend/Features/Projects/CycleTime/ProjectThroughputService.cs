@@ -91,18 +91,11 @@ public sealed class ProjectThroughputService
                 continue;
 
             var anchors = CompletionAnchors.Find(readTimeline(task));
-            var completedAt = anchors.LastReal?.At ?? default;
             artefacts24h += anchors.Artefacts.Count(at => at >= since24h && at <= now);
             artefacts7d += anchors.Artefacts.Count(at => at >= since7d && at <= now);
 
-            if (completedAt == default
-                && task.EnteredLaneAt != default
-                && string.Equals(task.State, TaskStates.Completed, StringComparison.OrdinalIgnoreCase))
-            {
-                completedAt = task.EnteredLaneAt.ToUniversalTime();
-            }
-
-            if (completedAt == default || completedAt < since7d || completedAt > now) continue;
+            if (CompletionAnchors.CompletedAt(task, anchors) is not { } completedAt
+                || completedAt < since7d || completedAt > now) continue;
             var taskKey = !string.IsNullOrWhiteSpace(task.Key)
                 ? task.Key!
                 : !string.IsNullOrWhiteSpace(task.TaskKey) ? task.TaskKey : task.Id;

@@ -621,7 +621,9 @@ account role and does not use human sign-in.
   fallback, quota-wait, and routing-pin records. It requires `project.read`,
   filters card and pin records to readable projects, and removes raw CLI
   samples for a caller without installation-wide `workspace.operate`. Such a
-  caller never starts a quota probe.
+  caller never starts a quota probe. `GET /api/operator/now` has the same
+  permission and project filter; it leaves host, server load and subscription
+  facts out for such a caller.
 - Secret routes (AGT-3222) declare `secrets.read` for metadata reads and
   `secrets.write` for put, rotate, revoke, and delete, at the workspace
   (`/api/secrets/workspace`, which needs a workspace binding), project

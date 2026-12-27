@@ -1,21 +1,77 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { MobilePageComponent } from '../../kit/mobile-page/mobile-page';
-import { MobileRouteService } from '../../services/mobile-route.service';
+import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
+import { MobileNowSheetComponent } from './components/now-sheet/now-sheet';
+import type { NowRunningCard } from './models/now.model';
+import { NOW_STEPS, age, dayViews, providerName, resetLine, versionLine, workLine } from './models/now-text';
+import { MobileNowService } from './services/mobile-now.service';
 
-/** The Now page of the phone view. Placeholder until its card fills it. */
+/**
+ * The Now page of the phone view (AGT-5398): the state in one sentence, three
+ * numbers, the last seven days, running work, the last version and the
+ * subscriptions. It only shows; nothing here starts or stops work.
+ */
 @Component({
   selector: 'app-mobile-now-page',
-  imports: [MobilePageComponent],
+  imports: [MobilePageComponent, MobileStateComponent, MobileNowSheetComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './now.html',
   styleUrl: './now.scss',
 })
 export class MobileNowPageComponent {
-  private readonly route = inject(MobileRouteService);
-  /** A sub-path such as `#/m/now/<item>` shows the back button. */
-  protected readonly subPage = computed(() => this.route.subPath().length > 0);
+  private readonly now = inject(MobileNowService);
 
-  protected up(): void {
-    this.route.up();
+  protected readonly response = this.now.response;
+  protected readonly failed = this.now.failed;
+  protected readonly clock = this.now.clock;
+  protected readonly age = computed(() => age(this.now.ageMs()));
+  protected readonly problems = computed(() => this.response()?.health?.problems ?? []);
+  /** A missing check means nobody knows, so the page does not say that everything runs. */
+  protected readonly checksMissing = computed(() => this.response()?.unavailable.includes('health') ?? false);
+
+  protected readonly days = computed(() => dayViews(this.response()?.days ?? []));
+  private readonly chosenDay = signal<string | null>(null);
+  protected readonly shownDay = computed(() => this.days().find(day => day.date === this.chosenDay()) ?? null);
+
+  protected readonly running = computed(() => (this.response()?.running ?? []).map(card => ({
+    card, line: workLine(card), done: NOW_STEPS.indexOf(card.step) + 1,
+  })));
+  protected readonly moreRunning = computed(() => (this.response()?.counts?.running ?? 0) - this.running().length);
+  protected readonly segments = [1, 2, 3, 4];
+
+  protected readonly version = computed(() => {
+    const response = this.response();
+    return response?.version
+      ? { ...response.version, line: versionLine(response.version, new Date(this.clock()), response.timeZone) } : null;
+  });
+  protected readonly subscriptions = computed(() => (this.response()?.subscriptions ?? []).map(row => ({
+    ...row, name: providerName(row.provider), reset: resetLine(row, new Date(this.clock()), this.response()!.timeZone),
+  })));
+
+  /** The card of the open sheet; it stays when the card leaves the list meanwhile. */
+  protected readonly card = signal<NowRunningCard | null>(null);
+  protected readonly sheetOpen = signal(false);
+
+  constructor() {
+    inject(DestroyRef).onDestroy(this.now.watch());
+    effect(() => {
+      const key = untracked(this.card)?.key;
+      const current = this.response()?.running?.find(card => card.key === key);
+      if (current) this.card.set(current);
+    });
+  }
+
+  protected toggleDay(date: string): void {
+    this.chosenDay.update(chosen => chosen === date ? null : date);
+  }
+
+  protected openCard(card: NowRunningCard): void {
+    this.card.set(card);
+    this.sheetOpen.set(true);
+  }
+
+  protected retry(): void {
+    this.now.refresh();
   }
 }

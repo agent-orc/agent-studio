@@ -66,6 +66,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page hides it and shows a back button. Each page keeps its scroll position |
 | Menu | "More" in the page header opens a panel from the bottom edge: "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
 | Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
+| Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
 ## How it fits together

@@ -176,6 +176,9 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     background: var(--studio-state-warn-bg);
     border-color: transparent;
     box-shadow: none;
+
+    // The tone stays in the icon; toned text on this ground is too faint to read.
+    app-status-indicator .status-indicator__label { color: var(--studio-fg-strong); }
   }
 
   .m-meta {
@@ -189,6 +192,10 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     svg { width: 18px; height: 18px; }
     app-status-indicator { font-size: var(--studio-mobile-small); }
   }
+
+  // The indicator brings a desktop size; on the phone it takes the size of its place.
+  app-status-indicator .status-indicator--compact { font-size: inherit; line-height: inherit; }
+  app-status-indicator .status-indicator--compact:not(.status-indicator--wrap) .status-indicator__icon { line-height: 0; }
 
   .m-card h2,
   .m-row h3 {
@@ -468,7 +475,7 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     i {
       display: block;
       border-radius: 4px 4px 0 0;
-      background: var(--studio-border);
+      background: var(--studio-border-strong);
     }
 
     i.on { background: var(--studio-accent); }

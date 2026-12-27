@@ -1,5 +1,11 @@
 {
   "documented": {
+    "src/app/features/mobile/pages/now/now.html": {
+      "reason": "AGT-5398: the day bars are chart marks. A tap shows the number of that day and a second tap hides it; they are not a compact preference.",
+      "controls": [
+        "testid:mobile-now-day:pressed"
+      ]
+    },
     "src/app/components/dossier-slice-link/dossier-slice-link.html": {
       "reason": "A card's document chip toggles a board-wide highlight, including other chips for the same document. The chip is separate from task navigation.",
       "controls": [
