@@ -222,6 +222,14 @@ the head, its blocker, the kind of step it needs and the held Ready cards in
 the kind of step as `stepCategory`. See
 [Chain heads that hold Ready cards](../system/domains/tasks.md#chain-heads-that-hold-ready-cards-agt-5229).
 
+The task board publishes `release.pending` (AGT-5389), one per finished card
+whose missing release holds back open cards. The event names the finished card
+in `cardKey` and suggests `card.inspect` and `owner.decide`.
+`GET /api/operator/attention` adds `pendingRelease` with the waiting cards, the
+counts and `canRelease`. An operator or runner token cannot release; hand the
+item to a person with the production approval right. See
+[Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
+
 The quota distribution round service publishes `quota.reset-headroom` and
 `quota.near-limit` (AGT-5246). Both are installation-wide and suggest
 `capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly

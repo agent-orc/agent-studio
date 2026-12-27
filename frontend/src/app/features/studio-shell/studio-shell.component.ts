@@ -882,10 +882,11 @@ export class StudioShellComponent {
   }
 
   protected readonly decisionLaneSum = computed(() => {
-    const { escalatedCount, humanReviewCount } = this.r3.counts();
+    const { escalatedCount, humanReviewCount, pendingReleaseCount } = this.r3.counts();
     return sumSentence([
       { label: laneName(TaskState.Escalated), value: escalatedCount },
       { label: laneName(TaskState.HumanReview), value: humanReviewCount },
+      ...(pendingReleaseCount ? [{ label: 'Pending releases', value: pendingReleaseCount }] : []),
     ]);
   });
   readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
