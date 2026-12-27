@@ -53,11 +53,21 @@ describe('DecideListService', () => {
   it('walks to the next item that still waits', async () => {
     const [q1, q2, q3] = ['q1', 'q2', 'q3'].map(id => item(id, 'questions'));
     await load([q1, q2, q3]);
-    list.startWalk('questions');
+    list.startWalk(q1);
     list.hide(q2);
     expect(list.after('q1')).toBe('q3');
     expect(list.after('q3')).toBeNull();
     expect(list.walk()).toHaveLength(3);
+  });
+
+  it('walks the cards only the Owner may accept on their own', async () => {
+    const owner = (id: string): DecideItem => ({ ...item(id, 'accept'), ownerReason: { sentence: 'There is no proof.', selectable: true } });
+    const [o1, a1, o2] = [owner('o1'), item('a1', 'accept'), owner('o2')];
+    await load([o1, a1, o2]);
+    list.startWalk(o1);
+    expect(list.walk()).toEqual(['o1', 'o2']);
+    list.startWalk(a1);
+    expect(list.walk()).toEqual(['a1']);
   });
 
   it('shares one running read and keeps the list when a later read fails', async () => {

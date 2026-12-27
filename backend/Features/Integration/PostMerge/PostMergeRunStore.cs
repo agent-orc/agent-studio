@@ -89,8 +89,7 @@ public sealed class PostMergeRunStore
                 return cached.Evidence;
             var json = File.ReadAllText(file.FullName);
             var state = ParseState(json, projectId);
-            var receipts = state.Runs.Where(run => run.Status == "green" && run.FinishedAtUtc.HasValue && !run.HasMissingEnvelopeEvidence())
-                .Reverse().Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
+            var receipts = PostMergeGreenRunPolicy.GreenRuns(state.Runs).Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
             var window = state.PendingWindow;
             var waitingSince = window?.AdmissionReason is { Length: > 0 }
                 ? JsonSerializer.Deserialize<StoredMetadata>(json, Json)?.AdmissionWaitingSinceUtc ?? window.ObservedAtUtc
@@ -101,7 +100,8 @@ public sealed class PostMergeRunStore
             var active = state.ActiveRun is { Status: "running" } run
                 ? new PostMergeRunSummary(run.Id, run.Kind, run.Status, run.TipSha, run.StartedAtUtc, run.ExecutionHost)
                 : null;
-            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active);
+            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active)
+                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs) };
             _acceptance[projectId] = (file.LastWriteTimeUtc, file.Length, evidence);
             return evidence;
         }
@@ -598,7 +598,12 @@ public sealed class PostMergeRunStore
 }
 
 internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastReport> GreenReceipts,
-    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun);
+    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun)
+{
+    /// <summary>The green runs that left out no suite, newest first. Not part of <see cref="Version"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<TaskFullCheck> FullChecks { get; init; } = [];
+}
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
 

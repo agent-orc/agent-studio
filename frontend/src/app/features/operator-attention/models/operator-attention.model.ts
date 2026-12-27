@@ -27,6 +27,19 @@ export interface OperatorAttentionItem {
   stepCategory?: 'credential-or-login' | 'permission' | 'decision' | 'export-or-data' | 'other' | null;
   /** AGT-5389: what a missing release holds back. */
   pendingRelease?: PendingRelease | null;
+  /** AGT-5490: why a finished, integrated card waits for the Owner; only the Owner receives it. */
+  ownerAcceptance?: OwnerAcceptance | null;
+}
+
+/** One reason sentence for a card that only the Owner may accept. It grants nothing: the acceptance route decides. */
+interface OwnerAcceptance {
+  codes: string[];
+  sentence: string;
+  /** False while the card has an open question; then its row only opens the card. */
+  selectable: boolean;
+  shortVersion?: string | null;
+  /** A green full check that contains the delivery and ended after its review. */
+  laterCheck?: { sentence: string; runId: string; tipSha: string; finishedAtUtc: string; href: string } | null;
 }
 
 /** A finished card that is not released, and the cards waiting for it. The counts include cards the reader cannot see. */

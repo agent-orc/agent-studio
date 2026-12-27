@@ -192,7 +192,7 @@ export function evidenceValue<T>(evidence?: DecisionEvidence<T> | null): T | nul
 
 export function evidenceHref(link: DecisionLink): string | null {
   if (/^\/api\//.test(link.href)) return link.href;
-  if (/^\/workspace\/settings\//.test(link.href)) return '#' + link.href;
+  if (/^\/(workspace\/settings|projects)\//.test(link.href)) return '#' + link.href;
   return null;
 }
 

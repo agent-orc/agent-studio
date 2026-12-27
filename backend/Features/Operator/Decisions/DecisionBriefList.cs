@@ -35,7 +35,12 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public int Choices { get; init; }
     /// <summary>Label of the recommended choice.</summary>
     public string? Recommended { get; init; }
+    /// <summary>AGT-5490: why a finished card waits for the Owner; null outside that group.</summary>
+    public DecisionBriefOwnerReason? OwnerReason { get; init; }
 }
+
+/// <param name="CheckHref">The page of a later green full check that contains the delivery, or null.</param>
+internal sealed record DecisionBriefOwnerReason(string Sentence, bool Selectable, string? CheckHref);
 
 internal sealed record DecisionBriefCounts(int Questions, int Accept, int Stuck);
 
@@ -54,6 +59,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     /// <summary>The answer shortens its titles and texts together until it fits; the detail has the full text.</summary>
     internal const int MaxBytes = 58_000;
     private const int TitleLimit = 120;
+    /// <summary>The fixed owner sentences stay whole; only a quoted finding gets shorter.</summary>
+    private const int OwnerSentenceMinimum = 100;
     private static readonly (int Text, int Title)[] Limits =
         [(DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
     // The body is JSON for a script, never markup, so quotes and accents stay one character.
@@ -100,6 +107,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                     Title = DecisionShortText.Cut(item.Title, title),
                     ShortText = DecisionShortText.Cut(item.ShortText, text),
                     Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
+                    OwnerReason = item.OwnerReason is { } reason
+                        ? reason with { Sentence = DecisionShortText.Cut(reason.Sentence, Math.Max(text, OwnerSentenceMinimum)) } : null,
                     WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
                 }).ToArray(), unread), Wire);
             if (answer.Length <= MaxBytes) break;
@@ -127,8 +136,10 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
             Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
-            card is null ? DecisionShortText.Of(item.Reason, item.Title) : DecisionShortText.Of(card), item.ObservedAt)
+            card is null ? DecisionShortText.Of(item.Reason, item.Title)
+                : item.OwnerAcceptance?.ShortVersion ?? DecisionShortText.Of(card), item.ObservedAt)
         {
+            OwnerReason = item.OwnerAcceptance is { } owner ? new(owner.Sentence, owner.Selectable, owner.LaterCheck?.Href) : null,
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
             CardKey = item.CardKey,

@@ -45,7 +45,9 @@ Both watch modes use a local lock and the server's watcher lease. See the
 Card writes take the attention lease and send `If-Match` as described below.
 `studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
 card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
-before requesting completion. Red, missing or disputed evidence, decision
+before requesting completion. The projection carries the answer of the server as
+`acceptanceHint`; see
+[Acceptance hint](../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490). Red, missing or disputed evidence, decision
 cards and open decisions return `accept-refused` with exit 7. A missing card
 returns exit 5. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
@@ -229,6 +231,11 @@ in `cardKey` and suggests `card.inspect` and `owner.decide`.
 counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
+
+For the Owner, `GET /api/operator/attention` adds `ownerAcceptance` to a
+`human-review.ready` item whose integrated delivery only the Owner may accept
+(AGT-5490). Tokens and operator sessions do not receive it. See
+[Acceptance hint and the Owner's group](../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490).
 
 Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
 dated team rights end within three days. It is installation-wide, suggests
@@ -571,6 +578,7 @@ for the Owner, the open team decisions. Notices are not part of it.
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
 | `shortText` | At most 280 characters without Markdown, commit hashes, run IDs or lane codes: the first two sentences of the card or document summary, or the title when there is no summary. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
+| `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts

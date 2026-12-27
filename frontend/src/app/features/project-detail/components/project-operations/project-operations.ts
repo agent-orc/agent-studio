@@ -4,7 +4,7 @@ import { historyRunStateTone } from '../../state/deploy-status-tone';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, type WritableSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, output, signal, type WritableSignal } from '@angular/core';
 import { take } from 'rxjs';
 import { hostStateLabel, hostStateTone, metric, ratio, type IntegrationConflictReservation, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
 import { OperationsTrendComponent } from '../operations-trend/operations-trend';
@@ -19,6 +19,12 @@ interface AfterMergeRun {
   tipSha: string;
   startedAtUtc: string;
   executionHost: string | null;
+}
+
+/** The run of `#/projects/{project}/deploy?view=operations&afterMergeRun={id}`. */
+function runInAddress(): string | null {
+  const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+  return params.get('view') === 'operations' ? params.get('afterMergeRun') : null;
 }
 
 @Component({
@@ -65,7 +71,21 @@ export class ProjectOperationsComponent {
   readonly hostStateTone = hostStateTone;
   readonly projectSlug = computed(() => studioProjectSlug(this.projectName()));
 
-  @HostListener('window:hashchange') onHashChange(): void { this.applyIncidentWindow(); }
+  /** AGT-5490: the after-merge run a link names; its row is marked and scrolled into view. */
+  protected readonly linkedRun = signal(runInAddress());
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  @HostListener('window:hashchange') onHashChange(): void {
+    this.applyIncidentWindow();
+    this.linkedRun.set(runInAddress());
+    this.showLinkedRun();
+  }
+
+  private showLinkedRun(): void {
+    if (this.linkedRun()) afterNextRender(() => this.host.nativeElement.querySelector('tr[aria-current]')
+      ?.scrollIntoView({ block: 'center' }), { injector: this.injector });
+  }
 
   private applyIncidentWindow(): void {
     const query = window.location.hash.split('?')[1] ?? '';
@@ -102,7 +122,11 @@ export class ProjectOperationsComponent {
     this.afterMergeRuns.set([]);
     this.afterMergeError.set(false);
     this.http.get<AfterMergeRun[]>(`/api/projects/${encodeURIComponent(project)}/post-merge-runs`).pipe(take(1)).subscribe({
-      next: runs => { if (generation === this.readGeneration) this.afterMergeRuns.set(runs); },
+      next: runs => {
+        if (generation !== this.readGeneration) return;
+        this.afterMergeRuns.set(runs);
+        this.showLinkedRun();
+      },
       error: () => { if (generation === this.readGeneration) this.afterMergeError.set(true); },
     });
     ++this.logGeneration;

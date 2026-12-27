@@ -72,6 +72,23 @@ describe('ProjectOperationsComponent', () => {
     expect(host.textContent).toContain('inventory HTTP');
   });
 
+  it('marks the after-merge run a link names (AGT-5490)', async () => {
+    const address = window.location.href;
+    window.history.replaceState(null, '', '#/projects/demo/deploy?view=operations&afterMergeRun=run-2');
+    try {
+      const fixture = TestBed.createComponent(ProjectOperationsComponent);
+      fixture.componentRef.setInput('projectName', 'demo');
+      fixture.detectChanges();
+      const run = (id: string) => ({ id, kind: 'window', status: 'green', tipSha: 'a'.repeat(40), startedAtUtc: '2026-10-20T00:00:00Z', executionHost: null });
+      TestBed.inject(HttpTestingController).expectOne('/api/projects/demo/post-merge-runs').flush([run('run-3'), run('run-2')]);
+      fixture.detectChanges();
+      const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="after-merge-runs"] tbody tr')];
+      expect(rows.map(row => row.getAttribute('aria-current'))).toEqual([null, 'true']);
+    } finally {
+      window.history.replaceState(null, '', address);
+    }
+  });
+
   it('shows the overdue post-merge window with its admission reason', async () => {
     const fixture = TestBed.createComponent(ProjectOperationsComponent);
     fixture.componentRef.setInput('projectName', 'demo');

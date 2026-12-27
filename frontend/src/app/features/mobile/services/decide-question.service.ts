@@ -12,7 +12,7 @@ import {
 } from '../../operator-attention';
 import type { DecideItem } from '../models/decide-item';
 import {
-  OWN_INSTRUCTION, approvalQuestion, detailQuestion, recordQuestion, type DecideQuestion, type DecideRecord, type DecideReply,
+  OWN_INSTRUCTION, approvalQuestion, deliveryAcceptance, detailQuestion, recordQuestion, type DecideQuestion, type DecideRecord, type DecideReply,
 } from '../models/decide-question';
 
 /** What the server made of an answer. */
@@ -140,7 +140,7 @@ export class DecideQuestionService {
   private async review(question: DecideQuestion, reply: DecideReply, key: string): Promise<void> {
     const detail = question.detail!;
     const sendBack = reply.optionIds[0] === 'send-back';
-    const receipt = await firstValueFrom(this.deliveries.submit(detail, sendBack ? 'send-back' : 'accept', {
+    const receipt = await firstValueFrom(this.deliveries.submit(detail, sendBack ? 'send-back' : deliveryAcceptance(question.item, detail) ?? 'accept', {
       occurrenceId: detail.occurrenceId, revision: detail.revision, idempotencyKey: key,
       reason: this.reason(question, reply), ...(sendBack ? { instruction: reply.instruction } : {}),
     }));
@@ -182,7 +182,7 @@ export class DecideQuestionService {
     const advice = question.detail ? evidenceValue(question.detail.recommendation) : null;
     const followed = reply.optionIds.length === 1 && advice?.optionId === reply.optionIds[0];
     return followed ? ('Followed the recommendation. ' + (evidenceValue(advice!.reason) ?? '')).trim().slice(0, 4000)
-      : 'Chosen in the phone view.';
+      : ['Chosen in the phone view.', question.item.ownerReason?.sentence].filter(Boolean).join(' ');
   }
 
   private changed(question: DecideQuestion, error: unknown): boolean {

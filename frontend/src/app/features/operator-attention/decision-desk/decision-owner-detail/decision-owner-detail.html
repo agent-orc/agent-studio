@@ -1,0 +1,33 @@
+@if (detail.error()) {
+  <p role="status">The delivery could not be read. <button type="button" class="btn" (click)="detail.reload()">Try again</button></p>
+} @else if (!detail.hasValue()) {
+  <p role="status">Loading the delivery…</p>
+} @else {
+  <section aria-label="Result" data-testid="owner-detail-result">
+    <h4>Result</h4>
+    @if (text(); as text) { <p>{{ text }}</p> }
+    @if (files().length) {
+      <ul>
+        @for (file of files(); track file.href) { <li><a [href]="file.href" target="_blank" rel="noopener">{{ file.name }}</a></li> }
+      </ul>
+    }
+    @if (more() > 0) { <p class="muted">The card shows {{ more() }} more result files.</p> }
+    @if (!text() && !files().length && !pictures().length) { <p>No result is recorded for this delivery.</p> }
+  </section>
+  @if (pictures().length) {
+    <section aria-label="Pictures" data-testid="owner-detail-pictures">
+      <h4>Pictures</h4>
+      <div class="pictures">
+        @for (picture of pictures(); track picture.href) {
+          <a [href]="picture.href" target="_blank" rel="noopener"><img [src]="picture.href" [alt]="picture.name" loading="lazy" /></a>
+        }
+      </div>
+    </section>
+  }
+  <section aria-label="Finding" data-testid="owner-detail-finding">
+    <h4>Finding</h4>
+    @for (finding of findings(); track finding) { <p class="finding">{{ finding }}</p> }
+    @empty { <p>The server lists no finding for this delivery now.</p> }
+    @if (report(); as report) { <a [href]="report.href" target="_blank" rel="noopener">{{ report.label }}</a> }
+  </section>
+}

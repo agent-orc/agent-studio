@@ -27,6 +27,9 @@ internal static partial class DecisionShortText
             ? sentences : Cut(Plain(fallback), Limit);
     }
 
+    /// <summary>The first sentence of the text; empty when no text remains.</summary>
+    internal static string FirstSentence(string? text, int limit) => Cut(Sentences(Plain(text), 1), limit);
+
     /// <summary>The text on one line, without markup and machine identifiers.</summary>
     internal static string Plain(string? text)
     {

@@ -11,24 +11,28 @@
           <p>{{ failure.message }}</p>
         </article>
       }
-      @if (items().length > 0) {
-        <article class="m-card m-card--accent">
+      @for (section of sections(); track section.title; let first = $first) {
+        @if (section.title) { <h2 class="decide-section" data-testid="decide-section">{{ section.title }} · {{ section.items.length }}</h2> }
+        <article class="m-card" [class.m-card--accent]="first">
           <h2>Go through them one by one</h2>
-          <p class="m-meta" data-testid="decide-effort">{{ effort() }}</p>
-          <button type="button" class="btn btn--primary" data-testid="decide-start" (click)="start()">Start</button>
+          <p class="m-meta" data-testid="decide-effort">{{ effort(section) }}</p>
+          <button type="button" class="btn" [class.btn--primary]="first" data-testid="decide-start" (click)="start(section)">Start</button>
         </article>
-      }
-      @for (item of items(); track item.occurrenceId) {
-        <article class="m-card decide-item" data-testid="decide-item">
-          <p class="m-meta">{{ meta(item) }}</p>
-          <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
-          @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
-          @if (item.recommended; as recommended) {
-            <p class="m-hint">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Recommended: {{ recommended }}
-            </p>
-          }
-        </article>
+        @for (item of section.items; track item.occurrenceId) {
+          <article class="m-card decide-item" data-testid="decide-item">
+            <p class="m-meta">{{ meta(item) }}</p>
+            <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
+            @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
+            @if (item.ownerReason; as reason) {
+              <p data-testid="decide-owner-reason">{{ reason.sentence }}@if (reason.checkHref) { {{ checkText }} }</p>
+            }
+            @if (item.recommended; as recommended) {
+              <p class="m-hint">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Recommended: {{ recommended }}
+              </p>
+            }
+          </article>
+        }
       } @empty {
         <app-mobile-state kind="empty" [message]="labels().empty" />
       }

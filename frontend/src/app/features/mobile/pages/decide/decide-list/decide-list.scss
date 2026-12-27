@@ -5,6 +5,13 @@
   flex-direction: column;
 }
 
+.decide-section {
+  margin-block-start: var(--studio-spacing-2);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-card);
+  font-variant-numeric: tabular-nums;
+}
+
 // The title is the link; its hit area covers the whole card.
 .decide-item {
   position: relative;

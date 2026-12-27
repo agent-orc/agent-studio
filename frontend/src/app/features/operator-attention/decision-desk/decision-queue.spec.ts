@@ -16,4 +16,9 @@ describe('decision queue', () => {
     expect(queue.find(row => row.item.cardKey === 'AGT-2')?.spec.key).toBe('concept-review');
     expect(decisionBatchCandidates(queue).map(candidate => candidate.jobId)).toEqual(['AGT-1']);
   });
+
+  it('keeps a card that only the Owner may accept out of the routine group answer (AGT-5490)', () => {
+    const owner = { ...review('AGT-3'), ownerAcceptance: { codes: ['evidence-red'], sentence: 'Develop was red.', selectable: true } };
+    expect(decisionBatchCandidates(decisionQueue([review('AGT-1'), owner])).map(candidate => candidate.jobId)).toEqual(['AGT-1']);
+  });
 });

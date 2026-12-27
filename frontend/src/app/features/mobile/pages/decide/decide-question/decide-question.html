@@ -18,6 +18,12 @@
         @if (notice(); as notice) { <p class="m-card m-card--warning" role="alert" data-testid="decide-notice">{{ notice }}</p> }
         <h1 #heading class="m-question" tabindex="-1" data-testid="decide-title">{{ question.title }}</h1>
         @if (question.text) { <p data-testid="decide-text">{{ question.text }}</p> }
+        @if (question.item.ownerReason; as reason) {
+          <p data-testid="decide-owner-reason">{{ reason.sentence }}</p>
+          @if (reason.checkHref) {
+            <p data-testid="decide-owner-check">{{ checkText }} <a [href]="'#' + reason.checkHref">Open the check</a></p>
+          }
+        }
         @if (question.undo) { <p class="decide-undo" data-testid="decide-can-undo">{{ question.undo }}</p> }
         @if (question.agentWords; as words) {
           <div class="decide-agent" data-testid="decide-agent-words">
@@ -27,7 +33,7 @@
           </div>
         }
         <p class="m-meta" data-testid="decide-meta">{{ meta() }}</p>
-        @if (question.kind === 'delivery') { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
+        @if (question.kind === 'delivery' || question.item.ownerReason) { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
         @if (blocked(); as blocked) { <p class="m-card m-card--warning" data-testid="decide-blocked">{{ blocked }}</p> }
         @if (question.options.length > 0) {
           <div class="decide-options" [attr.role]="question.multiple ? 'group' : 'radiogroup'" aria-label="Your answer" appRovingFocus>

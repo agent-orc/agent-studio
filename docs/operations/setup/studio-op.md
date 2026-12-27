@@ -864,7 +864,9 @@ the control plane audit before the lease changes.
 
 `studio-op accept` runs the OA-D5 check on the card and its fresh review
 projection. For an existing card, `accept-refused` returns exit 7 and lists
-every refusal reason. A missing card returns exit 5.
+every refusal reason. A missing card returns exit 5. The CLI uses the
+`acceptanceHint` of the projection. For a server that does not send it, the CLI
+applies the same rule to the card and the projection.
 
 | Reason | When |
 |---|---|
