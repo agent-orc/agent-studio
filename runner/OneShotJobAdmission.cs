@@ -150,7 +150,7 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                 reservedAdmission: admission);
             var parsed = request.Cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, request.Model, request.ClaudeMaxOutputTokens != null)
-                : RemoteProjectChatRunner.ParseCodex(process, request.Model);
+                : RemoteProjectChatRunner.ParseCodex(process, request.Model, lastMessageOnly: true);
             var text = parsed.ReplyText;
             var tooLarge = Encoding.UTF8.GetByteCount(text ?? string.Empty) > request.MaxOutputBytes;
             var usage = parsed.TokenUsage;
@@ -193,7 +193,8 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         => request.Cli == "claude"
             ? RemoteProjectChatRunner.ParseClaude(process, request.Model,
                 boundedOutput: evidenceOnly, requireMeter: evidenceOnly)
-            : RemoteProjectChatRunner.ParseCodex(process, request.Model, requireMeter: evidenceOnly);
+            : RemoteProjectChatRunner.ParseCodex(process, request.Model, requireMeter: evidenceOnly,
+                lastMessageOnly: true);
 
     internal async Task<ProcessResult> RunBoundedTurnAsync(OneShotJobRequest request, string directory,
         CancellationToken ct, bool readOnlyTools = false, bool teamMemberIsolation = false,
