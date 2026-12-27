@@ -12,6 +12,8 @@ header, .people-bar {
   gap: var(--studio-spacing-3);
 }
 header { padding-bottom: var(--studio-spacing-3); }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-1) var(--studio-spacing-3); min-width: 0; }
+.rights { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); font-variant-numeric: tabular-nums; }
 .page-choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
 .page-choice select { @include studio.form-control; }
 h1 {
@@ -31,3 +33,7 @@ p { margin: 0; color: var(--studio-text-muted); font-size: var(--studio-font-siz
 .history h2 { @include team.section-heading; }
 .history ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding-inline-start: var(--studio-spacing-4); }
 .notice, .overview-content { margin-top: var(--studio-spacing-2); }
+
+@media (width < 700px) {
+  .rights .btn { min-height: var(--studio-target-coarse-min); }
+}

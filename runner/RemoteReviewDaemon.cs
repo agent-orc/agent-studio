@@ -116,7 +116,7 @@ public sealed class RemoteReviewDaemon
         idleWatchdog.RecordActiveSlots(persistedAtStartup.Count(slot =>
             ReviewRestartGuardPolicy.IsBusyPhase(slot.Phase)));
         var connectivity = new TaskServerConnectivityMonitor(_log);
-        var telemetry = new HostTelemetrySampler(_options);
+        var telemetry = new HostTelemetrySampler(_options, log: _log);
         var planeBudgetProbe = _planeBudgetProbe ?? new ReviewPlaneBudgetProbe();
         HostTelemetrySample? latestTelemetry = null;
         var nextSlotHygieneLog = DateTime.MinValue;

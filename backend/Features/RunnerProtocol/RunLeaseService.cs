@@ -23,6 +23,24 @@ public sealed class RunLeaseService
     internal SemaphoreSlim LocalStopGate(string taskKey)
         => _localStopGates.GetOrAdd(taskKey, static _ => new SemaphoreSlim(1, 1));
 
+    // The result upload each lease is in, for the card. A restart forgets it
+    // and the next package states it again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskResultUpload> _resultUploads =
+        new(StringComparer.Ordinal);
+
+    internal void RecordResultUpload(string? leaseId, int sent, int total)
+    {
+        if (Blank(leaseId) || total <= 0) return;
+        _resultUploads[leaseId!] = new TaskResultUpload(Math.Clamp(sent, 0, total), total);
+    }
+
+    internal void EndResultUpload(string? leaseId)
+    {
+        if (!Blank(leaseId)) _resultUploads.TryRemove(leaseId!, out _);
+    }
+
+    internal TaskResultUpload? ResultUpload(string leaseId) => _resultUploads.GetValueOrDefault(leaseId);
+
     private readonly AttemptAuthorityService _authority;
     private readonly Func<DateTime> _utcNow;
     private readonly IntegrationConflictOwnership? _conflicts;
@@ -190,6 +208,7 @@ public sealed class RunLeaseService
         var result = _authority.ReleaseRun(reference, request.RunnerId, request.LeaseId,
             expectedTaskKey: request.TaskKey, beforeActiveRelease: beforeActiveRelease);
         var mapped = MapMutation(result, "Released");
+        if (result.Accepted) EndResultUpload(request.LeaseId);
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
 

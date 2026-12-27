@@ -155,6 +155,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/runners/{}/review-claims", Monolith.RunnerScope),
         new("GET", "/api/v1/runs/{}/artifacts", Monolith.RunnerScope),
         new("POST", "/api/v1/runs/{}/artifacts", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
+        new("POST", "/api/v1/runs/{}/artifacts/package", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("GET", "/api/v1/runs/{}/artifact-chunks/{}", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("POST", "/api/v1/runs/{}/artifact-chunks", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("POST", "/api/v1/runs/{}/artifact-chunks/complete", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),

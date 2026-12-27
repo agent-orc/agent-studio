@@ -1,7 +1,7 @@
 import '@angular/compiler';
 import { describe, expect, it } from 'vitest';
 import type { TaskInfo } from '../../../../models/task.model';
-import { buildExecutionBadge } from './task-card-view-model';
+import { buildCompactReason, buildExecutionBadge } from './task-card-view-model';
 
 function job(overrides: Partial<TaskInfo> = {}): TaskInfo {
   return {
@@ -62,5 +62,24 @@ describe('buildExecutionBadge run liveness', () => {
         nextSteps: [{ stepId: 'core', displayName: 'Agent execution' }],
       },
     }))).toEqual({ label: 'Failed (1)', tone: 'failed' });
+  });
+});
+
+describe('buildCompactReason during a result upload', () => {
+  it('counts the sent files instead of naming a plain run', () => {
+    const uploading = job({
+      execution: null,
+      executionLocation: {
+        state: 'remote-running',
+        executionKind: 'remote',
+        connectionState: 'connected',
+        leaseState: 'active',
+        trustReason: 'lease',
+        resultUpload: { sent: 120, total: 397 },
+      },
+    });
+
+    expect(buildCompactReason(uploading, null, true)?.label).toBe('Sending results: 120 of 397 files');
+    expect(buildCompactReason(job(), null, true)?.label).toBe('Running');
   });
 });
