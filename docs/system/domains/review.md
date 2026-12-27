@@ -2433,6 +2433,18 @@ card with `gate-environment-exhausted` and the outage start. The existing
 transport escalation recovery continues to apply to those cards and to
 failures routed when no outage was open.
 
+AGT-5438: after the host answers, the sweep can refuse the replay of a waiting
+card. `GateEnvironmentRetryPolicy.RefusalKind` splits the refusal codes.
+`acceptance-integration-in-flight`, `gate-host-quarantined` and
+`review-admission-pending` can change: the route stays `WaitForGateHost`, and
+the detail reads "Waiting for the gate host to answer. Last retry refused: ...".
+Every other code, an unknown one included, is final. The sweep then replaces
+the receipt once by route `ParkExhausted` with reason
+`transport-gate-retry-spent` and the detail "The integration check cannot be
+repeated: ...", and the delivery chain escalates the card with that reason.
+With `GateEnvironmentRetry:Enabled = false` the sweep still runs to end these
+waits (code `gate-environment-retry-disabled`), but it replays nothing.
+
 A transport failure is a gate environment failure on every gate path
 (AGT-3792 follow-up). `RemoteBuildTestGateRunner` types an exhausted transport
 answer as `Environment`; the per-card merge gate and the pre-main full suite
