@@ -29,6 +29,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
 | One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
+| Name the loss a card should reduce, or remove it | `studio-op improvement <card> --loss <key> --target <minutes>`, `studio-op improvement <card> --clear` (operation `card.improvement`, [improvements](improvements.md#improvement-of-a-card)) |
 | Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
 | Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
 | Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
@@ -491,7 +492,9 @@ key or its `id`.
 `GET /api/operator/attention` returns the current visible occurrences in
 `items`, their total in `count`, and the subtotals in `decisionCount` and
 `noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
-`canDismiss` flag. The Studio header also reads Dossier gates, backup state
+`canDismiss` flag. `reason` is the stored reason. `plainReason` is the same
+reason for a person who does not know the code, see
+[Plain reasons](#plain-reasons). The Studio header also reads Dossier gates, backup state
 and credential inventory. A project delivery preflight outage appears as one
 project-scoped `progress.idle-with-ready` notice after 15 continuous minutes
 with a Ready card and failed cached preflights on all eligible coding hosts.
@@ -529,6 +532,29 @@ A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
 clears the occurrence after connectivity is restored.
+
+### Plain reasons
+
+`plainReason` stands beside `reason` in the attention list, beside `whyNow` and
+`delivery.stop.reason` in the detail, beside `reason` in the acceptance
+readiness report, and on escalated and waiting board cards. The stored text
+never changes. The Studio pages show `plainReason` and open the stored text
+under "Technical details".
+
+- A known blocker code, stop code or fixed Studio message becomes one or two
+  sentences: what happened and what an agent or a person can do. All sentences
+  are in `backend/Features/Operator/Decisions/PlainReasonCatalog.cs`. A new code
+  needs an entry there; `PlainReasonCatalogTests` fails without it.
+- An unknown code reads "The agent could not continue and named the reason:"
+  with the code as words.
+- Any other text loses its Markdown marks, file paths, run and review IDs,
+  commit hashes and a leading `[category]`. It ends after the second sentence
+  and has at most 240 characters. It is not translated.
+- When nothing is left, the text is "No reason was given."
+- A `human-review.ready` item shows its card instead: the short version, or
+  the first sentence of the summary, or the title. The limit of 240 characters
+  does not apply. If something is missing for the acceptance, one more sentence
+  of at most 120 characters names it.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -569,7 +595,7 @@ for the Owner, the open team decisions. Notices are not part of it.
 | --- | --- |
 | `group` | `accept` is finished work in Human Review, `stuck` is an escalated card, and `questions` is everything else. |
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
-| `shortText` | At most 280 characters without Markdown, commit hashes, run IDs or lane codes: the first two sentences of the card or document summary, or the title when there is no summary. |
+| `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
@@ -631,6 +657,27 @@ lists only goals of projects the person can read. It starts no Git process.
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
+With `?view=work` the same address adds what the tab Work of the Team page
+shows. Every other value of `view` gives the answer above.
+
+| Field with `view=work` | Meaning |
+| --- | --- |
+| `today` | Sessions that finished since midnight in the time zone of the workspace, also failed ones. |
+| `proposalsOpen` | Proposals and decision requests of the members that wait for a decision, in projects the person can read. |
+| `week` | `used` and `limit`: the tokens of the whole team in the current week. |
+| `next` | At most eight sessions: the running ones (`running` is true, `at` is the start), then the planned ones of the next seven days by time. A planned time in the past waits for a free place. `member` is the instance id, `target` the title of the goal or the name of the member's project. |
+| `next[].kind` | `goal-check`, `weekly-look`, `regular-look` (another rhythm than a week, or a time the member chose), `second-try` (it was due and could not start, or its first answer was refused) or `asked` (by a person). |
+| `goals[].lead`, `goals[].contributors` | Each has a `name`. Limits have none of the goal fields. |
+| `goals[].due`, `goals[].stepList` | Target date, and the steps by date with `title`, `due` and `state` (`planned`, `overdue`, `reached` or `missed`). The next step is `next`, or `waitsFor` while the goal waits. |
+| `goals[].lastReport` | `at`, `by` and `text` of the last report of the lead, one sentence of at most 240 characters. |
+| `activity[].result` | `waits-for-you`, `accepted`, `rejected`, `nothing-to-do` or `failed`: what became of the proposals of that session. |
+| `activity[].reason`, `activity[].nextTryAt` | Only for `failed`. The reason as a sentence, and the time of the next session about the same subject. `nextTryAt` is absent after a later session succeeded and while the member does not work. |
+| `activity[].target.id` | For a document: its id in the address of its page. |
+
+With this view a session that started and failed is part of `activity`; one that
+never started is not. The answer stays below 60 KB with 30 members and 20 goals
+of 20 steps each.
+
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
 with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
@@ -663,7 +710,8 @@ after route authorization. Installation-wide attention requires workspace
 scope. Dossiers use the Workbench fingerprint when available. A configured
 wiki branch must already have a published or cached source.
 
-The response includes the owning surface, requester, reason for attention,
+The response includes the owning surface, requester, reason for attention
+(`whyNow`, with `plainReason` as in the attention list),
 waiting work, no-answer outcome and time, available options, recommendation
 and its provenance, permitted actions, and any recorded choice. Evidence
 values use `known`, `unavailable`, or `inapplicable`. A known empty list is
@@ -889,8 +937,13 @@ scope and `workspace.operate`. It accepts `untilUtc`, a future timestamp no
 more than two hours away, and returns 200 with `gateBusy`. An invalid expiry
 returns 400 with `invalid-integration-switch-window`. The outgoing coordinator
 holds speculative admission until the requested expiry or its replacement.
-Repeating the call may extend the hold. The networked deploy polls while
-`gateBusy` is true and rechecks the read-only preflight before switching.
+Repeating the call may extend the hold and never shortens it. `{"open": true}`
+without `untilUtc` ends the hold at once and also returns `gateBusy`; both
+fields together return the same 400. A coordinator from before this field
+answers it with that 400, and its hold ends at the expiry. The networked deploy
+polls while `gateBusy` is true and rechecks the read-only preflight before
+switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
+for 15 minutes at a time while it waits, and opens it at every exit.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

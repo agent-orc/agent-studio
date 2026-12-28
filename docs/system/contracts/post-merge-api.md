@@ -26,7 +26,7 @@ Use the returned stable `projectId` as `{project}`.
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
 | `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. |
-| `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
+| `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
 | `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. A coding instance without current custody receives `409`. |
@@ -70,6 +70,61 @@ releases the grant and defers execution to a later claim with execution
 permission. Older stored grants without `placementOnly` load with their
 original execution permissions.
 
+## Dedicated host and load limit
+
+Two options of the coding role belong to one host (AGT-5583). They are read at
+start.
+
+- `RUNNER_POST_MERGE_MAX_LOAD_PER_CORE` or `--post-merge-max-load-per-core`
+  is the load per core up to which a check starts on this host. It accepts 0.1
+  to 4.0 and defaults to 0.5. The runner refuses to start with another value.
+  The host sends the limit as `maxLoadPerCore`, and Studio admits execution
+  against it. The coding claim gate (`RUNNER_CLAIM_MAX_LOAD_PER_CORE`) closed by
+  load also holds a window, except on a host whose limit is above both 0.5 and
+  the gate's threshold. A gate closed by memory always holds it. The coverage
+  run keeps its own limit, `COVERAGE_RUN_MAX_LOAD_PER_CORE`.
+- `RUNNER_POST_MERGE_DEDICATED` or `--post-merge-dedicated` sets the host aside
+  for the check. It defaults to off. `1` or `true` turns it on, and the flag also
+  works without a value. The host sends `dedicated: true` and reserves no coding
+  slot while its window waits. The window keeps its place in the poll order.
+
+Example environment of a dedicated host:
+
+```bash
+RUNNER_ROLE=coding
+RUNNER_POST_MERGE_DEDICATED=true
+RUNNER_POST_MERGE_MAX_LOAD_PER_CORE=1.5
+```
+
+Studio stores the time of each admissible claim with `dedicated: true` per
+project. A grant renewal by that host counts as a request too. For five
+minutes after the last request
+(`PostMergeSchedulingPolicy.DedicatedRequestLifetime`) only dedicated hosts
+receive this project's window. Another host's claim receives `204` with the
+refusal `window waits for dedicated host <host>`, and that host releases any
+coding slots it reserved. Placement does not queue the window on a gate in this
+time; a queued gate subject is withdrawn at the next placement, and tests that
+already run on a gate finish. After the five minutes other hosts and gates can
+take the window again.
+
+A host that recovers its own active run is not refused. A host without a
+reference envelope cannot execute, so its `dedicated` flag has no effect. When
+a host claims without the flag, its earlier request ends at once.
+
+`pendingWindow.admissionReason` in the project state names what the window
+waits for:
+
+| Waits for | Example |
+|---|---|
+| Dedicated host | `window waits for dedicated host heavy-host`, followed by `: run of PROJ-003 active` while that host runs another project |
+| Load | `load/core 1.65, above the limit of 1.50` |
+| Memory | the memory admission detail |
+| Slot | `coding slots 5/5 in use, no free coding slot` or the coding share reason |
+
+The dedicated host's own reason replaces the general one, because it names the
+condition on the host that will run the check. `pendingWindow.hostId` names the
+coding host that reported the window, and is null in older records.
+
 ## Window updates and run history
 
 Coding calls to the routes below require the current grant and both headers.
@@ -86,7 +141,7 @@ the coding role's claim protocol for scheduled execution.
 
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
-| `POST /{project}/window` | `runner.completion` | `{tipSha, openedAtUtc, observedAtUtc, windowMinutes, admissionReason, ownerRunId?}`. The opening time and admission reason can be null. `ownerRunId` optionally identifies the live checkout owner and allows a progress observation on the active run’s exact tip. Older observations omit it. `204` records the observation, `400` rejects invalid values. |
+| `POST /{project}/window` | `runner.completion` | `{tipSha, openedAtUtc, observedAtUtc, windowMinutes, admissionReason, ownerRunId?}`. The opening time and admission reason can be null. `ownerRunId` optionally identifies the live checkout owner and allows a progress observation on the active run’s exact tip. Older observations omit it. Studio sets `hostId` on the stored observation from the grant and ignores a sent value. `204` records the observation, `400` rejects invalid values. |
 | `POST /{project}/placement?kind=window` | `runner.completion` | Same observation body. `kind` is `window` by default or `nightly`. `200` returns `{executor, reason, subjectId}`. The executor is `gate` for a queued or existing gate subject, `run` for coding fallback, or `closed` for a closed obligation. The subject ID is set for gate placement. Invalid tip or kind returns `400`. |
 | `POST /{project}/close-window` | `runner.completion` | `{tipSha, closedAtUtc, reason}`. `204` closes the matching pending tip. A stale tip or invalid reason returns `409`. |
 | `POST /{project}/escalation-check` | `runner.completion` | No body. `204` acknowledges the overdue-window check. |
@@ -142,6 +197,24 @@ historical stop recovery.
 `inconclusiveReason` value `Run had no reference envelope.` when it is the
 recorded reason. A planning tick clears a stored stop whose supporting
 incidents have only this evidence, so the tip can be measured again.
+
+`GET /api/develop-states` returns `lastRed` for each project. It is an object
+while `lineStop` is set and the project has a run with status `red`, and null
+otherwise. It describes the latest such run:
+
+| Field | Value |
+|---|---|
+| `runId` | ID of the run. |
+| `tipSha` | Full commit the run measured. |
+| `finishedAtUtc` | End of the run, or null when the receipt has none. |
+| `failedCommands` | Commands whose verdict has an exit code other than 0, in verdict order, at most three. |
+| `failedCommandCount` | Number of all such commands, also above three. |
+
+A run reported as `inconclusive`, including one without a reference envelope,
+is never `lastRed`. The field is informational and changes no stop or release
+rule. The live state panel shows the first failed command, the run time and
+the commit. Servers before AGT-5562 omit the field, and the panel then shows
+only the label and the effect on releases.
 
 ## Missed-fault reason
 
@@ -203,7 +276,7 @@ share and memory admission continue to apply.
 The coding share, the slot ceiling and the claim's `occupiedSlots` count the
 same slots that the reservation holds: the coding slots of the reserving
 runner (AGT-5344). Slots of other runners, reviews and gates on the same
-machine do not count toward them; the load limit of 0.50 per core and memory
+machine do not count toward them; the host's load limit (0.50 per core by default) and memory
 admission still measure the whole machine. A window waits for one or more of
 these conditions, each named with its value and limit:
 
@@ -214,6 +287,8 @@ these conditions, each named with its value and limit:
 
 The runner logs `post-merge waiting: <condition>` and records the condition as
 the window's admission reason.
+A [dedicated host](#dedicated-host-and-load-limit) makes no reservation, so the
+rest of this section applies to the other hosts.
 While the reservation holds coding slots, the coding runner reports the claim
 hold `post-merge-reservation` (AGT-5237) with the reason
 `Due post-merge window has reserved coding capacity, waiting for: <condition>.`

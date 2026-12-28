@@ -52,6 +52,7 @@ public static class TaskDetailResources
             {
                 TouchForecast = forecasts.Read(task.ProjectName, task.TaskKey),
                 WaitingReason = presentation.WaitingReason,
+                PlainReason = presentation.PlainReason,
                 TransitiveWaiters = presentation.TransitiveWaiters,
                 BriefCheck = task.BriefCheck,
                 Exclusive = task.Exclusive,
@@ -359,6 +360,8 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
 {
     public AgentStudio.Shared.TouchForecastV1? TouchForecast { get; init; }
     public string? WaitingReason { get; init; }
+    /// <summary>AGT-5405: the reason line for a person who does not know the code; <c>parkedBlocker.reason</c> has the stored text.</summary>
+    public string? PlainReason { get; init; }
     public TransitiveWaitersStatus? TransitiveWaiters { get; init; }
     /// <summary>AGT-4727: the card's brief check, with its findings.</summary>
     public BriefCheckRecord? BriefCheck { get; init; }

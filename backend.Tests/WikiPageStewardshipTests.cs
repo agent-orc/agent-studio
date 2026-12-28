@@ -154,6 +154,8 @@ public sealed class WikiPageStewardshipTests : IDisposable
             ["contributors"] = new JsonArray("historian", "historian", "quality-lead"),
         });
         WriteFile("concepts/idea.md", "# Idea\n");
+        WriteFile("goal-page/index.html", "<html><head><title>Goal page</title></head><body></body></html>");
+        WriteFile("goal-page/workbench.json", """{ "entrypoint": "index.html", "kind": "goal" }""");
         WriteFile("board-plan/index.html", "<html><head><title>Board plan</title></head><body></body></html>");
         WriteFile("board-plan/workbench.json", """
             { "entrypoint": "index.html", "kind": "story", "owner": "product-manager", "contributors": ["design-lead"] }
@@ -180,6 +182,8 @@ public sealed class WikiPageStewardshipTests : IDisposable
         Assert.Equal(("story", WikiStewardshipSources.Dossier), (dossier.Kind, dossier.KindSource));
         Assert.Equal(("product-manager", WikiStewardshipSources.Dossier), (dossier.Owner, dossier.OwnerSource));
         Assert.Equal(["design-lead"], dossier.Contributors);
+        Assert.Equal("goal", Page(tree.Root, "goal-page/index.html").Stewardship!.Kind);
+        Assert.Null(WikiDocumentKinds.Normalize("goal"));
 
         var folder = docs.GetWikiFolder(ProjectName, "operations/setup")!;
         Assert.Equal(runbook, folder.Children.Single(child => child.Name == "runbook.md").Stewardship);

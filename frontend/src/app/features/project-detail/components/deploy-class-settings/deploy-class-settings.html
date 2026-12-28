@@ -11,12 +11,21 @@
     <sui-setting-row label="Hold automatic K1 deployment" hint="A green check then does not deploy by itself." controlId="deploy-class-hold">
       <input #hold id="deploy-class-hold" type="checkbox" [checked]="current.holdAutomatic" [disabled]="!current.canEdit || saving()" />
     </sui-setting-row>
+    <sui-setting-row label="Quick changes" controlId="quick-changes-select"
+                     hint="Small changes go live after a short check. All tests run afterwards.">
+      <select #quick id="quick-changes-select" [value]="current.quickChanges" [disabled]="!current.canEdit || saving()">
+        <option value="off">Off</option>
+        <option value="beta">Beta only</option>
+        <option value="beta-and-master">Beta and Master</option>
+      </select>
+      @if (current.quickChangesNote) { <p settingHint data-testid="quick-changes-note">{{ current.quickChangesNote }}</p> }
+    </sui-setting-row>
     <sui-setting-row [hint]="current.canEdit ? '' : 'You need permission to change deploy approval.'">
       @if (message()) { <p settingHint role="status">{{ message() }}</p> }
       @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
       @if (current.canEdit) {
         <button type="button" class="studio-button studio-button--primary" [disabled]="saving()"
-                (click)="save($any(selected.value), hold.checked)">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
+                (click)="save($any(selected.value), hold.checked, $any(quick.value))">{{ saving() ? 'Saving…' : 'Save deploy settings' }}</button>
       }
     </sui-setting-row>
   } @else if (error()) {

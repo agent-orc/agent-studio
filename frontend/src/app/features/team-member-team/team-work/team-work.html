@@ -1,0 +1,28 @@
+@if (failed()) {
+  <p class="failed" role="alert" data-testid="work-failed">
+    {{ work() ? 'The page could not be refreshed. It shows the team at ' + clockText(now()) + '.' : 'The work of the team could not be loaded.' }}
+    <button type="button" class="btn" [appPendingButton]="reading()" pendingLabel="Loading…" (click)="read()">Try again</button>
+  </p>
+}
+@if (work(); as team) {
+  <app-work-state-panel [work]="team" [now]="now()" [workspaceId]="workspaceId()" [duration]="duration()" [busy]="busy()" [renewing]="renewing()"
+    [verifying]="verifying()" [renewal]="renewal()" (renew)="renew.emit()" />
+  <div class="columns">
+    <div class="main">
+      <app-work-goal-list [goals]="team.goals" [now]="now()" [workspaceId]="workspaceId()" [owner]="team.team.canRenew" />
+      <app-work-activity-list [activity]="team.activity" [members]="team.members" [now]="now()" [workspaceId]="workspaceId()" [owner]="team.team.canRenew" />
+    </div>
+    <app-work-next-list [sessions]="team.next" [members]="team.members" [now]="now()" [workspaceId]="workspaceId()" />
+  </div>
+} @else if (!failed()) {
+  <div class="loading" data-testid="work-loading">
+    <app-loading-surface kind="list" label="Loading the state of the team…" />
+    <div class="columns">
+      <div class="main">
+        <section><h2>Goals</h2><app-loading-surface kind="list" label="Loading goals…" /></section>
+        <section><h2>What the team did</h2><app-loading-surface kind="list" label="Loading results…" /></section>
+      </div>
+      <section><h2>Now and next</h2><app-loading-surface kind="list" label="Loading sessions…" /></section>
+    </div>
+  </div>
+}

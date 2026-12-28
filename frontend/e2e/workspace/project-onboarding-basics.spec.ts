@@ -157,7 +157,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     enabled: false, cliType: 'claude', model: '', thinkingLevel: '', configured: null,
   }));
   await page.route('**/api/projects/*/deploy/settings', route => fulfillJson(route, {
-    deployClass: 'K1', holdAutomatic: false, canEdit: true,
+    deployClass: 'K1', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, canEdit: true,
   }));
   await page.route('**/api/projects/*/acceptance-rail', route => {
     if (route.request().method() !== 'GET') return route.continue();

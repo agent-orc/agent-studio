@@ -15,7 +15,7 @@ namespace AgentStudio.TeamMembers;
 /// A result is a completed report, an entry of a goal session, a checked card or a proposed milestone;
 /// a planned run that did not happen left a stub and is never one.
 /// </summary>
-internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, AccessSecurityStore security,
+internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activations, AccessSecurityStore security,
     TeamMemberSchedulingService scheduling, TeamMemberReportStore reports, TeamMemberItemStore items,
     WorkspaceSettingsService settings, WorkspaceQuotaService quota, ProjectRegistry projects, TaskScannerService scanner,
     GoalService goals, GoalStateService states, GoalJournal journal, GoalJournalStore journalStore, MilestoneStore milestones,
@@ -29,7 +29,11 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
     internal TeamBriefResponse Read(HttpContext context, string workspaceId)
     {
         var view = View(context, workspaceId);
-        var results = Results(view, view.Members);
+        return Read(context, view, Results(view, view.Members));
+    }
+
+    private TeamBriefResponse Read(HttpContext context, TeamView view, IReadOnlyList<PendingResult> results)
+    {
         var last = results.GroupBy(result => result.Result.Member).ToDictionary(group => group.Key, group => group.First().Resolve());
         var standing = view.Standing;
         return new(
@@ -59,7 +63,10 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             entries.Select(entry => new TeamBriefJournalEntry(entry.At, By(view, entry), JournalText(view, goal, entry)))
                 .Where(entry => entry.Text.Length > 0).ToArray(),
             goal.Documents.Select(document => new TeamBriefDocument(project.Id, document.Key ?? document.Id,
-                view.Text.Title(document.Title))).ToArray());
+                view.Text.Title(document.Title))).ToArray())
+        {
+            Page = goal.Page is { } page ? new TeamBriefDocument(project.Id, page.Id, view.Text.Title(page.Title)) : null,
+        };
     }
 
     /// <summary>One member with its purpose, last results and budget; null for an unknown or former member.</summary>
@@ -216,8 +223,9 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
     private IReadOnlyList<PendingResult> Results(TeamView view, IReadOnlyList<TeamMemberActivationV1> members)
     {
         var found = new List<PendingResult>();
-        void Add(TeamMemberActivationV1 member, DateTime at, Func<(string Text, TeamBriefTarget? Target)> read)
-            => found.Add(new(new(at, member.InstanceId!, ""), read));
+        void Add(TeamMemberActivationV1 member, DateTime at, Func<(string Text, TeamBriefTarget? Target)> read,
+            string? run = null, string? milestone = null)
+            => found.Add(new(new(at, member.InstanceId!, ""), read) { Run = run, MilestoneState = milestone });
 
         var byReport = reports.List(view.WorkspaceId).Where(report => report.IsCompleted)
             .ToLookup(report => members.FirstOrDefault(member => member.OwnsRecord(report.TeamMemberId, report.InstanceId)));
@@ -227,7 +235,7 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             foreach (var report in byReport[member])
             {
                 published.Add((member.Handle, report.PublishedAtUtc));
-                Add(member, report.PublishedAtUtc, () => Report(view, report));
+                Add(member, report.PublishedAtUtc, () => Report(view, report), report.OccurrenceKey);
             }
             if (CardStewardRole.Is(member))
                 foreach (var run in scheduling.ProfileRecords(view.WorkspaceId, member).Log.Select(entry => entry.Event)
@@ -239,7 +247,8 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             foreach (var milestone in milestones.List(project.Id))
                 if (members.FirstOrDefault(member => member.InstanceId == milestone.ProposedBy) is { } author)
                     Add(author, milestone.CreatedAt, () => ($"Proposed a milestone: {view.Text.Title(milestone.Name)}.",
-                        milestone.SourceKind == MilestoneSourceKinds.Goal ? view.Target(milestone.SourceRef) : null));
+                        milestone.SourceKind == MilestoneSourceKinds.Goal ? view.Target(milestone.SourceRef) : null),
+                        milestone: milestone.State);
             foreach (var goal in view.GoalList(project))
                 foreach (var entry in journalStore.List(project.Id, goal.Key).Where(entry => entry.Kind == GoalJournalKinds.TeamLeadReport))
                     // A department report about a goal is also copied into its journal; it is one result.
@@ -269,6 +278,10 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
 
     private sealed record PendingResult(TeamBriefResult Result, Func<(string Text, TeamBriefTarget? Target)> Read)
     {
+        /// <summary>The session that published the result; its proposals say what came of it.</summary>
+        internal string? Run { get; init; }
+        internal string? MilestoneState { get; init; }
+
         internal TeamBriefResult Resolve()
         {
             var (text, target) = Read();
@@ -325,6 +338,10 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             => Find(key) is { Name: { Title: { Length: > 0 } title, Kind: var kind }, Project: var project }
                 ? new(kind, title, project.Id, key) : null;
 
+        internal WorkbenchListItem? Document(string projectId, string key)
+            => _docs.GetPublishedWikiWorkbenches(projectId)
+                .FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase));
+
         private (TeamBriefName Name, ProjectRecord Project)? Find(string key)
         {
             if (_names.TryGetValue(key, out var known)) return known;
@@ -340,8 +357,7 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             var title = Projects.All(readable => readable.Id != project.Id) ? null : kind switch
             {
                 TeamBriefTargets.Goal => GoalList(project).FirstOrDefault(goal => goal.Key == key)?.Title,
-                TeamBriefTargets.Document => _docs.GetPublishedWikiWorkbenches(project.Id)
-                    .FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))?.Title,
+                TeamBriefTargets.Document => Document(project.Id, key)?.Title,
                 _ => _scanner.FindPublishedJob(key, project.StorageLocation)?.Title,
             };
             return _names[key] = (new(kind, title is null ? null

@@ -41,6 +41,53 @@ public class RunnerOptionsTests
         Assert.Equal("agent-runner-01", options.RunnerName);
     }
 
+    [Theory]
+    [InlineData(null, null, 0.5)]
+    [InlineData("1.5", null, 1.5)]
+    [InlineData("1.5", "2", 2.0)]
+    [InlineData("0.1", null, 0.1)]
+    [InlineData("4.0", null, 4.0)]
+    public void Post_merge_load_limit_reads_the_variable_and_the_option(string? variable, string? option, double expected)
+    {
+        _environment["RUNNER_POST_MERGE_MAX_LOAD_PER_CORE"] = variable;
+        var (options, _, _, _) = Parse(option is null ? ["--poll"] : ["--poll", "--post-merge-max-load-per-core", option]);
+        Assert.Equal(expected, options.PostMergeMaxLoadPerCore);
+    }
+
+    [Theory]
+    [InlineData("0.09")]
+    [InlineData("4.01")]
+    [InlineData("NaN")]
+    [InlineData("high")]
+    public void Post_merge_load_limit_outside_its_range_is_refused(string value)
+    {
+        _environment["RUNNER_POST_MERGE_MAX_LOAD_PER_CORE"] = value;
+        Assert.Contains("RUNNER_POST_MERGE_MAX_LOAD_PER_CORE must be a number from 0.1 to 4.0",
+            Assert.Throws<ArgumentException>(() => Parse(["--poll"])).Message);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("true", true)]
+    [InlineData("1", true)]
+    [InlineData("false", false)]
+    public void Post_merge_dedicated_reads_the_variable(string? variable, bool expected)
+    {
+        _environment["RUNNER_POST_MERGE_DEDICATED"] = variable;
+        Assert.Equal(expected, Parse(["--poll"]).Options.PostMergeDedicated);
+    }
+
+    [Fact]
+    public void Post_merge_dedicated_works_as_a_flag_and_with_a_value()
+    {
+        var (options, _, once, _) = Parse(["--post-merge-dedicated", "--poll"]);
+        Assert.True(options.PostMergeDedicated);
+        Assert.False(once);
+        Assert.True(Parse(["--poll", "--post-merge-dedicated"]).Options.PostMergeDedicated);
+        _environment["RUNNER_POST_MERGE_DEDICATED"] = "true";
+        Assert.False(Parse(["--post-merge-dedicated", "false", "--poll"]).Options.PostMergeDedicated);
+    }
+
     [Fact]
     public void Help_flag_is_detected_without_a_task()
     {

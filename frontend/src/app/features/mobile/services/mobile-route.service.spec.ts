@@ -137,6 +137,21 @@ describe('MobileRouteService', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  it('knows an address the browser opened, such as the one of a push message, from one the app opened', () => {
+    setHash('#/m/decide');
+    const service = create();
+    expect(service.openedOutside()).toBe(true);
+    service.open('decide', ['q1']);
+    expect(service.openedOutside()).toBe(false);
+    // A sheet that closes keeps the address.
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(service.openedOutside()).toBe(false);
+    setHash('#/m/decide/q2');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(service.openedOutside()).toBe(true);
+    expect(service.subPath()).toEqual(['q2']);
+  });
+
   describe('entry rule', () => {
     const phoneMedia = (query: string) => query.includes('pointer: coarse') || query.includes('max-width');
 

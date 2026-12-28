@@ -38,16 +38,17 @@ test.describe('demo workspace scope', () => {
   test('scopes project choices by workspace and uses the sidebar Decisions route from Needs you', async ({ page }) => {
     await page.goto('/#/overview');
     const workspace = page.getByTestId('studio-workspace-picker-trigger');
+    const workspaceName = page.getByTestId('studio-titlebar-active-workspace');
     const project = page.getByTestId('studio-project-picker-trigger');
     const projects = page.getByRole('menu', { name: 'Project picker' });
     const scopes = page.getByRole('menu', { name: 'Workspace picker' });
 
     // AGT-5115: without a stored choice the default is the workspace with the most running cards;
     // the renamed project leaves Engineering without cards here, so choose it explicitly.
-    await expect(workspace).not.toContainText('All workspaces');
+    await expect(workspaceName).not.toContainText('All workspaces');
     await workspace.click();
     await scopes.getByRole('menuitem', { name: ENGINEERING }).click();
-    await expect(workspace).toContainText(ENGINEERING);
+    await expect(workspaceName).toContainText(ENGINEERING);
     await project.click();
     await expect(projects.getByRole('menuitem')).toHaveCount(2);
     await expect(projects.getByRole('menuitem', { name: LONG_PROJECT + ' (DEMO)', exact: true })).toBeVisible();
@@ -56,22 +57,22 @@ test.describe('demo workspace scope', () => {
     await expect(project).toBeFocused();
 
     await workspace.press('Enter');
-    await expect(scopes.getByRole('menuitem')).toHaveText([ENGINEERING, OPERATIONS, 'All workspaces']);
+    await expect(scopes.getByRole('menuitem')).toHaveText([ENGINEERING, OPERATIONS, 'All workspaces', 'Overview of all workspaces']);
     await scopes.getByRole('menuitem', { name: OPERATIONS }).click();
-    await expect(workspace).toContainText(OPERATIONS);
+    await expect(workspaceName).toContainText(OPERATIONS);
     await expect(page).toHaveURL(/#\/overview$/);
     await project.click();
     await expect(projects.getByRole('menuitem')).toHaveCount(2);
     await projects.getByRole('menuitem', { name: 'Demo Platform (PLAT)' }).click();
     await expect(page).toHaveURL(/#\/projects\/demo-platform\/board$/);
     await page.reload();
-    await expect(workspace).toContainText(OPERATIONS);
+    await expect(workspaceName).toContainText(OPERATIONS);
     await expect(project).toContainText('Demo Platform (PLAT)');
 
     await workspace.click();
     await scopes.getByRole('menuitem', { name: ENGINEERING }).click();
     await expect(project).toContainText('All projects');
-    await expect(workspace).toContainText(ENGINEERING);
+    await expect(workspaceName).toContainText(ENGINEERING);
 
     await page.getByTestId('studio-nav-decisions').click();
     await expect(page).toHaveURL(/#\/decisions$/);
@@ -80,7 +81,7 @@ test.describe('demo workspace scope', () => {
     await page.getByTestId('studio-attention-trigger').press('Enter');
     await expect(page).toHaveURL(sidebarUrl);
     await expect(page.getByTestId('decisions-area')).toHaveAttribute('data-view', 'needs');
-    await expect(workspace).toContainText(ENGINEERING);
+    await expect(workspaceName).toContainText(ENGINEERING);
 
     // AGT-5402: the live state is one button; its panel leads to Delivery.
     const deploy = page.getByTestId('studio-live-deploy');
@@ -151,7 +152,7 @@ async function checkLayout(page: Page): Promise<void> {
   const crumb = page.getByTestId('studio-titlebar-active-workspace');
   expect(await crumb.evaluate(label => getComputedStyle(label).whiteSpace)).toBe('nowrap');
   const controls = await Promise.all([
-    'studio-workspace-picker-trigger', 'studio-project-picker-trigger', 'studio-global-search-trigger',
+    'studio-workspace-overview', 'studio-workspace-picker-trigger', 'studio-project-picker-trigger', 'studio-global-search-trigger',
     'studio-live-deploy', 'studio-titlebar-account', 'studio-attention-trigger',
   ].map(async id => {
     const control = page.getByTestId(id);
@@ -171,7 +172,7 @@ async function checkLayout(page: Page): Promise<void> {
 const WORKSPACE_40 = 'Agent Orchestrator Engineering Workspace';
 const PROJECT_40 = 'Customer Reporting and Analytics Service';
 const HEADER_GROUPS = [
-  'studio-workspace-picker-trigger', 'studio-project-picker-trigger', 'studio-global-search-trigger',
+  'studio-workspace-overview', 'studio-workspace-picker-trigger', 'studio-project-picker-trigger', 'studio-global-search-trigger',
   'studio-live-deploy', 'studio-attention-trigger', 'studio-titlebar-defaults', 'studio-titlebar-account',
 ];
 
@@ -206,7 +207,8 @@ test.describe('one-line header', () => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await expect(page.getByTestId('studio-titlebar-active-workspace')).toHaveText(WORKSPACE_40);
-    await expect(page.getByTestId('studio-workspace-picker-trigger')).toHaveAttribute('aria-label', 'Workspace: ' + WORKSPACE_40);
+    await expect(page.getByRole('button', { name: 'All workspaces overview' })).toHaveAccessibleDescription(WORKSPACE_40);
+    await expect(page.getByRole('button', { name: 'Switch workspace' })).toBeVisible();
     for (const width of [1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 800 });
       for (const theme of ['light', 'dark'] as const) {
@@ -281,7 +283,7 @@ test.describe('one-line header', () => {
     await expect(page.getByRole('menu', { name: 'Workspace picker' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(workspace).toBeFocused();
-    await workspace.hover();
+    await page.getByTestId('studio-workspace-overview').hover();
     await expect(page.getByRole('tooltip').filter({ hasText: WORKSPACE_40 })).toBeVisible();
     await page.getByTestId('studio-project-picker-trigger').hover();
     await expect(page.getByRole('tooltip').filter({ hasText: PROJECT_40 })).toBeVisible();

@@ -1,0 +1,69 @@
+<app-mobile-sheet label="Messages" [(open)]="open">
+  <h2 class="m-question">Messages</h2>
+  @switch (messages.state()) {
+    @case ('unavailable') { <p data-testid="messages-unavailable">This browser cannot receive messages.</p> }
+    @case ('needs-install') {
+      <div class="messages-text" data-testid="messages-needs-install">
+        <p>On the iPhone this works from the home screen. Add the app there first.</p>
+        <app-mobile-home-screen-steps />
+      </div>
+    }
+    @case ('blocked') {
+      <p data-testid="messages-blocked">Your phone blocks messages from this app. Allow them in the settings of the phone and come back.</p>
+    }
+    @case ('off') {
+      <p data-testid="messages-off">Agent Studio tells you when a question waits or a card is stuck.</p>
+      <ng-container [ngTemplateOutlet]="failure" />
+      @if (!messages.failure()) {
+        <button type="button" class="btn btn--primary" data-testid="messages-switch-on" [disabled]="locked()"
+                [appPendingButton]="messages.busy()" pendingLabel="Switching on…" (click)="messages.switchOn()">Switch on</button>
+      }
+    }
+    @case ('on') {
+      @if (messages.device(); as device) {
+        <div class="m-segments" data-testid="messages-on">
+          <app-segmented-control ariaLabel="What a message shows" [options]="modes" [value]="device.mode" [disabled]="offline()"
+                                 (valueChange)="setMode($event)" />
+        </div>
+        <div class="m-list">
+          <label class="m-row messages-quiet">
+            <span>Quiet time</span>
+            <input #quiet type="checkbox" role="switch" data-testid="messages-quiet" [checked]="device.quietTime.enabled" [disabled]="offline()"
+                   (change)="setQuietTime({ enabled: quiet.checked })" />
+          </label>
+          <div class="m-row messages-times">
+            <label>From
+              <input #from type="time" required data-testid="messages-from" [value]="device.quietTime.from"
+                     [disabled]="offline() || !device.quietTime.enabled" (change)="setQuietTime({ from: from.value })" />
+            </label>
+            <label>to
+              <input #to type="time" required data-testid="messages-to" [value]="device.quietTime.to"
+                     [disabled]="offline() || !device.quietTime.enabled" (change)="setQuietTime({ to: to.value })" />
+            </label>
+          </div>
+        </div>
+        @if (sameTimes()) { <p role="alert" data-testid="messages-same-times">Choose two different times.</p> }
+        <ng-container [ngTemplateOutlet]="failure" />
+        <button type="button" class="btn" data-testid="messages-test" [disabled]="locked()" (click)="messages.test()">Send a test message</button>
+        @if (messages.tested()) { <p class="m-meta" role="status" data-testid="messages-tested">Sent. It arrives in a few seconds.</p> }
+        <button type="button" class="btn btn--ghost" data-testid="messages-switch-off" [disabled]="locked()" (click)="messages.switchOff()">Switch off</button>
+      }
+    }
+    @default {
+      <app-mobile-state [kind]="messages.unread() ?? 'loading'" [message]="messages.unread() === 'error' ? 'The state could not be loaded.' : null"
+                        (retry)="messages.load()" />
+    }
+  }
+  @if (offline() && (messages.state() === 'off' || messages.state() === 'on')) {
+    <p class="m-meta" data-testid="messages-offline">{{ offlineReason }}</p>
+  }
+</app-mobile-sheet>
+
+<ng-template #failure>
+  @if (messages.failure(); as failed) {
+    <div class="m-card m-card--warning" role="alert" data-testid="messages-failure">
+      <p>{{ failed.message }}</p>
+      <button type="button" class="btn" data-testid="messages-retry" [disabled]="locked()" (click)="failed.retry()">Try again</button>
+    </div>
+  }
+</ng-template>

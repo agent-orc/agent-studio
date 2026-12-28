@@ -21,6 +21,7 @@ Each kind keeps its own state names, and every state belongs to one column:
 | Decision (`decision`) | `draft` | `open` | - | `decided` | `superseded` |
 | Research (`research`) | `draft` | - | `in-progress` | `published` | `outdated` |
 | Guide (`guide`) | `draft` | - | - | `current` | `archived` |
+| Goal (`goal`) | `draft` | `proposed` | `active` | - | `done` |
 
 A document without a kind uses the column names as its states. The state
 label is the state name in sentence case (`in-progress` reads In progress).
@@ -39,7 +40,9 @@ delivery, `documented` Current, `archived` Archived. Where a kind lacks the
 column, the status lands in the kind's own state: a story in `documented` is
 `done`, research or a guide in `decision-pending` is `draft`, a decision
 document in `decided` or `active` is `decided`, a guide in `decided` or
-`active` is `current`. Optional `owner` (one team member id) and `contributors`
+`active` is `current`, a goal page in `documented` is `active`. A document of
+the kind Goal belongs to exactly one goal; see
+[The page of a goal](goals.md#the-page-of-a-goal). Optional `owner` (one team member id) and `contributors`
 (team member ids) name the people; the ids come from
 `backend/Policies/team-members/*.team-member.json`.
 
@@ -175,7 +178,7 @@ unter `app/` und werden nur zusammen mit Code geändert.
 | [temp-and-cache-hygiene.md](temp-and-cache-hygiene.md) | Who owns what an agent host writes outside its workspaces: the per-process suite temp root, the review executor's per-command temp purge, the product-owned preparation cache with its age and size bounds, and the supported reset for each (AGT-2858). |
 | [api-stalls.md](api-stalls.md) | API stalls on a real-size workspace: the load harness, the measured causes, numbers before and after, the `api-stall` warning and the Operations stall panel (AGT-3369). |
 | [api-memory.md](api-memory.md) | API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint against the container limit, the 70 % `api-memory-pressure` warning and the production heap-dump procedure (AGT-4744); the 7 December 2026 allocation churn, the `api-memory-churn` warning, the production-shaped load test, the churn diagnosis method and the GC settings decision (AGT-4797); the finding for a cache without effect (AGT-5414). |
-| [improvements.md](improvements.md) | Daily list "where the time goes": route, table of losses, window, minutes per finished card, recording (AGT-5421); the loss a card should reduce and the check after its deploy (AGT-5422); the faults that the tests of a card did not find (AGT-5584). |
+| [improvements.md](improvements.md) | Daily list "where the time goes": route, table of losses, window, minutes per finished card, recording (AGT-5421); the loss a card should reduce and the check after its deploy (AGT-5422); the Improvement scout (AGT-5424); the faults that the tests of a card did not find (AGT-5584). |
 | [testing/](testing/) | Dedicated test workspace and probe contracts; Windows test baseline and platform gates. |
 | [doku-inventur-2026-07/](doku-inventur-2026-07/README.md) | Per-document July 2026 inventory, sampled code checks, archive decisions, and the Phase 2 structure sketch. |
 | [haertung-verteilte-ausfuehrung/](haertung-verteilte-ausfuehrung/index.html) | Distributed execution hardening, including runner incidents, invariants, and implementation history. |
