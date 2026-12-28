@@ -1,7 +1,6 @@
 import { attentionAge } from '../../operator-attention';
 
-export const DECIDE_GROUPS = ['questions', 'accept', 'stuck'] as const;
-export type DecideGroup = (typeof DECIDE_GROUPS)[number];
+export type DecideGroup = 'questions' | 'accept' | 'stuck';
 
 /** The team member that asks; its items are in the named workspace. */
 interface DecideMember {
@@ -35,6 +34,8 @@ export interface DecideItem {
   readonly options?: readonly string[];
   /** When the answer is due; midnight UTC stands for the whole day. */
   readonly dueAt?: string;
+  /** One short sentence that says where `dueAt` comes from. */
+  readonly dueReason?: string;
   /** AGT-5490: why this finished card waits for the Owner; only the Owner receives it. */
   readonly ownerReason?: DecideOwnerReason;
 }

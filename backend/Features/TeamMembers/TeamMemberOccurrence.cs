@@ -1102,9 +1102,10 @@ public sealed partial class TeamMemberOccurrenceService
         if (grounds.Round is { } roundGround)
         {
             if (_rounds is null) return Fail("grounds-unavailable");
-            var (text, roundDetail, roundReason) = _rounds.Read(roundGround, receipt, activation, completion.Response, StrictJson);
-            if (text is null) return RefuseFormat(roundDetail!, roundReason!);
-            var roundPublication = new TeamMemberReportPublication(activation, new TeamMemberOccurrenceResponseV1([])) { Round = text };
+            var (written, roundDetail, roundReason) = _rounds.Read(roundGround, receipt, activation, completion.Response, StrictJson);
+            if (written is null) return RefuseFormat(roundDetail!, roundReason!);
+            var roundPublication = new TeamMemberReportPublication(activation, new TeamMemberOccurrenceResponseV1([]))
+                { Round = written.Text, RoundObjection = written.Objection };
             var finishedRound = _scheduling.FinishWithPublication(completion, roundGround.Project, roundPublication, now);
             if (finishedRound is null) return (false, "stale-team-member-lease");
             await PublishCompletedAsync(finishedRound, roundPublication, ct);
@@ -1318,7 +1319,7 @@ public sealed partial class TeamMemberOccurrenceService
         }
         if (grounds.Round is { } roundGround)
         {
-            _scheduling.MarkReportPublished(receipt, [_rounds!.Publish(receipt, roundGround, publication.Round!)], []);
+            _scheduling.MarkReportPublished(receipt, [_rounds!.Publish(activation, roundGround, new(publication.Round, publication.RoundObjection))], []);
             return;
         }
         if (receipt.HistoryReadSources is { Count: > 0 } history)

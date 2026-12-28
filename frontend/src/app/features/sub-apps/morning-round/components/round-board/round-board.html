@@ -2,6 +2,7 @@
   <div class="head__text">
     <h2 class="head__title" id="round-board-title">Morning round</h2>
     <p class="head__times" role="status" data-testid="round-board-times">{{ times() }}</p>
+    @if (objections(); as note) { <p class="head__times head__note" data-testid="round-board-objections">{{ note }}</p> }
   </div>
   @if (spokenProject(); as project) { <app-round-player class="player" [project]="project" [names]="names()" /> }
   <div class="head__actions">

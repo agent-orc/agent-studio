@@ -352,9 +352,15 @@ public sealed class PostMergeRunTests
         }
     }
 
-    private static ProjectExecutionDefinition NightlyDefinition()
+    private static ProjectExecutionDefinition RoutineDefinition()
     {
         var definition = EnabledDefinition();
+        return definition with { TestSuites = definition.TestSuites.Where(suite => suite.Category != "nightly").ToArray() };
+    }
+
+    private static ProjectExecutionDefinition NightlyDefinition()
+    {
+        var definition = RoutineDefinition();
         return definition with { TestSuites = [new("processes", "nightly", 900, "run processes"),
             .. definition.TestSuites, new("network", "nightly", 60, "run network")] };
     }
@@ -364,7 +370,7 @@ public sealed class PostMergeRunTests
     {
         var definition = NightlyDefinition();
         var plan = PostMergeRunPlan.Plan(definition, "nightly", [], null, []);
-        Assert.Equal([.. PostMergeRunPlan.Build(EnabledDefinition(), "nightly", []), "run processes", "run network"], plan.Commands);
+        Assert.Equal([.. PostMergeRunPlan.Build(RoutineDefinition(), "nightly", []), "run processes", "run network"], plan.Commands);
         Assert.Equal(["processes", "network"], plan.Selection.SelectedSuites.TakeLast(2));
     }
 

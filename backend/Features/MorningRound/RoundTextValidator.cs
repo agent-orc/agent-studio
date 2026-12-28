@@ -26,6 +26,8 @@ public static class RoundTextRefusals
     public const string MissingSource = "missing-source";
     public const string UnknownSource = "unknown-source";
     public const string SelfObjection = "self-objection";
+    /// <summary>The objection names nobody who wrote a text in this round.</summary>
+    public const string UnknownMember = "unknown-member";
 }
 
 /// <summary>One refusal: its code, the field as in the JSON of the text, and a sentence the session can act on.</summary>
@@ -56,6 +58,10 @@ public static class RoundTextValidator
     public const int MaxDecisionNotes = 10;
 
     public static RoundTextCheck Check(RoundTextV1 text, IReadOnlyList<RoundFact> facts) => new RoundTextPass(facts).Run(text);
+
+    /// <summary>Checks an objection that is written after the texts; <paramref name="authors"/> are the members with a text.</summary>
+    public static RoundTextCheck CheckObjection(RoundObjection objection, string instanceId, IReadOnlyList<string> authors,
+        IReadOnlyList<RoundFact> facts) => new RoundTextPass(facts).RunObjection(objection, instanceId, authors);
 }
 
 /// <summary>One check of one text.</summary>
@@ -123,14 +129,7 @@ internal sealed partial class RoundTextPass
             Text(field + ".consequence", note.Consequence, RoundTextValidator.ConsequenceLimit);
         }
 
-        if (text.Objection is { } objection)
-        {
-            Id("objection.toInstanceId", objection.ToInstanceId);
-            if (objection.ToInstanceId == text.InstanceId)
-                Refuse(RoundTextRefusals.SelfObjection, "objection.toInstanceId", "A member does not object to its own text.");
-            Text("objection.text", objection.Text, RoundTextValidator.ObjectionLimit);
-            Sources("objection.sources", objection.Sources, required: true);
-        }
+        if (text.Objection is { } objection) Objection(objection, text.InstanceId);
         if (text.Report is { } report)
         {
             Text("report.title", report.Title, RoundTextValidator.ReportTitleLimit);
@@ -150,7 +149,26 @@ internal sealed partial class RoundTextPass
             for (var index = 0; index < spoken.Count; index++)
                 Text($"spoken[{index}]", spoken[index], index == 0 ? RoundTextValidator.FirstSpokenLimit : RoundTextValidator.SpokenLimit);
         }
-        return new RoundTextCheck(_refusals, _used.OrderBy(fact => fact.Id, StringComparer.Ordinal).ToArray());
+        return Result();
+    }
+
+    internal RoundTextCheck RunObjection(RoundObjection objection, string instanceId, IReadOnlyList<string> authors)
+    {
+        Objection(objection, instanceId);
+        if (objection.ToInstanceId != instanceId && !authors.Contains(objection.ToInstanceId, StringComparer.Ordinal))
+            Refuse(RoundTextRefusals.UnknownMember, "objection.toInstanceId", "No member with this id wrote a text in this round.");
+        return Result();
+    }
+
+    private RoundTextCheck Result() => new(_refusals, _used.OrderBy(fact => fact.Id, StringComparer.Ordinal).ToArray());
+
+    private void Objection(RoundObjection objection, string instanceId)
+    {
+        Id("objection.toInstanceId", objection.ToInstanceId);
+        if (objection.ToInstanceId == instanceId)
+            Refuse(RoundTextRefusals.SelfObjection, "objection.toInstanceId", "A member does not object to its own text.");
+        Text("objection.text", objection.Text, RoundTextValidator.ObjectionLimit);
+        Sources("objection.sources", objection.Sources, required: true);
     }
 
     private void Text(string field, string? text, int limit)

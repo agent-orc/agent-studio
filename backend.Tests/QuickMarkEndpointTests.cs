@@ -237,7 +237,7 @@ public sealed class QuickMarkEndpointTests : IDisposable
                 services.AddSingleton<QuickChangeLiveVersion>(provider => new FixedLive(provider, () => _live));
             });
         });
-        factory.Services.GetRequiredService<DeployStore>().InitializeQuickChanges(Project, quickChanges);
+        factory.Services.GetRequiredService<DeployStore>().InitializeChoices(Project, new(quickChanges, BetaReleaseModes.Owner));
         return factory;
     }
 

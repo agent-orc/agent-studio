@@ -616,7 +616,8 @@ members. Notices are not part of it.
       "shortText": "Websites and coding work share two servers.",
       "waitingSince": "2026-12-27T07:00:00Z",
       "project": "PROJ-1", "projectName": "Agent Studio", "cardKey": "ALPHA-1",
-      "heldCards": 3, "choices": 3, "recommended": "Yes, with three nodes"
+      "heldCards": 3, "choices": 3, "recommended": "Yes, with three nodes",
+      "dueAt": "2026-12-28T00:00:00Z", "dueReason": "The question asks for an answer by then."
     }
   ],
   "unread": 0
@@ -629,8 +630,8 @@ members. Notices are not part of it.
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. Kind `team-member-item` is a decision request of a team member, see below. |
 | `member`, `options` | Only for kind `team-member-item`: `workspaceId`, `instanceId`, `roleId`, `name` and `role` of the member that asks, and the texts of its options. |
 | `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
-| `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
-| `dueAt` | When the answer to a decision card, document question or request of a team member is due, as UTC time. A day without a time is midnight. Absent when no date is set. |
+| `heldCards`, `choices`, `recommended` | Other cards that wait for the answer and are not finished, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
+| `dueAt`, `dueReason` | The date the server knows for the answer, as UTC time, and one short sentence that says what the date means. The sources are the due date of a decision card or document question, the deadline of a request of a team member, the planned milestone that an open waiting card works for, the end of the team permission (also for a team that stands still) and the expiry of an operator approval; the earliest one counts. A day without a time is midnight. Both are absent when the server knows no date; the age of a question is never one. |
 | `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
@@ -646,10 +647,11 @@ Send the exact text of one option to the same address with `/decision`:
 { "chosenOption": "After the weekend" }
 ```
 
-Take that text from the item, because the list may shorten it. The answer needs
-the Owner. Afterwards the request is no longer in the list; a second answer
-returns 409 `team-member-item-already-decided`. Requests of a retired member or
-an archived project are not listed.
+Take that text from the item, because the list may shorten it. An optional
+`reason` stores a comment of the Owner with the choice. The answer needs the
+Owner. Afterwards the request is no longer in the list; a second answer returns
+409 `team-member-item-already-decided`. Requests of a retired member or an
+archived project are not listed.
 
 ### Read how every project is doing
 
@@ -1004,6 +1006,21 @@ other responses in the document. The comment of a recorded response can be
 extended and not changed; a request that changes the earlier text is refused
 with `400` and the code `validation`. A request that leaves the comment out
 keeps it.
+
+`acceptsOwnAnswer` is `true` in the detail when the question also takes an
+answer in the person's own words. For a decision card send
+`{ "ownAnswer": true, "rationale": "..." }` without `optionId`. For a Dossier
+send a response with `ownAnswer: true`, the text in `comment` and an empty
+`selectedOptionIds`. No option counts as chosen then: the text is stored as the
+answer, and the team plans from it. Another answer may replace it, unlike the
+comment of a chosen option. A question of kind `confirm` and every
+question that is not a decision (a delivery, an approval, a hire) do not offer
+it. After the answer `recordedChoice` holds `ownAnswer: true`, an empty
+`optionIds` and the text in `reason`.
+
+The entries of `whatWaits` and `recordedChoice.affectedCards` have the `key`,
+the `link`, the `title` of the card and `finished: true` for a card that does
+not wait any more.
 
 ### Protected steps in the Decision Desk
 

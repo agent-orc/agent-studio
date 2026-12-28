@@ -581,6 +581,11 @@ class OwnerFactTests(unittest.TestCase):
         self.assertFalse(self.compare(tests, installed=changed).service_update)
         self.assertTrue(self.compare(changed, installed="unknown").service_update)
 
+    def test_service_update_covers_every_unit_of_the_deploy_service(self):
+        units = {f"deploy/systemd/{path.name}" for path in (SCRIPTS.parents[1] / "systemd").glob("studio-deploy-*")}
+        self.assertIn("deploy/systemd/studio-deploy-hosts.timer", units)
+        self.assertEqual(units - set(self.namespace["SERVICE_PATHS"]), set())
+
     def test_live_versions_of_deploys_78_to_82(self):
         extracts = json.loads(Path(__file__).with_name("owner-facts.deploys-78-82.json").read_text())
         roles = hashlib.sha256("\n".join(extracts["roleCatalogue"]).encode()).hexdigest()
@@ -1129,7 +1134,7 @@ class HostFixture(unittest.TestCase):
         # An installed copy holds only the files of the runbook's install command and no Git repository.
         self.script = root / "opt/deploy/compose/scripts/studio-deploy"
         self.script.parent.mkdir(parents=True)
-        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-verify.sh"):
+        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-review.py", "studio-deploy-verify.sh"):
             shutil.copy2(SCRIPTS / name, self.script.parent)
         for name in ("deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py"):
             (root / "opt" / name).parent.mkdir(parents=True)
@@ -1143,14 +1148,16 @@ class HostFixture(unittest.TestCase):
                 "sourceRepository": str(root / "source"), "catalogDirectory": str(root / "catalog"),
                 "preflight": "/stack/preflight-start.sh", "buildStatusRoot": str(root / "status"),
                 "runnerBuildRoot": str(root / "publish"), "runnerApprovals": str(root / "approvals"),
-                "runnerCurrent": str(root / "runner/current"),
+                "runnerCurrent": str(root / "runner/current"), "runnerInstaller": "/sbin/agent-runner-deploy",
+                "runnerServices": ["agent-runner.service", "agent-runner-review.service"],
+                "runnerClients": ["runner", "runner-review"],
                 "images": {"api": "api", "web": "web", "engine": "engine"},
             },
             "gate": {"ssh": "gate-host", "studioSshHost": "gate-host", "sourceRepository": str(root / "gate/source"),
                      "releases": str(root / "gate/releases")},
             "review": {"ssh": "review-host", "stack": "/review", "runnerDirectory": "/opt/agent-host",
                        "imageRepository": "review", "baseImage": "base@sha256:" + "0" * 64,
-                       "services": {"review": {"clientId": "client", "workRoot": "/work"}}},
+                       "services": {"review": {"role": "review", "clientId": "client", "workRoot": "/work"}}},
         }))
         (root / "preflight").write_text("Preflight healthy after 37s\nreverse-start=healthy seconds=41\n"
                                          "result=healthy seconds=37\n")
@@ -1402,7 +1409,7 @@ class PreparationTests(HostFixture):
 
 # Containers, images and Compose settings with a state, so that a stopped switch leaves a real mixture.
 CONTAINER_STUB = """#!/usr/bin/env -S python3 -I -S
-import json, os, signal, sys
+import io, json, os, signal, sys, tarfile
 from pathlib import Path
 stub, args = Path(os.environ["STUB"]), sys.argv[1:]
 with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
@@ -1416,7 +1423,46 @@ def settings():
     override = Path("compose.override.yaml")
     services = json.loads(override.read_text())["services"] if override.exists() else {}
     return images | {name: service["image"] for name, service in services.items() if "image" in service}
-if args[0] == "compose":
+def save():
+    # Another docker process reads this file at the same time.
+    (stub / "containers.tmp").write_text(json.dumps(state))
+    (stub / "containers.tmp").replace(stub / "containers.json")
+def named(name): return (stub / name).read_text().split() if (stub / name).exists() else []
+if args[:2] == ["container", "inspect"]: args = args[1:]
+entry = next((entry for entry in state.values() if entry["id"] == args[-1]), {}) if args[0] == "inspect" else {}
+service = next((name for name, value in state.items() if value is entry), None)
+if args[:2] == ["compose", "--project-directory"] and args[3] != "ps":
+    # The review Compose project.
+    entry = state[args[-1]]
+    if args[3] == "stop": entry.update(exit="137" if args[-1] in named("stuck") else "0", status="exited")
+    else:
+        ref = os.environ["REVIEW_IMAGE_REF"]
+        entry.update(id=entry["id"] + "+", image=image(ref)[0], ref=ref, restarts=0, status="running")
+    save()
+elif args[0] == "inspect" and ("State.ExitCode" in args[2] or "RestartCount" in args[2] or "Config" in args[2]
+                               or args[2] in ("{{.State.Health.Status}}", "{{.State.Status}}")):
+    if "RestartCount" in args[2]:
+        if service in named("loop") and entry["image"] != "id-review:old":
+            entry["restarts"] += 1
+            save()
+        print(entry["id"] + "/start " + str(entry["restarts"]))
+    elif "ExitCode" in args[2]: print(entry["exit"])
+    elif "{{.State.Status}}" == args[2]: print(entry.get("status", "running"))
+    elif "json" in args[2]: print(json.dumps(["RUNNER_RELEASE_ID=" + entry["image"], "RUNNER_RELEASE_COMMIT=" + image(entry["image"])[1]]))
+    elif "Config.Image" in args[2]: print(entry.get("ref", "review:old"), entry["image"])
+    else: print("unhealthy" if entry["image"] in named("unhealthy") else "healthy")
+elif args[0] == "top":
+    if next(value for value in state.values() if value["id"] == args[1]).get("status", "running") != "running":
+        sys.exit("Error response from daemon: container " + args[1] + " is not running")
+    rows = stub / ("top-" + next(name for name, value in state.items() if value["id"] == args[1]))
+    print("PID ELAPSED COMMAND\\n7 90000 /opt/agent-host/agent-host --role x" + ("\\n" + rows.read_text() if rows.exists() else ""))
+elif args[0] == "cp":
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+        for name in ("agent-host", "agent-host.dll"):
+            member = tarfile.TarInfo("agent-host/" + name)
+            member.size = 6
+            archive.addfile(member, io.BytesIO(b"binary"))
+elif args[0] == "compose":
     if "config" in args:
         services = {name: {"image": ref} for name, ref in settings().items()}
         if "frontend" in services and (stub / "web-live").exists():
@@ -1429,9 +1475,7 @@ if args[0] == "compose":
             wanted = image(settings()[service])[0]
             if state[service]["image"] != wanted:
                 state[service] = {"id": state[service]["id"] + "+", "image": wanted}
-                # Another docker process reads this file at the same time.
-                (stub / "containers.tmp").write_text(json.dumps(state))
-                (stub / "containers.tmp").replace(stub / "containers.json")
+                save()
             kill = stub / "kill-up"
             if kill.exists() and kill.read_text() == service:
                 kill.unlink()
@@ -1460,7 +1504,7 @@ else: sys.exit("unexpected " + " ".join(args))
 """
 # Runs the real command line in its own process, with a fast clock and a Studio that answers from files.
 SWITCH_RUNNER = """
-import contextlib, io, json, os, runpy, shutil, subprocess, sys, time
+import contextlib, io, json, os, re, runpy, shlex, shutil, subprocess, sys, time
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
@@ -1471,12 +1515,14 @@ stub, options = Path(os.environ["STUB"]), json.loads(os.environ["OPTIONS"])
 script = runpy.run_path(sys.argv[1])["main"].__globals__
 # Only the tests of the watch itself need all of its rounds.
 script["WATCH_SECONDS"] = options.get("watch", 240)
+script["HOST_PROOF_POLL"], script["HOST_POLL"] = 150, options.get("host_poll", 60)
 Installation, enter = script["Installation"], script["Installation"].enter
 passed, sleep, monotonic = 0, time.sleep, time.monotonic
 def fast_sleep(seconds):
     global passed
     passed += seconds * options.get("speed", 1) if seconds >= 1 else 0
     (stub / "clock").write_text(str(passed))
+    if passed >= options.get("stop_at", 10**9): os.kill(os.getpid(), options.get("signal", 9))
     sleep(min(seconds, 0.01))
     while seconds >= 1 and (stub / "hold").exists(): sleep(0.01)
 time.sleep, time.monotonic = fast_sleep, lambda: monotonic() + passed
@@ -1501,7 +1547,8 @@ def version(): return "old" if json.loads((stub / "containers.json").read_text()
 def fails(path):
     for rule in options.get("fail", ()):
         part, on, skip, count = rule
-        if part in path and version() in on:
+        # A part with "$" at its end belongs to the end of the path.
+        if part in path + "$" and version() in on:
             rule[2] -= skip > 0
             if not skip and count:
                 rule[3] -= 1
@@ -1554,8 +1601,37 @@ def studio(path, body):
         return Answer({"info": state})
     if "claim-decisions" in path: return Answer({"decisions": [{"kind": "rejected", "code": "schema", "reason": "refused by the fixture"}]})
     if "runtime-compatibility/readers" in path:
-        return Answer({"catalogReadable": True, "readers": [{"role": "studio", "instance": "api", "resolved": not fails("reader")}]})
+        return Answer({"catalogReadable": True, "readers": [
+            {"role": "studio", "instance": "api", "revision": None, "resolved": not fails("unresolved reader")},
+            *({"role": "runner", "instance": client + "/i", "revision": runs(client), "resolved": True} for client in clients)]})
+    if path == "/api/operator/hosts":
+        now, asleep = datetime.now(timezone.utc), named("asleep")
+        return Answer({"observedAtUtc": stamp(now), "runners": [
+            {"runnerId": client, "instanceId": "i", "lastSeenAt": stamp(now - timedelta(hours=client in asleep))} for client in clients]})
+    client = re.match("/api/clients/([^/]+)/(drain-status|drain|resume)$", path)
+    if client:
+        name, drained = client[1], stub / "drained"
+        closed = set(named("drained"))
+        if client[2] != "drain-status":
+            closed = closed | {name} if client[2] == "drain" else closed - {name}
+            drained.write_text(" ".join(closed))
+            with (stub / "admission").open("a") as log: log.write(json.dumps([client[2], name, runs(name), monotonic() + passed]) + "\\n")
+        busy = json.loads((stub / "busy").read_text()).get(name) if (stub / "busy").exists() else None
+        # [kind, card, end]: the attempt ends at this time of the fast clock.
+        running = [{"kind": busy[0], "taskKey": busy[1]}] if busy and passed < busy[2] else []
+        return Answer({"draining": name in closed, "drained": name in closed and not running, "running": running, "reportedActiveSlots": len(running)})
     return Answer({})
+def named(name): return (stub / name).read_text().split() if (stub / name).exists() else []
+def stamp(at): return at.strftime("%Y-%m-%dT%H:%M:%S.1234567Z")
+review = json.loads(Path(sys.argv[-1]).read_text())["review"]["services"]
+clients = ["runner", "runner-review", *(service["clientId"] for service in review.values())]
+def runs(client):
+    # What a host reports is what it really runs.
+    if client.startswith("runner"): return (stub / "runner/current/COMMIT").read_text().strip()
+    service = next(name for name, item in review.items() if item["clientId"] == client)
+    state = json.loads((stub / "containers.json").read_text())
+    found = state[service]["image"] if service in state else "api_old"
+    return (stub / "images" / found.removeprefix("id-").replace(":", "_")).read_text().split()[1]
 class Studio:
     def open(self, request, timeout):
         body = json.loads(request.data.rstrip(b"\\x1e")) if request.data else None
@@ -1570,9 +1646,35 @@ class Studio:
         if "batch-gate/state" in request.selector: return Answer({"pushWait": None, "batches": []})
         return studio(request.selector, body)
 # A watch reads the containers hundreds of times. Run the stub in this process for all but a change.
+scenario = options
 stub_code, start = compile((stub / "bin/docker").read_text(), "docker", "exec"), subprocess.run
 def run(argv, **options):
-    if argv[0] != "docker" or "up" in argv: return start(argv, **options)
+    if argv[0] == "ssh" and "review-host" in argv:
+        # The review host runs in this process too. "asleep" lists its clients while it sleeps.
+        if "client" in named("asleep"):
+            if options.get("check"): raise subprocess.CalledProcessError(255, argv)
+            return subprocess.CompletedProcess(argv, 255, "", "timed out")
+        words = shlex.split(argv[-1])
+        if words[0] == "env":
+            os.environ.pop("REVIEW_IMAGE_REF", None)
+            words = words[3:] if words[1] == "-u" else words[1:]
+            if "=" in words[0]: os.environ["REVIEW_IMAGE_REF"] = words.pop(0).split("=", 1)[1]
+        if words[0] == "true": return subprocess.CompletedProcess(argv, 0, "", "")
+        if words[0] == "python3":
+            if "image" in words[4:] and scenario.get("stop") == "save-image": os.kill(os.getpid(), 9)
+            if "image" in words[4:] and scenario.get("lost_image"):
+                scenario["lost_image"] -= 1
+                if options.get("check"): raise subprocess.CalledProcessError(255, argv)
+                return subprocess.CompletedProcess(argv, 255, "", "Connection reset")
+            with (stub / "calls").open("a") as log: log.write("review file operation " + " ".join(words[4:]) + "\\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        argv = words
+        if scenario.get("sleep_after") in words:
+            # The command still ends well. Then the host sleeps.
+            result = start(argv, **options)
+            (stub / "asleep").write_text("client client-2 coding")
+            return result
+    if argv[0] != "docker" or "cp" in argv or "up" in argv and "--project-directory" not in argv: return start(argv, **options)
     output, caller, code, error = io.StringIO(), (sys.argv, os.getcwd()), 0, ""
     try:
         sys.argv = list(map(str, argv))
@@ -1586,7 +1688,7 @@ def run(argv, **options):
     return subprocess.CompletedProcess(argv, code, output.getvalue(), error)
 subprocess.run = run
 script["build_opener"] = lambda *_: Studio()
-for name in ("install", "runtime_catalog", "review_rollout"): setattr(Installation, name, lambda *_: None)
+Installation.runtime_catalog = lambda *_: None
 sys.argv = sys.argv[1:]
 sys.exit(script["main"]())
 """
@@ -1683,14 +1785,6 @@ class SwitchTests(SwitchFixture):
         # A second switch needs a preparation against the version that is live now.
         self.assertEqual(self.switch(), 1)
         self.assertIn("prepare the commit again", self.output)
-        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])),
-                         0, self.output)
-        self.assertEqual([step["name"] for step in self.record_of_last_deploy()["steps"]],
-                         [STEPS[index] for index in (0, 9, 10, 11, 12)])
-
-    def record_of_last_deploy(self):
-        paths = self.journal.glob("deploy-*/deploy-record.json")
-        return json.loads(max(paths, key=lambda path: path.stat().st_mtime_ns).read_text())
 
     def test_hosts_wait_for_the_server(self):
         self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
@@ -1778,6 +1872,390 @@ class SwitchTests(SwitchFixture):
         (self.root / "hold").unlink()
         self.assertEqual(self.finish(first), 0, self.output)
         self.assert_version("new")
+
+
+# The root helper, systemd and ps of the agent host on the Studio server.
+FLEET_STUBS = {
+    "sudo": """#!/bin/sh
+echo "sudo $*" >> "$STUB/calls"
+case "$3" in
+    --closed-host) release=$(cat "$4/release-id"); cp -R "$4" "$STUB/runner/$release" ;;
+    activate) release=$4 ;;
+    *) exit 0 ;;
+esac
+[ -d "$STUB/runner/$release" ] || exit 1
+ln -sfn "$release" "$STUB/runner/current"
+echo start >> "$STUB/starts"
+if [ "$3" = --closed-host ] && [ -e "$STUB/stuck-unit" ]; then
+    echo "post-restart failure: stop-timed-out:agent-runner.service" >&2; exit 1
+fi
+""",
+    "systemctl": """#!/bin/sh
+[ ! -e "$STUB/loop-unit" ] || [ "$(readlink "$STUB/runner/current")" = live-release ] || echo loop >> "$STUB/restarts"
+echo ActiveState=active
+echo "InvocationID=$(cat "$STUB/starts" "$STUB/restarts" 2>/dev/null | wc -l)"
+echo "NRestarts=$(cat "$STUB/restarts" 2>/dev/null | wc -l)"
+""",
+    "ps": """#!/bin/sh
+echo "    7   90000 agent-runner.service /opt/agent-host/agent-host --role coding"
+cat "$STUB/ps-rows" 2>/dev/null || true
+""",
+}
+
+
+class HostsTests(SwitchFixture):
+    """The server is switched, then its hosts follow: the agent host here, two review containers and coding."""
+
+    def setUp(self):
+        super().setUp()
+        for name, body in FLEET_STUBS.items():
+            (self.root / "bin" / name).write_text(body)
+            (self.root / "bin" / name).chmod(0o755)
+        (self.root / "images/review_old").write_text(f"id-review:old {LIVE}\n")
+        services = ("coding", "review", "review-2")
+        self.containers.write_text(json.dumps({**json.loads(self.containers.read_text()), **{
+            name: {"id": f"c-{name}", "image": "id-review:old", "restarts": 0} for name in services}}))
+        config = json.loads(self.config.read_text())
+        # Coding stands first here, and is still the last to be updated.
+        config["review"]["services"] = {
+            name: {"role": name.split("-")[0], "clientId": name.replace("review", "client"), "workRoot": "/work"}
+            for name in services}
+        self.configure(**config)
+        self.studio = os.uname().nodename
+        self.review, self.second, self.coding = (f"review-host {name}" for name in ("review", "review-2", "coding"))
+
+    def follow(self, **options):
+        """As the timer does it."""
+        return self.finish(self.start("--hosts", **options))
+
+    def switched(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertEqual(self.phase(), ("live", None))
+
+    def hosts(self, field="state"):
+        found = json.loads((self.journal / "hosts.json").read_text())["hosts"]
+        return {name: entry.get(field) for name, entry in found.items()}
+
+    def hosts_record(self):
+        paths = self.journal.glob("hosts-*/deploy-record.json")
+        return json.loads(max(paths, key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def host_step(self, host):
+        step, = [step for step in self.hosts_record()["steps"] if step["name"] == f"Host {host}"]
+        return step
+
+    def admission(self):
+        """[drain or resume, client, the version it really runs, time]"""
+        log = self.root / "admission"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def closed(self):
+        log = self.root / "drained"
+        return set(log.read_text().split()) if log.exists() else set()
+
+    def busy(self, client, until, kind="coding", card="AGT-1"):
+        (self.root / "busy").write_text(json.dumps({client: [kind, card, until]}))
+
+    def tearDown(self):
+        # The rule of every scenario: no host takes work with a version other than the live or the last one.
+        for action, client, commit, _ in self.admission():
+            if action == "resume":
+                self.assertIn(commit, (LIVE, self.commit), client)
+
+    def assert_server_live(self):
+        self.assertEqual((self.phase(), self.record()["outcome"]), (("live", None), "succeeded"))
+        self.assertEqual(self.images()[0], f"id-api:v0.9.5-{self.commit[:9]}")
+        self.assertFalse((self.journal / "switch-pending").exists())
+
+    def test_idle_hosts_follow_one_after_the_other(self):
+        self.switched()
+        self.assertEqual(self.follow(), 0, self.output)
+        log = self.admission()
+        self.assertEqual([entry[:2] for entry in log], [
+            ["drain", "runner"], ["drain", "runner-review"], ["drain", "runner"], ["drain", "runner-review"],
+            ["resume", "runner"], ["resume", "runner-review"],
+            *([action, client] for client in ("client", "client-2", "coding") for action in ("drain", "drain", "resume"))])
+        self.assertEqual({entry[2] for entry in log if entry[0] == "resume"}, {self.commit})
+        for client in ("runner", "client", "client-2", "coding"):
+            closed, opened = (next(entry[3] for entry in log if entry[:2] == [action, client]) for action in ("drain", "resume"))
+            self.assertGreaterEqual(opened - closed, 900)
+        self.assertEqual(set(self.hosts().values()), {"done"})
+        record = self.hosts_record()
+        self.assertEqual((record["outcome"], record["toCommit"]), ("succeeded", self.commit))
+        self.assertEqual([step["name"] for step in record["steps"]], [
+            *(STEPS[index] for index in (0, 9, 10, 11, 12)),
+            *(f"Host {name}" for name in (self.studio, self.review, self.second, self.coding))])
+        self.assertTrue(any(call.startswith("review file operation image") for call in self.calls()))
+        self.assert_server_live()
+        # The next look of the timer finds nothing to do and leaves no attempt behind.
+        attempts = len(list(self.journal.glob("hosts-*/")))
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("No host to update", self.output)
+        self.assertEqual(len(list(self.journal.glob("hosts-*/"))), attempts)
+
+    def test_busy_host_stays_closed_after_seven_hours(self):
+        self.switched()
+        self.busy("client", 10**9, kind="review", card="AGT-7")
+        (self.root / "top-review").write_text(
+            "8 60 bash\n42 10900 /usr/bin/node /opt/worker.js --detached-review-worker --key hidden\n")
+        self.assertEqual(self.follow(host_poll=600), 0, self.output)
+        # The others did not wait for it until the end.
+        self.assertEqual(self.hosts(), {self.studio: "done", self.review: "late", self.second: "done", self.coding: "done"})
+        self.assertEqual(self.closed(), {"client"})
+        step = self.host_step(self.review)
+        self.assertEqual(step["outcome"], "failed")
+        for text in (self.review, "review of AGT-7", "process node --detached-review-worker (pid 42, running 3 h)",
+                     "stays closed after 7 h"):
+            self.assertIn(text, step["note"])
+        self.assertNotIn("hidden", json.dumps(self.hosts_record()))
+        self.assertIn(step["note"], self.hosts_record()["note"])
+        first = next(entry[3] for entry in self.admission())
+        last = max(at for path, _, at in self.requests() if path.endswith("/client/drain-status"))
+        self.assertAlmostEqual(last - first, 7 * 3600, delta=700)
+        # The deployment history keeps the version as live although one host is late.
+        self.assertEqual(self.hosts_record()["outcome"], "succeeded")
+        self.assert_server_live()
+        self.assertEqual(json.loads(self.containers.read_text())["review"]["image"], "id-review:old")
+        # While it is busy nothing starts. Once it is idle, the next look updates it.
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("No host to update", self.output)
+        (self.root / "busy").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("No host to update", self.output, "its worker process still runs")
+        (self.root / "top-review").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual((self.hosts()[self.review], self.closed()), ("done", set()))
+
+    def test_forgotten_process_on_the_studio_host_is_named(self):
+        self.switched()
+        (self.root / "ps-rows").write_text("   81  10800 session-4.scope /opt/agent-host/current/agent-host --detached-worker run\n")
+        self.assertEqual(self.follow(host_poll=600), 0, self.output)
+        self.assertIn("process agent-host --detached-worker (pid 81, running 3 h)", self.host_step(self.studio)["note"])
+        self.assertEqual(self.hosts(), {self.studio: "late", self.review: "done", self.second: "done", self.coding: "done"})
+        self.assertEqual(self.closed(), {"runner", "runner-review"})
+
+    def test_host_that_finishes_its_work_is_updated_after_it(self):
+        self.switched()
+        self.busy("runner", 3000)
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual(set(self.hosts().values()), {"done"})
+        waited, installed = (self.output.index(text) for text in ("finishes its work: coding of AGT-1", "runs the new version"))
+        self.assertLess(waited, installed)
+        times = {action: at for action, client, _, at in reversed(self.admission()) if client == "runner"}
+        self.assertGreaterEqual(times["resume"] - times["drain"], 3000 + 900)
+
+    def test_sleeping_host_is_updated_before_it_takes_work(self):
+        self.switched()
+        (self.root / "asleep").write_text("client client-2 coding")
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual(self.hosts(), {self.studio: "done", self.review: "asleep", self.second: "asleep", self.coding: "asleep"})
+        self.assertEqual(self.closed(), {"client", "client-2", "coding"})
+        self.assertEqual({self.host_step(name)["outcome"] for name in (self.review, self.second, self.coding)}, {"skipped"})
+        self.assertIn("does not answer", self.host_step(self.review)["note"])
+        self.assertEqual(self.hosts_record()["outcome"], "succeeded")
+        self.assert_server_live()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("No host to update", self.output)
+        self.assertEqual(self.closed(), {"client", "client-2", "coding"})
+        (self.root / "asleep").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual((set(self.hosts().values()), self.closed()), ({"done"}, set()))
+        for client in ("client", "client-2", "coding"):
+            self.assertEqual([entry[2] for entry in self.admission() if entry[:2] == ["resume", client]], [self.commit])
+
+    def test_host_that_sleeps_with_a_stopped_container_is_updated_when_it_is_back(self):
+        self.switched()
+        self.assertEqual(self.follow(sleep_after="stop"), 0, self.output)
+        self.assertEqual(json.loads(self.containers.read_text())["review"]["status"], "exited")
+        self.assertEqual((self.hosts()[self.review], self.closed()), ("asleep", {"client", "client-2", "coding"}))
+        (self.root / "asleep").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual((set(self.hosts().values()), self.closed()), ({"done"}, set()))
+
+    def test_stop_signal_after_a_lost_installation_ends_the_wait_for_a_busy_host(self):
+        self.switched()
+        self.busy("runner", 10**9)
+        self.assertEqual(self.follow(sleep_after="stop", stop_at=12000, signal=signal.SIGTERM, host_poll=600), 1, self.output)
+        self.assertIn("deploy interrupted by signal 15", self.output)
+        self.assertEqual(self.hosts_record()["outcome"], "stopped-before-switch")
+
+    def test_restart_loop_puts_the_last_release_back_and_stops_the_rollout(self):
+        self.switched()
+        (self.root / "loop").write_text("review")
+        self.assertEqual(self.follow(), 1, self.output)
+        self.assertEqual(self.hosts(), {self.studio: "done", self.review: "failed"})
+        self.assertRegex(self.host_step(self.review)["note"], r"restarted \d+ times after its update\. Its last release runs again")
+        state = json.loads(self.containers.read_text())
+        self.assertEqual([state[name]["image"] for name in ("review", "review-2", "coding")], ["id-review:old"] * 3)
+        self.assertEqual([entry[2] for entry in self.admission() if entry[:2] == ["resume", "client"]], [LIVE])
+        self.assertFalse(any(entry[1] in ("client-2", "coding") for entry in self.admission()))
+        self.assertEqual(self.closed(), set())
+        self.assertEqual(self.hosts_record()["outcome"], "partial")
+        self.assert_server_live()
+        # The timer does not try again. An operator can.
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("The hosts do not follow", self.output)
+        (self.root / "loop").unlink()
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])),
+                         0, self.output)
+        self.assertEqual(set(self.hosts().values()), {"done"})
+
+    def test_restart_loop_of_the_agent_host_here(self):
+        self.switched()
+        (self.root / "loop-unit").touch()
+        self.assertEqual(self.follow(), 1, self.output)
+        self.assertEqual(os.readlink(self.root / "runner/current"), "live-release")
+        self.assertEqual((self.hosts(), self.closed()), ({self.studio: "failed"}, set()))
+        self.assertIn("The other hosts do not follow this version", self.hosts_record()["note"])
+        self.assert_server_live()
+
+    def test_failed_stop_within_90_seconds(self):
+        for stub, host, clients in (("stuck-unit", self.studio, ("runner", "runner-review")), ("stuck", self.review, ("client",))):
+            with self.subTest(host=host):
+                self.setUp()
+                self.switched()
+                (self.root / stub).write_text("review")
+                self.assertEqual(self.follow(), 1, self.output)
+                note = self.host_step(host)["note"]
+                self.assertRegex(note, r"stop-timed-out:agent-runner\.service|did not stop within 90 s and was killed")
+                self.assertIn("Its last release runs again", note)
+                self.assertEqual((self.hosts()[host], self.closed()), ("failed", set()))
+                self.assertEqual([entry[2] for entry in self.admission() if entry[0] == "resume" and entry[1] in clients],
+                                 [LIVE] * len(clients))
+                self.assert_server_live()
+        self.assertTrue(any("stop -t 90 review" in call for call in self.calls()))
+
+    def test_no_switch_while_a_working_host_would_be_two_versions_behind(self):
+        (self.root / "images/review_old").write_text(f"id-review:old {PREVIOUS}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn(f"{self.review} (client) works with {PREVIOUS[:18]} and would be two versions behind", self.output)
+        self.assertEqual((self.ups(), self.images()[0]), ([], "id-api:old"))
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+
+    def test_outdated_host_that_sleeps_is_closed_by_the_switch(self):
+        (self.root / "images/review_old").write_text(f"id-review:old {PREVIOUS}\n")
+        (self.root / "asleep").write_text("client client-2 coding")
+        self.switched()
+        self.assertEqual(self.closed(), {"client", "client-2", "coding"})
+        self.assertEqual(self.hosts(), dict.fromkeys((self.review, self.second, self.coding), "asleep"))
+        # Its last release is two versions old. After a failed update it must not take work with it.
+        (self.root / "asleep").unlink()
+        (self.root / "loop").write_text("review")
+        self.assertEqual(self.follow(), 1, self.output)
+        self.assertIn("but the host stays closed", self.host_step(self.review)["note"])
+        self.assertEqual(self.closed(), {"client", "client-2", "coding"})
+
+    def test_refusal_of_studio_after_the_checks_closes_no_host(self):
+        (self.root / "images/review_old").write_text(f"id-review:old {PREVIOUS}\n")
+        (self.root / "asleep").write_text("client client-2 coding")
+        self.assertEqual(self.switch(answers=[{}, {"result": "wait", "reason": "hold"}]), 1)
+        self.assertIn("does not allow a switch now: hold", self.output)
+        self.assertEqual((self.admission(), self.closed(), self.ups()), ([], set(), []))
+        self.assertFalse((self.journal / "hosts.json").exists() or (self.journal / "switch-pending").exists())
+
+    def test_interrupted_update_goes_on(self):
+        for signum, code in ((signal.SIGKILL, -signal.SIGKILL), (signal.SIGTERM, 1)):
+            with self.subTest(signum=signum):
+                self.setUp()
+                self.switched()
+                self.assertEqual(self.follow(stop_at=400, signal=signum), code, self.output)
+                self.assertEqual(self.closed(), {"runner", "runner-review"})
+                if signum == signal.SIGTERM:
+                    self.assertEqual(self.hosts_record()["outcome"], "stopped-before-switch")
+                started = json.loads((self.journal / "hosts.json").read_text())["startedAtUtc"]
+                self.assertEqual(self.follow(), 0, self.output)
+                self.assertEqual((set(self.hosts().values()), self.closed()), ({"done"}, set()))
+                self.assertEqual(json.loads((self.journal / "hosts.json").read_text())["startedAtUtc"], started)
+                self.assertEqual(sum("--closed-host" in call for call in self.calls()), 1)
+
+    def test_hosts_wait_for_a_hold_and_for_an_unfinished_switch(self):
+        self.switched()
+        for marker, text in (("hold", "the hold is set"), ("switch-pending", "a server switch is not finished")):
+            (self.journal / marker).write_text(str(self.attempt()))
+            self.assertEqual(self.follow(), 0, self.output)
+            self.assertIn(text, self.output)
+            (self.journal / marker).unlink()
+        self.assertEqual(self.admission(), [])
+
+    def saved_images(self):
+        return [call for call in self.calls() if call.startswith("review file operation image")]
+
+    def test_interrupted_save_of_the_review_image_is_repeated(self):
+        self.switched()
+        self.assertEqual(self.follow(stop="save-image"), -signal.SIGKILL, self.output)
+        # Every host is done already, and still something is left to do.
+        self.assertEqual((set(self.hosts().values()), self.saved_images()), ({"done"}, []))
+        attempts = len(list(self.journal.glob("hosts-*/")))
+        (self.root / "asleep").write_text("client client-2 coding")
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("The review image is not saved yet", self.output)
+        self.assertEqual(len(list(self.journal.glob("hosts-*/"))), attempts)
+        (self.root / "asleep").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual(len(self.saved_images()), 1)
+        self.assertIn(f"review:v0.9.5-{self.commit[:9]}", self.saved_images()[0])
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertIn("No host to update", self.output)
+        self.assertEqual(len(self.saved_images()), 1)
+
+    def test_lost_connection_while_the_review_image_is_saved(self):
+        self.switched()
+        self.assertEqual(self.follow(lost_image=1), 0, self.output)
+        self.assertEqual((self.hosts_record()["outcome"], len(self.saved_images())), ("succeeded", 1))
+
+    def test_studio_without_an_answer_does_not_fail_the_version(self):
+        self.switched()
+        self.assertEqual(self.follow(fail=[["/api/operator/hosts", "new", 0, 999]]), 1, self.output)
+        self.assertIn("did not answer for 10 minutes", self.output)
+        self.assertEqual(self.hosts_record()["outcome"], "stopped-before-switch")
+        self.assertEqual(self.closed(), {"runner", "runner-review"})
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual((set(self.hosts().values()), self.closed()), ({"done"}, set()))
+
+    def test_hold_during_the_update_pauses_it(self):
+        self.switched()
+        self.busy("runner", 10**9)
+        process = self.start("--hosts", speed=0.001)
+        self.addCleanup(process.kill)
+        deadline = time.time() + 30
+        while "runner" not in self.closed() and time.time() < deadline:
+            threading.Event().wait(0.02)
+        (self.journal / "hold").touch()
+        self.assertEqual(self.finish(process), 1)
+        self.assertIn("the hold is set", self.output)
+        self.assertEqual(self.hosts_record()["outcome"], "stopped-before-switch")
+        # The host that nothing changed on works again.
+        self.assertEqual((self.hosts()[self.studio], self.closed()), ("open", set()))
+        (self.journal / "hold").unlink()
+        (self.root / "busy").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual(set(self.hosts().values()), {"done"})
+
+    def test_host_closed_by_an_operator_is_left_alone(self):
+        self.switched()
+        (self.root / "drained").write_text("client-2")
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual(self.hosts()[self.second], "foreign")
+        self.assertIn("closed by another hand", self.host_step(self.second)["note"])
+        self.assertEqual(self.closed(), {"client-2"})
+        self.assertFalse(any(entry[1] == "client-2" for entry in self.admission()))
+
+    def test_full_chain_goes_on_with_the_hosts(self):
+        self.assertEqual(self.finish(self.start("--commit", self.commit, "--prepared", self.prepared["id"])), 0, self.output)
+        self.assertEqual(set(self.hosts().values()), {"done"})
+        self.assertEqual([step["name"] for step in self.record()["steps"][:9]], list(STEPS[:9]))
+        self.assert_server_live()
+
+    def test_configuration_must_name_the_clients_and_the_roles(self):
+        config = json.loads(self.config.read_text())
+        for change, text in ((lambda c: c["studio"].pop("runnerClients"), "set studio.runnerClients"),
+                             (lambda c: c["review"]["services"]["coding"].pop("role"), "set role to review or coding"),
+                             (lambda c: c["review"]["services"]["coding"].update(clientId="runner"), "its own registered")):
+            changed = json.loads(json.dumps(config))
+            change(changed)
+            self.config.write_text(json.dumps(changed))
+            self.assertEqual(self.switch(), 1)
+            self.assertIn(text, self.output)
 
 
 class StudioQuestionTests(SwitchFixture):
@@ -2022,7 +2500,11 @@ class ResumeTests(SwitchFixture):
     def test_units_stay_out_of_what_the_chain_restarts(self):
         script = runpy.run_path(str(self.script))["main"].__globals__
         units = {name: (SCRIPTS.parents[1] / "systemd" / name).read_text()
-                 for name in ("studio-deploy-switch@.service", "studio-deploy-resume.service")}
+                 for name in ("studio-deploy-switch@.service", "studio-deploy-resume.service", "studio-deploy-hosts.service")}
+        # The limit for all hosts, then one installation with its way back, both starts and the proof.
+        self.assertIn("TimeoutStartSec=9h\n", units["studio-deploy-hosts.service"])
+        self.assertLess(script["HOSTS_SECONDS"] + script["HOST_PROOF_SECONDS"] + script["HOST_REPORT_SECONDS"]
+                        + script["HOST_CATALOG_SECONDS"] + 2 * 900 + 2 * 180, 9 * 3600)
         # The unit must outlast the checks, the quiet moment, the watch, the way back and its last check.
         self.assertIn("TimeoutStartSec=3h\n", units["studio-deploy-switch@.service"])
         self.assertLess(script["QUIET_SECONDS"] + 3 * script["SETTLE_SECONDS"] + script["WATCH_SECONDS"]
@@ -2031,7 +2513,7 @@ class ResumeTests(SwitchFixture):
         for name, unit in units.items():
             for line in unit.splitlines():
                 self.assertNotRegex(line, r"^(Requires|BindsTo|PartOf|Requisite)=", name)
-            self.assertIn("After=" if "resume" in name else "OnFailure=studio-deploy-resume.service", unit)
+            self.assertEqual("OnFailure=studio-deploy-resume.service" in unit, "switch" in name)
             self.assertRegex(unit, r"(?m)^After=.*docker\.service$")
         self.assertIn(f"RestartPreventExitStatus={script['OPERATOR_EXIT']}\n", units["studio-deploy-resume.service"])
         self.assertIn("RestartSec=5min\n", units["studio-deploy-resume.service"])
@@ -2115,8 +2597,8 @@ class WatchTests(SwitchFixture):
     def test_failure_before_the_switch_does_not_switch(self):
         for part, title in (("system/version", "Health and commit"), ("asset", "Public sign-in page"),
                             ("tasks/grouped", self.BOARD), ("hubs/jobs?", "Live updates"),
-                            ("/api/clients/", "Delivery check"), ("/api/tasks/deploy-check", self.CLAIM),
-                            ("reader", "Catalog for every reader")):
+                            ("/api/clients/$", "Delivery check"), ("/api/tasks/deploy-check", self.CLAIM),
+                            ("unresolved reader", "Catalog for every reader")):
             with self.subTest(part=part):
                 self.assertEqual(self.switch(fail=[[part, "old", 0, 9]]), 1)
                 self.assertIn("not switched, a check fails before the switch: " + title, self.output)
@@ -2219,7 +2701,7 @@ class WatchTests(SwitchFixture):
                 ups, before = len(self.ups()), len(self.checks("Watch", self.BOARD))
                 self.assertEqual(self.finish(self.start(
                     "--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
-                self.assertIn("unfinished server transaction", self.output)
+                self.assertIn("a server switch is not finished", self.output)
                 (self.root / "phases").unlink()
                 self.assertEqual(self.resume(watch=1800), 0, self.output)
                 self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
@@ -2299,6 +2781,7 @@ class ServerOnlyFixture(SwitchFixture):
         state = json.loads(self.containers.read_text())
         self.containers.write_text(json.dumps(state | {"review": {"id": "c-review", "image": "id-review:old"}}))
         self.environment["WORKER"] = self.live
+        (self.root / "runner/live-release/COMMIT").write_text(self.live + "\n")
         self.commit = self.add("backend/Program.cs")
 
     def add(self, *names, parent=None):

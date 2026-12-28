@@ -116,6 +116,7 @@ internal sealed partial class TeamBriefReadModel
                 var round = RoundOccurrence.IsRound(receipt.WakeCause);
                 yield return (at, member.InstanceId!, () => new(at, member.InstanceId!, goal is not null
                     ? "Could not finish the goal check."
+                    : RoundOccurrence.Target(receipt) is { Step: not null } ? "Could not finish the objection for the morning round."
                     : round ? "Could not finish the text for the morning round."
                     : TeamMemberSchedulingService.SessionCause(receipt) == TeamMemberSchedulingService.ManualRunTrigger
                         ? "Could not finish the session a person asked for." : "Could not finish the regular look.")

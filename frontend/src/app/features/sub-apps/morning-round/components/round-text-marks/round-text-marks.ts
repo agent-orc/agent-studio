@@ -3,7 +3,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { MARKS, sourceLinks, type SourceContext } from '../../models/round-page';
 import type { RoundMark, RoundSource } from '../../models/round-record';
 
-/** How certain a text is, and the pages it comes from; a card shows its current lane. */
+/** How certain a text is, and the pages it comes from; a card shows its current lane. An objection has sources and no mark. */
 @Component({
   selector: 'app-round-text-marks',
   imports: [StatusIndicatorComponent],
@@ -12,10 +12,13 @@ import type { RoundMark, RoundSource } from '../../models/round-record';
   styleUrl: './round-text-marks.scss',
 })
 export class RoundTextMarksComponent {
-  readonly mark = input.required<RoundMark>();
+  readonly mark = input<RoundMark | null>(null);
   readonly sources = input.required<readonly RoundSource[]>();
   readonly context = input.required<SourceContext>();
 
-  protected readonly shown = computed(() => MARKS[this.mark()] ?? MARKS.unknown);
+  protected readonly shown = computed(() => {
+    const mark = this.mark();
+    return mark && (MARKS[mark] ?? MARKS.unknown);
+  });
   protected readonly links = computed(() => sourceLinks(this.sources(), this.context()));
 }

@@ -64,6 +64,11 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
         using var owner = await OwnerClientAsync(factory);
         Assert.Equal(announced ? [TeamStandstillKinds.PermissionEnding] : [], (await ItemsAsync(owner)).SelectMany(Kinds));
         Assert.Equal(announced ? 0 : 1, (await ItemsAsync(owner, OperatorDecisionTypes.TeamRightsEnding)).Length);
+        // The brief list states the same end as the date of the answer, in both items (AGT-5592).
+        var waiting = Assert.Single((await ReadOk(owner.GetAsync("/api/operator/attention/brief"))).GetProperty("items").EnumerateArray(),
+            item => item.GetProperty("occurrenceId").GetString()!.StartsWith("team", StringComparison.Ordinal));
+        Assert.Equal(End(factory, team, Warden), waiting.GetProperty("dueAt").GetDateTime());
+        Assert.Equal("Then the permission of the team ends.", waiting.GetProperty("dueReason").GetString());
     }
 
     [Fact]

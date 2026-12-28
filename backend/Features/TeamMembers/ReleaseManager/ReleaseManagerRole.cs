@@ -13,6 +13,11 @@ internal static class ReleaseManagerRole
 {
     internal const string Id = "release-manager";
     internal const string PromoteProd = ProdPromotionPolicy.Kind;
+    internal const string ReleaseBeta = BetaReleasePolicy.Kind;
+
+    /// <summary>The release decisions; only the Release manager may hold one, through a grant of the Owner.</summary>
+    internal static readonly IReadOnlyList<string> ReleaseDecisions = [PromoteProd, ReleaseBeta];
+
     internal const string KnowledgeArea = "deploy.knowledge";
     internal const string KnowledgeSourceKind = "deploy-knowledge";
 
