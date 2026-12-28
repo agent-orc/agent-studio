@@ -96,6 +96,7 @@ public static class EndpointMapping
         app.MapOperatorCardBriefEndpoints();
         app.MapOperatorPushEndpoints();
         app.MapProjectBriefEndpoints();
+        AgentStudio.Journal.JournalEndpoints.MapJournalEndpoints(app);
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
@@ -149,6 +150,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.TeamMemberEndpoints.MapTeamMemberEndpoints(app);
         AgentStudio.TeamMembers.TeamDefinitionEndpoints.MapTeamDefinitionEndpoints(app);
         AgentStudio.TeamMembers.TeamDefinitionEditorEndpoints.MapTeamDefinitionEditorEndpoints(app);
+        AgentStudio.TeamMembers.TeamPortraitEndpoints.MapTeamPortraitEndpoints(app);
         AgentStudio.TeamMembers.TeamTemplateEndpoints.MapTeamTemplateEndpoints(app);
         AgentStudio.TeamMembers.SkillLibraryEndpoints.MapSkillLibraryEndpoints(app);
         AgentStudio.TeamMembers.ProjectSkillPinEndpoints.MapProjectSkillPinEndpoints(app);
@@ -249,6 +251,7 @@ public static class EndpointMapping
         app.MapApiStallEndpoints();
         app.MapApiLatencyEndpoints();
         app.MapApiMemoryEndpoints();
+        app.MapPageSpeedEndpoints();
         app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();

@@ -21,6 +21,8 @@ export interface TeamMemberInstance {
   settings?: { attributes?: { modelCategory?: string | null } | null } | null;
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
   activatedAt?: string; pausedAt?: string | null; deactivatedAt?: string | null;
+  /** Line and picture from the team file; absent without values. */
+  presentation?: { line?: string; portraitUrl?: string };
 }
 
 /** The state the member's page names below the name; a serving member needs no line. */

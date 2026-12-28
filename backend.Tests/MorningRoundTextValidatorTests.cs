@@ -130,7 +130,19 @@ public sealed class MorningRoundTextValidatorTests
     public void Every_refusal_code_has_a_case()
     {
         var codes = typeof(RoundTextRefusals).GetFields().Select(field => (string)field.GetRawConstantValue()!);
-        Assert.Empty(codes.Except(Refused().Select(row => (string)row[0])));
+        Assert.Empty(codes.Except(Refused().Select(row => (string)row[0])).Except([RoundTextRefusals.UnknownMember]));
+    }
+
+    [Fact]
+    public void An_objection_names_another_author_and_a_source()
+    {
+        string[] Refusals(string to, params RoundSource[] sources) => [.. RoundTextValidator.CheckObjection(
+            new(to, "{f:bugs.open} bugs are missing.") { Sources = sources }, "me", ["me", "other"], Facts).Refusals.Select(refusal => refusal.Code)];
+        Assert.Empty(Refusals("other", Report));
+        Assert.Equal([RoundTextRefusals.MissingSource], Refusals("other"));
+        Assert.Equal([RoundTextRefusals.UnknownSource], Refusals("other", new RoundSource(RoundSourceKinds.Goal, "AGT-G9")));
+        Assert.Equal([RoundTextRefusals.SelfObjection], Refusals("me", Report));
+        Assert.Equal([RoundTextRefusals.UnknownMember], Refusals("nobody", Report));
     }
 
     [Theory]

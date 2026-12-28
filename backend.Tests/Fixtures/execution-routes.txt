@@ -57,6 +57,7 @@ POST /api/projects/{projectId}/completed-lane/audit | Review
 POST /api/projects/{projectId}/delivery-claims/reconcile | Review
 POST /api/projects/{projectName}/brief-check/evaluate | Preview
 POST /api/projects/{projectName}/build-profile/validate | Preview
+POST /api/projects/{projectName}/deploy/beta-release | Start
 POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/approve | Continue
 POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/cancel | Continue
 POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/intervention | Continue
@@ -85,6 +86,7 @@ POST /api/projects/{projectName}/environments/{environmentId}/stop | Continue
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups | Start
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups/{backupId}/restore | Start
 POST /api/projects/{projectName}/morning-round/runs | Start
+POST /api/projects/{projectName}/morning-round/voice-session | Chat
 POST /api/projects/{projectName}/pipeline-definition/deploy-steps | PostStep
 POST /api/projects/{projectName}/pipeline-definition/migration | PostStep
 POST /api/projects/{projectName}/pipeline-steps/{stepId}/probe | Preview

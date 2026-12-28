@@ -125,6 +125,8 @@ internal static class OperatorApprovalTexts
                 "After the change is live, Studio measures this figure and shows whether the card reached its target.", NewRequest),
             On("DELETE", "/api/tasks/{card}/improvement", "Remove the figure that card {card} should improve",
                 "Studio no longer checks a target for this card.", "yes, by setting the figure again"),
+            On("PUT", "/api/tasks/{card}/improvement/lesson", "Write what the team learned from card {card}",
+                "The page Improvements and the improvement scout use this decision. An earlier one stays in the audit log.", "yes, by writing the lesson again"),
             Any("Change the figure that {target} should improve", "Studio checks another target for the card, or none.", NewRequest),
         ],
         [OperatorOperationIds.CardPromptAppend] =
@@ -383,6 +385,8 @@ internal static class OperatorApprovalTexts
         [
             On("POST", "/api/projects/{project}/deploy/records", "Record a deployment of commit {@toCommit|that is not shown} for project {project}",
                 "The deployment history shows one more entry. Nothing is deployed.", "no, entries stay in the history"),
+            On("POST", "/api/projects/{project}/deploy/version-summary", "Write what is new in commit {@commit|that is not shown} of project {project}",
+                "The message to the Owner about this version uses the text. Nothing is deployed.", "yes, by writing another text"),
             Any("Record a deployment of {target}", "The deployment history shows one more entry.", "no, entries stay in the history"),
         ],
         [OperatorOperationIds.StageDeploy] =

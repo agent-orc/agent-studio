@@ -120,6 +120,7 @@
 /api/diagnostics/last-silent-kill	free	-	-	-
 /api/diagnostics/log-location	free	-	-	-
 /api/diagnostics/memory-footprint	free	-	-	-
+/api/diagnostics/page-speed	free	-	-	-
 /api/dossiers/kinds	free	-	-	-
 /api/drift/actions/code-pattern-drift/rules	free	-	-	-
 /api/drift/{project}/actions/adr-code-drift/prompt	free	-	-	-
@@ -178,6 +179,8 @@
 /api/integrations/quality-studio/connection	free	-	-	-
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
+/api/journal	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/journal/entry	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/operations/deploy-records	free	-	-	-
 /api/operations/studio-version	free	-	-	-
 /api/operator/access	free	-	-	-
@@ -297,6 +300,7 @@
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/audit	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/deploy/beta-release	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/cards	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/changelog	reachable	gap	Deploy and environments	Repository root from the project registry
 /api/projects/{projectName}/deploy/delivery-lanes	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -436,6 +440,7 @@
 /api/projects/{projectName}/token-usage/reviews	free	-	-	-
 /api/projects/{projectName}/token-usage/summary	free	-	-	-
 /api/projects/{projectName}/visual-evidence	free	-	-	-
+/api/projects/{projectName}/voice-conversation	free	-	-	-
 /api/projects/{projectName}/wiki	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/wiki/assets/{**relPath}	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/wiki/files/{**relPath}	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
@@ -629,6 +634,7 @@
 /api/v1/management/diagnostics	free	-	-	-
 /api/v1/management/environment	free	-	-	-
 /api/v1/management/github-app/	free	-	-	-
+/api/v1/management/github-app/repositories	free	-	-	-
 /api/v1/management/host-releases	free	-	-	-
 /api/v1/management/host-releases/off-stable-grades	free	-	-	-
 /api/v1/management/links	free	-	-	-
@@ -732,6 +738,7 @@
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
+/api/workspaces/{workspaceId}/portraits/{sha256}	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

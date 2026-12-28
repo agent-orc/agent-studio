@@ -48,6 +48,7 @@ public sealed class ContributorAccessTests : IDisposable
         { "PUT", "/api/tasks/card/improvement", TaskStates.Progress, false, false },
         { "DELETE", "/api/tasks/card/improvement", TaskStates.Backlog, false, true },
         { "DELETE", "/api/tasks/card/improvement", TaskStates.Progress, false, false },
+        { "PUT", "/api/tasks/card/improvement/lesson", TaskStates.Completed, false, false },
         { "DELETE", "/api/tasks/card", TaskStates.Backlog, false, false },
         { "POST", "/api/tasks/card/git/commit", TaskStates.Ready, false, false },
         { "GET", "/api/runner/PROJ-1/orchestrator-log", null, false, false },

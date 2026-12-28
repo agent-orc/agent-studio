@@ -85,7 +85,9 @@ public sealed partial class GoalJournal(GoalService goals, StudioDecisionStore d
             var decider = step.Deciders.LastOrDefault();
             entries.Add(new GoalJournalEntry("decision:" + record.Id, Utc(step.AtUtc), decider?.Identity ?? "Studio",
                 decider?.Kind ?? "studio", GoalJournalKinds.Decision,
-                record.Choice is { } choice ? $"{record.Question}: {choice}" : $"{record.Question} ({record.Status})",
+                record.Choice is { } choice ? $"{record.Question}: {choice}"
+                    : decider?.Verdict == StudioDecisionDecider.OwnAnswer && step.Reasons is { } own ? $"{record.Question}: {own}"
+                    : $"{record.Question} ({record.Status})",
                 [record.Id]));
         }
         foreach (var milestone in chronicle)

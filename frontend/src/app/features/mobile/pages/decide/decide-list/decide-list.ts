@@ -1,36 +1,22 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
-import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
-import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
-import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
-import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
 import {
-  DECIDE_GROUPS, DecideListService, OWNER_CHECK_TEXT, cardKeyOf, countText, sentenceStart, waitingText,
-  type DecideGroup, type DecideItem,
+  DecideListService, SHOWN_FIRST, cardKeyOf, decideLead, decideOrder, effortText, kindName, orderedItems, type DecideItem, type DecideOrderGroup,
 } from '../../../../decide';
-import { mobileRoutePath } from '../../../models/mobile-route';
+import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
+import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
+import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
+import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
+import { DecideRowComponent } from '../decide-row/decide-row';
+import { RESULTS_PATH } from '../models/decide-path';
+import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
 
-/** Reading time and choice of one item, for "about 4 minutes" on the start card. */
-const MINUTES_PER_ITEM = 2 / 3;
-
-const LABELS: Readonly<Record<DecideGroup, { segment: string; one: string; many: string; empty: string }>> = {
-  questions: { segment: 'Questions', one: 'question', many: 'questions', empty: 'No question waits for you.' },
-  accept: { segment: 'Accept', one: 'finished card', many: 'finished cards', empty: 'No finished work waits for you.' },
-  stuck: { segment: 'Stuck', one: 'stuck card', many: 'stuck cards', empty: 'Nothing is stuck.' },
-};
-
-interface DecideSection {
-  readonly title: string | null;
-  readonly items: readonly DecideItem[];
-}
-
-/** Everything that waits for the person, in three groups, longest wait first. */
+/** Everything that waits for the person in one list, the most urgent first (AGT-5592). */
 @Component({
   selector: 'app-mobile-decide-list',
-  imports: [MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent, SegmentedControlComponent],
+  imports: [DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-list.html',
   styleUrl: './decide-list.scss',
@@ -40,27 +26,26 @@ export class DecideListComponent {
   protected readonly list = inject(DecideListService);
   protected readonly outbox = inject(DecideOutboxService);
   private readonly route = inject(MobileRouteService);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
-  protected readonly items = computed(() => this.list.of(this.list.group()));
-  /** AGT-5490: finished cards that only the Owner may accept come first, under their own heading. */
-  protected readonly sections = computed((): readonly DecideSection[] => {
-    const owner = this.items().filter(item => item.ownerReason);
-    const others = this.items().filter(item => !item.ownerReason);
-    return [
-      { title: owner.length ? 'Finished, only you can accept' : null, items: owner },
-      { title: owner.length ? 'Other finished cards' : null, items: others },
-    ].filter(section => section.items.length > 0);
+  protected readonly resultsPath = [RESULTS_PATH];
+  private readonly order = computed(() => decideOrder(this.list.items(), Date.now()));
+  protected readonly results = computed(() => this.order().results.length);
+  protected readonly lead = computed(() => this.list.state() === 'ready' ? decideLead(this.order()) : null);
+  /** The groups the person opened completely. */
+  private readonly opened = signal<ReadonlySet<string>>(new Set());
+  protected readonly groups = computed(() => this.order().groups.map(group => {
+    const items = this.opened().has(group.id) ? group.items : group.items.slice(0, SHOWN_FIRST);
+    return { ...group, items, more: group.items.length - items.length };
+  }));
+  /** The round over the most important questions, or the rest of a stopped one. A single question needs none. */
+  protected readonly round = computed(() => {
+    const stopped = this.list.round();
+    if (stopped) return { size: stopped.size, action: 'Continue', text: `${stopped.left} of ${stopped.size} left. ${effortText(stopped.left)}.` };
+    const size = Math.min(SHOWN_FIRST, orderedItems(this.order()).length);
+    return size < 2 ? null : { size, action: 'Start', text: `${effortText(size)}. You can stop at any time.` };
   });
-  protected readonly checkText = OWNER_CHECK_TEXT;
-  protected readonly labels = computed(() => LABELS[this.list.group()]);
-  protected readonly lead = computed(() => {
-    if (this.list.state() !== 'ready') return null;
-    const open = this.list.of('questions').length;
-    return open === 0 ? 'No question is waiting for you.' : open === 1 ? '1 question is waiting for you.' : `${open} questions are waiting for you.`;
-  });
-  protected readonly segments = computed(() => DECIDE_GROUPS.map(value => ({
-    value, label: `${LABELS[value].segment} ${this.list.of(value).length}`, testid: `decide-segment-${value}`,
-  })));
 
   constructor() {
     inject(MobileConnectionService).describe(this.list.pageState);
@@ -68,29 +53,27 @@ export class DecideListComponent {
     inject(DestroyRef).onDestroy(() => this.list.openedAnswered.set(false));
   }
 
-  protected meta(item: DecideItem): string {
-    return sentenceStart([item.projectName, waitingText(item, Date.now())].filter(Boolean).join(' · '));
+  protected icon(item: DecideItem): string {
+    return KIND_ICONS[kindName(item)];
   }
 
-  protected href(item: DecideItem): string {
-    return '#' + mobileRoutePath({ page: 'decide', subPath: [item.occurrenceId] });
+  protected text(item: DecideItem): string {
+    return rowText(item, Date.now());
   }
 
-  protected effort({ items }: DecideSection): string {
-    const { one, many } = this.labels();
-    const minutes = Math.max(1, Math.round(items.length * MINUTES_PER_ITEM));
-    return `${countText(items.length, one, many)}, about ${countText(minutes, 'minute', 'minutes')}`;
+  protected due(item: DecideItem): string | null {
+    return dueText(item, new Date());
   }
 
-  protected start({ items: [first] }: DecideSection): void {
-    this.list.startWalk(first);
-    this.route.open('decide', [first.occurrenceId]);
+  protected start(): void {
+    const first = this.list.startRound();
+    if (first) this.route.open('decide', [first]);
   }
 
-  protected open(event: MouseEvent, item: DecideItem): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    this.list.startWalk(item);
-    this.route.open('decide', [item.occurrenceId]);
+  /** The button goes away, so the focus moves to the first item it brought. */
+  protected showMore(group: DecideOrderGroup): void {
+    this.opened.update(opened => new Set(opened).add(group.id));
+    afterNextRender(() => this.host.nativeElement
+      .querySelectorAll<HTMLElement>(`[data-group="${group.id}"] [data-testid="decide-item"] :is(h2, h3) a`)[SHOWN_FIRST]?.focus(), { injector: this.injector });
   }
 }

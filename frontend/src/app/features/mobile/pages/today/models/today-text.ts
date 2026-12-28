@@ -3,7 +3,8 @@ import type { DecideItem } from '../../../../decide';
 import type { MobilePageId } from '../../../models/mobile-route';
 import { duration } from '../../../models/moment';
 import type { MobilePageState } from '../../../models/state-line';
-import { goalProgress, goalState, momentText, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
+import { goalsOnTrack, isRunningGoal } from '../../../models/goal-text';
+import { goalProgress, goalState, momentLine, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
 import { numberWord } from '../../../models/words';
 import type { NowDay, NowResponse } from '../../now/models/now.model';
 import { versionName } from '../../now/models/now-text';
@@ -51,7 +52,7 @@ function cards(value: number): string {
 
 /** "yesterday, 18:40" */
 function since(at: number, now: Date): string {
-  return momentText(new Date(at).toISOString(), now).replace(/ (\d\d:\d\d)$/, ', $1');
+  return momentLine(new Date(at).toISOString(), now);
 }
 
 export function greeting(now: Date, name: string | null): string {
@@ -204,13 +205,11 @@ export function todayChanges({ now, team, documents }: ChangeSources, before: To
   return changes.slice(0, MAX_CHANGES);
 }
 
-const RUNNING_GOALS = ['running', 'waiting-for-owner', 'at-risk', 'stalled'];
-
 export function todayGoals(brief: TeamBrief) {
-  const rows = brief.goals.filter(goal => goal.kind === 'goal' && RUNNING_GOALS.includes(goal.state)).map(goal => ({
+  const rows = brief.goals.filter(isRunningGoal).map(goal => ({
     id: goalId(goal), title: goal.title, state: goalState(goal, brief.team.canRenew), text: goalProgress(goal), path: ['goal', goal.project, goal.key],
   }));
-  const onTrack = brief.goals.filter(goal => goal.kind === 'goal' && goal.state === 'running').length;
+  const { onTrack } = goalsOnTrack(brief);
   return { rows, heading: rows.length > 0 ? `Your goals: ${onTrack} of ${rows.length} on track` : 'Your goals' };
 }
 

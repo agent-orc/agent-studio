@@ -29,7 +29,12 @@ public sealed class PicturePairService(
     /// <summary>The pairs of a card, or null when the card does not exist.</summary>
     public PicturePairsResponse? Read(string jobId, string? watchPath)
     {
-        if (scanner.FindJob(jobId, watchPath) is not { } task) return null;
+        return scanner.FindJob(jobId, watchPath) is { } task ? Read(task) : null;
+    }
+
+    /// <summary>The pairs of a card the caller already holds.</summary>
+    internal PicturePairsResponse Read(TaskInfo task)
+    {
         var pictures = screenshots.ListScreenshots(task);
         var file = ReadFile(task.FolderPath, pictures)?.Result;
         var pairs = file is { IsValid: true }

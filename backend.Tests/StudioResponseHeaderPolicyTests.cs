@@ -110,17 +110,58 @@ public sealed class StudioResponseHeaderPolicyTests
         Assert.Equal("no-store", absentPolicy["Cache-Control"].ToString());
     }
 
-    [Fact]
+    [Theory]
     [Trait("Category", "Guard")]
-    public void Frontend_shell_policy_matches_the_named_shell_constant_and_stays_out_of_the_api()
+    [InlineData("deploy/compose/monolith-networked/Caddyfile.frontend")]
+    [InlineData("deploy/k8s/base/Caddyfile.frontend")]
+    public void Frontend_shell_policy_matches_the_named_shell_constant_and_stays_out_of_the_api(string caddyfile)
     {
-        var frontend = File.ReadAllText(Path.Combine(Stack, "Caddyfile.frontend"));
+        var frontend = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), caddyfile));
 
         Assert.Contains($"Content-Security-Policy \"{StudioResponseHeaderPolicy.FrontendShellContentSecurityPolicy}\"", frontend);
         Assert.Single(Regex.Matches(frontend, "Content-Security-Policy"));
-        Assert.Contains($"Permissions-Policy \"{StudioResponseHeaderPolicy.PermissionsPolicy}\"", frontend);
+        Assert.Contains($"Permissions-Policy \"{StudioResponseHeaderPolicy.FrontendShellPermissionsPolicy}\"", frontend);
+        Assert.Single(Regex.Matches(frontend, "Permissions-Policy"));
         Assert.Contains("X-Frame-Options SAMEORIGIN", frontend);
         Assert.Contains("Cross-Origin-Opener-Policy same-origin", frontend);
+    }
+
+    [Fact]
+    public void Only_the_shell_may_use_the_microphone_and_reach_the_voice_service()
+    {
+        Assert.Contains("connect-src 'self' wss://generativelanguage.googleapis.com;", StudioResponseHeaderPolicy.FrontendShellContentSecurityPolicy);
+        Assert.Contains("microphone=(self)", StudioResponseHeaderPolicy.FrontendShellPermissionsPolicy);
+        // The API keeps the values it had before the voice conversation.
+        Assert.Equal("camera=(), microphone=(), geolocation=(), payment=(), usb=()", StudioResponseHeaderPolicy.PermissionsPolicy);
+        Assert.Equal("default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'", StudioResponseHeaderPolicy.ApiContentSecurityPolicy);
+        Assert.DoesNotContain("googleapis", StudioResponseHeaderPolicy.DocumentContentSecurityPolicy);
+    }
+
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("deploy/networked/Caddyfile", "/api/* /hubs/* /healthz")]
+    [InlineData("deploy/release/agent-orchestrator/config/Caddyfile.template", "/api/* /healthz /readyz")]
+    public void An_edge_that_serves_shell_and_api_opens_the_microphone_for_the_shell_only(string caddyfile, string serverPaths)
+    {
+        var edge = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), caddyfile));
+
+        Assert.Contains($"@task_server path {serverPaths}\n", edge);
+        Assert.Contains($"@shell not path {serverPaths}\n", edge);
+        Assert.Contains("header @shell Permissions-Policy \"camera=(), microphone=(self), geolocation=()\"", edge);
+        Assert.Contains("header @task_server >Permissions-Policy \"camera=(), microphone=(), geolocation=()\"", edge);
+        Assert.Equal(2, Regex.Matches(edge, "Permissions-Policy").Count);
+    }
+
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("Caddyfile")]
+    [InlineData("Caddyfile.private-ca")]
+    public void The_control_plane_serves_no_shell_and_keeps_the_microphone_closed(string caddyfile)
+    {
+        var edge = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "deploy", "compose", "control-plane", caddyfile));
+
+        Assert.Contains("Permissions-Policy \"camera=(), microphone=(), geolocation=()\"", edge);
+        Assert.DoesNotContain("file_server", edge);
     }
 
     [Theory]

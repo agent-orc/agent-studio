@@ -78,6 +78,7 @@ public static class DecisionApplyPolicy
 public static class DecisionPromptBlock
 {
     private const string FinalInstruction = "Implement the chosen option. The decision is settled; do not reopen it in this run.";
+    private const string OwnAnswerInstruction = "Plan the work from this answer; no listed option was chosen. The decision is settled; do not reopen it in this run.";
 
     // The history count distinguishes two choices even if the clock gives them
     // the same timestamp. Every recorded choice appends a history entry.
@@ -92,12 +93,21 @@ public static class DecisionPromptBlock
         sb.Append("## Decision ").Append(decisionKey).Append(": ").Append(title.Trim()).Append("\n\n");
         sb.Append(Marker(decisionKey, decided)).Append("\n\n");
         sb.Append("- Question: ").Append(decided.Question.Trim()).Append('\n');
-        sb.Append("- Chosen option: ").Append(chosen?.Id ?? decided.ChosenOptionId)
-            .Append(" · ").Append(chosen?.Label ?? "").Append('\n');
+        if (decided.OwnAnswer)
+        {
+            sb.Append("- Answer in the decider's own words:\n\n");
+            foreach (var line in (decided.Rationale ?? "").Replace("\r\n", "\n").Split('\n'))
+                sb.Append("  > ").Append(line.TrimEnd()).Append('\n');
+            sb.Append('\n');
+        }
+        else
+            sb.Append("- Chosen option: ").Append(chosen?.Id ?? decided.ChosenOptionId)
+                .Append(" · ").Append(chosen?.Label ?? "").Append('\n');
         if (!string.IsNullOrWhiteSpace(chosen?.Consequences))
             sb.Append("- Consequences: ").Append(chosen.Consequences.Trim()).Append('\n');
-        sb.Append("- Rationale: ")
-            .Append(string.IsNullOrWhiteSpace(decided.Rationale) ? "none given" : decided.Rationale.Trim()).Append('\n');
+        if (!decided.OwnAnswer)
+            sb.Append("- Rationale: ")
+                .Append(string.IsNullOrWhiteSpace(decided.Rationale) ? "none given" : decided.Rationale.Trim()).Append('\n');
         sb.Append("- Decided by: ").Append(decided.DecidedBy ?? DecisionDeciders.Operator)
             .Append(" at ").Append(decidedAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")).Append('\n');
         sb.Append("- Record: ")
@@ -105,7 +115,7 @@ public static class DecisionPromptBlock
                 ? $"decision card {decisionKey}"
                 : $"project wiki `{decided.RecordPath}` (decision card {decisionKey})")
             .Append('\n');
-        sb.Append("\n").Append(FinalInstruction).Append('\n');
+        sb.Append("\n").Append(decided.OwnAnswer ? OwnAnswerInstruction : FinalInstruction).Append('\n');
         return sb.ToString();
     }
 
@@ -116,7 +126,7 @@ public static class DecisionPromptBlock
         if (current.Contains(marker, StringComparison.Ordinal)) return current;
         var oldBlock = $"^## Decision {Regex.Escape(decisionKey)}:[^\r\n]*\r?\n\r?\n"
             + $"<!-- agent-studio:decision-apply {Regex.Escape(decisionKey)} [^\r\n]* -->\r?\n\r?\n"
-            + $".*?^{Regex.Escape(FinalInstruction)}\r?\n?";
+            + $".*?^(?:{Regex.Escape(FinalInstruction)}|{Regex.Escape(OwnAnswerInstruction)})\r?\n?";
         var trimmed = Regex.Replace(current, oldBlock, string.Empty,
             RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant).TrimEnd();
         return trimmed.Length == 0 ? block : trimmed + "\n\n" + block;

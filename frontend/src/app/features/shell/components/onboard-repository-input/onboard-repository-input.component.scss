@@ -1,0 +1,98 @@
+@use '../../../../../styles/mixins' as m;
+
+:host { display: block; min-width: 0; }
+
+.ori,
+.ori__field {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+}
+
+.ori__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+}
+
+.ori__choices { max-width: 100%; }
+
+.ori__label {
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-17);
+  font-weight: 650;
+}
+
+.ori__sublabel {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.ori__input {
+  @include m.form-control;
+
+  width: 100%;
+
+  &[aria-invalid='true'] { border-color: var(--studio-error); }
+}
+
+.ori__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-3);
+}
+
+.ori__list {
+  max-height: 232px;
+  margin: 0;
+  padding: var(--studio-spacing-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-5);
+  background: var(--studio-bg-elevated);
+  list-style: none;
+}
+
+.ori__option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--studio-spacing-2);
+  min-height: var(--studio-row-min-h-interactive);
+  padding: 0 var(--studio-spacing-2);
+  border-radius: var(--studio-action-radius-sm);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); }
+}
+
+.ori__option--active,
+.ori__option[aria-selected='true'] { background: var(--studio-bg-selected); }
+
+.ori__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ori__meta,
+.ori__hint {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.ori__error {
+  color: var(--studio-error);
+  font-size: var(--studio-font-size-sm);
+}
+
+.ori__grid--single { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 640px) {
+  .ori__grid { grid-template-columns: minmax(0, 1fr); }
+}

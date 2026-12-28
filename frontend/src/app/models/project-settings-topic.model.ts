@@ -16,6 +16,9 @@ export type ProjectSettingsTopic = typeof PROJECT_SETTINGS_TOPICS[number]['key']
  * page marks the field with the same `data-setting-key`; list every new key here.
  */
 export const PROJECT_SETTING_TOPICS = {
+  'project-name': 'settings/general',
+  'short-code': 'settings/general',
+  'project-workspace': 'settings/general',
   'repository-url': 'settings/repository',
   'repository-path': 'settings/repository',
   'server-checkout': 'settings/repository',

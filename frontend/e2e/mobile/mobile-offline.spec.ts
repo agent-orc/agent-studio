@@ -31,6 +31,11 @@ test.afterEach(() => studio.stop());
 
 const line = (page: Page) => page.getByTestId('mobile-state-line');
 const items = (page: Page) => page.getByTestId('decide-item');
+/** A long group shows its first five rows and a button for the others. */
+async function expectQuestions(page: Page, count: number, options?: { timeout: number }): Promise<void> {
+  await expect(page.getByTestId('decide-more')).toHaveText(`Show ${count - 5} more`, options);
+  await expect(items(page)).toHaveCount(5);
+}
 const answer = (page: Page) => page.getByTestId('decide-answer');
 const notSent = (page: Page) => page.getByTestId('mobile-not-sent');
 
@@ -83,7 +88,7 @@ async function openOperations(page: Page): Promise<void> {
 async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await context.addCookies(studio.signIn(ANNA));
   await open(page);
-  await expect(items(page)).toHaveCount(8);
+  await expectQuestions(page, 8);
   await openOperations(page);
   await page.getByTestId('mobile-page-back').tap();
   await page.getByTestId('mobile-tab-read').tap();
@@ -128,7 +133,7 @@ test('starts without a connection, reads from the copy and says what it cannot d
   await expect(page.getByText('Everything runs')).toHaveCount(0);
   await expect(line(page)).toHaveText(OFFLINE);
   await page.getByTestId('mobile-tab-decide').tap();
-  await expect(items(page)).toHaveCount(8);
+  await expectQuestions(page, 8);
   await expect(line(page)).toHaveText(OFFLINE);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('8');
   await items(page).first().getByRole('link').first().tap();
@@ -161,7 +166,7 @@ test('starts without a connection, reads from the copy and says what it cannot d
   // The person sees the current state again without doing anything.
   studio.questions = studio.questions.slice(1);
   studio.offline = false;
-  await expect(items(page)).toHaveCount(7, { timeout: 40_000 });
+  await expectQuestions(page, 7, { timeout: 40_000 });
   await expect(line(page)).toHaveText('');
 });
 
@@ -189,10 +194,10 @@ test('an answer that could not be sent stays with "Try again", also after a rest
   expect(studio.sent).toEqual([]);
   await page.getByTestId('mobile-not-sent-retry').tap();
   await expect(notSent(page)).toHaveCount(0);
-  await expect(items(page)).toHaveCount(7);
+  await expectQuestions(page, 7);
   expect(studio.sent).toMatchObject([{ path: '/api/tasks/ALPHA-1/decision', body: { optionId: 'three' }, csrf: `csrf-${ANNA.id}-0` }]);
   await open(page);
-  await expect(items(page)).toHaveCount(7);
+  await expectQuestions(page, 7);
   await expect(notSent(page)).toHaveCount(0);
 });
 
@@ -245,7 +250,7 @@ test('a refused session deletes the copy, and a changed person starts without it
 
 const REPLACED = [{
   name: 'the questions', address: '/#/m/decide', route: /attention\/brief/, item: 'decide-item', text: 'Who may start a release?', added: 'A new question at the top',
-  change: () => { studio.questions = [question(20, 'A new question at the top'), ...studio.questions]; },
+  change: () => { studio.questions = [{ ...question(20, 'A new question at the top'), heldCards: 1 }, ...studio.questions]; },
 }, {
   name: 'the Now page', address: '/#/m/now', route: /operator\/now/, item: 'mobile-now-days', text: 'Finished cards', added: 'The queue is slow.',
   change: () => { studio.now = { ...studio.now, health: { state: 'slow', problems: [{ level: 'slow', text: 'The queue is slow.', target: '#/board' }] } }; },
@@ -257,8 +262,8 @@ const REPLACED = [{
     studio.documents = { count: BRIEF.count + 1, projects: [{ ...project, documents: [added, ...project.documents] }] };
   },
 }, {
-  name: 'the team', address: '/#/m/team', route: /team-members\/brief/, item: 'team-member', text: 'Quinn', added: 'A new goal at the top',
-  change: () => { studio.team = { ...studio.team, goals: [{ ...studio.team.goals[0], key: 'G9', title: 'A new goal at the top' }, ...studio.team.goals] }; },
+  name: 'the team', address: '/#/m/team', route: /team-members\/brief/, item: 'team-member', text: 'Quinn', added: 'Ada',
+  change: () => { studio.team = { ...studio.team, members: [{ ...studio.team.members[0], id: 'prs_ada', name: 'Ada' }, ...studio.team.members] }; },
 }];
 for (const { name, address, route, item, text, added, change } of REPLACED) {
   test(`fresh answers replace the copy of ${name} without moving what the person reads`, async ({ page, context }) => {
@@ -342,7 +347,7 @@ test('offers a new version in one line, but not while an answer is open', async 
   const loaded = page.waitForEvent('load');
   await page.getByTestId('mobile-update-reload').tap();
   await loaded;
-  await expect(items(page)).toHaveCount(8);
+  await expectQuestions(page, 8);
   await expect(update).toHaveCount(0);
   expect(studio.sent).toEqual([]);
 });

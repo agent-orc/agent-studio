@@ -58,6 +58,8 @@ public static class OperatorDecisionTypes
     public const string ProviderSignInRequired = "provider.sign-in-required";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
+    /// <summary>AGT-5639: a page of Studio went over its speed limit with a deploy.</summary>
+    public const string PageTooSlow = "page-speed.over-limit";
     public const string WardenHandoff = "operations-warden.handoff";
     public const string WatcherHeartbeat = "watcher.heartbeat";
 
@@ -67,7 +69,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
-        CapacityUnderused, ChainHeadHolding, ReleasePending, ProviderSignInRequired, TeamRightsEnding, TeamStandstill, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
+        CapacityUnderused, ChainHeadHolding, ReleasePending, ProviderSignInRequired, TeamRightsEnding, TeamStandstill, OverlapStarved, DeployCompleted, PageTooSlow, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -179,6 +181,8 @@ public sealed record OperatorDecisionFact(
     internal string? DecisionSource { get; init; }
     internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
     internal bool RequiresPersonalApproval { get; init; }
+    /// <summary>AGT-5592: when the answer comes too late, and what happens then. Set by a source that knows a date.</summary>
+    internal DecisionDue? Due { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
     /// <summary>AGT-5229: the kind of step a held chain head needs (<see cref="ChainHeadStepCategories"/>).</summary>
     public string? StepCategory { get; init; }

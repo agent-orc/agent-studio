@@ -31,7 +31,8 @@ above the reading and operations columns and holds the shared Report and
 Decisions workspace from `features/dossier-reader`: the delivered report in a
 sandboxed reader beside a hideable decision rail (reading mode), one decision
 state per Dossier shared by the report's inline controls, the rail and
-Documents (`DossierDecisionStateStore`; recommended is not confirmed), section
+Documents (`DossierDecisionStateStore`; recommended is not confirmed) and used
+by the goal page through `dossierDecisionSession` (AGT-5555), section
 comments for one follow-up round, and the approval that creates the
 implementation cards. Decisions lists such a card in the Concept review group under Human review. The rules and routes are in
 [tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
@@ -148,7 +149,7 @@ sidebar item opens.
 The Run items Development, Delivery and Operations open the Increment 3 Run
 pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
 route, `#/development[/completed|/hosts|/usage|/security]`,
-`#/delivery[/flow|/history|/runbooks]` and
+`#/delivery[/flow|/history|/runbooks|/studio-version]` and
 `#/operations[/infrastructure|/monitoring|/security|/incidents|/recovery]`.
 `#/operations/backups` still opens Recovery and selects its tab. The
 views these items opened before (project Integration, Git and URLs, Releases,
@@ -157,6 +158,10 @@ Topology, Remote hosts and Environment) follow as further view tabs and keep
 their routes. Both Security tabs open the installation posture under the
 existing security read permission. The Runbooks tab reads definitions for the
 selected project and links to the existing project Deploy Runbooks view.
+Studio version (AGT-5538) is the first Delivery tab, while `#/delivery` and the
+sidebar item still open Environments. It shows the next version of Studio, its
+cards, eight steps, the hold and the earlier versions. Only the installation
+Owner sees the controls; see [the page](../../operations/studio-versions.md#the-page-studio-version).
 See [Run area data sources](../../design/README.md#run-area).
 
 The header's workspace select scopes the views (AGT-5115).
@@ -354,14 +359,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations and a card, and Projects for one project. A plain
+  one segment up, Today for Operations, the journal and a card, and Projects for one project. A plain
   `#/m/...` link inside the phone view goes through `open()`. The service is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
@@ -447,27 +452,49 @@ lives in `features/mobile/`:
   `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
   and `app-mobile-pictures` are shared with the sheet of Operations and with Decide. A
   step nobody recorded reads "Not measured" once the work is past it.
-- The Decide page (AGT-5395) lives in `pages/decide/`; its two services and their
+- The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
   (`MobileDecideListHost`); without a host nothing is kept. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
-  the tab count (questions and stuck cards) and holds the walk; the address of
-  a question is `#/m/decide/<occurrence>`, and `MobileRouteService.replace()`
-  moves to the next one, so Back returns to the list. `DecideQuestionService`
+  the tab count (questions and stuck cards) and holds the walk and the round.
+  `decide-order.ts` sorts the list: "Due today" (a date within 24 hours), "Work
+  waits for it" (most held cards first) and "When you have time" (longest wait
+  first). More than ten finished results move to `#/m/decide/results`. The round
+  walks the first five; it can stop and continue. The address of a question is
+  `#/m/decide/<occurrence>`, and `MobileRouteService.replace()` moves to the next
+  one, so Back returns to where the first one was opened: Today, the list, a
+  document or a goal. `DecideQuestionService`
   reads the detail with `view: "brief"` and sends the answer through the
   desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
-  the idempotency key.
-- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
-  list, `#/m/team/archive` (the ended goals, AGT-5558),
-  `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  the idempotency key. A question that the detail marks with `acceptsOwnAnswer`
+  also takes the person's own words, and every answer can carry a comment. It is
+  written in `app-comment-field` (`components/comment-field/`, four rows that grow
+  to twelve), which the decision rail uses, too; a question of a document or a
+  card shows the field at once, the others after "Add a comment". After
+  a sent answer `decide-done` repeats it and shows what `DecideQuestionService.effect()`
+  reads: `progress` of the document decision when the server sends it, else the
+  started or waiting cards. "Change the answer" reopens a decision card, or
+  confirms the document decision again; a new comment on an option is then added
+  below the recorded one. `DecideOutboxService` keeps unsent
+  answers and, until the app closes, what the person entered.
+- The Team page (AGT-5397, AGT-5593) lives in `pages/team/`: `team.ts` chooses between
+  `team-list` with its tabs People (`#/m/team`, `team-people`) and Goals
+  (`#/m/team/goals`, `team-goals`), `#/m/team/archive` (the ended goals, AGT-5558,
+  linked from Goals), `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  The notice about the permission stands above both tabs. `isSubPath()` in `mobile-route.ts` says that the address of a tab is no
+  sub-page, so the navigation bar stays; a tab replaces the history entry of the
+  other one. `team-goal-question` finds the question a goal waits for in
+  `DecideListService` by `waitsForKeys` and opens it under `#/m/decide`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   three details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`, and those of the renewal follow
-  `team.permissionDuration`. "Write to" hands `@handle` to
+  for every state are in `models/team-brief.ts` and `models/goal-text.ts`,
+  and those of the renewal follow `team.permissionDuration`. A goal names the decisions of
+  its document that wait for the person; `DecideListService.startDocumentWalk()` opens
+  Decide with these only (AGT-5555). "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
@@ -610,8 +637,9 @@ session and the routes of Studio. The design is the
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 The morning round (`features/sub-apps/morning-round/`) is the first sub-app. Its
-round pages write no decision before "Send" on the last one. A question typed to a
-member goes to the project chat at once, and "Schedule and skills" saves at once.
+round pages write no decision before "Send" on the last one. Two things start earlier:
+a question typed to a member goes to the project chat at once, and the Owner's voice
+conversation (below) starts lookups. "Schedule and skills" saves at once.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
@@ -633,7 +661,10 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
-  under the name and the figure.
+  under the name and the figure. A member whose team file sets a
+  [line or picture](../contracts/team-definition.md#look-and-voice) shows those
+  instead (`lineOf` and `portraitOf` in `models/round-seat.ts`); the tiles and "Schedule
+  and skills" show the picture. The player knows only names, so it shows the drawing of the role.
 - `MorningRoundService` reads every part on its own, so one failed read shows
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
@@ -646,6 +677,9 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
   without a text today keeps the last one of the seven days before; without any, the
   page shows the sentence of the team report. While the board cannot be read, the page
   shows the one figure of the first page with the entries behind it.
+- `components/round-objections/` (AGT-5547) shows on that page what colleagues object to in the
+  text of today, each with its sources. `objectionNote` in `models/round-day.ts` writes the
+  line under the title of the tiles when nobody objected or nobody was asked.
 - Below the text stands the card "Listen to <name>" with `<app-member-player>` (AGT-5619),
   only for a text of today. "Listen" in the head starts the same player and brings the card
   into view; it is shown only while the player has something to play.
@@ -689,8 +723,17 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
   `POST .../morning-round/runs/plan` and
   `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts`, `morning-round-decisions.spec.ts` and `morning-round-ask.spec.ts`
-  fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
+  `morning-round-ask.spec.ts` and `morning-round-voice.spec.ts` fail for a request that is not listed.
+- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+  conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
+  lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
+  formats. The page connects to Google only after the click on Talk, with a token that
+  works once. Its start stops the player, and a player that starts ends it, so only one of them
+  plays sound or listens. `VoiceLookups` polls the events, because a sub-app opens no hub. The
+  microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the
+  shell's CSP allows no blob script. Setup, data flow and routes:
+  [voice conversation](../../operations/setup/voice-conversation.md).
 - "Schedule and skills" (AGT-5610, `round-setup/`) has the address
   `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
   `/<project>/setup[/<role>]` chooses the project first and is then shortened.
@@ -1225,8 +1268,11 @@ something is missing, then one row per topic with its most important value.
 
 Project basics uses the existing registry form on General, Repository and
 Agents and models, with only the corresponding form section visible.
-Repository contains the checkout notice, paths, URL, visibility, integration
-branch and human co-author. Its save bar stages the registry fields and
+Repository contains the URL, the checkout state with its read-only path,
+visibility, integration branch and human co-author, and the subfolder under
+**More options**. The overview lists the basics directly below **Finish project
+setup**. That group stays at the top of every topic while a step is missing, is
+the only notice for it on the page, and gives saved messages their next step. Its save bar stages the registry fields and
 repository metadata and applies their existing writes in sequence. The success
 message appears after the last write. A failed write names the field that was
 not saved and remains in the draft for retry or discard. Workspace default agent and usage caps are
@@ -1694,9 +1740,19 @@ occur. It is not a claim about tunnel transfer time.
   `GET /api/projects/{projectName}/improvements/missed-faults` (AGT-5584) once
   when it opens, without polling, and shows where the time goes, the cards in
   work, what helped, and the faults that the tests of a card did not find.
+  `app-improvement-way` shows each card in six steps from fault to standard
+  (AGT-5598).
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).
+- `frontend/src/app/features/journal/`: the page Journal of the Work group
+  (AGT-5599), `#/journal` and `#/journal/<project>`. `JournalStore` reads
+  `GET /api/journal` page by page and records the visit; the page and the phone
+  page `pages/journal/` each provide their own instance and share
+  `app-journal-steps`, `app-journal-thumb` and `app-journal-entry`. The pure
+  `journal-text.ts` holds the wording, the addresses of the sources and the split
+  at the last visit. An opened check uses `app-result-bars` of
+  `features/improvements`. See [the journal](../../operations/journal.md).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run
   steps). It joins existing read models only: `GET /api/gate-economics` (7 and
@@ -2060,12 +2116,13 @@ occur. It is not a claim about tunnel transfer time.
   executed step, preserve A → B → A returns, and label missing legacy data as
   unknown rather than inferring local execution.
 - Project Settings starts with an editable **Project basics** section. It owns
-  the workspace, display name, short code, project colour, repository checkout,
-  CLI working directory, repository URL, and default coding CLI/model. It
+  the workspace, display name, short code, project colour, repository URL,
+  subfolder in the repository, and default coding CLI/model. The checkout path
+  is read-only text and is never sent (AGT-5514). It
   deliberately does not own runtime assignment state. These are the same basic
   groups shown during onboarding. Saving uses one
   `PUT /api/projects/{PROJ-NNN}` request, and clearing an optional value uses
-  its explicit `clear*` field rather than an empty path or URL. The adjacent
+  its explicit `clear*` field rather than an empty value. The adjacent
   execution-assignment card remains the UI owner for the runner and uses its
   dedicated `execution-runner` endpoint. Save feedback must not imply
   local-runner hot reload: changing the display name, repository checkout, or
@@ -2251,14 +2308,19 @@ occur. It is not a claim about tunnel transfer time.
   versioned call ledger is its data foundation, but this surface does not claim
   that call volume or cost measures outcome quality.
 - `frontend/src/app/features/shell/components/onboard-project-dialog/`: the
-  project onboarding workflow. Its roomy, scrollable form groups project
-  identity, repository paths/URL, and execution defaults without a source-type
-  selector. It opens from a workspace's "Add project" action in Workspace settings >
-  Workspaces (or the first-run checklist) with that workspace preselected,
-  calls `POST /api/projects`, then refreshes the registry so the new project
-  appears immediately in the portfolio and the Workspaces list. Required-field,
-  short-code, absolute-path, and HTTP(S)-URL errors stay visible without
-  discarding the values already entered.
+  project onboarding workflow (AGT-5514). It asks for name, short code,
+  workspace and repository, and keeps every other field in the shared closed
+  section `components/more-options`, whose closed line shows the current values.
+  The section opens by itself, with the focus on the field, only when one of its
+  values is missing or wrong. `onboard-repository-input` offers the repositories
+  the GitHub App reaches, a typed URL, a new repository and, on the local
+  profile only, a folder on this computer. After `POST /api/projects` the same
+  dialog shows the steps from `OnboardProjectRunService`: project created,
+  repository copied (read from `ServerCheckoutStore`), runner ready. It opens
+  from a workspace's "Add project" action in Workspace settings > Workspaces (or
+  the first-run checklist) with that workspace preselected, and the new project
+  appears immediately in the portfolio and the Workspaces list. Errors stay
+  visible without discarding the values already entered.
 
 ## Project Overview Contract
 
@@ -2539,6 +2601,9 @@ member that would cross a card is not drawn; it stands in the member panel. On
 a phone there are no lines and the cards take the full width. All cards have
 one size. The project stands on a card only when the members work for
 different projects; model and version stand in the member panel and the list.
+The round frame of a member (`member-picture/`, also on the tab Work) shows the
+[picture of the team file](../contracts/team-definition.md#look-and-voice), and
+the monogram without one or when it does not load.
 
 ### Tab Work (AGT-5418)
 

@@ -107,6 +107,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`networked-https-e2e-key.test.sh`](networked-https-e2e-key.test.sh)
 - [`npm-frontend.sh`](npm-frontend.sh)
 - [`operations-smoke.sh`](operations-smoke.sh)
+- [`page-speed-capture.mjs`](page-speed-capture.mjs) measures the main pages of a running Studio with GET requests only ([page speed](../docs/operations/page-speed.md)).
 - [`prepare-integration.test.mjs`](prepare-integration.test.mjs)
 - [`prepare.test.mjs`](prepare.test.mjs)
 - [`probe-project-repository.sh`](probe-project-repository.sh)
@@ -309,6 +310,12 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`generate-companion-metadata.mjs`](wiki/generate-companion-metadata.mjs)
 - [`lint.sh`](wiki/lint.sh)
 - [`new-problem.sh`](wiki/new-problem.sh)
+- [`quick-check.sh`](quick-check.sh)
+- [`quick-check.test.py`](quick-check.test.py)
+- [`quick-warm-build.test.py`](quick-warm-build.test.py)
+- [`quick-warm.mjs`](quick-warm.mjs)
+- [`quick-warm.sh`](quick-warm.sh)
+- [`quick-warm.test.py`](quick-warm.test.py)
 - [`regenerate-index.sh`](wiki/regenerate-index.sh)
 
 ## `frontend/scripts`

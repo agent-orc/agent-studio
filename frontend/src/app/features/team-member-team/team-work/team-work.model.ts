@@ -3,9 +3,11 @@ import { dateText, momentText, readTeamBrief, type TeamBrief, type TeamGoal, typ
 /** What `?view=work` adds to the brief of a team (docs/operations/operator-api.md). */
 export interface WorkStep { readonly title: string; readonly due: string; readonly state: string }
 interface WorkPerson { readonly name: string }
+/** A lead who is a member of the team has its id. */
+interface WorkLead extends WorkPerson { readonly member?: string }
 
 export interface WorkGoal extends TeamGoal {
-  readonly lead?: WorkPerson;
+  readonly lead?: WorkLead;
   readonly contributors?: readonly WorkPerson[];
   readonly due?: string;
   readonly stepList?: readonly WorkStep[];

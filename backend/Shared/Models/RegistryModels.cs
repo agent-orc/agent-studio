@@ -132,6 +132,11 @@ public record ProjectRecord
     /// </summary>
     public string? RootPath { get; init; }
     /// <summary>
+    /// Subfolder chosen before Studio made its copy (AGT-5514). Registering the
+    /// checkout turns it into <see cref="RootPath"/> and clears it.
+    /// </summary>
+    public string? PendingRepositorySubfolder { get; init; }
+    /// <summary>
     /// Ordered list of watchable URLs for this project (dev servers, preview
     /// sites, static pages). Default empty; most projects have none. Managed
     /// via the AddUrl / UpdateUrl / RemoveUrl / ReorderUrls registry mutators.

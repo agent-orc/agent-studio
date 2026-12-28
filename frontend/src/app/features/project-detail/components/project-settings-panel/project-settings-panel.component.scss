@@ -64,6 +64,18 @@
   }
 }
 
+/* Six basics and the missing step fit into one window without scrolling. */
+.ps-settings__link-row--compact { padding-block: var(--studio-spacing-2); }
+
+.ps-settings__checkout {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+
+  &[aria-current='location'] { background: var(--studio-nav-active-bg); }
+  &:focus { outline: none; }
+}
+
+.ps-settings__checkout + .ps-settings__link-row { border-top: 1px solid var(--studio-border); }
+
 .ps-settings__link-name {
   color: var(--studio-fg-strong);
   font-weight: 500;

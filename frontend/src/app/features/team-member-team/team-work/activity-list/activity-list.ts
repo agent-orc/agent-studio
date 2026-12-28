@@ -4,6 +4,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { goalHref, teamHref } from '../../../../core/navigation/studio-route';
 import { initial, type TeamMember, type TeamTarget } from '../../../../domain/team/team-brief';
 import { dossierRoute } from '../../../../services/dossier-reference.util';
+import { MemberPictureComponent } from '../../member-picture/member-picture';
 import { momentStart, nextTryText, type WorkOutcome, type WorkResult } from '../team-work.model';
 
 type Filter = 'all' | 'proposals' | 'problems';
@@ -25,7 +26,7 @@ const SHOWN: Readonly<Record<Filter, readonly WorkOutcome[]>> = {
 /** What the members did, newest first, and what came of it. */
 @Component({
   selector: 'app-work-activity-list',
-  imports: [SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [MemberPictureComponent, SegmentedControlComponent, StatusIndicatorComponent],
   templateUrl: './activity-list.html',
   styleUrl: './activity-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,6 +34,8 @@ const SHOWN: Readonly<Record<Filter, readonly WorkOutcome[]>> = {
 export class ActivityListComponent {
   readonly activity = input.required<readonly WorkResult[]>();
   readonly members = input.required<readonly TeamMember[]>();
+  /** Address of the picture by member id; a member without one shows its first letter. */
+  readonly portraits = input<ReadonlyMap<string, string>>(new Map());
   readonly now = input.required<Date>();
   readonly workspaceId = input.required<string>();
   readonly owner = input(false);
@@ -50,7 +53,7 @@ export class ActivityListComponent {
     const outcome = OUTCOMES[row.result];
     return {
       id: `${row.at} ${row.member} ${row.target?.key ?? ''} ${row.text}`, at: row.at, when: momentStart(row.at, this.now()),
-      name, initial: initial(name), text: row.text, href: row.target ? targetHref(row.target) : null,
+      name, initial: initial(name), portraitUrl: this.portraits().get(row.member), text: row.text, href: row.target ? targetHref(row.target) : null,
       memberHref: teamHref({ kind: 'team', teamMemberId: row.member, workspaceId: this.workspaceId() }),
       detail: [row.target?.title, row.reason, row.nextTryAt ? nextTryText(row.nextTryAt, this.now()) : '']
         .filter(Boolean).map(text => ` · ${text}`).join(''),

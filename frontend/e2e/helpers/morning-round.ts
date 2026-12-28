@@ -1,8 +1,10 @@
-/** Shared by the specs of the morning round (`#/apps/morning-round/...`): one project with a full team on a mocked backend, and the check of its requests. */
+/** Shared by the specs of the morning round (`#/apps/morning-round/...`): one project with a full team on a mocked backend, and the checks every page has to pass. */
 import { expect, type Page } from '@playwright/test';
 import { SUB_APPS } from '../../src/app/features/sub-apps/sub-app.registry';
-import { boardTraffic, json, mockBackend } from './mobile-phone';
+import { PHONES, boardTraffic, json, mockBackend, phoneCapture } from './mobile-phone';
 
+export const DESKTOP = { viewport: { width: 1440, height: 900 } };
+export const PHONE = { viewport: PHONES[0], hasTouch: true, isMobile: true };
 const NOW = '2026-12-28T08:10:00Z';
 export const START = '/#/apps/morning-round/fixture-project/all';
 export const MANIFEST = SUB_APPS.find(app => app.id === 'morning-round')!;
@@ -84,16 +86,17 @@ export function secretsAnswer(geminiKey: boolean) {
     secrets: geminiKey ? [{ reference: 'secret://workspace/gemini-api-key', scope: 'workspace', name: 'gemini-api-key', status: 'active', versions: [] }] : [] };
 }
 
-/** Answers for one project with a full team; `absent` roles have no member. */
-export async function mockRound(page: Page, absent: readonly string[] = []): Promise<Traffic> {
-  await page.clock.setFixedTime(new Date(NOW));
+/** Answers for one project with a full team; `absent` roles have no member. The clock stands still unless `running`. */
+export async function mockRound(page: Page, absent: readonly string[] = [], clock: 'fixed' | 'running' = 'fixed'): Promise<Traffic> {
+  if (clock === 'fixed') await page.clock.setFixedTime(new Date(NOW));
+  else await page.clock.install({ time: new Date(NOW) });
   const boot = await mockBackend(page);
   const sent: Traffic['sent'] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path.startsWith('/api/')) sent.push({ method: request.method(), path });
   });
-  await page.route('**/api/workspaces/*/team-members/instances', route => json(route, instances(absent)));
+  await page.route('**/api/workspaces/*/team-members/instances?**', route => json(route, instances(absent)));
   await page.route('**/api/workspaces/*/team-members/reports', route => json(route, reports));
   await page.route('**/api/operator/attention/brief', route => json(route, {
     counts: { questions: 3, accept: 0, stuck: 0 }, unread: 0, items: [
@@ -144,6 +147,15 @@ export async function openRound(page: Page, address = START): Promise<void> {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 }
 
+/** Screenshots go to `JOB_RESULTS_DIR/<folder>/`, with every portrait on them. */
+export function roundCapture(folder: string): (page: Page, name: string) => Promise<void> {
+  const store = phoneCapture(folder);
+  return async (page, name) => {
+    await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
+    await store(page, name);
+  };
+}
+
 function template(text: string): RegExp {
   const [method, path] = text.split(' ');
   return new RegExp(`^${method} ${path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[^/]+')}$`);
@@ -154,17 +166,26 @@ export function unlisted(traffic: Traffic, routes: readonly string[]): string[] 
   return [...new Set(traffic.sent.map(request => `${request.method} ${request.path}`))].filter(sent => !listed.some(route => route.test(sent)));
 }
 
-/** The page reads only, and only what its manifest lists. */
-export function expectOnlyListedReads(traffic: Traffic): void {
+/** The page asks the server only for what its manifest lists, and nothing on the board. */
+export function expectOnlyListedRequests(traffic: Traffic): void {
   expect(traffic.sent.length).toBeGreaterThan(0);
-  expect(unlisted(traffic, MANIFEST.reads), 'every request is in `reads` of the manifest').toEqual([]);
+  expect(unlisted(traffic, [...MANIFEST.reads, ...MANIFEST.actions]), 'every request is in the manifest').toEqual([]);
   expect(boardTraffic(traffic), 'board, task list or live board connection').toEqual([]);
   expect(traffic.errors).toEqual([]);
 }
 
-/** Every control a finger can reach is at least 44 px high; a link inside a sentence has the height of its line. */
+/** Without a conversation and without "Send" the page only reads. */
+export function expectOnlyListedReads(traffic: Traffic): void {
+  expect(unlisted(traffic, MANIFEST.reads), 'every request is in `reads` of the manifest').toEqual([]);
+  expectOnlyListedRequests(traffic);
+}
+
+/**
+ * Every control a finger can reach is at least 44 px high. The target of a radio button or checkbox is its label;
+ * a link inside a sentence has the height of its line.
+ */
 export async function expectTouchTargets(page: Page, label: string): Promise<void> {
-  const low = await page.locator('[data-testid="sub-app-root"]').locator('a, button, select').evaluateAll(controls => controls
+  const low = await page.locator('[data-testid="sub-app-root"]').locator('a, button, select, input:not([type="radio"], [type="checkbox"])').evaluateAll(controls => controls
     .filter(control => getComputedStyle(control).display !== 'inline')
     .map(control => ({ name: control.getAttribute('aria-label') ?? control.textContent?.trim(), box: control.getBoundingClientRect() }))
     .filter(({ box }) => box.width > 0 && box.height > 0 && box.height < 44)

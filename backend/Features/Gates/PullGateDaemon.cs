@@ -28,8 +28,11 @@ public static class PullGateDaemon
         var build = BuildIdentity.Load(new ConfigurationBuilder().Build());
         var identity = StudioRuntimeReaders.FromBuild(RuntimeReaderRoles.Gate, Guid.NewGuid().ToString("N"),
             build, PublishedArtifactSha.Load(AppContext.BaseDirectory, build));
-        return await PollAsync(client, name, (claim, ct) => ExecuteAsync(client, claim, ct),
-            Task.Delay, Console.Error.WriteLine, shutdown, identity);
+        var quickWarm = QuickWarmCopy.ForThisHost();
+        var exit = await PollAsync(client, name, (claim, ct) => ExecuteAsync(client, claim, ct),
+            Task.Delay, Console.Error.WriteLine, shutdown, identity, quickWarm.RequestStop);
+        await quickWarm.StopAsync(TimeSpan.FromSeconds(20));
+        return exit;
     }
 
     /// <summary>AGT-5566: the run kinds beside the ordinary gate that this worker knows.</summary>
@@ -40,7 +43,8 @@ public static class PullGateDaemon
 
     internal static async Task<int> PollAsync(HttpClient client, string name,
         Func<PullGateClaim, CancellationToken, Task> execute,
-        Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken shutdown, RuntimeReaderIdentity? identity = null)
+        Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken shutdown, RuntimeReaderIdentity? identity = null,
+        Action? drained = null)
     {
         var active = new List<Task>();
         var serverSlots = 1;
@@ -52,7 +56,9 @@ public static class PullGateDaemon
                     new PullGateRegistration(name, identity, RunKinds), Json, shutdown))
                 {
                     registration.EnsureSuccessStatusCode();
-                    serverSlots = (await registration.Content.ReadFromJsonAsync<PullGateHost>(Json, shutdown))?.Slots ?? 1;
+                    var host = await registration.Content.ReadFromJsonAsync<PullGateHost>(Json, shutdown);
+                    serverSlots = host?.Slots ?? 1;
+                    if (host?.Drained == true) drained?.Invoke();
                 }
                 active.RemoveAll(task => task.IsCompleted);
                 if (active.Count < serverSlots + 1

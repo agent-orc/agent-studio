@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Goals;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -30,7 +31,7 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
             Assert.Equal(plain.GetRawText(), (await ReadOk(owner.GetAsync(team + "/brief" + other))).GetRawText());
 
         Assert.Equal(["team", "goals", "members", "activity"], Names(plain));
-        Assert.Equal(["project", "projectName", "key", "title", "kind", "state", "steps", "stepsDone", "next", "since"],
+        Assert.Equal(["project", "projectName", "key", "title", "kind", "state", "steps", "stepsDone", "next", "responsible", "since"],
             Names(plain.GetProperty("goals")[0]));
         Assert.Equal(["at", "member", "text"], Names(plain.GetProperty("activity")[0]));
         var work = await ReadOk(owner.GetAsync(team + "/brief?view=work"));
@@ -59,6 +60,10 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
         Assert.Equal((member.InstanceId, true, TeamBriefSessionKinds.Asked, project.DisplayName), (Text(running, "member"),
             running.GetProperty("running").GetBoolean(), Text(running, "kind"), Text(running, "target")));
 
+        // The phone names the session beside the member (AGT-5593).
+        var busy = (await ReadOk(owner.GetAsync(team + "/brief"))).GetProperty("members")[0].GetProperty("session");
+        Assert.Equal((TeamBriefSessionKinds.Asked, project.DisplayName), (Text(busy, "kind"), Text(busy, "target")));
+
         Assert.NotNull(scheduling.Finish(project.WorkspaceId, claim.Key, "runner", claim.ClaimToken!, false,
             "team-member-session-timeout", 100, 20, null, finishedAt: now.AddMinutes(5)));
         _clock.Advance(TimeSpan.FromMinutes(10));
@@ -72,7 +77,9 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
         Assert.Equal(1, work.GetProperty("today").GetInt32());
         Assert.DoesNotContain("team-member-session-timeout", work.GetRawText());
         // The phone still shows results only.
-        Assert.Equal(0, (await ReadOk(owner.GetAsync(team + "/brief"))).GetProperty("activity").GetArrayLength());
+        var phone = await ReadOk(owner.GetAsync(team + "/brief"));
+        Assert.Equal(0, phone.GetProperty("activity").GetArrayLength());
+        Assert.False(phone.GetProperty("members")[0].TryGetProperty("session", out _));
 
         // The next local day starts a new count; the workspace is in UTC here.
         _clock.SetUtcNow(new DateTimeOffset(now.Date.AddDays(1).AddMinutes(1), TimeSpan.Zero));
@@ -109,7 +116,9 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
 
         var work = await Work(owner, team);
         var goal = Assert.Single(work.GetProperty("goals").EnumerateArray());
+        Assert.False(goal.TryGetProperty("responsible", out _));
         Assert.Equal(("Quinn", "Step 2"), (Text(goal.GetProperty("lead"), "name"), Text(goal, "next")));
+        Assert.Equal(member.InstanceId, Text(goal.GetProperty("lead"), "member"));
         Assert.Equal([("Step 1", "2026-12-01", "reached"), ("Step 2", "2026-12-02", "planned")], goal.GetProperty("stepList").EnumerateArray()
             .Select(step => (Text(step, "title"), Text(step, "due"), Text(step, "state"))));
         var report = goal.GetProperty("lastReport");
@@ -124,6 +133,26 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
         Assert.Equal(("A new version every day", new DateTime(2026, 11, 10, 8, 0, 0, DateTimeKind.Utc)),
             (Text(check, "target"), check.GetProperty("at").GetDateTime()));
         Assert.Equal(next.Select(session => session.GetProperty("at").GetDateTime()).Order(), next.Select(session => session.GetProperty("at").GetDateTime()));
+    }
+
+    [Fact]
+    public async Task Only_the_phone_gets_the_ids_of_what_a_goal_waits_for()
+    {
+        using var factory = BuildFactory();
+        var (project, team, owner, member) = await TeamOfOne(factory);
+        using var client = owner;
+        var key = AddGoal(factory, project, member, "A new version every day", 1);
+        Assert.False((await ReadOk(owner.GetAsync(team + "/brief"))).GetProperty("goals")[0].TryGetProperty("waitsForKeys", out _));
+        var decision = factory.Services.GetRequiredService<StudioDecisionStore>().Create("goal-wait", project.Id, "Which host runs the check?", [],
+            new StudioDecisionPlaces { GoalKeys = [key], CardKeys = ["AGT-12"] },
+            new StudioDecisionStep("model-requested", Now, StudioDecisionStatuses.Open, null, null, []))!;
+
+        var phone = (await ReadOk(owner.GetAsync(team + "/brief"))).GetProperty("goals")[0];
+        Assert.Equal("Which host runs the check?", Text(phone, "waitsFor"));
+        Assert.Equal([decision, "AGT-12"], phone.GetProperty("waitsForKeys").EnumerateArray().Select(id => id.GetString()));
+        var work = (await Work(owner, team)).GetProperty("goals")[0];
+        Assert.Equal("Which host runs the check?", Text(work, "waitsFor"));
+        Assert.False(work.TryGetProperty("waitsForKeys", out _));
     }
 
     [Theory]
@@ -160,7 +189,7 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
             new("partly-working", at, TeamStopReasons.PermissionEnded, at, "ending", TeamGrantDurations.UntilEnded, true, 30, 20),
             Enumerable.Range(0, 20).Select(goal => new TeamBriefGoal("PROJ-002", "Agent Studio", "AGT-G" + goal, Words(120), "goal", "waiting-for-owner")
             {
-                Steps = 20, StepsDone = 3, Next = Words(120), WaitsFor = Words(120), Since = at, Lead = Person(goal),
+                Steps = 20, StepsDone = 3, Next = Words(120), WaitsFor = Words(120), Since = at, Lead = Person(goal) with { Member = Id(goal) },
                 Contributors = Enumerable.Range(0, 5).Select(Person).ToArray(), Due = "2027-01-10",
                 StepList = Enumerable.Range(0, GoalContracts.MaxMilestones).Select(_ => new TeamBriefStep(Words(120), "2027-01-10", "planned")).ToArray(),
                 LastReport = new(at, "Maximiliane", Words(TeamBriefText.ReportLimit)),
@@ -182,6 +211,18 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
         var read = JsonDocument.Parse(Encoding.UTF8.GetString(bytes)).RootElement;
         Assert.Equal((20, 30, 20, 8), (read.GetProperty("goals").GetArrayLength(), read.GetProperty("members").GetArrayLength(),
             read.GetProperty("activity").GetArrayLength(), read.GetProperty("next").GetArrayLength()));
+        // The phone has its own fields and a smaller limit.
+        var phone = answer with
+        {
+            Goals = answer.Goals.Select((goal, index) => goal with
+            {
+                Lead = null, Contributors = null, Due = null, StepList = null, LastReport = null, WaitsForKeys = ["DEC-AGT-1234", "AGT-12345"],
+                Responsible = new("@maximiliane-" + index, "Maximiliane " + index, "reliability-engineer", true) { InstanceId = Id(index) },
+            }).ToArray(),
+            Members = answer.Members.Select(member => member with { Session = new(at, TeamBriefSessionKinds.RegularLook) { Target = Words(120) } }).ToArray(),
+            Today = null, ProposalsOpen = null, Week = null, Next = null,
+        };
+        Assert.InRange(TeamBriefWire.Write(phone).Length, 1, 39_999);
         Assert.All(read.GetProperty("goals").EnumerateArray(), goal => Assert.Equal(20, goal.GetProperty("stepList").GetArrayLength()));
     }
 

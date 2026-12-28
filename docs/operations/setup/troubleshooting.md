@@ -110,8 +110,9 @@ Symptom: setting the pickup mode (Project Settings > Execution location, or
 
 - `409` "Project '<name>' has no RootPath configured, so its runner was never
   started." The project has no working directory, so no local runner exists.
-  Set **Working directory** (and **Repository checkout path**) in Project
-  Settings, or select a remote execution host.
+  Open **Project settings > Repository** and choose **Create server checkout**;
+  Studio makes the copy and sets the directory. Or select a remote execution
+  host.
 - `404` "Unknown project '<name>'". The name does not match a registered
   project. Use the exact display name, or the project id.
 - `400` "Invalid mode '<mode>'. Allowed: manual, auto-single, auto-continuous,

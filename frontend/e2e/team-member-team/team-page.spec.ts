@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { contrastRatio } from '../helpers/contrast';
+import { mockPortraits } from '../helpers/member-portraits';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
 import { openAreaView } from '../helpers/studio-nav';
@@ -1841,6 +1842,43 @@ for (const shape of ['flat', 'levels', 'mixed'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test('the People chart shows the picture of the team file, and the monogram without one', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true });
+  const portraits = await mockPortraits(page, 'ws-demo');
+  const looks: Record<string, string> = { mara: portraits.first, noa: portraits.second, avery: portraits.missing };
+  const roles = chartRoles().map(role => ({ ...role, activation: { ...role.activation,
+    ...(looks[role.id] ? { presentation: { line: 'A line of the round.', portraitUrl: looks[role.id] } } : {}) } }));
+  await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({ json: teamState(roles, chartShapes.levels) }));
+  await page.route('**/api/projects/PROJ-002/team/load', route => route.fulfill({ json: teamState([], []) }));
+  await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
+    json: { teamMembers: roles, instances: roles.map(role => role.activation) } }));
+  await page.route('**/api/workspaces/ws-demo/team-members/instances/*/profile', route => route.fulfill({ json: profileFixture }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+
+  const chart = page.getByTestId('team-chart');
+  const inspector = page.getByTestId('team-member-details');
+  await expect(chart.getByTestId('team-node-mara').getByTestId('member-picture')).toHaveAttribute('src', portraits.first);
+  await expect(chart.getByTestId('team-node-noa').getByTestId('member-picture')).toHaveAttribute('src', portraits.second);
+  await expect(chart.getByTestId('team-node-avery').locator('.initials'), 'a picture that does not load').toHaveText('AV');
+  await expect(chart.getByTestId('team-node-quinn').locator('.initials')).toHaveText('QU');
+  await chart.getByTestId('team-node-quinn').click();
+  await expect(inspector.locator('.initials')).toHaveText('QU');
+  await chart.getByTestId('team-node-mara').click();
+  await expect(inspector.getByTestId('member-picture')).toHaveAttribute('src', portraits.first);
+  mkdirSync(resultDir, { recursive: true });
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    expect(await chartGeometry(chart)).toMatchObject({ crossings: [], badText: [], overflow: [] });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `team-look-${width}-${theme}.png`) });
+    }
+  }
+});
 
 test('team and team member pages render in light and dark', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });

@@ -1,0 +1,27 @@
+@if (setting(); as current) {
+  <sui-setting-group heading="Voice conversation" data-testid="voice-conversation-settings">
+    <sui-setting-row label="Voice conversation in the morning round" controlId="voice-conversation-enabled"
+                     hint="Lets the Owner talk with a team member in the morning round. Speech, the text of the round and the spoken form of looked-up answers go to Google. In Google's free tier Google may use them to improve its products.">
+      <input #enabled id="voice-conversation-enabled" type="checkbox" role="switch" data-testid="voice-conversation-toggle" [checked]="draft()"
+             [disabled]="saving() || !current.canEdit" (change)="change(enabled.checked)" />
+    </sui-setting-row>
+    <sui-setting-row>
+      @if (!current.canEdit) {
+        <p settingHint data-testid="voice-conversation-refusal">Only the Owner can change this setting.</p>
+      }
+      @if (current.enabled && !current.keyStored) {
+        <p settingHint data-testid="voice-conversation-no-key">No Google key is stored. Store it in the workspace secrets under the name {{ keyName }}.</p>
+      }
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (current.canEdit) {
+        <button type="button" class="btn btn--primary" data-testid="voice-conversation-save" [disabled]="draft() === current.enabled"
+                [appPendingButton]="saving()" pendingLabel="Saving voice setting…" (click)="save()">Save voice setting</button>
+      }
+    </sui-setting-row>
+  </sui-setting-group>
+} @else if (error()) {
+  <sui-setting-group heading="Voice conversation">
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  </sui-setting-group>
+}

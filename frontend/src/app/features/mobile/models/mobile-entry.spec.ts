@@ -22,6 +22,7 @@ const KINDS: Record<StudioRoute['kind'], readonly [hash: string, entry: PhoneEnt
   'deployment-dashboard': ['#/workspace/deployments', 'phone-start', START],
   'structure': ['#/workspace/operations/structure', 'phone-start', START],
   'progress': ['#/progress/demo-app', 'phone-start', START],
+  'journal': ['#/journal/demo-app', 'phone-page', '/m/journal'],
   'team': ['#/workspace/team/qa', 'phone-start', START],
   'goal': ['#/goals/PROJ-1/AGT-G4', 'phone-page', '/m/team/goal/PROJ-1/AGT-G4'],
 };

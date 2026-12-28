@@ -114,8 +114,15 @@ public sealed record DecisionContent
     /// <summary>The chosen option id once decided; null while open.</summary>
     public string? ChosenOptionId { get; init; }
 
-    /// <summary>The decider's rationale for the recorded choice.</summary>
+    /// <summary>The decider's rationale for the recorded choice, or the answer itself for an <see cref="OwnAnswer"/>.</summary>
     public string? Rationale { get; init; }
+
+    /// <summary>
+    /// AGT-5592: the decider answered in their own words. <see cref="Rationale"/> is the
+    /// answer and no option counts as chosen.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OwnAnswer { get; init; }
 
     /// <summary>Client id / role that recorded the choice.</summary>
     public string? DecidedBy { get; init; }
@@ -144,6 +151,10 @@ public sealed record DecisionHistoryEntry(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionId { get; init; }
+
+    /// <summary>The entry records an answer in the decider's own words; see <see cref="DecisionContent.OwnAnswer"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OwnAnswer { get; init; }
 
     /// <summary>How the apply step used this choice; see <see cref="DecisionApplyOutcomes"/>.</summary>
     public string? ApplyOutcome { get; init; }
@@ -197,6 +208,8 @@ public enum DecisionCardErrorCode
     MissingReopenNote,
     /// <summary>An option requirement is missing its title or prompt.</summary>
     RequirementShape,
+    /// <summary>An own answer has no text, too much text, or names an option as well.</summary>
+    OwnAnswerShape,
 }
 
 /// <summary>One reason a decision-card operation was rejected.</summary>
@@ -212,6 +225,8 @@ public static class DecisionCardPolicy
 {
     public const int MinOptions = 2;
     public const int MaxOptions = 4;
+    /// <summary>The longest answer in the decider's own words; the same limit as a Dossier comment.</summary>
+    public const int OwnAnswerLimit = 20_000;
 
     private static readonly StringComparer IdComparer = StringComparer.OrdinalIgnoreCase;
 
@@ -281,26 +296,37 @@ public static class DecisionCardPolicy
     /// <summary>
     /// Validates a proposed choice against the current content. The card must be
     /// open and the option must exist. The decider may leave the rationale empty.
+    /// An own answer names no option, and its text is required.
     /// </summary>
     public static IReadOnlyList<DecisionCardError> ValidateChoice(
-        DecisionContent content, string? optionId, string? rationale)
+        DecisionContent content, string? optionId, string? rationale, bool ownAnswer = false)
     {
         var errors = new List<DecisionCardError>();
         if (!DecisionStatuses.IsOpen(content.Status))
             errors.Add(new(DecisionCardErrorCode.NotOpen, "This decision has already been decided."));
-        if (string.IsNullOrWhiteSpace(optionId)
+        if (ownAnswer)
+        {
+            if (!string.IsNullOrWhiteSpace(optionId))
+                errors.Add(new(DecisionCardErrorCode.OwnAnswerShape, "Send an option or your own answer, not both."));
+            else if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length > OwnAnswerLimit)
+                errors.Add(new(DecisionCardErrorCode.OwnAnswerShape,
+                    $"Write your own answer in 1 to {OwnAnswerLimit} characters."));
+        }
+        else if (string.IsNullOrWhiteSpace(optionId)
             || !(content.Options ?? []).Any(o => IdComparer.Equals(o.Id?.Trim(), optionId!.Trim())))
             errors.Add(new(DecisionCardErrorCode.UnknownOption, "Choose one of the listed options."));
         return errors;
     }
 
-    /// <summary>Returns settled content that records the chosen option, rationale, decider, and timestamp.</summary>
+    /// <summary>Returns settled content that records the chosen option, rationale, decider, and timestamp.
+    /// A null <paramref name="optionId"/> records the rationale as the decider's own answer.</summary>
     public static DecisionContent Decide(
-        DecisionContent content, string optionId, string rationale, string decidedBy, DateTime nowUtc,
+        DecisionContent content, string? optionId, string rationale, string decidedBy, DateTime nowUtc,
         string? recordPath = null) => content with
     {
         Status = DecisionStatuses.Decided,
-        ChosenOptionId = optionId.Trim(),
+        ChosenOptionId = optionId?.Trim(),
+        OwnAnswer = optionId is null,
         Rationale = rationale?.Trim(),
         DecidedBy = string.IsNullOrWhiteSpace(decidedBy) ? DecisionDeciders.Operator : decidedBy.Trim(),
         DecidedAt = nowUtc,
@@ -324,6 +350,7 @@ public static class DecisionCardPolicy
     {
         Status = DecisionStatuses.Pending,
         ChosenOptionId = null,
+        OwnAnswer = false,
         Rationale = null,
         DecidedBy = null,
         DecidedAt = null,
@@ -331,6 +358,13 @@ public static class DecisionCardPolicy
         ReopenNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
         RemindedAt = null,
     };
+
+    /// <summary>Whether a request repeats the recorded answer, so an interrupted save can resume.</summary>
+    public static bool IsSameAnswer(DecisionContent decided, string? optionId, string? rationale, bool ownAnswer) =>
+        decided.OwnAnswer == ownAnswer
+        && (ownAnswer
+            ? string.IsNullOrWhiteSpace(optionId) && string.Equals(decided.Rationale, rationale?.Trim(), StringComparison.Ordinal)
+            : string.Equals(decided.ChosenOptionId, optionId?.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The option the recorded choice points at, or null when open / unknown.</summary>
     public static DecisionOption? ChosenOption(DecisionContent content) =>

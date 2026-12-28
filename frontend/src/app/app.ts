@@ -1668,7 +1668,7 @@ export class App implements OnInit, OnDestroy {
       next: (entries) => {
         this.watchPaths.set(entries);
         this.watchPathsLoaded.set(true);
-        if (entries.length > 0) this.createJobForm.newWatchPath = entries[0].path;
+        if (entries.length > 0 && !this.createJobForm.visible()) this.createJobForm.newWatchPath = entries[0].path;
 
         // Purge stale project names that survived a registry rename / delete in
         // localStorage (board filter) and persisted tabs.
@@ -2084,7 +2084,8 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'structure', ...(projectName ? { projectName } : {}) });
         break;
       case 'progress':
-        this.studioTabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+      case 'journal':
+        this.studioTabState.open({ kind: 'welcome', page: route.kind, ...(projectName ? { projectName } : {}) });
         break;
       case 'task': {
         // Re-applying the same task's address (once the project list loads)

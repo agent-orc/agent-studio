@@ -156,7 +156,7 @@ These concrete native-title or divergent tooltip sites were rechecked or migrate
 Verification grep for native DOM-title patterns:
 
 ```powershell
-rg --pcre2 -n "<(?!app-|ng-|mat-|cdk-)[a-z][\\w-]*(?=[^>]*(?:\\s(?:title|\\[title\\]|\\[attr\\.title\\])\\s*=))|` title=\\`\\\"" frontend/src/app -S
+rg --pcre2 -n "<(?!app-|sui-|ng-|mat-|cdk-)[a-z][\\w-]*(?=[^>]*(?:\\s(?:title|\\[title\\]|\\[attr\\.title\\])\\s*=))|` title=\\`\\\"" frontend/src/app -S
 ```
 
 This grep intentionally allows component inputs named `title`.

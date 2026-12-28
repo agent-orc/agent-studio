@@ -2,10 +2,10 @@
   <div class="m-list">
     @for (row of rows(); track row.result.member + row.result.at + $index) {
       <div class="m-row" [class.m-open]="row.path" data-testid="team-result">
-        @if (row.initial) { <span class="m-avatar" aria-hidden="true">{{ row.initial }}</span> }
+        @if (row.member; as member) { <app-mobile-face size="chat" [role]="member.face" [name]="member.name" /> }
         <div>
           <h3>{{ row.result.text }}</h3>
-          <p>{{ row.name ? row.name + ' · ' : '' }}{{ row.when }}</p>
+          <p>{{ row.member ? row.member.name + ' · ' : '' }}{{ row.when }}</p>
           @if (row.result.target; as target) {
             <p>
               @if (row.path; as path) {

@@ -4,7 +4,7 @@ import { STUDIO_NAV_GROUPS, resolveStudioNav, studioNavItem, studioNavStartTarge
 describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('lists the four groups and their items in prototype order', () => {
     expect(STUDIO_NAV_GROUPS.map(group => [group.label, group.items.map(item => item.label)])).toEqual([
-      ['Work', ['Overview', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
+      ['Work', ['Overview', 'Journal', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
       ['Context', ['Documents', 'Wiki', 'Team', 'Instructions']],
       ['Run', ['Development', 'Delivery', 'Operations', 'Insights']],
       ['Administration', ['Users', 'Installation', 'Workspace settings', 'Style system']],
@@ -52,6 +52,14 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(resolveStudioNav({ kind: 'welcome', page: 'benchmark' }, '')).toEqual({ item: 'benchmark', view: 'benchmark' });
   });
 
+  it('puts the Journal after Overview for owner and operator sessions (AGT-5599)', () => {
+    const work = STUDIO_NAV_GROUPS[0].items.map(entry => entry.id);
+    expect(work.indexOf('journal')).toBe(work.indexOf('overview') + 1);
+    expect(studioNavItem('journal').operatorOnly).toBe(true);
+    expect(studioNavStartTarget('journal')).toEqual({ kind: 'journal' });
+    expect(resolveStudioNav({ kind: 'welcome', page: 'journal', projectName: 'A' }, '')).toEqual({ item: 'journal', view: 'journal' });
+  });
+
   it('gives Decisions one view tab per Increment 3 tab (AGT-5020)', () => {
     expect(studioNavItem('decisions').views.map(view => [view.id, view.label])).toEqual([
       ['needs', 'Needs decision'], ['log', 'Decision log'], ['changes', 'Changes'], ['activity', 'Activity'],
@@ -82,11 +90,11 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('opens the Increment 3 Run pages first and keeps the views they replaced as later tabs (AGT-5023)', () => {
     const views = (id: Parameters<typeof studioNavItem>[0]) => studioNavItem(id).views.map(view => view.label);
     expect(views('development')).toEqual(['Overview', 'Completed', 'Hosts & slots', 'Usage', 'Security', 'Integration', 'Git', 'Project URLs']);
-    expect(views('delivery')).toEqual(['Environments', 'Deploy flow', 'Deploy history', 'Runbooks', 'Releases', 'Deployment matrix', 'Project deploy']);
+    expect(views('delivery')).toEqual(['Studio version', 'Environments', 'Deploy flow', 'Deploy history', 'Runbooks', 'Releases', 'Deployment matrix', 'Project deploy']);
     expect(views('operations')).toEqual(['Overview', 'Topology', 'Infrastructure', 'Monitoring', 'Security', 'Incidents', 'Recovery', 'Distribution', 'Remote hosts', 'Project operations', 'Environment']);
     expect(resolveStudioNav({ kind: 'welcome', page: 'operations', view: 'backups' }, 'overview')).toEqual({ item: 'operations', view: 'recovery' });
     expect(studioNavItem('operations').views[1].target).toEqual({ kind: 'structure' });
-    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'recovery'], ['operations', 'distribution']] as const) {
+    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['delivery', 'studio-version'], ['operations', 'recovery'], ['operations', 'distribution']] as const) {
       expect(resolveStudioNav({ kind: 'welcome', page, view } as never, 'overview')).toEqual({ item: page, view });
     }
   });

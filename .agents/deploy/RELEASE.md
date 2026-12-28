@@ -37,7 +37,10 @@ including its documented refusal and exception procedure. After the switch,
 check the installed component identities, API health, runner services and final
 compatibility catalog as specified there. The chain also
 [watches the new version](../../docs/operations/setup/studio-deploy.md#checks-and-watch)
-for 30 minutes before the hosts follow.
+for 30 minutes. After that the
+[runner hosts](../../docs/operations/setup/studio-deploy.md#runner-hosts) follow one
+after the other. A late or sleeping host stays closed and does not change the
+result of the server switch.
 
 K3 permits Production directly after a green check and Owner approval. If a
 separate Stage environment is declared, verify the same candidate there and
@@ -49,6 +52,12 @@ partial and rolled-back attempts, within 30 minutes after it ends. Use the
 [deploy record runbook](../../docs/operations/deploy-records.md) for the actual
 commits, component versions, observed steps, timestamps, outcome and outage.
 Keep the stable attempt ID and the saved record for replay if reporting fails.
+
+The deploy service sends the Owner a short message about each version. It uses
+the plain-language texts of the cards. To say it better, write one text for the
+commit before the switch, see
+[Summary of the Release manager](../../docs/operations/studio-versions.md#summary-of-the-release-manager).
+The switch does not wait for it.
 
 ## How to roll back
 

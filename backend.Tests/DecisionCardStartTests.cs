@@ -193,7 +193,7 @@ public sealed class DecisionCardStartTests : IDisposable
         Assert.Equal(MoveJobStatus.Success, states.MoveJob("card-6", TaskStates.Preparation, Jobs, "human:ada").Status);
         var running = Prompt(factory, 3);
 
-        var result = await Confirm(http, Request(factory, "operation-two", ("D-1", "B", "Second."), ("D-2", "A", null)));
+        var result = await Confirm(http, Request(factory, "operation-two", ("D-1", "B", "First.\n\nSecond."), ("D-2", "A", null)));
 
         Assert.Equal(["PRJ-2 already-ready", "PRJ-4 started", "PRJ-1 returned", "PRJ-3 already-running"],
             Cards(result).Select(card => $"{card.Key} {card.Status}"));
@@ -205,10 +205,39 @@ public sealed class DecisionCardStartTests : IDisposable
         {
             Assert.Equal(2, Prompt(factory, number).Split("## Owner decision").Length);
             Assert.Contains("Chosen option: B, Pause it", Prompt(factory, number));
-            Assert.DoesNotContain("First.", Prompt(factory, number));
+            // A changed answer keeps the earlier comment and adds to it (AGT-5555).
+            Assert.Contains("  > First.\n", Prompt(factory, number));
+            Assert.Contains("  > Second.\n", Prompt(factory, number));
         }
         Assert.Contains("does not name this card any more", Prompt(factory, 1));
         Assert.DoesNotContain("does not name this card any more", Prompt(factory, 2));
+    }
+
+    [Fact]
+    public async Task An_own_answer_takes_back_the_cards_of_the_former_option_and_tells_them_the_answer()
+    {
+        Card(1, TaskStates.Backlog);
+        using var factory = Factory();
+        var goal = factory.Services.GetRequiredService<GoalService>().Create("Project",
+            new CreateGoalRequest { Type = "outcome", Title = "Stage serves", Owner = "product-manager" }).Goal!.Key;
+        WriteDocument("""{ "A": ["PRJ-1"] }""", goal: goal);
+        factory.Services.GetRequiredService<ProjectDocsService>().InvalidateWikiContent("Project");
+        using var http = Client(factory);
+        await Confirm(http, Request(factory, "operation-one", ("D-1", "A", null)));
+        var request = Request(factory, "operation-two");
+
+        var result = await Confirm(http, request with
+        {
+            Responses = [new() { DecisionId = "D-1", Kind = "single", Comment = "Build half of it.", OwnAnswer = true }],
+        });
+
+        Assert.Equal(["PRJ-1 returned"], Cards(result).Select(card => $"{card.Key} {card.Status}"));
+        Assert.Equal([TaskStates.Preparation], Lanes(factory, 1));
+        Assert.Contains("- Chosen option: none, the Owner answered in their own words\n- Comment:\n\n  > Build half of it.", Prompt(factory, 1));
+        var journal = await http.GetFromJsonAsync<JsonElement>($"/api/projects/Project/goals/{goal}/journal");
+        Assert.Contains(journal.GetProperty("entries").EnumerateArray(), entry =>
+            entry.GetProperty("text").GetString()!.StartsWith("Which work starts? (D-1): Build half of it.", StringComparison.Ordinal));
+        Assert.Equal(1, WorkbenchBriefPolicy.OpenQuestions(Item(factory), ""));
     }
 
     [Fact]

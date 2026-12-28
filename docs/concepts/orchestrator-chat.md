@@ -162,6 +162,11 @@ continue to omit these optional fields.
 
 - `memberInstanceId`, `memberHandle`, `memberName`, and `memberRole` identify
   the answering team member. A reply without member fields is a Studio chat reply.
+- `memberPortraitUrl` is the address of the member's
+  [picture](../system/contracts/team-definition.md#look-and-voice), present only
+  when the team file sets one. The monolith adds it to each response and never
+  stores it, so an older answer shows the picture the member has now. A reader
+  without `workspace.read` (a Contributor) sees the monogram instead.
 - `recipientReason` records why the member was selected.
 - `runId` identifies the turn's run. The version store keeps the version set
   under that id.
@@ -183,7 +188,8 @@ The response contains `recipient` (a member or null for Studio chat), `reason`,
 `candidates` (the covering members, in every response) and `unavailable`
 (the project's other members with a handle, each as `{ member, reason }` with
 reason `paused`, `retired`, `inactive`, `out-of-scope` or `not-covering`).
-Member summaries contain `instanceId`, `handle`, `name`, and `role`. An explicit current handle
+Member summaries contain `instanceId`, `handle`, `name`, and `role`, and
+`portraitUrl` when the team file sets a picture. An explicit current handle
 selects a member with reason `handle`; a former handle gives `alias` and
 `aliasOf` with the current handle. The first recognized handle in the draft
 wins. An explicit paused, inactive or out-of-project member returns
@@ -1400,8 +1406,8 @@ Server's `member_turn_json`. Earlier turns load unchanged.
 A lookup sends one self-contained question to one team member's chat model and
 returns a checked result. It runs beside the conversation: it reads and writes
 no transcript, so earlier turns load unchanged and the next chat turn does not
-know the lookup. This card adds the routes only. The first consumer is the
-morning round by voice (AGT-5520).
+know the lookup. The first consumer is the
+[voice conversation of the morning round](../operations/setup/voice-conversation.md) (AGT-5520).
 
 **Routes.** For `project:<PROJ>`, under
 `/api/runner/project:<PROJ>/orchestrator-chat`:

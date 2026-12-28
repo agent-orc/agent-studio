@@ -344,6 +344,85 @@ public sealed class ProjectRepositoryAccessTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Only_the_owner_receives_the_repositories_the_app_reaches()
+    {
+        _api.Listed.Enqueue(new { name = "Private", owner = new { login = "Owner" }, @private = true, default_branch = "trunk" });
+        const string route = "/api/v1/management/github-app/repositories";
+
+        using var refused = await SendAsync(HttpMethod.Get, route, new { }, asOwner: false);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.DoesNotContain("Private", await refused.Content.ReadAsStringAsync());
+        using var anonymous = await _client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        using var listed = await SendAsync(HttpMethod.Get, route, new { });
+        var body = await listed.Content.ReadFromJsonAsync<GitHubAppReachableRepositories>();
+        Assert.True(body!.Connected);
+        Assert.Null(body.Problem);
+        Assert.Equal([new GitHubAppReachableRepository("Owner/Private", "https://github.com/Owner/Private.git", true, "trunk")], body.Repositories);
+
+        _vault.Connected = false;
+        using var disconnected = await SendAsync(HttpMethod.Get, route, new { });
+        body = await disconnected.Content.ReadFromJsonAsync<GitHubAppReachableRepositories>();
+        Assert.False(body!.Connected);
+        Assert.Empty(body.Repositories);
+    }
+
+    [Fact]
+    public async Task An_unanswered_listing_is_named_instead_of_shown_as_complete()
+    {
+        _api.Down = true;
+
+        using var listed = await SendAsync(HttpMethod.Get, "/api/v1/management/github-app/repositories", new { });
+
+        var body = await listed.Content.ReadFromJsonAsync<GitHubAppReachableRepositories>();
+        Assert.True(body!.Connected);
+        Assert.Contains("GitHub did not list every repository", body.Problem);
+    }
+
+    [Fact]
+    public async Task A_new_project_starts_on_its_branch_and_subfolder_in_a_free_folder()
+    {
+        _api.Covered["owner/private"] = 11;
+        using var first = await SendAsync(HttpMethod.Post, "/api/projects", new { workspaceId = DefaultWorkspace.Id, displayName = "First" });
+        first.EnsureSuccessStatusCode();
+        var next = "PROJ-" + (int.Parse(Assert.Single(Registry.List()).Id[5..]) + 1).ToString("D3");
+        var taken = Path.Combine(Checkouts, next);
+        Directory.CreateDirectory(taken);
+        File.WriteAllText(Path.Combine(taken, "notes.txt"), "keep me");
+
+        using var response = await SendAsync(HttpMethod.Post, "/api/projects", new
+        {
+            workspaceId = DefaultWorkspace.Id, displayName = "Second", repositoryUrl = Url, integrationBranch = "develop",
+        });
+
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var project = Registry.FindById(next)!;
+        Assert.Equal(taken + "-2", project.RepositoryPath);
+        Assert.Equal("ref: refs/heads/develop", File.ReadAllText(Path.Combine(project.RepositoryPath!, ".git", "HEAD")).Trim());
+        Assert.Equal("develop", _factory.Services.GetRequiredService<ProjectSettingsService>().Get("Second").IntegrationBranch);
+        Assert.Equal("keep me", File.ReadAllText(Assert.Single(Directory.GetFileSystemEntries(taken))));
+    }
+
+    [Theory]
+    [InlineData("missing/folder", null, "repository-subfolder-missing")]
+    [InlineData(null, "invalid..branch", "integration-branch-invalid")]
+    public async Task A_wrong_option_names_its_field_and_leaves_nothing_behind(string? repositorySubfolder, string? integrationBranch, string code)
+    {
+        _api.Covered["owner/private"] = 11;
+
+        using var response = await SendAsync(HttpMethod.Post, "/api/projects", new
+        {
+            workspaceId = DefaultWorkspace.Id, displayName = "Wrong option", repositoryUrl = Url, repositorySubfolder, integrationBranch,
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Empty(Registry.List());
+        AssertNothingLeft();
+    }
+
+    [Fact]
     public async Task Without_an_app_the_hosts_own_git_access_clones_as_before()
     {
         _vault.Connected = false;
@@ -495,6 +574,7 @@ public sealed class ProjectRepositoryAccessTests : IAsyncLifetime
 internal sealed class CloneGitHubApi : HttpMessageHandler
 {
     public ConcurrentDictionary<string, long> Covered { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentQueue<object> Listed { get; } = new();
     public ConcurrentQueue<string> TokenRequests { get; } = new();
     public ConcurrentQueue<string> Tokens { get; } = new();
     public ConcurrentQueue<string> Revoked { get; } = new();
@@ -533,7 +613,7 @@ internal sealed class CloneGitHubApi : HttpMessageHandler
                 Revoked.Enqueue(request.Headers.Authorization!.Parameter!);
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             case ["installation", "repositories"]:
-                return Answer(HttpStatusCode.OK, new { repositories = Array.Empty<object>() });
+                return Answer(HttpStatusCode.OK, new { repositories = Listed.ToArray() });
             default:
                 throw new InvalidOperationException("Unscripted GitHub call: " + request.RequestUri);
         }

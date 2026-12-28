@@ -1,60 +1,82 @@
 <app-mobile-page [title]="title()" [context]="view()?.limit ? 'Limit' : 'Goal'" [back]="true" (backRequest)="back()" data-testid="mobile-page-team-goal">
   @if (view(); as view) {
-    <article class="m-card" data-testid="team-goal-state">
-      <p class="m-meta"><app-status-indicator [compact]="true" [tone]="view.state.tone" [label]="view.state.label" />{{ view.since }}</p>
+    <p mobileTop class="m-meta m-above-title" data-testid="team-goal-standing">
+      <app-status-indicator [compact]="true" [tone]="view.state.tone" [label]="view.state.label" />{{ view.since }}
+    </p>
+  }
+  @if (view(); as view) {
+    <article class="m-card" [class.m-card--warning]="view.state.tone === 'warning'" data-testid="team-goal-state">
       @if (view.limit) {
-        <p>{{ view.limitText }}</p>
-        @if (view.goal.check; as check) { <p class="m-meta">What is checked: {{ check }}</p> }
+        <h2>{{ view.limitText }}</h2>
+        @if (view.goal.check; as check) { <p>What is checked: {{ check }}</p> }
       } @else {
-        @if (view.steps.length > 0) {
-          <div class="m-steps" aria-hidden="true">@for (step of view.steps; track step.index) { <i [class.done]="step.done"></i> }</div>
+        <h2>{{ view.sentence }}</h2>
+        @if (view.next; as next) {
+          <p data-testid="team-goal-next">Next step: {{ next.title }}</p>
+          @if (next.by) { <p class="m-meta">{{ next.by }}</p> }
         }
-        <p class="m-meta">{{ view.stepsText }}</p>
       }
     </article>
-    <article class="m-card" data-testid="team-goal-responsible">
-      <p class="m-meta">Responsible</p>
-      <app-goal-responsible [responsible]="view.detail.responsible" [showRole]="true" [projectId]="project()" [goalKey]="goalKey()" (chosen)="load()" />
-    </article>
-    @if (view.detail.page; as page) {
+    @if (view.goal.waitsFor) { <app-mobile-team-goal-question [goal]="view.goal" [owner]="view.owner" /> }
+    @if (decisions(); as decisions) {
       <div class="m-list">
-        <div class="m-row m-open" data-testid="team-goal-page">
-          <div><h3><a appMobileLink="read" [subPath]="[page.project, page.key]" [attr.aria-label]="'Open page: ' + page.title">Open page</a></h3><p>{{ page.title }}</p></div>
+        <div class="m-row m-open" data-testid="team-goal-decisions">
+          <div><h3><a appMobileLink="decide" [subPath]="[decisions.first]" (opening)="walkDecisions()">{{ decisions.text }}</a></h3></div>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </div>
       </div>
     }
-    @if (view.next) {
-      <article class="m-card m-card--accent" data-testid="team-goal-next">
-        <p class="m-meta">What happens next</p>
-        <h2>{{ view.next }}</h2>
-        @if (view.who; as who) { <p class="m-meta">By {{ who }}</p> }
+    @if (view.lead; as lead) {
+      <div class="m-list">
+        <div class="m-row m-open" data-testid="team-goal-responsible">
+          <app-mobile-face [role]="lead.role" [name]="lead.name" />
+          <div>
+            <p>Responsible</p>
+            <h3><a appMobileLink="team" [subPath]="['member', lead.id]" data-testid="goal-responsible-name">{{ lead.name }}</a></h3>
+          </div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      </div>
+    } @else {
+      <article class="m-card" data-testid="team-goal-responsible">
+        <p class="m-meta">Responsible</p>
+        <app-goal-responsible [responsible]="view.detail.responsible" [showRole]="true" [projectId]="project()" [goalKey]="goalKey()" (chosen)="load()" />
       </article>
     }
-    @if (view.stepRows.length > 0) {
-      <p class="m-section">Steps</p>
-      <div class="m-list">
-        @for (row of view.stepRows; track row.index) {
-          <div class="m-row" data-testid="team-step">
-            <div><h3>{{ row.step.title }}</h3><p>{{ row.date }}</p></div>
-            <app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />
-          </div>
-        }
-      </div>
+    @if (!view.limit) {
+      <h2 class="m-section" data-testid="team-goal-steps">{{ view.stepsHeading }}</h2>
+      @if (view.stepRows.length > 0) {
+        <div class="m-list">
+          @for (row of view.stepRows; track row.index) {
+            <div class="m-row m-row--slim" data-testid="team-step">
+              <div><h3>{{ row.step.title }}</h3><p>{{ row.date }}</p></div>
+              <app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />
+            </div>
+          }
+        </div>
+      } @else {
+        <app-mobile-state kind="empty" message="There are no steps yet." />
+      }
     }
-    <p class="m-section">Latest entries</p>
+    <h2 class="m-section">What happened</h2>
     @if (view.journal.length > 0) {
       <div class="m-list">
         @for (row of view.journal; track row.index) {
-          <div class="m-row" data-testid="team-journal"><div><p>{{ row.meta }}</p><p class="team-entry">{{ row.text }}</p></div></div>
+          <div class="m-row" data-testid="team-journal"><div><p>{{ row.meta }}</p><p class="m-plain">{{ row.text }}</p></div></div>
         }
       </div>
     } @else {
       <app-mobile-state kind="empty" message="Nothing is written down yet." />
     }
-    @if (view.detail.documents.length > 0) {
-      <p class="m-section">Documents</p>
+    @if (view.detail.page || view.detail.documents.length > 0) {
+      <h2 class="m-section">Documents</h2>
       <div class="m-list">
+        @if (view.detail.page; as page) {
+          <div class="m-row m-open" data-testid="team-goal-page">
+            <div><h3><a appMobileLink="read" [subPath]="[page.project, page.key]" [attr.aria-label]="'Open page: ' + page.title">Open page</a></h3><p>{{ page.title }}</p></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
         @for (document of view.detail.documents; track document.key) {
           <div class="m-row m-open" data-testid="team-document">
             <div><h3><a appMobileLink="read" [subPath]="[document.project, document.key]">{{ document.title }}</a></h3></div>

@@ -151,6 +151,7 @@ public sealed class DecisionRecordService
             sb.Append("- Actor: ").Append(entry.Actor).Append("\n");
             if (!string.IsNullOrWhiteSpace(entry.OptionId))
                 sb.Append("- Chosen option: ").Append(entry.OptionId).Append("\n");
+            if (entry.OwnAnswer) sb.Append("- Chosen option: none, answered in own words\n");
             if (!string.IsNullOrWhiteSpace(entry.Rationale))
                 sb.Append("- Rationale: ").Append(entry.Rationale).Append("\n");
             if (!string.IsNullOrWhiteSpace(entry.Note))
@@ -173,12 +174,13 @@ public sealed class DecisionRecordService
             DecidedAt = entry.Status == DecisionStatuses.Reopened ? null
                 : entry.At.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
             SpawnedTaskKeys = [.. entry.AppliedTaskKeys ?? []],
-            Responses = entry.OptionId is null ? [] :
+            Responses = entry.OptionId is null && !entry.OwnAnswer ? [] :
                 [new WorkbenchDecisionResponse
                 {
                     DecisionId = key,
                     Kind = "single",
-                    SelectedOptionIds = [entry.OptionId],
+                    SelectedOptionIds = entry.OptionId is null ? [] : [entry.OptionId],
+                    OwnAnswer = entry.OwnAnswer,
                     Comment = entry.Rationale,
                 }],
         })).ToArray();

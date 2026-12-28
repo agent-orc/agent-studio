@@ -307,7 +307,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
         // AGT-4785: the product-state read names its project in the query and checks access to it.
         AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
-        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records",
+        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records", "/api/projects/{}/deploy/version-summary",
             "/api/projects/{}/deploy/deployments/{}/release-checks/{}");
         const string records = AgentStudio.Deploy.DeployRecordEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceOperate, records);
@@ -317,7 +317,8 @@ public static class RoutePermissionCatalog
         // AGT-5537: the handlers require the installation Owner. The deploy service may only ask and turn the hold on.
         const string studioVersion = AgentStudio.Deploy.StudioVersionStartEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceRead, studioVersion);
-        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold") })
+        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold"),
+                     ("POST", studioVersion + "/message-content"), ("POST", studioVersion + "/messages") })
             rules.Add(new Rule(method, Split(path), new RequiredPermissionMetadata(
                 IamPermissions.WorkspaceOperate, OperatorTokenReport: true)));
         Add("PUT", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
@@ -351,9 +352,9 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
             "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
-            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}");
+            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
-            "/api/projects/{}/green-deploy-release");
+            "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
         // AGT-5140: the deploy knowledge file is project documentation in the repository.
@@ -368,6 +369,9 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/releases/{}/deployments", "environmentId");
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
             "/api/projects/{}/deploy/deployments/{}/approve", IamEnvironments.Production);
+        // AGT-5572: releasing the Beta to Master is the same approval in one step.
+        Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
+            "/api/projects/{}/deploy/beta-release", IamEnvironments.Production);
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
             "/api/projects/{}/deploy/deployments/{}/reject", IamEnvironments.Production);
         Environment("POST", IamPermissions.EnvironmentProductionDeploy,
@@ -594,8 +598,8 @@ public static class RoutePermissionCatalog
             "exclusive",
             // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
             "quick",
-            // AGT-5422: the loss a card should reduce and its target.
-            "improvement");
+            // AGT-5422: the loss a card should reduce and its target. AGT-5598: the lesson of its check.
+            "improvement", "improvement/lesson");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");
@@ -661,6 +665,8 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
         // AGT-5543: the members write the round for the Owner.
         Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
+        // AGT-5520: only the Owner talks to a member.
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/voice-session");
         // AGT-5544: only the Owner switches the round on, starts it and reads its runs.
         Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/settings",
             "/api/projects/{}/morning-round/runs", "/api/projects/{}/morning-round/skills");

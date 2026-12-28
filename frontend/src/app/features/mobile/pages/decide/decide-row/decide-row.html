@@ -1,0 +1,12 @@
+<span class="m-face m-face--chat" aria-hidden="true"><svg viewBox="0 0 24 24"><path [attr.d]="icon()" /></svg></span>
+<div>
+  <h3><a appMobileLink="decide" [subPath]="[item().occurrenceId]" (opening)="list.startWalk(item())">{{ item().title }}</a></h3>
+  <p>{{ text() }}</p>
+</div>
+@if (cardKey(); as key) {
+  <a class="decide-row__card" appMobileLink="card" [subPath]="[key]" [attr.aria-label]="'Open the card: ' + item().title" data-testid="decide-item-card">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9.5h8M8 14h5" /></svg>
+  </a>
+} @else {
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+}

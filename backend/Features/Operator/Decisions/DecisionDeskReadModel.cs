@@ -480,13 +480,18 @@ internal sealed partial class DecisionDeskReadModel(
 
     private IReadOnlyList<DeskWait> VisibleWaits(AccessViewer viewer, ProjectRecord project, IEnumerable<string> projectCardKeys)
         => projectCardKeys.Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(key => ResolveTaskLink(viewer, project, key))
-            .OfType<OperatorEvidenceLink>().Select(link => new DeskWait(link.Label, link)).ToArray();
+            .Select(key => ResolveWait(viewer, project, key)).OfType<DeskWait>().ToArray();
 
     private OperatorEvidenceLink? ResolveTaskLink(AccessViewer viewer, ProjectRecord project, string? key)
+        => ResolveWait(viewer, project, key)?.Link;
+
+    private DeskWait? ResolveWait(AccessViewer viewer, ProjectRecord project, string? key)
         => !string.IsNullOrWhiteSpace(key) && Allows(viewer, project.Id, IamPermissions.ProjectRead)
             && scanner.FindJob(key, project.StorageLocation) is { Fixture: false } card
-            ? new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")) : null;
+            ? new(OperatorDecisionFacts.CardKey(card), new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")))
+                { Title = card.Title, Finished = IsFinished(card) } : null;
+
+    internal static bool IsFinished(TaskInfo card) => card.State is TaskStates.Completed or TaskStates.Archive;
 
     internal static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
         => "/api/tasks/" + Uri.EscapeDataString(card.Id) + (path.Length == 0 ? "" : "/" + path)
