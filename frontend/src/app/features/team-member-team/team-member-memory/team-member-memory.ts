@@ -20,7 +20,7 @@ interface TeamMemberDecision {
   links: string[];
   state: string;
   createdAtUtc: string;
-  ownerDecision: { outcome: string; reason: string; actor: string | null; atUtc: string } | null;
+  ownerDecision: { outcome: string; chosenOption?: string; reason: string; actor: string | null; atUtc: string } | null;
   measuredResult: string | null;
 }
 

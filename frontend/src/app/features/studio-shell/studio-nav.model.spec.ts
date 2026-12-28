@@ -4,7 +4,7 @@ import { STUDIO_NAV_GROUPS, resolveStudioNav, studioNavItem, studioNavStartTarge
 describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('lists the four groups and their items in prototype order', () => {
     expect(STUDIO_NAV_GROUPS.map(group => [group.label, group.items.map(item => item.label)])).toEqual([
-      ['Work', ['Overview', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
+      ['Work', ['Overview', 'Journal', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat']],
       ['Context', ['Documents', 'Wiki', 'Team', 'Instructions']],
       ['Run', ['Development', 'Delivery', 'Operations', 'Insights']],
       ['Administration', ['Users', 'Installation', 'Workspace settings', 'Style system']],
@@ -50,6 +50,14 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(studioNavItem('benchmark').operatorOnly).toBe(true);
     expect(studioNavItem('benchmark').views[0].target).toEqual({ kind: 'benchmark' });
     expect(resolveStudioNav({ kind: 'welcome', page: 'benchmark' }, '')).toEqual({ item: 'benchmark', view: 'benchmark' });
+  });
+
+  it('puts the Journal after Overview for owner and operator sessions (AGT-5599)', () => {
+    const work = STUDIO_NAV_GROUPS[0].items.map(entry => entry.id);
+    expect(work.indexOf('journal')).toBe(work.indexOf('overview') + 1);
+    expect(studioNavItem('journal').operatorOnly).toBe(true);
+    expect(studioNavStartTarget('journal')).toEqual({ kind: 'journal' });
+    expect(resolveStudioNav({ kind: 'welcome', page: 'journal', projectName: 'A' }, '')).toEqual({ item: 'journal', view: 'journal' });
   });
 
   it('gives Decisions one view tab per Increment 3 tab (AGT-5020)', () => {

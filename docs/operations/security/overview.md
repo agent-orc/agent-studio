@@ -253,6 +253,8 @@ that is already allowed to edit that project's checkout.
   permission and appropriate project or workspace scope. Browser sessions
   still require a valid CSRF token and trusted origin for these helpers.
   Declaring a read permission on another POST does not admit Viewer mutations.
+  A viewer may also send `POST /api/journal/visit`, which stores only when that
+  person last opened the [journal](../journal.md).
   Existing acceptance-readiness admission, Owner requirements and API token
   mutation floors remain unchanged.
 - Roles are intentionally small: owner manages identities and all projects,
@@ -643,7 +645,8 @@ account role and does not use human sign-in.
   token with the workspace grant (`*`) may submit attempts and historical
   imports to the [deploy record routes](../deploy-records.md), and may
   ask about a [new version of Studio](../studio-versions.md#routes) and turn on
-  its hold. Only the
+  its hold. It may also read the texts for a message about that version and
+  store the message. Only the
   installation Owner can turn it off, or refuse or start a version. All other
   installation-wide writes retain the API-token restriction.
 - The `operator-agent` role (Dossier operator-agent-level, OP-1, decision
@@ -1945,6 +1948,12 @@ shell policy and run the inline scripts of repository HTML on their opaque
 origin. Serving that HTML from a separate origin would allow a stricter shell
 script policy.
 
+Only the shell may use the microphone (`FrontendShellPermissionsPolicy`,
+`microphone=(self)`) and connect to `wss://generativelanguage.googleapis.com`, for
+the [voice conversation](../setup/voice-conversation.md) (AGT-5520). API
+responses, the control plane and the public demo keep `microphone=()` and no
+foreign connection. An edge that serves shell and API sets the policy per path.
+
 The first-owner bootstrap skips the installer code only for a direct loopback
 connection. The decision uses the connection peer captured before forwarded
 headers apply, so a forwarded `127.0.0.1` (for example a `CF-Connecting-IP`
@@ -1979,10 +1988,10 @@ stream that API tokens may read. SignalR stays closed to tokens.
   Its bell total equals the rows it shows. Decision facts are reused for up
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
-  decisions, open Dossier questions and team decisions as short plain text, and
-  the document answers of the last seven days with the step of their cards. It
-  declares `project.read` and applies the same project scope; team decisions
-  appear only for the Owner. It starts no Git process and publishes nothing.
+  decisions, open Dossier questions, team decisions and decision requests of team
+  members as short plain text, and the document answers of the last seven days
+  with the step of their cards. It declares `project.read` and applies the same
+  project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same
   project scope to the totals, and starts no Git process.

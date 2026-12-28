@@ -1392,7 +1392,8 @@ public sealed class WorkspaceArtifactCommitService
             || normalized.StartsWith(".metadata/move-follow-ups/", StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".metadata/failure-fingerprints/", StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".metadata/morning-rounds/", StringComparison.OrdinalIgnoreCase)
-            || normalized.StartsWith(".metadata/speech/", StringComparison.OrdinalIgnoreCase);
+            || normalized.StartsWith(".metadata/speech/", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith(".metadata/journal-visits/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Normalize exclude globs into git reset pathspecs (default magic,

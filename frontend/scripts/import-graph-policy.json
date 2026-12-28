@@ -84,6 +84,9 @@
     "progress-story": [
       "features/progress-story/index.ts"
     ],
+    "journal": [
+      "features/journal/index.ts"
+    ],
     "quota": [
       "features/quota/index.ts"
     ],

@@ -261,6 +261,14 @@ machine is signed in again. Only a person can sign in; an operator hands the
 item to the Owner. See
 [Sign-in requests](../system/domains/runner.md).
 
+The page speed measurement publishes `page-speed.over-limit` (AGT-5639), one per
+main page and deploy that moved a value of the page over its limit. The event is
+installation-wide, suggests no operation, and names the page, the deploy, both
+values and the limit in `reason`. The `evidence` link opens Insights. The event
+stays the same while the value stays over its limit and clears when a later
+deploy measures it within. See
+[Page speed](page-speed.md#attention).
+
 The quota distribution round service publishes `quota.reset-headroom` and
 `quota.near-limit` (AGT-5246). Both are installation-wide and suggest
 `capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly
@@ -602,7 +610,8 @@ again, including a recurring host condition after an observed recovery.
 signed-in person, in plain text and longest wait first. The phone pages Decide,
 Today and Operations read it. It needs `project.read` and lists only projects the person can read.
 It joins the decisions of the attention list, the open Dossier questions and,
-for the Owner, the open team decisions. Notices are not part of it.
+for the Owner, the open team decisions and the open decision requests of team
+members. Notices are not part of it.
 
 ```json
 {
@@ -633,17 +642,33 @@ for the Owner, the open team decisions. Notices are not part of it.
 | Field | Meaning |
 | --- | --- |
 | `group` | `accept` is finished work in Human Review, `stuck` is an escalated card, and `questions` is everything else. |
-| `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
+| `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. Kind `team-member-item` is a decision request of a team member, see below. |
+| `member`, `options` | Only for kind `team-member-item`: `workspaceId`, `instanceId`, `roleId`, `name` and `role` of the member that asks, and the texts of its options. |
 | `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer and are not finished, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
-| `dueAt`, `dueReason` | The date the server knows for the answer, as UTC time, and one short sentence that says what the date means. The sources are the due date of a decision card or document question, the planned milestone that an open waiting card works for, the end of the team permission (also for a team that stands still) and the expiry of an operator approval; the earliest one counts. A day without a time is midnight. Both are absent when the server knows no date; the age of a question is never one. |
+| `dueAt`, `dueReason` | The date the server knows for the answer, as UTC time, and one short sentence that says what the date means. The sources are the due date of a decision card, document question or request of a team member, the planned milestone that an open waiting card works for, the end of the team permission (also for a team that stands still) and the expiry of an operator approval; the earliest one counts. A day without a time is midnight. Both are absent when the server knows no date; the age of a question is never one. |
 | `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
 | `answers` | The document questions answered in the last seven days, newest first, with the [step](decision-cards.md#how-far-the-cards-of-an-answer-are) of their cards. They wait for nobody and are in no count. The live state comes from the background refresh of the delivery facts; until it has run, a live answer reads as `checked`. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
-together; it never drops an item. Old `answers` are left out when they do not
+together, and leaves `options` out when the titles get shorter than 80
+characters; it never drops an item. Old `answers` are left out when they do not
 fit beside the items.
+
+Read a decision request in full, with `optionNotes` for what each option leads
+to, from `GET /api/workspaces/{member.workspaceId}/team-members/items/{subjectKey}`.
+Send the exact text of one option to the same address with `/decision`:
+
+```json
+{ "chosenOption": "After the weekend" }
+```
+
+Take that text from the item, because the list may shorten it. An optional
+`reason` carries a comment of the Owner; the member reads its first 200
+characters in its next run. The answer needs the Owner. Afterwards the request is no longer in the list; a second answer
+returns 409 `team-member-item-already-decided`. Requests of a retired member or
+an archived project are not listed.
 
 ### Read how every project is doing
 
@@ -737,6 +762,12 @@ the table, 400 `invalid-target` for a missing or negative target or more than
 100 percent, and 404 `project-not-found`. A number the project does not have
 yet is accepted; its verdict is `not-measured` until there is a value.
 
+### Read what changed
+
+`GET /api/journal` answers with the deploys, milestones, closed improvement
+checks and open decisions of the projects a person can read, newest first. See
+[the journal](journal.md#read-model).
+
 ### Push messages to a phone
 
 `/api/operator/push` registers the phones of a signed-in person, which then get
@@ -760,6 +791,8 @@ lists only goals of projects the person can read. It starts no Git process.
     { "project": "PROJ-1", "projectName": "Agent Studio", "key": "ALPHA-G1",
       "title": "A new version every day", "kind": "goal", "state": "running",
       "steps": 5, "stepsDone": 3, "next": "The check takes 20 minutes",
+      "responsible": { "handle": "@quinn", "name": "Quinn", "role": "product-manager",
+        "filled": true, "instanceId": "prs_0123" },
       "since": "2026-12-10T08:00:00Z" }
   ],
   "members": [
@@ -785,15 +818,19 @@ lists only goals of projects the person can read. It starts no Git process.
 | `team.permissionDuration` | The duration the Owner chose, which a renewal uses: `7-days` (the default), `30-days`, `90-days` or `until-ended`. Always present, with the same values as in `GET /api/workspaces/{id}/team-members`. |
 | `team.canRenew` | The person is the Owner. The renewal itself is `POST .../team-members/renew-grants` with a second factor. |
 | `goals[].kind` | `goal` has `steps`, `stepsDone`, `next` and `waitsFor` (the open question or the card in review). `limit` has `check`, `threshold` and `trend`. Drafts and finished goals are not listed. |
+| `goals[].waitsForKeys` | Ids that name `waitsFor` in `GET /api/operator/attention/brief`: the id of the decision record (`subjectKey` of an item of kind `record`), then the keys of its cards (`cardKey`), or the key of the card in review. Absent without `waitsFor`. |
+| `goals[].responsible` | The [responsible member](goals.md#responsible-member) of a goal, as the goal detail names it; empty fields are left out. Limits have none in the list. |
 | `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
 | `members[].state` | `working` or a code of `team.reason`. `nextRunAt` is present only for a member that works; a time in the past means that the run waits for a free place. |
+| `members[].session` | The session the member works in now: `at` (its start), `kind` as in `next[].kind` below, and `target`, the title of the goal or the name of the member's project. Absent while none runs. |
 | `lastRun`, `activity` | Results only: completed reports, entries of goal sessions, checked cards and proposed milestones. A planned run that did not happen is not a result. `activity` holds the last 20. |
 
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
 With `?view=work` the same address adds what the tab Work of the Team page
-shows. Every other value of `view` gives the answer above.
+shows, and leaves out `waitsForKeys`, `responsible` and `session`, which `lead`
+and `next` cover. Every other value of `view` gives the answer above.
 
 | Field with `view=work` | Meaning |
 | --- | --- |
@@ -1109,6 +1146,9 @@ failed [check](setup/studio-deploy.md#checks-and-watch) of the new version start
 next version of Studio and whether it may be switched now. The installation
 Owner changes them with `PUT .../hold`, `PUT` and `DELETE .../refused/{commit}`
 and `POST .../start`. See [Hold, refuse and start a new version](studio-versions.md).
+The deploy service reads the texts for its message about a version with
+`POST .../message-content` and stores the message with `POST .../messages`. See
+[Texts for a message](studio-versions.md#texts-for-a-message).
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

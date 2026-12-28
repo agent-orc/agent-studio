@@ -47,6 +47,7 @@ class DryRunFixture(unittest.TestCase):
         self.script = self.root / "deploy/compose/scripts/studio-deploy"
         self.script.parent.mkdir(parents=True)
         shutil.copy2(SCRIPTS / "studio-deploy", self.script)
+        shutil.copy2(SCRIPTS / "version_message.py", self.script.parent)
         shared = self.root / "deploy/networked"
         shared.mkdir()
         shutil.copy2(SCRIPTS.parents[1] / "networked/remote_host.py", shared)
@@ -653,6 +654,8 @@ class ServerTransactionFixture(unittest.TestCase):
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
         driver.open_admission = Mock()
+        # MessageTests cover the messages with the real command.
+        driver.report_result = driver.send_messages = Mock()
         driver.measure_before = Mock(return_value={"reason": "not in this test"})
         driver.watch = Mock(side_effect=lambda: driver.enter("live"))
         with redirect_stdout(io.StringIO()):
@@ -1134,7 +1137,8 @@ class HostFixture(unittest.TestCase):
         # An installed copy holds only the files of the runbook's install command and no Git repository.
         self.script = root / "opt/deploy/compose/scripts/studio-deploy"
         self.script.parent.mkdir(parents=True)
-        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-review.py", "studio-deploy-verify.sh"):
+        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-review.py", "studio-deploy-verify.sh",
+                     "version_message.py"):
             shutil.copy2(SCRIPTS / name, self.script.parent)
         for name in ("deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py"):
             (root / "opt" / name).parent.mkdir(parents=True)
@@ -1574,6 +1578,8 @@ def studio_version(path, body):
     if options.get("answers"): decision |= options["answers"].pop(0)
     return Answer({"settings": {"hold": hold}, "next": {"commit": body["commit"]}, "decision": decision, "canWrite": False})
 def studio(path, body):
+    if path.endswith("/studio-version/message-content"): return Answer(options.get("content", {}))
+    if path.endswith("/studio-version/messages"): return Answer({"id": body["id"]})
     if path.startswith("/api/operations/studio-version"): return studio_version(path, body)
     if path == "/": return Answer(b'<link href="styles-ABCDEFGH.css"><script src="main-ABCDEFGH.js"></script><a href="/help">', "text/html")
     if path.endswith((".js", ".css")): return Answer(b"content", "text/html" if fails("asset") else "text/javascript")
@@ -1635,6 +1641,11 @@ def runs(client):
 class Studio:
     def open(self, request, timeout):
         body = json.loads(request.data.rstrip(b"\\x1e")) if request.data else None
+        if request.host == "hooks.example.invalid":
+            if options.get("chat") == "down": raise HTTPError(request.full_url, 500, "broken", {}, io.BytesIO())
+            assert not request.has_header("Authorization")
+            with (stub / "chat").open("a") as log: log.write(json.dumps(body) + "\\n")
+            return Answer(b"ok")
         with (stub / "api").open("a") as log: log.write(json.dumps([request.selector, body, monotonic() + passed]) + "\\n")
         down, gate = options.get("down"), "switch-window" in request.selector or "batch-gate" in request.selector
         if down is True or gate and (down == "gate" or options.get("lost") and options["lost"].pop(0)): raise URLError("reset")
@@ -2367,6 +2378,129 @@ class StudioQuestionTests(SwitchFixture):
                 ({"fromCommit": self.commit, "outcome": "succeeded"}, None)):
             with self.subTest(changes=changes):
                 self.assertEqual(script["switch_of"]({**record, **changes}), expected)
+
+
+class MessageTests(SwitchFixture):
+    """One message for each version, way back and wait, in Studio and in the configured chat."""
+
+    CONTENT = {"timeZone": "UTC", "summary": None, "backup": None,
+               "cards": [{"title": "Tabs", "text": "Project settings have tabs.", "repair": False}]}
+    FACT = {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}
+
+    def setUp(self):
+        super().setUp()
+        self.address = self.root / "webhook"
+        self.address.write_text("https://hooks.example.invalid/secret-token\n")
+        self.configure(messages={"webhookFile": str(self.address)})
+
+    def chat(self):
+        log = self.root / "chat"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def studio(self):
+        return [body for path, body, *_ in self.requests() if path.endswith("/studio-version/messages")]
+
+    def messages(self, folder):
+        return [json.loads(path.read_text()) for path in sorted((self.journal / "messages" / folder).glob("*.json"))]
+
+    def send(self, **options):
+        self.assertEqual(self.finish(self.start("--send-messages", **options)), 0, self.output)
+
+    def test_live_version_sends_one_message_to_both(self):
+        self.assertEqual(self.switch(content=self.CONTENT), 0, self.output)
+        in_chat, = self.chat()
+        in_studio, = self.studio()
+        self.assertEqual((in_chat["id"], in_chat["event"]), (f"{self.attempt().name}-live", "studio-version-live"))
+        self.assertEqual((in_studio["id"], in_studio["event"], in_studio["text"]), (in_chat["id"], "live", in_chat["text"]))
+        self.assertIn("\nNew for you: Project settings have tabs.\n", in_chat["text"])
+        self.assertEqual((self.messages("queue"), len(self.messages("sent"))), ([], 1))
+        self.send()
+        self.assertEqual((len(self.chat()), len(self.studio())), (1, 1))
+
+    def test_chat_gets_the_message_while_studio_is_down_and_studio_once_later(self):
+        self.assertEqual(self.switch(stop="switching", content=self.CONTENT), -signal.SIGKILL, self.output)
+        self.assertEqual(self.chat(), [])
+        self.assertEqual(self.resume(down=True), 0, self.output)
+        self.assertEqual(self.phase()[0], "went-back")
+        message, = self.chat()
+        self.assertEqual(message["event"], "studio-version-went-back")
+        self.assertIn("The old version runs again since", message["text"])
+        self.assertEqual([item["waitingFor"] for item in self.messages("queue")], [["studio"]])
+        (self.root / "api").unlink()
+        self.send(down=True)
+        (self.root / "api").unlink()
+        for _ in range(2):
+            self.send()
+        self.assertEqual([item["id"] for item in self.studio()], [message["id"]])
+        self.assertEqual((len(self.chat()), self.messages("queue")), (1, []))
+
+    def test_without_a_chat_nothing_waits_and_a_later_chat_gets_only_new_messages(self):
+        self.address.unlink()
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertEqual((len(self.studio()), self.messages("queue")), (1, []))
+        self.address.write_text("https://hooks.example.invalid/secret-token")
+        self.send()
+        self.assertEqual(self.chat(), [])
+
+    def test_chat_that_is_down_or_not_readable_keeps_the_message_and_not_the_switch(self):
+        self.address.write_text("not an address")
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertEqual([item["waitingFor"] for item in self.messages("queue")], [["webhook"]])
+        self.address.write_text("https://hooks.example.invalid/secret-token")
+        self.send(chat="down")
+        self.assertIn("webhook did not accept message", self.output)
+        self.assertNotIn("secret-token", self.output)
+        self.send()
+        self.assertEqual((len(self.chat()), len(self.studio()), self.messages("queue")), (1, 1, []))
+
+    def test_wait_for_the_owner_is_one_message_for_the_version(self):
+        for _ in range(2):
+            answer = {"result": "needs-owner", "facts": [self.FACT]}
+            self.assertEqual(self.switch(answers=[answer], content=self.CONTENT), 1)
+            self.assertIn("waits for the Owner", self.output)
+        message, = self.chat()
+        self.assertEqual((message["id"], len(self.studio())), (f"{self.commit}-waits-for-owner", 1))
+        self.assertIn("It changes how Studio stores cards.", message["text"])
+        self.assertIn('press "Start this version"', message["text"])
+        # The Owner has started it. The new version has its own message.
+        self.assertEqual(self.switch(content=self.CONTENT), 0, self.output)
+        self.assertEqual([item["event"] for item in self.chat()],
+                         ["studio-version-waits-for-owner", "studio-version-live"])
+
+    def test_version_without_card_texts_is_switched(self):
+        self.assertEqual(self.switch(fail=[["message-content", "old", 0, 999]]), 0, self.output)
+        self.assertIn("The message has no texts of the cards", self.output)
+        self.assertNotIn("New for you", self.chat()[0]["text"])
+
+    def test_way_back_of_the_watch_and_a_stop_before_the_switch(self):
+        self.assertEqual(self.switch(busy=True), 1)
+        self.assertEqual((self.chat(), self.studio()), ([], []))
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 9]]), 1, self.output)
+        message, = self.chat()
+        self.assertIn("This version is not tried again.", message["text"])
+        self.assertIn("You do not have to do anything.", message["text"])
+
+    def test_restart_after_live_sends_the_message_once(self):
+        self.assertEqual(self.switch(stop="live", content=self.CONTENT), -signal.SIGKILL, self.output)
+        self.assertEqual(self.chat(), [])
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.resume(), 0, self.output)
+        message, = self.chat()
+        self.assertIn("New for you: Project settings have tabs.", message["text"])
+        self.assertRegex(message["text"], r"reachable")
+
+    def test_admission_is_closed_90_seconds_before_the_server_changes(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        closed = next(at for path, body, at in self.requests() if path.endswith("switch-window") and "untilUtc" in body)
+        phases = [json.loads(line) for line in (self.root / "phases").read_text().splitlines()]
+        self.assertGreaterEqual(next(at for name, at in phases if name == "watching") - closed, 90)
+
+    def test_text_names_no_part_of_the_installation(self):
+        (self.root / "home/.env").write_text("ENGINE_VERSION=old\nKEY=v4lue-of-a-setting\n")
+        cards = [{"title": f"Card {index}", "text": text, "repair": False} for index, text in enumerate((
+            f"Runs on {os.uname().nodename}.", "Moves to review-host.", "Uses v4lue-of-a-setting now."))]
+        self.assertEqual(self.switch(content={**self.CONTENT, "cards": cards}), 0, self.output)
+        self.assertIn("New for you: Card 0. Card 1. Card 2.", self.chat()[0]["text"])
 
 
 class ResumeTests(SwitchFixture):

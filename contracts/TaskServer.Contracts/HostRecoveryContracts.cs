@@ -14,6 +14,9 @@ public static class HostRecoveryRoutes
         => $"/api/v1/runners/{Uri.EscapeDataString(runnerId)}/host-services";
 
     public const string OperationsView = "/api/system/host-recovery";
+
+    /// <summary>Header of the public health route while Studio is about to replace its own server (AGT-5539).</summary>
+    public const string PlannedSwitchHeader = "X-Agent-Studio-Planned-Switch";
 }
 
 /// <summary>Symptoms a failed health check can show.</summary>

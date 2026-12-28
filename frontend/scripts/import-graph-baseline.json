@@ -50,6 +50,7 @@
         "features/goals",
         "features/hover-inspector",
         "features/improvements",
+        "features/journal",
         "features/magazine",
         "features/operator-attention",
         "features/orchestrator",

@@ -8,6 +8,7 @@ using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Operator;
 
@@ -18,14 +19,21 @@ internal static class DecisionBriefGroups
     internal const string Stuck = "stuck";
 }
 
+/// <summary>The team member that asks: its instance, the workspace that holds its items, its name and the title of its role.</summary>
+internal sealed record DecisionBriefMember(string WorkspaceId, string InstanceId, string RoleId, string Name, string Role);
+
 /// <summary>
 /// One waiting item. <see cref="SubjectKind"/>, <see cref="SubjectKey"/>, <see cref="Project"/> and
-/// <see cref="DecisionId"/> select its detail; kind <c>record</c> names a decision record instead.
+/// <see cref="DecisionId"/> select its detail; kind <c>record</c> names a decision record and kind
+/// <c>team-member-item</c> a decision request of <see cref="Member"/> instead.
 /// The occurrence ID starts with the occurrence type of the attention list.
 /// </summary>
 internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind, string SubjectKey, string Group,
     string Title, string ShortText, DateTime WaitingSince)
 {
+    /// <summary>The whole title for a reader on the server (AGT-5599); the answer sends <see cref="Title"/> only.</summary>
+    [JsonIgnore]
+    public string? FullTitle { get; init; }
     public string? Project { get; init; }
     public string? ProjectName { get; init; }
     public string? CardKey { get; init; }
@@ -37,6 +45,9 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public int Choices { get; init; }
     /// <summary>Label of the recommended choice.</summary>
     public string? Recommended { get; init; }
+    public DecisionBriefMember? Member { get; init; }
+    /// <summary>The options of a decision request, shortened like the title; the item has them in full.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
     /// <summary>When the answer is due, for a question that has a date.</summary>
     public DateTime? DueAt { get; init; }
     /// <summary>AGT-5592: what the date means, one short sentence; present exactly when <see cref="DueAt"/> is.</summary>
@@ -70,18 +81,23 @@ internal sealed record WaitingDecisions(IReadOnlyList<DecisionBriefItem> Items, 
 
 /// <summary>
 /// AGT-5395: <c>GET /api/operator/attention/brief</c>, everything that waits for this person in plain
-/// text, longest wait first. It joins the decisions of the attention list, the open Dossier questions
-/// and the team decisions; notices are not part of it.
+/// text, longest wait first. It joins the decisions of the attention list, the open Dossier questions,
+/// the team decisions and the decision requests of team members; notices are not part of it.
 /// </summary>
 internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, DecisionDeskReadModel desk,
     StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
-    DecisionDeskPersonSteps personSteps, GoalService goals, DecisionProgressService progress, TimeProvider clock)
+    DecisionDeskPersonSteps personSteps, WorkspaceRegistry workspaces, TeamMemberItemStore memberItems,
+    TeamMemberActivationStore activations, GoalService goals,
+    DecisionProgressService progress, TimeProvider clock)
 {
     private static readonly TimeSpan RecentAnswers = TimeSpan.FromDays(7);
 
     /// <summary>The answer shortens its titles and texts together until it fits; the detail has the full text.</summary>
     internal const int MaxBytes = 58_000;
+    internal const string MemberRequest = "team-member-item";
     private const int TitleLimit = 120;
+    /// <summary>Below this title length a crowded answer leaves the options out.</summary>
+    private const int OptionsFrom = 80;
     /// <summary>The fixed owner sentences stay whole; only a quoted finding gets shorter.</summary>
     private const int OwnerSentenceMinimum = 100;
     private static readonly (int Text, int Title)[] Limits =
@@ -95,7 +111,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
 
     internal async Task<byte[]> Read(HttpContext context, CancellationToken ct)
     {
-        var waiting = Join(context, (await attention.Read(context, ct)).Items, ct);
+        var waiting = await Waiting(context, ct);
         return Write(waiting.Items, waiting.Unread, Answered(context));
     }
 
@@ -110,6 +126,10 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 Title(answer.Title), Title(answer.Answer), answer.AnsweredAtUtc, answer.Step)))
             .OrderByDescending(answer => answer.AnsweredAt).ToArray();
     }
+
+    /// <summary>The same list for a reader on the server that needs the items and not the answer (AGT-5599).</summary>
+    internal async Task<WaitingDecisions> Waiting(HttpContext context, CancellationToken ct)
+        => Join(context, (await attention.Read(context, ct)).Items, ct);
 
     /// <summary>
     /// The same list for a person who sends no request (AGT-5446). Null until the task board is
@@ -147,6 +167,13 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
                 .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()
                 .Where(record => record.Status == StudioDecisionStatuses.Open).Select(record => Record(record, known)));
+            // Only the Owner can answer a request, so nobody else sees it here.
+            foreach (var workspace in owner ? workspaces.List() : [])
+            {
+                var requests = DecisionDeskBrief.ReadOptional(() => MemberRequests(workspace.Id));
+                if (requests is null) unread++;
+                items.AddRange(requests ?? []);
+            }
         }
         return new(items.OrderBy(item => item.WaitingSince).ThenBy(item => item.OccurrenceId, StringComparer.Ordinal).ToArray(),
             unread, unreadProjects);
@@ -174,6 +201,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                     DueReason = item.DueReason is null ? null : DecisionShortText.Cut(item.DueReason, title),
                     ShortText = DecisionShortText.Cut(item.ShortText, text),
                     Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
+                    Options = title < OptionsFrom ? null : item.Options?.Select(option => DecisionShortText.Cut(option, title)).ToArray(),
                     OwnerReason = item.OwnerReason is { } reason
                         ? reason with { Sentence = DecisionShortText.Cut(reason.Sentence, Math.Max(text, OwnerSentenceMinimum)) } : null,
                     WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
@@ -216,13 +244,15 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? native?.Options.FirstOrDefault(option => string.Equals(option.Id, native.RecommendedOptionId,
                 StringComparison.OrdinalIgnoreCase))?.Label
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
+        var question = FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason);
         var blocked = native is null ? item.Cards : [.. native.Dependants ?? [], .. native.AppliesTo ?? []];
         var due = DecisionDue.Earliest(item.Due, DecisionDue.Requested(native?.DueDate),
             Milestone(project, [item.CardKey, .. blocked], known));
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
-            Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
+            Title(question),
             native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
         {
+            FullTitle = DecisionShortText.Plain(question),
             OwnerReason = item.OwnerAcceptance is { } owner ? new(owner.Sentence, owner.Selectable, owner.LaterCheck?.Href) : null,
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
@@ -247,6 +277,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         return new(detail.OccurrenceId, detail.SubjectKind, detail.SubjectKey, DecisionBriefGroups.Questions,
             Title(FirstText(detail.Question, detail.Title)), DecisionShortText.Of(workbench.Summary, workbench.Title), workbench.UpdatedAtUtc)
         {
+            FullTitle = DecisionShortText.Plain(FirstText(detail.Question, detail.Title)),
             Project = project.Id,
             ProjectName = project.DisplayName,
             CardKey = workbench.Key,
@@ -267,11 +298,39 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         return new("record|" + record.Id, "record", record.Id, DecisionBriefGroups.Questions,
             Title(record.Question), DecisionShortText.Of(first.Reasons, record.Question), first.AtUtc)
         {
+            FullTitle = DecisionShortText.Plain(record.Question),
             Project = project?.Id,
             ProjectName = project?.DisplayName,
             Choices = record.Options.Count,
             DueAt = due?.AtUtc,
             DueReason = due?.Reason,
+        };
+    }
+
+    private DecisionBriefItem[] MemberRequests(string workspaceId)
+        => memberItems.List(workspaceId)
+            .Where(item => item.Kind == TeamMemberItemKinds.DecisionRequest && TeamMemberItemStates.IsDecidable(item.State))
+            .Select(item => MemberItem(workspaceId, item, activations.FindByRecordKey(workspaceId, item.TeamMemberId),
+                item.Project is null ? null : projects.FindByIdOrDisplayName(item.Project)))
+            .OfType<DecisionBriefItem>().ToArray();
+
+    /// <summary>Null when the request cannot be answered any more: its member is retired or its project archived.</summary>
+    internal static DecisionBriefItem? MemberItem(string workspaceId, TeamMemberItemV1 item, TeamMemberActivationV1? member, ProjectRecord? project)
+    {
+        if (member?.State == TeamMemberStates.Retired || project?.Archived == true) return null;
+        var role = member?.Descriptor.Title ?? item.RoleId;
+        var due = DecisionDue.Requested(item.DeadlineUtc);
+        return new($"{MemberRequest}|{item.Id}", MemberRequest, item.Id, DecisionBriefGroups.Questions,
+            Title(item.Title), DecisionShortText.Of(item.Summary ?? item.Body, item.Title), item.CreatedAtUtc)
+        {
+            Project = project?.Id ?? item.Project,
+            ProjectName = project?.DisplayName ?? item.Project,
+            Choices = item.Options?.Count ?? 0,
+            DueAt = due?.AtUtc,
+            DueReason = due?.Reason,
+            Recommended = Label(item.RecommendedOption),
+            Options = item.Options?.Select(option => Title(option)).ToArray(),
+            Member = new(workspaceId, item.InstanceId!, item.RoleId, member?.Name ?? member?.DisplayName ?? role, role),
         };
     }
 

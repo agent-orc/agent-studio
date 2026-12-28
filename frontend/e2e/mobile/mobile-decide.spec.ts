@@ -23,6 +23,7 @@ type Group = 'questions' | 'accept' | 'stuck';
 interface Item {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: Group; title: string; shortText: string; waitingSince: string;
   project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; choices?: number; recommended?: string;
+  options?: string[]; member?: { workspaceId: string; instanceId: string; roleId: string; name: string; role: string };
   ownerReason?: { sentence: string; selectable: boolean; checkHref?: string };
   dueAt?: string; dueReason?: string;
 }
@@ -45,6 +46,18 @@ const SIGN_IN: Item = {
   title: 'Sign in to Claude again on 2 machines', waitingSince: ago(0.1),
   shortText: 'The Owner has to sign in to Claude again on agent-runner-01 (since 2026-12-27 08:50 UTC) and kori-1 (since 2026-12-27 08:52 UTC). '
     + '12 waiting cards need Claude.',
+};
+
+/** AGT-5548: a question a team member asks; its item says what each option leads to. */
+const MEMBER: Item = {
+  ...project, occurrenceId: 'team-member-item|pit_1', subjectKind: 'team-member-item', subjectKey: 'pit_1', group: 'questions',
+  title: 'When does version 2.5 go live?', shortText: 'The version is ready and tested.', waitingSince: ago(3.5), choices: 2,
+  recommended: 'After the weekend', options: ['Today', 'After the weekend'],
+  member: { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' },
+};
+const MEMBER_ITEM = {
+  id: 'pit_1', kind: 'decision-request', state: 'open', title: MEMBER.title, body: 'The version is ready and tested. Without an answer nothing changes.',
+  options: MEMBER.options, optionNotes: ['People get it at once.', 'Support is back on Monday.'], recommendedOption: MEMBER.recommended,
 };
 
 /** AGT-5490: finished cards that only the Owner may accept, the longest wait first. */
@@ -189,7 +202,7 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     team: { state: 'working', permission: 'valid', canRenew: true, members: 1, workingMembers: 1 }, activity: [],
     goals: [{ project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 }],
     members: [{ id: 'prs_sam', name: 'Sam', role: 'Operations lead', department: 'Operations', state: 'working' }] }));
-  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: null,
+  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: { filled: false },
     page: { project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT },
     goal: { project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 },
     documents: [{ project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT }] }));
@@ -249,6 +262,9 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     return take(route, key, { id: 'receipt', status: 'applied', intent: { action }, evidence: [], effect: { lane: '6-completed' } });
   });
   await page.route('**/api/v1/projects/PROJ-1/tasks/*/continue', route => take(route, 'ALPHA-9', { status: 'queued' }));
+  await page.route('**/api/workspaces/ws-1/team-members/items/pit_1', route => json(route, MEMBER_ITEM));
+  await page.route('**/api/workspaces/ws-1/team-members/items/pit_1/decision', route => take(route, 'pit_1',
+    { ...MEMBER_ITEM, state: 'accepted', decisionOutcome: { state: 'accepted', chosenOption: route.request().postDataJSON().chosenOption } }));
   await page.route('**/results/*.svg**', route => route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }));
   return backend;
 }
@@ -754,6 +770,32 @@ for (const theme of ['light', 'dark'] as const) {
     // Tall enough to show every answer in one picture.
     await page.setViewportSize({ width: 390, height: 1100 });
     await shoot(page, `answered-${before ? 'before' : 'after'}`);
+    expect(backend.errors).toEqual([]);
+  });
+
+  test(`stores the option chosen for a question of a member in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, [MEMBER]);
+    await setTheme(page, theme);
+    await page.clock.install();
+    await open(page);
+    await expect(page.getByTestId('decide-item')).toHaveCount(1);
+    await expect(page.getByTestId('decide-item')).toContainText('Question · asked by Casey, Release manager · waiting 3 h');
+    await shoot(page, 'member-list');
+    await items(page).getByRole('link').tap();
+    await expect(title(page)).toHaveText(MEMBER.title);
+    await expect(page.getByTestId('decide-why')).toContainText('Asked by Casey, Release manager.');
+    await expect(page.getByTestId('decide-advice')).toContainText('Casey recommends “After the weekend”.');
+    await expect(page.getByTestId('decide-option-option-2')).toContainText('Support is back on Monday.');
+    await expect(answer(page)).toHaveText('Choose “After the weekend”');
+    await page.getByTestId('decide-option-option-1').tap();
+    await shoot(page, 'member-question');
+    await choose(page);
+    await expect(page.getByTestId('decide-done-answer')).toHaveText('Today');
+    await page.getByTestId('decide-next').tap();
+    await expect(page).toHaveURL(/#\/m\/decide$/);
+    await expect(page.getByTestId('decide-item'), 'the answered question is gone').toHaveCount(0);
+    expect(backend.sent.map(({ url, body }) => [url, body])).toEqual([
+      ['/api/workspaces/ws-1/team-members/items/pit_1/decision', { chosenOption: 'Today' }]]);
     expect(backend.errors).toEqual([]);
   });
 

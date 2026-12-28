@@ -839,8 +839,9 @@ wait, with a link that walks through these questions in Decide, and shows
 opens the document in the phone reader; `GET
 /api/workspaces/{w}/team-members/brief/goals/{projectId}/{key}` names it in
 `page` (`project`, `key`, `title`) and omits the field without one. The phone
-Team page lists the open goals; its link **Archive** opens `#/m/team/archive`
-with the ended goals of the workspace, their result, person and date.
+Team page lists the open goals on its tab Goals (`#/m/team/goals`); the link
+**Archive** there opens `#/m/team/archive` with the ended goals of the workspace,
+their result, person and date.
 
 **Cards by milestone** (U3, AGT-5289) lists the cards whose `goal.key` names
 the goal, read from the full board, under their `goal.milestone` in due-date

@@ -32,6 +32,8 @@ internal sealed partial class TeamBriefReadModel
         {
             Goals = answer.Goals.Select(row => row.Kind == TeamBriefGoalKinds.Goal
                 ? WithWork(view, row, goalViews[(row.Project, row.Key)].Goal) : row).ToArray(),
+            // The running sessions stand in Next here.
+            Members = answer.Members.Select(member => member with { Session = null }).ToArray(),
             Activity = results.Select(result => (result.Result.At, result.Result.Member, Read: (Func<TeamBriefResult>)(() =>
                     WithDocument(view, result.Resolve()) with { Result = Outcome(result, byRun) })))
                 .Concat(Failed(view, planned))
@@ -61,6 +63,9 @@ internal sealed partial class TeamBriefReadModel
         return row with
         {
             Lead = lead is null ? null : lead with { Member = leadMember },
+            // Only the phone reads these; Lead names the person here.
+            Responsible = null,
+            WaitsForKeys = null,
             // An unresolved contributor has its stored id as name, which says nothing to a person.
             Contributors = goal.Contributors.Select((handle, index) => Person(view, handle,
                     goal.ContributorNames.ElementAtOrDefault(index) is { } name && name != handle ? name : null))
@@ -160,26 +165,33 @@ internal sealed partial class TeamBriefReadModel
         return sessions;
     }
 
-    private IReadOnlyList<TeamBriefSession> Next(TeamView view, IReadOnlyDictionary<string, IReadOnlyList<TeamMemberPlannedSession>> planned)
-    {
-        TeamBriefSession Session(TeamMemberActivationV1 member, DateTime at, bool running, string? cause, string? goal, bool retry)
-            => new(member.InstanceId!, at, running,
-                TeamBriefWorkPolicy.Kind(cause, retry, TeamMemberDescriptorValidator.ReportPeriod(member.Descriptor.Cadence)))
-            {
-                Target = goal is not null ? GoalTarget(view, goal)?.Title
-                    : member.Place is { Kind: TeamMemberPlaces.Project } place
-                        ? view.Projects.FirstOrDefault(project => project.Id == place.Id)?.DisplayName : null,
-            };
-        var running = view.Receipts(scheduling).Where(receipt => TeamMemberSchedulingService.IsActiveClaim(receipt, view.Now))
+    private TeamBriefSession Session(TeamView view, TeamMemberActivationV1 member, DateTime at, bool running, string? cause, string? goal, bool retry)
+        => new(member.InstanceId!, at, running,
+            TeamBriefWorkPolicy.Kind(cause, retry, TeamMemberDescriptorValidator.ReportPeriod(member.Descriptor.Cadence)))
+        {
+            Target = goal is not null ? GoalTarget(view, goal)?.Title
+                : member.Place is { Kind: TeamMemberPlaces.Project } place
+                    ? view.Projects.FirstOrDefault(project => project.Id == place.Id)?.DisplayName : null,
+        };
+
+    /// <summary>The sessions that run now, the longest running first.</summary>
+    private IEnumerable<TeamBriefSession> Running(TeamView view)
+        => view.Receipts(scheduling).Where(receipt => TeamMemberSchedulingService.IsActiveClaim(receipt, view.Now))
             .OrderBy(receipt => receipt.ClaimedAtUtc)
             .Select(receipt => (Receipt: receipt, Member: view.Members.FirstOrDefault(member => member.OwnsRecord(receipt.TeamMemberId, receipt.InstanceId))))
             .Where(row => row.Member is not null)
-            .Select(row => Session(row.Member!, row.Receipt.ClaimedAtUtc!.Value, true, TeamMemberSchedulingService.SessionCause(row.Receipt),
+            .Select(row => Session(view, row.Member!, row.Receipt.ClaimedAtUtc!.Value, true, TeamMemberSchedulingService.SessionCause(row.Receipt),
                 GoalOccurrence.Target(row.Receipt), row.Receipt.RefusedAnswers is { Count: > 0 }));
+
+    private TeamBriefSession? Running(TeamView view, TeamMemberActivationV1 member)
+        => Running(view).FirstOrDefault(session => session.Member == member.InstanceId);
+
+    private IReadOnlyList<TeamBriefSession> Next(TeamView view, IReadOnlyDictionary<string, IReadOnlyList<TeamMemberPlannedSession>> planned)
+    {
         var coming = view.Members.SelectMany(member => planned[member.InstanceId!].Select(session => (Member: member, Session: session)))
             .OrderBy(row => row.Session.AtUtc).ThenBy(row => TeamView.Name(row.Member), StringComparer.OrdinalIgnoreCase)
             .ThenBy(row => row.Session.Target, StringComparer.Ordinal)
-            .Select(row => Session(row.Member, row.Session.AtUtc, false, row.Session.Cause, row.Session.Target, row.Session.Retry));
-        return running.Concat(coming).Take(NextLimit).ToArray();
+            .Select(row => Session(view, row.Member, row.Session.AtUtc, false, row.Session.Cause, row.Session.Target, row.Session.Retry));
+        return Running(view).Concat(coming).Take(NextLimit).ToArray();
     }
 }

@@ -1,0 +1,64 @@
+@if (voice(); as setting) {
+  <section class="voice" data-testid="morning-round-voice" [attr.aria-label]="'Conversation with ' + member().name">
+    @if (!setting.keyStored) {
+      <h3 class="voice__title">Talk with {{ member().name }}</h3>
+      <p class="voice__note" data-testid="morning-round-voice-no-key">
+        The voice conversation needs a Google key. Store it in Settings, on the card Google Gemini.
+      </p>
+      <a class="voice__link" [href]="keyHref()">Open Google Gemini</a>
+    } @else {
+      @if (talk.phase() === 'idle') {
+        <div class="voice__bar">
+          <button #action type="button" class="btn" data-testid="morning-round-talk" (click)="start()">Talk with {{ member().name }}</button>
+          <p class="voice__note">Your speech and the text of this page go to Google.</p>
+        </div>
+      } @else {
+        <div class="voice__bar">
+          <span role="status"><app-status-indicator [tone]="state().tone" [label]="state().label" testId="morning-round-voice-state" /></span>
+          @if (talk.phase() === 'live') { <span class="voice__time" data-testid="morning-round-voice-time">{{ elapsed() }}</span> }
+          <span class="voice__controls">
+            @if (talk.phase() === 'live') {
+              <button type="button" class="btn" data-testid="morning-round-mute" (click)="talk.toggleMute()">{{ talk.muted() ? 'Unmute' : 'Mute' }}</button>
+            }
+            <button #action type="button" class="btn" data-testid="morning-round-end" (click)="talk.end()">{{ talk.phase() === 'live' ? 'End' : 'Cancel' }}</button>
+          </span>
+        </div>
+      }
+      @if (talk.problem()) { <p class="voice__problem" role="alert" data-testid="morning-round-voice-problem">{{ talk.problem() }}</p> }
+      @if (talk.ending()) { <p class="voice__note" role="status" data-testid="morning-round-voice-ending">{{ talk.ending() }}</p> }
+
+      @for (lookup of talk.lookups.all(); track lookup.key) {
+        <app-round-lookup [lookup]="lookup" [now]="talk.now()" (stopLookup)="talk.lookups.stop($event)" />
+      }
+
+      @if (talk.lines().length) {
+        <div #transcript class="transcript" role="log" tabindex="0" aria-label="Transcript" data-testid="morning-round-transcript">
+          @for (line of talk.lines(); track line.key) {
+            <p class="transcript__line"><span class="transcript__who">{{ line.who === 'owner' ? 'You' : member().name }}</span> {{ line.text }}</p>
+          }
+        </div>
+      }
+      @if (talk.phase() === 'live') {
+        <form class="message" (submit)="send($event, field)">
+          <input #field class="message__field" type="text" maxlength="2000" autocomplete="off" data-testid="morning-round-message"
+                 [attr.aria-label]="'Message to ' + member().name" [placeholder]="'Type to ' + member().name" />
+          <button type="submit" class="btn" data-testid="morning-round-send">Send</button>
+        </form>
+      }
+
+      @if (notes().length) {
+        <div data-testid="morning-round-notes">
+          <div class="voice__bar">
+            <h3 class="voice__title">Notes from the conversation</h3>
+            <button type="button" class="btn voice__controls" data-testid="morning-round-notes-copy" (click)="copyNotes()">{{ copyText() }}</button>
+          </div>
+          <ul class="notes">
+            @for (note of notes(); track note.key) {
+              <li><span class="transcript__who">{{ note.kind }}</span> {{ note.text }}</li>
+            }
+          </ul>
+        </div>
+      }
+    }
+  </section>
+}

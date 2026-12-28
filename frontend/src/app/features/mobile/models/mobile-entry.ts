@@ -29,6 +29,7 @@ export const PHONE_ENTRY = {
   'deployment-dashboard': 'phone-start',
   'structure': 'phone-start',
   'progress': 'phone-start',
+  'journal': 'phone-page',
   'team': 'phone-start',
   'goal': 'phone-page',
 } as const satisfies Record<StudioRoute['kind'], PhoneEntry>;
@@ -42,6 +43,7 @@ type PhonePageRoute = Extract<StudioRoute, { kind: PhonePageKind }>;
 function phonePage(route: PhonePageRoute): MobileRoute {
   switch (route.kind) {
     case 'workbench': return { page: 'read', subPath: [route.projectSlug, route.workbenchId] };
+    case 'journal': return { page: 'journal', subPath: [] };
     case 'goal': return { page: 'team', subPath: ['goal', route.projectName, route.goalKey] };
   }
 }
