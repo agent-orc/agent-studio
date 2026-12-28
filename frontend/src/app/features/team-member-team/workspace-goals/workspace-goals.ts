@@ -9,8 +9,9 @@ import { readEachProject, sameProjects, type ProjectRead } from '../../../core/w
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { GoalResponsibleComponent } from '../../goals';
 import { GoalCardComponent } from '../goal-card/goal-card';
-import { goalStateLabel, goalStateTone, goalsRoute, healthLabel, healthTone, sortGuardrails, sortOutcomes, teamMemberLabel, type GoalList, type GoalView } from '../goals-view/goals.model';
+import { goalStateLabel, goalStateTone, goalsRoute, healthLabel, healthTone, sortGuardrails, sortOutcomes, type GoalList, type GoalView } from '../goals-view/goals.model';
 
 /** One goal of the workspace table. */
 interface WorkspaceGoalRow {
@@ -29,7 +30,7 @@ interface WorkspaceGoalRow {
  */
 @Component({
   selector: 'app-workspace-goals',
-  imports: [DataGridComponent, FilterSelectComponent, GoalCardComponent, FirstLoadComponent, GridCellDirective,
+  imports: [DataGridComponent, FilterSelectComponent, GoalCardComponent, GoalResponsibleComponent, FirstLoadComponent, GridCellDirective,
     StatusIndicatorComponent, WorkspaceViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-goals.html',
@@ -80,7 +81,7 @@ export class WorkspaceGoalsComponent {
   readonly columns: readonly GridColumn[] = [
     { key: 'goal', header: 'Goal', role: 'identity', width: '40%' },
     { key: 'project', header: 'Project', role: 'summary', width: '18%' },
-    { key: 'owner', header: 'Owner', role: 'meta' },
+    { key: 'owner', header: 'Responsible', role: 'meta' },
     { key: 'health', header: 'Health', role: 'meta' },
     { key: 'state', header: 'State', role: 'state', width: '9rem' },
   ];
@@ -91,7 +92,6 @@ export class WorkspaceGoalsComponent {
   readonly goalStateTone = goalStateTone;
   readonly healthLabel = healthLabel;
   readonly healthTone = healthTone;
-  readonly teamMemberLabel = teamMemberLabel;
 
   constructor() {
     effect(onCleanup => {
@@ -112,6 +112,13 @@ export class WorkspaceGoalsComponent {
 
   reload(): void {
     this.revision.update(value => value + 1);
+  }
+
+  replaceGoal(projectId: string, goal: GoalView): void {
+    // A chosen member moves the goal in the table; the inspector stays on the goal it shows.
+    this.selectedId.set(this.selected()?.id ?? null);
+    this.reads.update(reads => reads && reads.map(read => read.project === projectId && read.value
+      ? { ...read, value: { ...read.value, items: read.value.items.map(item => item.key === goal.key ? { ...item, ...goal } : item) } } : read));
   }
 
   /** The project's own Goals page, focused on the goal. */

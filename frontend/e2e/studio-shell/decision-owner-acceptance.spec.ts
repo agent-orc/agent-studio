@@ -17,7 +17,7 @@ const FINDING = 'The rollback note names the wrong release. The operator would r
 const MISSING = 'There is no proof that build and tests passed for this delivery.';
 const QUESTION = 'The card still has an open question.';
 const REFUSAL = 'The gate report covers an earlier publication.';
-const CHECK = `/projects/${PROJECT}/deploy?view=operations&afterMergeRun=window-81`;
+const CHECK = `/projects/${PROJECT}/deploy?view=operations&run=window-81`;
 const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#dfe7f3"/>`
   + `<rect x="40" y="48" width="260" height="28" rx="6" fill="#2f5fb3"/><rect x="40" y="110" width="560" height="60" rx="10" fill="#fff"/>`
   + `<rect x="40" y="190" width="560" height="60" rx="10" fill="#fff"/></svg>`;

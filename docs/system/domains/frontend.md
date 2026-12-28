@@ -577,6 +577,10 @@ writes nothing before "Send" on its last page.
   `statusReason` of its newest completed report, else the first open item.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
+- The server computes the same six figures for the
+  [board of the round](../contracts/filesystem.md#morning-round-board-agt-5603).
+  `testdata/morning-round/figures.json` holds both sides to the same words:
+  `round-figures.parity.spec.ts` and `MorningRoundBoardParityTests` read it.
 - The decisions (AGT-5497) are the group `questions` of `DecideListService`, for the
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
@@ -1547,9 +1551,11 @@ occur. It is not a claim about tunnel transfer time.
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
 - `frontend/src/app/features/improvements/`: the view Improvements of Insights
   (AGT-5423), `#/projects/<project>/improvements`. It reads
-  `GET /api/projects/{projectName}/improvements/losses` and
-  `GET /api/projects/{projectName}/improvements` once when it opens, without
-  polling, and shows where the time goes, the cards in work and what helped.
+  `GET /api/projects/{projectName}/improvements/losses`,
+  `GET /api/projects/{projectName}/improvements` and
+  `GET /api/projects/{projectName}/improvements/missed-faults` (AGT-5584) once
+  when it opens, without polling, and shows where the time goes, the cards in
+  work, what helped, and the faults that the tests of a card did not find.
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).

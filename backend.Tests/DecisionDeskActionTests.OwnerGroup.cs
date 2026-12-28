@@ -38,7 +38,7 @@ public sealed partial class DecisionDeskActionTests
         Assert.Equal("evidence-red", (string?)problem["codes"]![0]);
         Assert.True((bool)problem["selectable"]!);
         Assert.Equal("A later full check with this change was green.", (string?)problem["laterCheck"]!["sentence"]);
-        Assert.EndsWith("/deploy?view=operations&afterMergeRun=full-1", (string?)problem["laterCheck"]!["href"]);
+        Assert.EndsWith("/deploy?view=operations&run=full-1", (string?)problem["laterCheck"]!["href"]);
         Assert.Equal("The review failed because develop was red at that time, not because of this card.",
             (string?)rows["ALPHA-2"]["ownerAcceptance"]!["sentence"]);
         // Nothing keeps an acceptable card, or one that is not integrated, for the Owner here.

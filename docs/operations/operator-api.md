@@ -798,7 +798,8 @@ never started is not. The answer stays below 60 KB with 30 members and 20 goals
 of 20 steps each.
 
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
-with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
+with `goal`, `responsible` (see [Goals](goals.md#responsible-member); empty
+fields are left out), `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
 unreadable or drafted goal is 404 `goal-not-found`.
 `GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,

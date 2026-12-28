@@ -51,7 +51,7 @@ function ownerCards(): Item[] {
   return [
     card('OWN-1', 'Show the release version on every host', 'The hosts page names the running release of each host.', 75.5, { selectable: true,
       sentence: 'The review failed because develop was red at that time, not because of this card.',
-      checkHref: '/projects/PROJ-1/deploy?view=operations&afterMergeRun=window-81' }),
+      checkHref: '/projects/PROJ-1/deploy?view=operations&run=window-81' }),
     card('OWN-2', 'Ask before a release starts on Friday', 'A Friday release needs one more answer.', 20.5,
       { selectable: false, sentence: 'The card still has an open question.' }),
   ];
@@ -383,7 +383,7 @@ test('walks the cards only the Owner may accept, and opens the one with an open 
   await expect(page.getByTestId('decide-place')).toHaveText('1 of 2');
   await expect(page.getByTestId('decide-owner-reason')).toHaveText('The review failed because develop was red at that time, not because of this card.');
   await expect(page.getByTestId('decide-owner-check').getByRole('link'))
-    .toHaveAttribute('href', '#/projects/PROJ-1/deploy?view=operations&afterMergeRun=window-81');
+    .toHaveAttribute('href', '#/projects/PROJ-1/deploy?view=operations&run=window-81');
   await expect(answer(page), 'an acceptance against open evidence is never preselected').toBeDisabled();
   await page.getByTestId('decide-option-accept').tap();
   await answer(page).tap();

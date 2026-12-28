@@ -127,7 +127,7 @@ public sealed class AcceptanceHintPolicyTests
         Assert.Equal(shown, row.LaterCheck is not null);
         if (!shown) return;
         Assert.Equal("A later full check with this change was green.", row.LaterCheck!.Sentence);
-        Assert.Equal("/projects/PROJ-002/deploy?view=operations&afterMergeRun=t3%20run", row.LaterCheck.Href);
+        Assert.Equal("/projects/PROJ-002/deploy?view=operations&run=t3%20run", row.LaterCheck.Href);
     }
 
     [Fact]

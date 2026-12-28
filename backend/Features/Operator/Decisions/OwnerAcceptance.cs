@@ -104,5 +104,5 @@ internal static class OwnerAcceptancePolicy
         => check is null || facts.Hint.Evidence is not null
             && !(facts.ReviewedAt is { } at && check.FinishedAtUtc.UtcDateTime > at.ToUniversalTime()) ? null
             : new(LaterCheckGreen, check.RunId, check.TipSha, check.FinishedAtUtc,
-                $"/projects/{Uri.EscapeDataString(projectId)}/deploy?view=operations&afterMergeRun={Uri.EscapeDataString(check.RunId)}");
+                $"/projects/{Uri.EscapeDataString(projectId)}/deploy?view=operations&run={Uri.EscapeDataString(check.RunId)}");
 }
