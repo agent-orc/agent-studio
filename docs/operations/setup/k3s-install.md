@@ -251,7 +251,8 @@ Differences to the Compose stack that later cards close:
   route to it.
 - Web bundles of earlier releases (`/srv/retained`) are staged only by the
   networked Compose deploy; in the cluster the folder is empty, so tabs opened
-  before a deploy reload their shell.
+  before a deploy reload their shell. Quick interface changes (`/srv/live`)
+  are not mounted in the cluster, so the interface always comes from the image.
 - The scheduled backup covers workspace, home, projects, host certificates and
   Operations data. The Compose stack folder, Caddy data and origin-pull
   certificates do not exist in the cluster; the environment repository and the

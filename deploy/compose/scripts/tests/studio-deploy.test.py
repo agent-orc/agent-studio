@@ -684,6 +684,128 @@ class RetainedWebAssetTests(ServerTransactionFixture):
             self.assertFalse(hashed(name), name)
 
 
+class LiveInterfaceTests(ServerTransactionFixture):
+    """The folder of the quick interface changes across a switch, a way back and the cleanup."""
+    CURRENT, UNUSED = "1" * 64, "2" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent / "web-live"
+        for name in (self.CURRENT, self.UNUSED, "notes"):
+            (self.root / name).mkdir(parents=True)
+            (self.root / name / "index.html").write_text(name)
+        (self.root / "current").symlink_to(self.CURRENT)
+        self.driver.live_root = self.root
+        self.driver.observe_switch = Mock()
+
+    def link(self):
+        return os.readlink(self.root / "current") if (self.root / "current").is_symlink() else None
+
+    def noted(self):
+        return json.loads((self.driver.journal / "phase.json").read_text())["webLive"]
+
+    def folders(self):
+        return {path.name for path in self.root.iterdir() if not path.is_symlink()}
+
+    def switch(self, days=0):
+        self.driver.override()
+        now = time.time()
+        with patch("time.time", return_value=now + days * 24 * 3600):
+            return self.driver.switch()
+
+    def test_link_goes_directly_after_the_new_frontend_is_healthy(self):
+        events = []
+
+        def healthy(_stack, service, image):
+            events.append((service, image, self.link()))
+            return True
+
+        self.driver.healthy = healthy
+        self.assertIn(self.CURRENT, self.switch())
+        self.assertEqual(events[-2:], [("frontend", "web-new", self.CURRENT), ("orchestrator-engine", "engine-new", None)])
+        self.assertIsNone(self.link())
+        self.assertEqual(self.noted(), {"root": str(self.root), "target": self.CURRENT})
+
+    def test_target_is_on_the_disk_before_the_link_goes(self):
+        def remove(root, target):
+            self.assertEqual((root, target, self.link()), (self.root, None, self.CURRENT))
+            self.assertEqual(self.noted()["target"], self.CURRENT)
+
+        with patch.dict(self.namespace, set_live_link=Mock(side_effect=remove)) as namespace:
+            self.switch()
+            namespace["set_live_link"].assert_called_once()
+
+    def test_way_back_restores_the_link_after_the_old_container_runs(self):
+        links = {}
+
+        def healthy(_stack, service, image):
+            if image == "engine-new":
+                raise self.refusal("engine health timed out")
+            links[image] = self.link()
+            return True
+
+        self.driver.healthy = healthy
+        with self.assertRaisesRegex(self.refusal, "engine health"):
+            self.switch(days=8)
+        self.assertEqual((links["web-old"], self.link()), (None, self.CURRENT))
+        self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
+        # Only a successful switch cleans up.
+        self.assertEqual(self.folders(), {self.CURRENT, self.UNUSED, "notes"})
+
+    def test_unhealthy_frontend_leaves_the_link_alone(self):
+        self.driver.healthy_frontend = Mock(side_effect=self.refusal("frontend health timed out"))
+        with self.assertRaisesRegex(self.refusal, "frontend health"):
+            self.switch()
+        self.assertEqual((self.link(), self.noted()), (self.CURRENT, None))
+
+    def test_link_that_cannot_be_removed_takes_the_switch_back(self):
+        with (patch.dict(self.namespace, set_live_link=Mock(side_effect=PermissionError("read-only"))),
+              self.assertRaisesRegex(OSError, "read-only")):
+            self.switch()
+        self.assertEqual((self.driver.outcome, self.driver.phase, self.link()),
+                         ("rolled-back", "went-back", self.CURRENT))
+
+    def test_cleanup_after_seven_days_keeps_both_protected_folders(self):
+        self.assertIn(self.CURRENT, self.switch(days=6.9))
+        self.assertEqual(self.folders(), {self.CURRENT, self.UNUSED, "notes"})
+        set_link, prune = (self.namespace[name] for name in ("set_live_link", "prune_live"))
+        # A quick change after the switch: the noted folder and the new target both stay.
+        newer = "3" * 64
+        (self.root / newer).mkdir()
+        (self.root / f".removed-{'4' * 64}").mkdir()
+        set_link(self.root, newer)
+        with patch("time.time", return_value=time.time() + 8 * 24 * 3600):
+            prune(self.root, self.CURRENT)
+        self.assertEqual(self.folders(), {self.CURRENT, newer, "notes"})
+        self.assertEqual(self.link(), newer)
+
+    def test_successful_switch_removes_old_folders(self):
+        self.switch(days=8)
+        self.assertEqual(self.folders(), {self.CURRENT, "notes"})
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        with (patch.dict(self.namespace, prune_live=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("Old quick interface changes not removed: read-only", self.switch())
+        self.assertEqual(self.driver.phase, "live")
+
+    def test_report_of_the_mount(self):
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        volumes = [{"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile"},
+                   {"type": "bind", "source": str(self.root), "target": "/srv/live", "read_only": True}]
+        report = self.namespace["live_mount"]
+        self.assertEqual(report({"frontend": {"volumes": volumes[:1]}}), (
+            None, "Quick interface changes are not possible: the folder web-live is not mounted"))
+        root, text = report({"frontend": {"volumes": volumes}})
+        self.assertEqual(root, self.root)
+        self.assertIn("are possible", text)
+        caddyfile.write_text("root /srv/studio\n")
+        root, text = report({"frontend": {"volumes": volumes}})
+        self.assertEqual(root, self.root)
+        self.assertIn("Caddyfile.frontend does not serve /srv/live", text)
+
+
 class PreparedFixtureTests(DryRunFixture):
     def test_fixture_run_writes_complete_result(self):
         self.config["journalDirectory"] = str(self.root / "journal")
@@ -1055,14 +1177,21 @@ def settings():
     services = json.loads(override.read_text())["services"] if override.exists() else {}
     return images | {name: service["image"] for name, service in services.items() if "image" in service}
 if args[0] == "compose":
-    if "config" in args: print(json.dumps({"services": {name: {"image": ref} for name, ref in settings().items()}}))
+    if "config" in args:
+        services = {name: {"image": ref} for name, ref in settings().items()}
+        if "frontend" in services and (stub / "web-live").exists():
+            services["frontend"]["volumes"] = [
+                {"type": "bind", "source": str(stub / "web-live"), "target": "/srv/live", "read_only": True}]
+        print(json.dumps({"services": services}))
     elif "ps" in args: print(state[args[-1]]["id"])
     elif "up" in args:
         for service in args[args.index("never") + 1:]:
             wanted = image(settings()[service])[0]
             if state[service]["image"] != wanted:
                 state[service] = {"id": state[service]["id"] + "+", "image": wanted}
-                (stub / "containers.json").write_text(json.dumps(state))
+                # The switch reads the containers while Compose runs.
+                (stub / "containers.new").write_text(json.dumps(state))
+                (stub / "containers.new").replace(stub / "containers.json")
             kill = stub / "kill-up"
             if kill.exists() and kill.read_text() == service:
                 kill.unlink()
@@ -1198,6 +1327,9 @@ class SwitchTests(SwitchFixture):
         self.assertEqual(self.switch(), 0, self.output)
         self.assert_version("new")
         self.assertEqual(self.phase(), ("live", None))
+        # Step 1 reports the missing mount, and the switch continues.
+        self.assertEqual(self.output.splitlines()[1:3], [
+            "01. Builds", "Quick interface changes are not possible: the folder web-live is not mounted"])
         record = self.record()
         self.assertEqual([step["name"] for step in record["steps"]], [STEPS[index] for index in (0, 4, 5, 7, 8)])
         self.assertEqual((record["outcome"], record["fromCommit"], record["toCommit"]), ("succeeded", LIVE, self.commit))
@@ -1344,6 +1476,22 @@ class ResumeTests(SwitchFixture):
                 self.assertEqual(self.resume(), 0, self.output)
                 self.assertEqual(self.phase(), ("went-back", None))
                 self.assert_version("old")
+
+    def test_stop_after_the_link_was_removed_restores_it(self):
+        target = "1" * 64
+        (self.root / "web-live" / target).mkdir(parents=True)
+        link = self.root / "web-live/current"
+        link.symlink_to(target)
+        (self.root / "kill-up").write_text("orchestrator-engine")
+        self.killed()
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(os.readlink(link), target)
+        self.assert_version("old")
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertFalse(link.is_symlink())
+        self.assertIn(f"pointed to {target}", self.record()["note"])
+        self.assert_version("new")
 
     def test_stop_after_live_keeps_the_new_version(self):
         self.killed(stop="live")

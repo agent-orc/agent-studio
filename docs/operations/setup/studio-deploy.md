@@ -55,6 +55,53 @@ It uses the same configuration file, needs no token and changes nothing while a 
 
 The next deploy recreates the frontend with the mount. No separate restart is needed.
 
+## Quick interface changes
+
+The frontend can take the interface from a folder instead of its image. Each version has its own folder `${STUDIO_DATA_DIR}/web-live/<sha256>`, named by the 64 hexadecimal digits of its SHA-256 digest, and the relative link `current` in `web-live` points to one of them. The container mounts `web-live` read-only as `/srv/live`. A file comes from `/srv/live/current`, then from the image, then from the [files for open tabs](#files-for-open-tabs). The start page comes from `/srv/live/current/index.html` when it exists, and from the image otherwise. It always carries `Cache-Control: no-cache`. Replace the link by a rename, so that every request finds the old or the new version. A switch needs no restart. Without the link everything comes from the image.
+
+A normal deploy ends a quick change:
+
+- Step 1 reports whether the folder is mounted. Without the mount it prints `Quick interface changes are not possible: the folder web-live is not mounted` and the deploy continues.
+- Step 9 removes the link directly after the new frontend is healthy, so the new image is visible at once. Before that it writes the old target to `webLive` in `phase.json` of the attempt. The step note in `deploy-record.json` names it too. If the link cannot be removed, the switch goes back.
+- The way back sets the link to that target again after the old frontend is healthy. This also applies to `--resume`.
+- After a successful switch the script removes version folders that came to the server more than seven days ago. The targets of `current` and of the link that this attempt removed stay.
+
+The [networked deploy](networked-deploy.md) does not change the link.
+
+**Owner step.** The installed stack needs the folder and two changed files, `compose.yaml` and `Caddyfile.frontend`. Run these commands on the Studio host from a trusted checkout of the approved version. Replace the paths with the installed `STUDIO_DATA_DIR` and `studio.stack`, and the account if it is not `studio-deploy`.
+
+1. Create the folder for the account that deploys, before Docker creates it as root:
+
+   ```sh
+   sudo install -d -o studio-deploy -g studio-deploy -m 0755 /srv/agent-studio/data/web-live
+   ```
+
+2. Compare the two installed files with the new ones:
+
+   ```sh
+   diff -u /srv/agent-studio/website/compose.yaml deploy/compose/monolith-networked/compose.yaml
+   diff -u /srv/agent-studio/website/Caddyfile.frontend deploy/compose/monolith-networked/Caddyfile.frontend
+   ```
+
+   If `compose.yaml` has changes that belong only to this installation, keep the installed file, add this line to the `volumes` of its `frontend` service with `sudoedit`, and leave out the `cp` command for `compose.yaml` in the next step:
+
+   ```yaml
+   - ${STUDIO_DATA_DIR}/web-live:/srv/live:ro
+   ```
+
+3. Save the two installed files and install the new ones. `cp` keeps the owner and the mode of a file that it overwrites:
+
+   ```sh
+   sudo install -d -m 0700 /var/backups/agent-studio-web-live
+   sudo cp -a /srv/agent-studio/website/compose.yaml /srv/agent-studio/website/Caddyfile.frontend \
+     /var/backups/agent-studio-web-live/
+   sudo cp deploy/compose/monolith-networked/compose.yaml /srv/agent-studio/website/compose.yaml
+   sudo cp deploy/compose/monolith-networked/Caddyfile.frontend /srv/agent-studio/website/Caddyfile.frontend
+   ```
+
+4. [Update the installed scripts](#install-or-update-the-unit) if they are older than this section.
+5. Wait for the next normal deploy. It recreates the frontend with the mount. No separate restart is needed.
+
 ## Prepare a version on the server
 
 `studio-deploy-prepare@<commit>.service` builds one commit on the Studio host and takes it up to the point before the switch. It needs no laptop. It never switches a version, never recreates a running container and has no timer. A person starts it and later starts the switch.
@@ -151,6 +198,7 @@ The switch unit and the resume unit use the same account and need more:
 | --- | --- |
 | `STUDIO_DEPLOY_TOKEN` from `/etc/agent-studio/studio-deploy.env`, owner root, mode `0600` | Admission, batch state and deploy record. The resume unit works without it. |
 | Write both Compose directories and their environment files | Save, change and put back the settings. The script replaces the files, so it needs the right on the directory too. |
+| Write `web-live` below `STUDIO_DATA_DIR`, if the frontend mounts it | Remove and restore the link of a [quick interface change](#quick-interface-changes), and remove old versions. |
 
 They use no sudo rule. They run beside the containers and the runner services that the chain restarts, and only have an order after Docker, no dependency on it. The configuration is refused if `studio.runnerServices` names a `studio-deploy` unit.
 
@@ -273,7 +321,7 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 
 | Step | Host | Precondition and action | Failure exit |
 | --- | --- | --- | --- |
-| 1. Builds | Studio and gate | Capture the live API commit. Wait up to 120 minutes for the image, agent-host and gate-worker producer statuses. Verify image revisions, agent-host build identity and approval presence, and the gate worker DLL and commit. | Stop with `image build not green`, `agent-host build missing` or `worker DLL missing`. |
+| 1. Builds | Studio and gate | Capture the live API commit. Report whether [quick interface changes](#quick-interface-changes) are possible. Wait up to 120 minutes for the image, agent-host and gate-worker producer statuses. Verify image revisions, agent-host build identity and approval presence, and the gate worker DLL and commit. | Stop with `image build not green`, `agent-host build missing` or `worker DLL missing`. |
 | 2. Full verification | Gate | Start the full check of the exact commit as its own process, or join the one that runs. Within 100 minutes, it restores, builds .NET and Angular, runs the frontend tests in regular order and with two shuffle seeds, runs frontend and repository lint, runs non-MachineBound .NET tests including the engine, and runs guards. It repeats up to three failed tests. | Continue with `green` and `green-after-repeat`. Stop with `red` and `no-result`. See [Results of the full check](#results-of-the-full-check). |
 | 3. Review image | Review | Copy the verified agent-host publish output into a review image build context. Replace an unused tag left by an earlier attempt. A target image already serving a container can be reused after its revision is checked. | Stop on copy, identity or image build failure. No review or coding container is recreated in this step. |
 | 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
@@ -281,7 +329,7 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | 6. Idle integration lane | Studio | Repeat the check of step 5 and read API logs for the last 30 minutes every 20 seconds, for the rest of the 45 minutes. The last integration-lane line must not be a `remote-delivery-integration started` line. | Stop with `integration lane busy` on timeout. A container or log inspection error stops the deploy. |
 | 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous settings if validation or writing fails. The attempt is `prepared` again, or `needs-operator` if the restoration fails. |
-| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. Remove the web files of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced a container, stop with `replaced` in the phase [`needs-operator`](#phase-needs-operator). |
+| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, remove the link of a [quick interface change](#quick-interface-changes) once the frontend is healthy, then switch the engine. Remove the web files and quick interface changes of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services, verify health and restore the link. If a third image or another deployment replaced a container, stop with `replaced` in the phase [`needs-operator`](#phase-needs-operator). |
 | 10. Agent host install | Studio | Copy the approved publish output into the existing agent-owned deploy incoming directory using the approved release ID. Promote with `agent-runner-deploy --restart-review-drain`. The installer verifies root-managed provenance, restarts the coding and review services, and checks restart completion. Check the release and both active units. | Stop as `partial` on a staging, promotion or service failure. Retain the successful server switch. |
 | 11. Catalog after the host install | Studio, gate and review | Read the newly installed Studio runner and current remote readers and refresh the additive catalog. | Stop as `partial` if an identity or artifact cannot be verified. |
 | 12. Review host rollout | Review and Studio API | Drain the registered old-image services. Every 60 seconds, inspect remaining old-image containers for active leases, reported slots and detached workers. Move unused work folders older than six hours aside. Recreate each idle service separately, verify its image and health, register its reader in the catalog and resume it. Finish within the 120-minute rollout window. | Stop as `partial` on failure or timeout. Resume untouched services that this attempt drained. A service whose switch is uncertain stays drained for repair. |
@@ -352,7 +400,7 @@ The script writes the phase to the disk before the action that it names. From st
 | `went-back` | The old version runs with its old settings. | Nothing. |
 | `needs-operator` | The way back stopped. `cause` says why. | `way-back-failed`: tries the way back again. `replaced`: nothing until the operator acts. |
 
-`phase.json` also holds `detail` with the error, `atUtc`, the two commits, and the new and old image IDs.
+`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, and `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null.
 
 ### After an interrupted switch
 
@@ -383,7 +431,7 @@ sudo sh -c 'cat "$(cat /var/lib/agent-studio-deploy/switch-pending)/phase.json"'
 
 1. Compare the current Compose containers and their image IDs with `images` and `oldImages` in `phase.json`. If another deployment owns the stack, reconcile with it before you edit configuration.
 2. If the old release should serve, restore the saved `studio.env` and `engine.env` to the configured environment paths and restore the saved `compose.override.yaml`, or remove the override of the attempt when no original was saved. If the new release should serve, keep the settings and check that they name its images.
-3. Recreate API and frontend first and then the engine with these files. Check each service and its image.
+3. Recreate API and frontend first and then the engine with these files. Check each service and its image. If the old release serves and `webLive` in `phase.json` is not null, restore the link with its values: `ln -sfnT "<target>" "<root>/current"`.
 4. Remove the marker. It is the last step, because it allows the next deploy:
 
    ```sh
