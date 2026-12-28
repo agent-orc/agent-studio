@@ -122,6 +122,33 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
         Assert.Equal(["1", "–", "1"], await Questions(client));
     }
 
+    [Fact]
+    public async Task The_question_of_a_member_counts_in_its_own_workspace_with_its_name_and_deadline()
+    {
+        using var factory = Factory(SecurityProfiles.Networked);
+        var project = Seed(factory);
+        var items = factory.Services.GetRequiredService<TeamMemberItemStore>();
+        var other = factory.Services.GetRequiredService<WorkspaceRegistry>().Create("Elsewhere").Id;
+        void Ask(string workspace, string title) => items.Upsert(workspace, "quality-lead", "quality-lead", "run", new(TeamMemberItemKinds.DecisionRequest,
+            title, "Without an answer nothing changes.", null, [], 3, 3, 0.8, title, Now.AddHours(3), Options: ["A", "B"], RecommendedOption: "A"), 0, Now.AddHours(-1));
+        Ask(project.WorkspaceId, "Which test comes first?");
+        Ask(other, "A question of another workspace");
+        // Only the signed-in Owner can answer, so nobody else gets these questions.
+        var owner = factory.Services.GetRequiredService<AccessSecurityStore>().Bootstrap(new BootstrapRequest("first.owner", "correct horse battery staple!", null));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
+
+        Assert.Equal(3, (await Json(client, "/api/operator/attention/brief")).GetProperty("items").EnumerateArray()
+            .Count(item => item.GetProperty("group").GetString() == "questions"));
+        var chief = Member(await Json(client, Route), "chief-of-staff");
+        Assert.Equal("2", chief.GetProperty("key")[0].GetProperty("value").GetString());
+        var clock = chief.GetProperty("widgets").EnumerateArray().Single(widget => widget.GetProperty("id").GetString() == "decision-clock").ToString();
+        Assert.Contains("answers due today", clock);
+        Assert.Contains("Which test comes first?", clock);
+        Assert.Contains("\"quality-lead\"", clock);
+        Assert.DoesNotContain("another workspace", clock);
+    }
+
     private static async Task<string?[]> Questions(HttpClient client)
         => [.. Member(await Json(client, Route), "chief-of-staff").GetProperty("comparison").GetProperty("rows")[0].GetProperty("values").EnumerateArray().Select(value => value.GetString())];
 

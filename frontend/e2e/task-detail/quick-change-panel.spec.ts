@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme } from '../helpers/theme';
 
 test.setTimeout(180_000);
 
@@ -38,9 +38,10 @@ async function capture(page: Page, name: string): Promise<void> {
     await expect(panel).toBeVisible();
     await panel.scrollIntoViewIfNeeded();
     for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
+      await setSettledTheme(page, theme);
       if (evidence) await page.screenshot({ path: join(evidence, `quick-change-${name}-${width}-${theme}.png`) });
     }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const box = await panel.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     // Name and width of a picture stay on one line, also below a narrow picture.
@@ -84,7 +85,9 @@ test('the card detail follows a quick change through its short check, Beta and b
 
     const startedAt = new Date(Date.now() - 95_000).toISOString();
     const states = [{ state: 'prepared', atUtc: startedAt }];
-    let record: Record<string, unknown> = { state: 'checking', states, check: { pictures: [] } };
+    let record: Record<string, unknown> = {
+      state: 'waiting', states: [{ state: 'waiting', atUtc: startedAt }], reason: 'Five quick changes are still being tested.',
+    };
     await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${id}(\\?|$)`), (route) => projectMark(route, id));
     await page.route(new RegExp(`/api/tasks/${id}/details/overview`), (route) => projectMark(route, id));
     await page.route(/\/deploy\/quick-changes\/[^/]+$/, (route) => route.fulfill({ json: record }));
@@ -95,7 +98,12 @@ test('the card detail follows a quick change through its short check, Beta and b
 
     await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath.path)}`);
     const state = page.getByTestId('quick-change-state');
-    await expect(state).toHaveText('Short check is running', { timeout: 30_000 });
+    await expect(state).toHaveText('Quick change is waiting', { timeout: 30_000 });
+    await expect(page.getByTestId('quick-change-reason')).toHaveText('Five quick changes are still being tested.');
+    await expect(page.getByTestId('quick-change-time')).toHaveCount(0);
+    await capture(page, 'waiting');
+    record = { state: 'checking', states, check: { pictures: [] } };
+    await expect(state).toHaveText('Short check is running', { timeout: 15_000 });
     await expect(page.getByTestId('quick-change-time')).toContainText(/^Started \d+m( \d+s)? ago$/);
     await capture(page, 'running');
 

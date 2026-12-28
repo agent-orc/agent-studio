@@ -430,6 +430,14 @@ lives in `features/mobile/`:
   only with `canSetMeasure`. The goals come from `GET /api/projects/{p}/goals`;
   `TeamBriefService.goal()` asks the project's own workspace when the team's
   workspace does not know the goal.
+- Servers (`pages/projects/servers-list/`) and one server (`pages/server/`), AGT-5591, read
+  [`GET /api/operator/servers/brief`](../../operations/operator-api.md#read-how-every-server-is-doing)
+  through `ServerBriefService`; Today shows its number and Operations its row. The addresses are
+  `#/m/projects/servers`, the second segment of the Projects page with the navigation bar, and
+  `#/m/server/<id>`. The server chooses the states, the sentences and the forecast;
+  `models/server-brief.ts` holds the wording of the pages. `step="day"` makes
+  `app-mobile-line-chart` name days. A person who may not see the servers gets no tile and no links.
+  `ServerBriefService` and `ProjectBriefService` share `BriefSource`: one answer, its copy, its age and its refresh.
 - `app-mobile-usage` (`kit/mobile-usage/`) shows the subscriptions of
   `MobileNowService`, which reads again for it after five minutes. `models/usage.ts`
   computes the part of the week that is over from the seven days before
@@ -468,7 +476,11 @@ lives in `features/mobile/`:
   reads the detail with `view: "brief"` and sends the answer through the
   desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
   `DecisionActionService`, the operator approval and decision record routes,
-  and `continueJob` for a stuck card. A repeat after a lost connection reuses
+  and `continueJob` for a stuck card. A question of a team member (kind
+  `team-member-item`) is read from its item and answered with `chosenOption` on the
+  decision route of the item. That route takes no revision, so the service reads the
+  item again first and sends nothing when the question changed; a comment is
+  sent as `reason`. A repeat after a lost connection reuses
   the idempotency key. A question that the detail marks with `acceptsOwnAnswer`
   also takes the person's own words, and every answer can carry a comment. It is
   written in `app-comment-field` (`components/comment-field/`, four rows that grow
@@ -515,7 +527,7 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now`, `team-members/brief` and `operator/projects/brief`, the
+  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief` and `operator/servers/brief`, the
   titles of the goals per opened project, the last ten
   opened documents, the last ten opened cards, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
@@ -696,7 +708,9 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
   for the release manager, `environment.incident-open` for deployment and hosting,
-  all else for the chief of staff.
+  all else for the chief of staff. A question of a team member stands on the page of
+  that member, whatever its title says; one of a member without a page in this round
+  goes to the chief of staff.
 - `RoundAnswersService` keeps the chosen answers in memory, for as long as the round
   is open, and sends them one after the other through `DecideQuestionService`, so the
   requests are those of the Decide page. An answer the server refuses with `step-up-required`

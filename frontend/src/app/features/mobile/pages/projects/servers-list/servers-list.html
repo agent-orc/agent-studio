@@ -1,0 +1,33 @@
+<app-mobile-page title="Projects" [lead]="lead()" data-testid="mobile-page-servers">
+  @if (page.age(); as age) { <p mobileLead class="m-meta" role="status" data-testid="servers-age">{{ age }}</p> }
+  <app-projects-segments value="servers" />
+  @if (rows(); as rows) {
+    @if (rows.length > 0) {
+      <div class="m-list">
+        @for (row of rows; track row.server.id) {
+          <div class="m-row m-row--server m-open" data-testid="servers-row">
+            <app-mobile-mark [state]="row.server.state" />
+            <div>
+              <h3><a appMobileLink="server" [subPath]="[row.server.id]">{{ row.server.name }}</a></h3>
+              <p>{{ row.server.job }}</p>
+              @for (load of row.loads; track load.name) {
+                <span class="m-load">
+                  <span>{{ load.name }}</span>
+                  @if (load.percent !== null) {
+                    <span class="m-meter" aria-hidden="true"><i [class.high]="load.high" [style.width.%]="load.percent"></i></span><b>{{ load.percent }}%</b>
+                  } @else { <em>Not measured</em> }
+                </span>
+              }
+              <p [class.m-look]="row.server.state === 'warning'" data-testid="servers-sentence">{{ row.server.sentence }}</p>
+            </div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
+      </div>
+    } @else {
+      <app-mobile-state kind="empty" message="No server has reported yet." />
+    }
+  } @else {
+    <app-mobile-state [kind]="page.stateKind()" [message]="page.stateMessage()" (retry)="page.load()" />
+  }
+</app-mobile-page>

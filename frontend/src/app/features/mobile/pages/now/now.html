@@ -27,11 +27,14 @@
     }
     <div class="m-list" data-testid="mobile-now-technology">
       @for (row of technology(); track row.name) {
-        <div class="m-row m-row--slim">
+        <div class="m-row m-row--slim" [class.m-open]="row.servers">
           <div>
-            <h2 class="now-technology">{{ row.name }}</h2>
+            <h2 class="now-technology">
+              @if (row.servers) { <a [appMobileLink]="serversRoute.page" [subPath]="serversRoute.subPath">{{ row.name }}</a> } @else { {{ row.name }} }
+            </h2>
             <p><app-status-indicator [tone]="row.tone" [label]="row.text" [compact]="true" [wrap]="true" /></p>
           </div>
+          @if (row.servers) { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg> }
         </div>
       }
     </div>

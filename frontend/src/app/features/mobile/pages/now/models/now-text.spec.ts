@@ -65,12 +65,18 @@ describe('now-text', () => {
   });
 
   it('lists the technology and names what nobody measures', () => {
-    expect(technologyRows(ANSWER, NOW).map(row => `${row.name}: ${row.text}`)).toEqual([
-      'Websites: Not measured', 'Studio: Version 96, live since today, 05:48', 'Test server: Not measured',
+    const servers = { tone: 'success', text: 'All four servers are fine.' } as const;
+    const rows = technologyRows(ANSWER, NOW, servers);
+    expect(rows.map(row => `${row.name}: ${row.text}`)).toEqual([
+      'Websites: Not measured', 'Studio: Version 96, live since today, 05:48', 'Servers: All four servers are fine.',
       'Connection to the providers: Claude and Codex answer',
     ]);
-    expect(technologyRows({ ...ANSWER, version: { ...ANSWER.version!, healthy: false }, subscriptions: [] }, NOW).map(row => row.tone))
-      .toEqual(['neutral', 'danger', 'neutral', 'neutral']);
+    expect(rows.map(row => row.servers === true)).toEqual([true, true, true, false]);
+    // A person who may not see the servers gets no links.
+    expect(technologyRows(ANSWER, NOW, null).map(row => [row.name, row.servers])).toEqual([
+      ['Websites', undefined], ['Studio', undefined], ['Test server', undefined], ['Connection to the providers', undefined]]);
+    expect(technologyRows({ ...ANSWER, version: { ...ANSWER.version!, healthy: false }, subscriptions: [] }, NOW, servers).map(row => row.tone))
+      .toEqual(['neutral', 'danger', 'success', 'neutral']);
   });
 
   it('says how many cards of the line wait for a decision', () => {

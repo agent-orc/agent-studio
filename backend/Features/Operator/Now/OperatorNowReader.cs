@@ -150,13 +150,8 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
     }
 
     /// <summary>The zone the workspace counts its days in; UTC while none is set.</summary>
-    internal static TimeZoneInfo Zone(WorkspaceRegistry workspaces, WorkspaceSettingsService settings)
-    {
-        var all = workspaces.List();
-        var workspace = all.FirstOrDefault(row => row.Id == DefaultWorkspace.Id) ?? all.FirstOrDefault();
-        var id = settings.Get(workspace?.Id ?? DefaultWorkspace.Id).UsageTimeZone;
-        return string.IsNullOrWhiteSpace(id) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(id);
-    }
+    internal static TimeZoneInfo Zone(WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings)
+        => OperatorTimeZone.Read(workspaces, workspaceSettings);
 
     private string ProjectName(TaskInfo task)
         => (projects.FindByStorageLocation(task.WatchPath) ?? projects.FindByIdOrDisplayName(task.ProjectName))?.DisplayName

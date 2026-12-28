@@ -207,6 +207,64 @@ describe('DecideQuestionService', () => {
     expect((await sending).kind).toBe('failed');
   });
 
+  describe('for a question of a member', () => {
+    const url = '/api/workspaces/ws-1/team-members/items/pit_1';
+    const asked: DecideItem = { ...base, subjectKind: 'team-member-item', subjectKey: 'pit_1', group: 'questions',
+      member: { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' } };
+    const request = { state: 'open', title: 'When does it go live?', body: 'It is ready.', options: ['Today', 'On Monday'] };
+    const decided = { ...request, state: 'accepted', decisionOutcome: { chosenOption: 'On Monday' } };
+    const reply = { optionIds: ['option-2'], instruction: '' };
+
+    async function loaded(): Promise<DecideQuestion> {
+      const loading = service.load(asked);
+      (await next(url)).flush(request);
+      return (await loading)!;
+    }
+
+    it('sends the text of the chosen option', async () => {
+      const sending = service.send(await loaded(), reply);
+      (await next(url)).flush(request);
+      const sent = await next(url + '/decision');
+      expect([sent.request.method, sent.request.body]).toEqual(['POST', { chosenOption: 'On Monday' }]);
+      sent.flush(decided);
+      expect(await sending).toEqual({ kind: 'sent' });
+    });
+
+    it('sends a comment as the reason of the decision', async () => {
+      const sending = service.send(await loaded(), { ...reply, comment: 'Not before the weekend.' });
+      (await next(url)).flush(request);
+      const sent = await next(url + '/decision');
+      expect(sent.request.body).toEqual({ chosenOption: 'On Monday', reason: 'Not before the weekend.' });
+      sent.flush(decided);
+      expect(await sending).toEqual({ kind: 'sent' });
+    });
+
+    it('sends nothing when the member wrote the question anew, or the same answer is stored', async () => {
+      const shown = await loaded();
+      for (const [now, outcome] of [
+        [{ ...request, options: ['Today', 'On Friday'] }, 'changed'], [{ ...request, body: 'It is not ready.' }, 'changed'],
+        [{ ...decided, decisionOutcome: { chosenOption: 'Today' } }, 'changed'], [decided, 'sent'],
+      ] as const) {
+        const sending = service.send(shown, reply);
+        (await next(url)).flush(now);
+        expect(await sending).toEqual({ kind: outcome });
+        http.expectNone(url + '/decision');
+      }
+    });
+
+    it('reads a conflict as answered by somebody else, and does not confirm an answer the server did not store', async () => {
+      const shown = await loaded();
+      for (const [body, status, outcome] of [
+        [{ error: 'team-member-item-already-decided', message: 'Already decided.' }, 409, 'changed'], [{ ...decided, decisionOutcome: {} }, 200, 'failed'],
+      ] as const) {
+        const sending = service.send(shown, reply);
+        (await next(url)).flush(request);
+        (await next(url + '/decision')).flush(body, { status, statusText: 'Answer' });
+        expect(await sending).toMatchObject({ kind: outcome });
+      }
+    });
+  });
+
   it('reads an item that does not wait any more as no question', async () => {
     const loading = service.load(base);
     (await next('/api/operator/attention/detail')).flush(null, { status: 404, statusText: 'Not found' });

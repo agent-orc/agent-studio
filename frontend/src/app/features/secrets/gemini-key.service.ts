@@ -1,12 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
+import { GEMINI_KEY_NAME } from '../../models/gemini-key.model';
 import { AuthSessionState } from '../../services/auth.service';
 import { SecretsService, type SecretMetadata } from './secrets.service';
-
-/** Name of the secret in the workspace scope; the server reads it as `SecretAccessPolicy.GeminiApiKeyName`. */
-export const GEMINI_KEY_NAME = 'gemini-api-key';
-export const GEMINI_SETTINGS_HREF = '#/workspace/settings/gemini';
 
 export type GeminiKeyResult = 'ok' | 'refused' | 'quota' | 'unreachable';
 /** `unknown` until the server answered; `unreadable` is stored, but its store cannot open it. */

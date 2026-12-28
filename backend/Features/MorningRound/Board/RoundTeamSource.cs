@@ -9,20 +9,30 @@ namespace AgentStudio.MorningRound;
 internal sealed class RoundTeamSource(DecisionBriefList decisions, TaskScannerService scanner, GoalService goals,
     GoalStateService goalStates, TeamMemberActivationStore activations)
 {
-    /// <summary>The questions of the round page: those of the project and those of the whole workspace.</summary>
+    /// <summary>The questions of the round page.</summary>
     internal async Task<QuestionFacts> Questions(ProjectRecord project, AccessViewer viewer)
     {
         var waiting = await decisions.ReadFor(viewer, CancellationToken.None)
             ?? throw new RoundNotMeasuredException("The board is still being loaded after a start.");
-        return new([.. waiting.Items.Where(item => item.Group == DecisionBriefGroups.Questions
-                && (string.IsNullOrEmpty(item.Project) || item.Project == project.Id)).Select(item => new WaitingQuestion(
-                    item.CardKey ?? (item.SubjectKind == "record" ? item.SubjectKey : "Question"), item.Title, Utc(item.WaitingSince),
-                    Due(item, project)))], waiting.Unread);
+        return new([.. waiting.Items.Where(item => IsRoundQuestion(item, project.Id, project.WorkspaceId))
+            .Select(item => new WaitingQuestion(Label(item), item.Title, Utc(item.WaitingSince), Due(item, project)))], waiting.Unread);
     }
 
-    /// <summary>Only the decision of a card has a due time.</summary>
+    /// <summary>
+    /// The rule of <c>isRoundQuestion</c> on the page: the questions of the project and those of the whole
+    /// workspace. A team member asks for its own workspace only.
+    /// </summary>
+    internal static bool IsRoundQuestion(DecisionBriefItem item, string projectId, string workspaceId)
+        => item.Group == DecisionBriefGroups.Questions && (string.IsNullOrEmpty(item.Project)
+            ? item.Member is null || item.Member.WorkspaceId == workspaceId : item.Project == projectId);
+
+    internal static string Label(DecisionBriefItem item)
+        => item.CardKey ?? (item.SubjectKind == "record" ? item.SubjectKey : item.Member?.Name ?? "Question");
+
+    /// <summary>The decision of a card and the request of a team member have a due time.</summary>
     private DateTime? Due(DecisionBriefItem item, ProjectRecord project)
-        => item.SubjectKind == "card" && item.CardKey is { } key
+        => item.Member is not null ? item.DueAt
+            : item.SubjectKind == "card" && item.CardKey is { } key
             && scanner.FindJob(key, project.StorageLocation)?.Decision?.DueDate is { } due ? Utc(due) : null;
 
     internal GoalFacts Goals(string projectName)
