@@ -619,6 +619,10 @@ The top 25 tests are 15 to 16 % of the summed time.</p>
   <strong>AGT-3050 · Frontend prebuilt test stack</strong>
   <span>Delivered an isolated prebuilt Playwright stack, mocked browser pilot, lean review Vitest runner and isolated release coverage gate; rebased focused checks passed, while the bounded four-worker full-suite attempt exposed seven failures and leaves the full baseline open.</span>
 </li>
+<li data-implementation-entry="" data-task-key="AGT-5523" data-delivered-at="2026-12-28" data-slice="One workspace checksum per post-merge command">
+  <strong>AGT-5523 · One workspace checksum per post-merge command</strong>
+  <span>Delivered: after a serial post-merge command that passed, the runner calculates the checksum of its work folder once and keeps it in memory for the step checkpoint. A new command, a retry, another runner write, a given-up checksum or a restart calculates it again. Focused recovery tests cover these cases, and the before and after measurements are in the AGT-5523 results.</span>
+</li>
 <!-- agent-studio:implementation-log:end -->
   </ol>
 </section>
