@@ -1,8 +1,8 @@
 @use '../../../../../../styles/mixins' as m;
-@use '../round-shared' as round;
+@use '../../../../../../styles/large-buttons' as large;
 
 @include m.action-buttons;
-@include round.large-buttons;
+@include large.large-buttons;
 
 :host { display: block; }
 

@@ -1,0 +1,14 @@
+<main>
+  @if (open()) {
+    <app-round-player project="Fixture Project" [names]="names" />
+    <hr />
+    <app-member-player project="Fixture Project" instanceId="TMI-4" name="Jordan" />
+  }
+  <hr />
+  <ul>
+    @for (person of people; track person[0]) {
+      <li>{{ person[1] }} <progress max="1" [attr.data-testid]="'progress-' + person[0]" [value]="progress().get(person[0]) ?? 0" [attr.aria-label]="'Progress of ' + person[1]"></progress></li>
+    }
+  </ul>
+  <button type="button" data-testid="close-page" (click)="open.set(!open())">{{ open() ? 'Close the page' : 'Open the page' }}</button>
+</main>

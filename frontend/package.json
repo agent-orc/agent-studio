@@ -18,6 +18,8 @@
     "mockup:usage": "ng serve usage-chips-mockup --port 4034 --host 127.0.0.1",
     "build:mockup:usage": "ng build usage-chips-mockup",
     "mockup:report-widgets": "ng serve report-widgets-mockup --port 4035 --host 127.0.0.1",
+    "mockup:round": "ng serve round-player-mockup --port 4036 --host 127.0.0.1",
+    "build:mockup:round": "ng build round-player-mockup",
     "test": "ng test",
     "test:ci": "node scripts/run-unit-tests.mjs",
     "test:release": "ng test frontend --configuration release --watch=false --progress=false --coverage",
