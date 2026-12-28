@@ -238,6 +238,8 @@ export interface OrchestratorChatTurn {
   memberHandle?: string | null;
   memberName?: string | null;
   memberRole?: string | null;
+  /** The picture the member has now (AGT-5549); absent without one. */
+  memberPortraitUrl?: string | null;
   /** Why the member was selected, as a {@link ChatRecipientResponse} reason. */
   recipientReason?: string | null;
   /** The position a member's answer takes (AGT-5103). */
@@ -345,6 +347,8 @@ export interface ChatRecipientMember {
   role: string;
   /** AGT-5166: the route a chat with this member runs on unless the conversation is switched. */
   chatModel?: ChatModelRoute | null;
+  /** The member's picture from the team file (AGT-5549); absent without one. */
+  portraitUrl?: string | null;
 }
 
 /**

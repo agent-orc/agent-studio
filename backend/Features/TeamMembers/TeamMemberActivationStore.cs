@@ -130,6 +130,10 @@ public sealed record TeamMemberActivationV1(
 
     public IReadOnlyList<string> PreviousHandles { get; init; } = [];
 
+    /// <summary>The look the team file sets, attached to a response only; the stored record never has it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberPresentationView? Presentation { get; init; }
+
     internal bool OwnsRecord(string teamMemberId, string? instanceId)
         => InstanceId is not null && instanceId is not null ? InstanceId == instanceId : TeamMemberId == teamMemberId;
 }

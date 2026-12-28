@@ -3,8 +3,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { goalHref, teamHref } from '../../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
 import type { RoundProject } from '../../models/round-project';
-import { portraitOf } from '../../models/round-role';
-import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
+import { lineOf, notStaffed, portraitOf, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { inSentence } from '../../models/round-text';
 
 /** The page of one role: who holds it, the figure with what stands behind it, the goals and the latest report. */
@@ -34,7 +33,8 @@ export class RoundMemberComponent {
     return member && ready(member.goals);
   });
   protected readonly inSentence = inSentence;
-  protected readonly portrait = computed(() => portraitOf(this.seat().role));
+  protected readonly portrait = computed(() => portraitOf(this.seat()));
+  protected readonly line = computed(() => lineOf(this.seat()));
   protected readonly nextLabel = computed(() => {
     const next = this.next();
     return next && seatLabel(next.seat);

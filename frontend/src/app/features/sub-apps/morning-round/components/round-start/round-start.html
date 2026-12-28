@@ -16,7 +16,7 @@
     <li>
       <a class="figure" [attr.data-testid]="'morning-round-figure-' + stop.seat.role.figure" [href]="stop.href" [attr.aria-label]="figureLabel(stop.seat)"
          [attr.aria-busy]="stop.seat.figure.state === 'loading'">
-        <img class="figure__face" [class.absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat.role)" alt="" width="28" height="28" />
+        <img class="figure__face" [class.absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat)" alt="" width="28" height="28" />
         <span class="figure__label">{{ stop.seat.role.figureLabel }}</span>
         @if (ready(stop.seat.figure); as figure) {
           <span class="figure__value" [class.figure__value--words]="figure.value.length > 6">{{ figure.value }}@if (figure.unit) {<small> {{ figure.unit }}</small>}</span>
@@ -48,7 +48,7 @@
             <span class="person__quiet">{{ notStaffed(stop.seat) ? 'Nobody holds this role here' : stop.seat.member.state === 'failed' ? 'The team could not be read' : 'Loading the team' }}</span>
           }
         </span>
-        <img class="person__face" [class.absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat.role)" alt="" width="184" height="184" />
+        <img class="person__face" [class.absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat)" alt="" width="184" height="184" />
         <span class="person__who">
           @if (notStaffed(stop.seat)) { <span class="person__name">Not staffed</span> }
           @else if (ready(stop.seat.member); as member) { <span class="person__name">{{ member.name }}</span> }

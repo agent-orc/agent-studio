@@ -53,7 +53,7 @@ export class MorningRoundService {
     stream: () => this.tasks.getRegistryWorkspaces().pipe(map(workspaces => roundProjects(list(workspaces), readStoredWorkspaceScope()))),
   });
   private readonly instances = this.read(project =>
-    this.http.get<RoundInstance[]>(`${this.team(project)}/instances`).pipe(map(list)));
+    this.http.get<RoundInstance[]>(`${this.team(project)}/instances`, { params: { projectId: project.id } }).pipe(map(list)));
   private readonly reports = this.read(project =>
     this.http.get<RoundReportRecord[]>(`${this.team(project)}/reports`).pipe(map(list)));
   private readonly goals = this.read(project =>
@@ -107,6 +107,7 @@ export class MorningRoundService {
     const instance = memberOf(role, project, instances);
     return instance && {
       id: instance.instanceId ?? instance.teamMemberId, name: nameOf(instance, role),
+      line: instance.presentation?.line ?? null, portraitUrl: instance.presentation?.portraitUrl ?? null,
       report: partOf(this.reports, reports => latestReport(instance, reports, this.now())),
       goals: partOf(this.goals, goals => goalsOf(instance, goals)),
     };

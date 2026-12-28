@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
+import { mockPortraits } from '../helpers/member-portraits';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { setTheme } from '../helpers/theme';
 import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
@@ -170,4 +171,46 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: resolve(results, `member-chat-model-reset-phone-${theme}.png`) });
     expect(errors).toEqual([]);
   });
+}
+
+/** AGT-5549: the picture of the team file stands beside the member's answers and in the recipient chip. */
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`shows the member's picture, and the monogram without one, at ${width} px in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await install(page, []);
+      const portraits = await mockPortraits(page, 'ws-default');
+      const quinn = { ...QUINN, portraitUrl: portraits.first };
+      const answer = (id: string, ts: string, name: string, text: string, memberPortraitUrl?: string) => ({
+        id, ts, role: 'orchestrator', text, memberInstanceId: `member-${name.toLowerCase()}`,
+        memberHandle: `@${name.toLowerCase()}`, memberName: name, memberRole: 'Quality lead', memberPortraitUrl,
+      });
+      await page.route(/\/api\/runner\/[^?]+\/orchestrator-chat(?:\?.*)?$/, route => route.fulfill({ json: { project: PROJECT, turns: [
+        { id: 'u1', ts: '2026-12-19T10:00:00Z', role: 'user', text: 'Can we ship today?' },
+        answer('a1', '2026-12-19T10:00:10Z', 'Quinn', 'Not yet. The sign-in has no test, and the proof is missing on the card.', portraits.first),
+        { id: 'u2', ts: '2026-12-19T10:01:00Z', role: 'user', text: 'What do you say, Rhea?' },
+        answer('a2', '2026-12-19T10:01:10Z', 'Rhea', 'The hosts are ready. I would wait for the test as well.'),
+      ] } }));
+      await page.route(/\/api\/runner\/[^?]+\/orchestrator-chat\/recipient$/, route =>
+        route.fulfill({ json: { recipient: quinn, reason: 'coverage', candidates: [quinn], unavailable: [] } }));
+
+      await page.goto('/', { waitUntil: 'domcontentloaded' });
+      await setTheme(page, theme);
+      const sheet = page.getByTestId('orch-side-sheet');
+      if (!(await sheet.isVisible())) await page.getByTestId('orch-side-sheet-toggle').click();
+      await expect(sheet).toBeVisible();
+      const avatars = sheet.locator('.msg__participant-avatar');
+      await expect(avatars).toHaveCount(2);
+      await expect(avatars.first().locator('img')).toHaveAttribute('src', portraits.first);
+      await expect(avatars.nth(1).locator('img')).toHaveCount(0);
+      await expect(avatars.nth(1)).toContainText('RH');
+      await expect(sheet.locator('.recipient-chip img')).toHaveAttribute('src', portraits.first);
+      const results = process.env.JOB_RESULTS_DIR ?? test.info().outputDir;
+      mkdirSync(results, { recursive: true });
+      await (width === 390 ? page : sheet).screenshot({ path: resolve(results, `member-chat-look-${width}-${theme}.png`) });
+      expect(errors).toEqual([]);
+    });
+  }
 }

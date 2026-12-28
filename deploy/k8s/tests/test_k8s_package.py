@@ -62,6 +62,7 @@ API_SETTINGS_NOT_CARRIED = {
     "Preview__BaseDomain": "the cluster package has no configured preview host",
     "Preview__HostId": "the cluster package has no configured preview host",
     "StudioData__Remote": "empty by default; an installation sets it in its overlay",
+    "TeamPresentation__Write": "off by default; an installation turns it on in its overlay",
     "ServingGeneration__Requested": "empty by default; an installation sets it in its overlay",
     "QUALITY_DOMAIN": "quality-studio is left out of the cluster (runbook)",
     "RemoteGate__SshHost": "the cluster has no gate host binding yet (runbook, api-runtime-compatibility)",

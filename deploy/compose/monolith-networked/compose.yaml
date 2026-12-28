@@ -70,6 +70,7 @@ services:
       HostedGit__BaseUrl: ${STUDIO_HOSTED_GIT_BASE_URL:-https://${STUDIO_DOMAIN}}
       HostedGit__KeyFile: /data/workspace/.security/hosted-git.key
       StudioData__Remote: ${STUDIO_DATA_GIT_REMOTE:-}
+      TeamPresentation__Write: ${STUDIO_TEAM_PRESENTATION_WRITE:-false}
       ServingGeneration__Requested: ${STUDIO_SERVING_GENERATION:-}
       HOME: /data/home
       Security__Profile: networked

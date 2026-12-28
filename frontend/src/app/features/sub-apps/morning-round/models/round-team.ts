@@ -16,6 +16,8 @@ export interface RoundInstance {
   readonly previousHandles?: readonly string[];
   readonly place?: { readonly kind: string; readonly id: string } | null;
   readonly state: string;
+  /** Line and picture from the team file; absent without values. */
+  readonly presentation?: { readonly line?: string | null; readonly portraitUrl?: string | null } | null;
 }
 
 /** The fields read from `GET /api/workspaces/{id}/team-members/reports`. */

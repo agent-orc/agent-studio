@@ -52,13 +52,15 @@ internal sealed partial class TeamBriefReadModel
     /// <summary>The goal with its people, its steps and its last report.</summary>
     private TeamBriefGoal WithWork(TeamView view, TeamBriefGoal row, GoalView goal)
     {
-        var lead = Person(view, goal.TeamLeadInstance ?? goal.Owner, goal.OwnerName);
+        var leadHandle = goal.TeamLeadInstance ?? goal.Owner;
+        var lead = Person(view, leadHandle, goal.OwnerName);
+        var leadMember = view.Members.FirstOrDefault(member => TeamView.Answers(member, leadHandle))?.InstanceId;
         var report = journalStore.List(row.Project, goal.Key).Where(entry => entry.Kind == GoalJournalKinds.TeamLeadReport)
             .MaxBy(entry => entry.At);
         var text = view.Text.Sentence(report?.Text.Split('\n')[0], TeamBriefText.ReportLimit);
         return row with
         {
-            Lead = lead,
+            Lead = lead is null ? null : lead with { Member = leadMember },
             // An unresolved contributor has its stored id as name, which says nothing to a person.
             Contributors = goal.Contributors.Select((handle, index) => Person(view, handle,
                     goal.ContributorNames.ElementAtOrDefault(index) is { } name && name != handle ? name : null))

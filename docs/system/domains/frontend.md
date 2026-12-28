@@ -532,7 +532,9 @@ only reads.
   (`atp.studio.morning-round.project`), else the first one.
 - `models/round-role.ts` holds the six roles: order, line under the name, figure
   and portrait (`src/assets/portraits/<role>.svg`, served as
-  `assets/portraits/`, only through `<img>`).
+  `assets/portraits/`, only through `<img>`). A member whose team file sets a
+  [line or picture](../contracts/team-definition.md#look-and-voice) shows those
+  instead (`lineOf` and `portraitOf` in `models/round-seat.ts`).
 - `MorningRoundService` reads every part on its own, so one failed read shows
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
@@ -2332,6 +2334,9 @@ member that would cross a card is not drawn; it stands in the member panel. On
 a phone there are no lines and the cards take the full width. All cards have
 one size. The project stands on a card only when the members work for
 different projects; model and version stand in the member panel and the list.
+The round frame of a member (`member-picture/`, also on the tab Work) shows the
+[picture of the team file](../contracts/team-definition.md#look-and-voice), and
+the monogram without one or when it does not load.
 
 ### Tab Work (AGT-5418)
 

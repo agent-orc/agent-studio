@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { SUB_APPS } from '../../src/app/features/sub-apps/sub-app.registry';
 import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { mockPortraits } from '../helpers/member-portraits';
 
 /**
  * AGT-5496: the morning round (`#/apps/morning-round/<project>/all` and
@@ -79,7 +80,7 @@ async function mockRound(page: Page, absent: readonly string[] = []): Promise<Tr
     const path = new URL(request.url()).pathname;
     if (path.startsWith('/api/')) sent.push({ method: request.method(), path });
   });
-  await page.route('**/api/workspaces/*/team-members/instances', route => json(route, instances(absent)));
+  await page.route('**/api/workspaces/*/team-members/instances?**', route => json(route, instances(absent)));
   await page.route('**/api/workspaces/*/team-members/reports', route => json(route, reports));
   await page.route('**/api/operator/attention/brief', route => json(route, {
     counts: { questions: 3, accept: 0, stuck: 0 }, unread: 0, items: [
@@ -298,7 +299,7 @@ for (const width of [360, 768, 1024]) {
     test('the picker, a long name and a long sentence stay inside the page', async ({ page }) => {
       const traffic = await mockRound(page);
       await severalProjects(page, 'International Customer Documentation Platform');
-      await page.route('**/api/workspaces/*/team-members/instances', route => json(route,
+      await page.route('**/api/workspaces/*/team-members/instances?**', route => json(route,
         instances().map(instance => instance.name === 'Casey' ? { ...instance, name: 'Alexandria-Konstantinopel' } : instance)));
       await page.route('**/api/workspaces/*/team-members/reports', route => json(route,
         reports.map(report => ({ ...report, statusReason: `${report.statusReason} ${'More detail follows here. '.repeat(8)}`.trim() }))));
@@ -340,6 +341,43 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
             await capture(page, `${name}-end-${width}--${theme}`);
           }
         }
+        expectOnlyListedReads(traffic);
+      });
+    }
+  });
+}
+
+for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
+  test.describe(`line and picture of a member at ${width} px`, () => {
+    test.use(options);
+
+    for (const theme of ['light', 'dark'] as const) {
+      test(`come from the team file in ${theme}, and the others keep those of their role`, async ({ page }) => {
+        const traffic = await mockRound(page);
+        const portraits = await mockPortraits(page, 'ws-default');
+        const line = 'Asks for the proof first, names the source of every number, and says so to colleagues.';
+        const looks: Record<string, object> = {
+          'quality-lead': { line, portraitUrl: portraits.first }, 'cost-controller': { portraitUrl: portraits.second },
+        };
+        await page.route('**/api/workspaces/*/team-members/instances?**', route => {
+          expect(new URL(route.request().url()).searchParams.get('projectId')).toBe('PROJ-001');
+          return json(route, instances().map(instance => ({ ...instance, presentation: looks[instance.roleId] })));
+        });
+        await setTheme(page, theme);
+        await openRound(page);
+        await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
+        const face = (role: string) => page.getByTestId(`morning-round-person-${role}`).locator('img');
+        await expect(face('quality-lead')).toHaveAttribute('src', portraits.first);
+        await expect(face('cost-controller')).toHaveAttribute('src', portraits.second);
+        await expect(face('review-lead')).toHaveAttribute('src', 'assets/portraits/review-lead.svg');
+        await capture(page, `look-start-${width}--${theme}`);
+        await openRound(page, '/#/apps/morning-round/fixture-project/quality-lead');
+        await expect(page.locator('.who__line')).toHaveText(line);
+        await expect(page.locator('.who__face')).toHaveAttribute('src', portraits.first);
+        await expectNoHorizontalOverflow(page, `look ${width} px`);
+        await capture(page, `look-member-${width}--${theme}`);
+        await openRound(page, '/#/apps/morning-round/fixture-project/cost-controller');
+        await expect(page.locator('.who__line')).toHaveText('Says what is measured and what is calculated.');
         expectOnlyListedReads(traffic);
       });
     }

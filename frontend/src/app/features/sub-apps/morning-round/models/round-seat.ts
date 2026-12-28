@@ -1,5 +1,5 @@
 import type { RoundFigure } from './round-figures';
-import type { RoundRole } from './round-role';
+import { rolePortrait, type RoundRole } from './round-role';
 import type { RoundGoal, RoundReport } from './round-team';
 
 /** A part of the page that loads on its own. */
@@ -8,6 +8,9 @@ export type Part<T> = { readonly state: 'loading' | 'failed' } | { readonly stat
 export interface RoundMember {
   readonly id: string;
   readonly name: string;
+  /** Line and picture from the team file; null without one. */
+  readonly line: string | null;
+  readonly portraitUrl: string | null;
   /** Null inside a ready part: the member has not reported yet. */
   readonly report: Part<RoundReport | null>;
   readonly goals: Part<readonly RoundGoal[]>;
@@ -40,4 +43,14 @@ export function notStaffed(seat: RoundSeat): boolean {
 export function seatLabel(seat: RoundSeat): string {
   const member = ready(seat.member);
   return member ? `${member.name}, ${seat.role.title}` : notStaffed(seat) ? `${seat.role.title}, not staffed` : seat.role.title;
+}
+
+/** The picture the team file sets for the member, else the drawing of the role. Both are only shown through `<img>`. */
+export function portraitOf(seat: RoundSeat): string {
+  return ready(seat.member)?.portraitUrl ?? rolePortrait(seat.role);
+}
+
+/** The line under the name: the member's own one, else the line of the role. */
+export function lineOf(seat: RoundSeat): string {
+  return ready(seat.member)?.line ?? seat.role.line;
 }

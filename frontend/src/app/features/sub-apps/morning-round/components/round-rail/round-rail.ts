@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
-import { portraitOf } from '../../models/round-role';
-import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
+import { notStaffed, portraitOf, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 
 /** The navigation of the round: in the bar of the frame, on the phone the bar at the bottom. */
 @Component({

@@ -30,6 +30,6 @@ export const ROUND_ROLES: readonly RoundRole[] = [
 ];
 
 /** The drawn portrait of a role; it is only ever shown through `<img>`. */
-export function portraitOf(role: RoundRole): string {
+export function rolePortrait(role: RoundRole): string {
   return `assets/portraits/${role.id}.svg`;
 }

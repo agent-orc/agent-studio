@@ -1,8 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { NowTickService } from '../../../../../services/now-tick.service';
 import type { RoundProject } from '../../models/round-project';
-import { portraitOf } from '../../models/round-role';
-import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
+import { notStaffed, portraitOf, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { dayText } from '../../models/round-text';
 
 /** The first page: the figure stands above the person who answers for it. */

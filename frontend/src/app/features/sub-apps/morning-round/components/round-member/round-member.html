@@ -5,7 +5,7 @@
            [alt]="member() ? 'Drawn portrait of ' + member()!.name : ''" />
       <h2 class="who__name" data-testid="morning-round-name">{{ member()?.name ?? (absent() ? 'Not staffed' : seat().role.title) }}</h2>
       @if (member() || absent()) { <p class="who__role">{{ seat().role.title }}</p> }
-      <p class="who__line">{{ seat().role.line }}</p>
+      <p class="who__line">{{ line() }}</p>
     </div>
 
     <div class="facts">

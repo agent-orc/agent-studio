@@ -40,9 +40,9 @@ describe('MorningRoundComponent', () => {
   }
   const pending = () => http.match(() => true);
   /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
-  function answer(failing = 'none'): number {
+  function answer(failing = 'none', instances: object[] = []): number {
     const answers: readonly [string, object][] = [
-      ['/instances', []], ['/reports', []], ['/goals', { items: [] }], ['/brief', { items: [], unread: 0 }],
+      ['/instances', instances], ['/reports', []], ['/goals', { items: [] }], ['/brief', { items: [], unread: 0 }],
       ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
       ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
       ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
@@ -50,6 +50,7 @@ describe('MorningRoundComponent', () => {
     ];
     const reads = pending();
     for (const read of reads) {
+      if (read.request.url.endsWith('/instances')) expect(read.request.params.get('projectId')).toBe('P-1');
       if (read.request.url.endsWith(failing)) read.flush('', { status: 500, statusText: 'Error' });
       else read.flush(answers.find(([end]) => read.request.url.endsWith(end))![1]);
     }
@@ -130,6 +131,29 @@ describe('MorningRoundComponent', () => {
     find('morning-round-retry')!.click();
     await settle();
     expect(pending().map(read => read.request.url)).toEqual(['/api/projects/First/bugs']);
+  });
+
+  it('shows line and picture of the team file, and those of the role without values', async () => {
+    const member = (roleId: string, name: string, presentation?: object) =>
+      ({ teamMemberId: roleId, instanceId: roleId, roleId, name, state: 'active', place: { kind: 'project', id: 'P-1' }, presentation });
+    const picture = '/api/workspaces/ws/portraits/abc';
+    const images = (host: HTMLElement | null) => [...host!.querySelectorAll('img')].map(image => image.getAttribute('src'));
+    await open('#/apps/morning-round/first/quality-lead');
+    answer('none', [member('quality-lead', 'Quinn', { line: 'Asks for the proof.', portraitUrl: picture }), member('review-lead', 'Mara')]);
+    await settle();
+    const quality = find('morning-round-member-quality-lead')!;
+    expect(quality.querySelector('.who__line')!.textContent).toBe('Asks for the proof.');
+    expect(images(quality)).toEqual([picture]);
+    expect(images(find('morning-round-nav-quality-lead'))).toEqual([picture]);
+    expect(images(find('morning-round-nav-review-lead'))).toEqual(['assets/portraits/review-lead.svg']);
+
+    TestBed.inject(SubAppRouteService).open(['first', 'review-lead']);
+    await settle();
+    expect(find('morning-round-member-review-lead')!.querySelector('.who__line')!.textContent).toBe('Measures waiting time.');
+    expect(images(find('morning-round-member-review-lead'))).toEqual(['assets/portraits/review-lead.svg']);
+    TestBed.inject(SubAppRouteService).open(['first', 'all']);
+    await settle();
+    expect(images(find('morning-round-person-quality-lead'))).toEqual([picture]);
   });
 
   it('reads again when the person returns after a while', async () => {

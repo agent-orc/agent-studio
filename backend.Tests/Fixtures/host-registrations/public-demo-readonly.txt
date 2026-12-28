@@ -779,6 +779,7 @@ AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMember
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesMigrationValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamDefinitionValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamPortraitValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamTemplateValidator
 AgentStudio.StudioData.StudioDataRepository | Singleton | AgentStudio.StudioData.StudioDataRepository
 AgentStudio.StudioData.StudioProjectData | Singleton | factory -> AgentStudio.StudioData.StudioProjectData
@@ -910,6 +911,7 @@ AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamM
 AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
 AgentStudio.TeamMembers.ITeamChatDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.ITeamChatDecisionCoordinator
 AgentStudio.TeamMembers.ITeamMemberChatModels | Singleton | AgentStudio.TeamMembers.TeamMemberChatModels
+AgentStudio.TeamMembers.ITeamMemberPresentations | Singleton | AgentStudio.TeamMembers.TeamMemberPresentations
 AgentStudio.TeamMembers.InstallationAssignmentFacts | Singleton | AgentStudio.TeamMembers.InstallationAssignmentFacts
 AgentStudio.TeamMembers.InstallationAssignmentModel | Singleton | AgentStudio.TeamMembers.InstallationAssignmentModel
 AgentStudio.TeamMembers.InstallationAssignments | Singleton | AgentStudio.TeamMembers.InstallationAssignments

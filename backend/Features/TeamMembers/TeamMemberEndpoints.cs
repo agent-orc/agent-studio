@@ -241,13 +241,15 @@ public static class TeamMemberEndpoints
                         StatusCodes.Status422UnprocessableEntity);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
-        teamMembers.MapGet("", (string id, AccessSecurityStore security, TeamMemberActivationStore store) =>
+        teamMembers.MapGet("", (string id, AccessSecurityStore security, TeamMemberActivationStore store,
+            ITeamMemberPresentations presentations) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var team = store.List(id);
                 var grants = security.TeamGrants(team.WorkspaceId, TeamGrantReview.ServingMembers(team.Instances));
                 return Results.Ok(team with
                 {
+                    Instances = TeamMemberPresentations.Attach(presentations, team.WorkspaceId, team.Instances),
                     PermissionEndsAtUtc = grants.EndsAtUtc, PermissionDuration = grants.Duration,
                     PermissionUntilEnded = grants.UntilEnded, PausedPermissions = grants.Paused,
                 });
@@ -473,13 +475,16 @@ public static class TeamMemberEndpoints
             return owner;
         }
 
-        group.MapGet("", (string? q, HttpContext context, AccessSecurityStore security, TeamMemberActivationStore store) =>
+        group.MapGet("", (string? q, string? projectId, HttpContext context, AccessSecurityStore security,
+            TeamMemberActivationStore store, ITeamMemberPresentations presentations) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 if (installation) Owner(context, security);
                 var instances = store.Instances(Team(context));
-                return Results.Ok(string.IsNullOrWhiteSpace(q) ? instances
-                    : instances.Where(member => TeamMemberActivationStore.MatchesName(member, q.Trim())).ToArray());
+                if (!string.IsNullOrWhiteSpace(q))
+                    instances = instances.Where(member => TeamMemberActivationStore.MatchesName(member, q.Trim())).ToArray();
+                return Results.Ok(installation ? instances : TeamMemberPresentations.Attach(presentations, Team(context), instances,
+                    string.IsNullOrWhiteSpace(projectId) ? null : projectId));
             })).RequirePermission(installation ? IamPermissions.WorkspaceAdminister : IamPermissions.WorkspaceRead);
 
         group.MapGet("/{instanceId}", (string instanceId, HttpContext context, AccessSecurityStore security,
