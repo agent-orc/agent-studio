@@ -1668,7 +1668,7 @@ export class App implements OnInit, OnDestroy {
       next: (entries) => {
         this.watchPaths.set(entries);
         this.watchPathsLoaded.set(true);
-        if (entries.length > 0) this.createJobForm.newWatchPath = entries[0].path;
+        if (entries.length > 0 && !this.createJobForm.visible()) this.createJobForm.newWatchPath = entries[0].path;
 
         // Purge stale project names that survived a registry rename / delete in
         // localStorage (board filter) and persisted tabs.

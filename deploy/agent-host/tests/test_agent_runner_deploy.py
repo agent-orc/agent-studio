@@ -781,7 +781,8 @@ class ClosedHostTests(ReleaseFixture):
         ], self.log.read_text().splitlines())
 
     def promote_closed(self, source):
-        return self.run_helper(f'''install() {{ mkdir -p "${{@: -1}}"; }}
+        return self.run_helper(f'''install() {{ mkdir -p "${{@: -1}}"; echo "install $*" >>"{self.log}"; }}
+            chown() {{ echo "chown $* $(stat -c %a "$incoming_root/agent-host")" >>"{self.log}"; }}
             promote_release_after_review_drain() {{
               echo "$closed_host $incoming_root"; stat -c '%a %n' "$incoming_root/agent-host"
             }}
@@ -801,6 +802,9 @@ class ClosedHostTests(ReleaseFixture):
         upload = self.root / "deploy/closed-host-upload"
         self.assertEqual((0, f"1 {upload}\n755 {upload}/agent-host\n"), (run.returncode, run.stdout), run.stderr)
         self.assertEqual(("other", False), (operator.read_text(), leftover.exists()))
+        # Root writes nothing more once the agent can place a symbolic link in the directory.
+        self.assertEqual([f"install -d -o root -g root -m 0700 {upload}", f"chown agent:agent {upload} 755"],
+                         self.log.read_text().splitlines())
         for source in (self.current, "relative", self.root / "absent"):
             refused = self.promote_closed(source)
             self.assertNotEqual(0, refused.returncode)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using AgentStudio.Git;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 
@@ -61,11 +62,30 @@ public static class NetworkedRepositoryCheckout
         if (string.IsNullOrWhiteSpace(project.RepositoryPath)
             || string.IsNullOrWhiteSpace(project.StorageLocation)) return;
         var managed = TryManagedPath(project.StorageLocation, project.Id);
-        if (managed is not null
-            && string.Equals(project.RepositoryPath, managed, StringComparison.Ordinal)
-            && Directory.Exists(managed))
-            Directory.Delete(managed, recursive: true);
+        if (managed is not null && IsManaged(managed, project.RepositoryPath) && Directory.Exists(project.RepositoryPath))
+            Directory.Delete(project.RepositoryPath, recursive: true);
     }
+
+    /// <summary>Removes the clone of a registration that was refused after the copy.</summary>
+    internal static void Discard(string checkout) => Directory.Delete(checkout, recursive: true);
+
+    /// <summary>
+    /// Where Studio puts a new copy: <paramref name="managed"/>, or the first free
+    /// numbered folder next to it. A folder that is already there is never touched.
+    /// </summary>
+    internal static string FreePath(string managed)
+    {
+        var candidate = managed;
+        for (var number = 2; Directory.Exists(candidate) || File.Exists(candidate); number++)
+            candidate = $"{managed}-{number.ToString(CultureInfo.InvariantCulture)}";
+        return candidate;
+    }
+
+    /// <summary>True for <paramref name="managed"/> and the folders <see cref="FreePath"/> picks next to it.</summary>
+    private static bool IsManaged(string managed, string path)
+        => string.Equals(path, managed, StringComparison.Ordinal)
+            || path.StartsWith(managed + "-", StringComparison.Ordinal)
+                && path[(managed.Length + 1)..] is { Length: > 0 } number && number.All(char.IsAsciiDigit);
 
     internal static string ManagedPath(string storagePath, string projectId)
         => TryManagedPath(storagePath, projectId)

@@ -709,6 +709,46 @@ public sealed class ProjectBasicsEndpointsTests
     }
 
     [Fact]
+    public async Task An_existing_path_survives_a_save_of_the_basics_and_the_api_still_accepts_one()
+    {
+        var taskRepository = TempPath("project-path-store");
+        var checkout = TempPath("project-path-repo");
+        var moved = TempPath("project-path-moved");
+        Directory.CreateDirectory(taskRepository);
+        Directory.CreateDirectory(Path.Combine(checkout, ".git"));
+        Directory.CreateDirectory(Path.Combine(checkout, "src"));
+        Directory.CreateDirectory(Path.Combine(moved, ".git"));
+        try
+        {
+            await using var factory = BuildFactory(taskRepository);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            using var createdResponse = await client.PostAsJsonAsync("/api/projects", new
+            {
+                displayName = "Own checkout", shortCode = "OWN", workspaceId = DefaultWorkspace.Id,
+                repositoryPath = checkout, repositorySubfolder = "src",
+            });
+            Assert.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
+            var created = (await createdResponse.Content.ReadFromJsonAsync<ProjectSummary>())!;
+            Assert.Equal((checkout, Path.Combine(checkout, "src"), "src"),
+                (created.RepositoryPath, created.RootPath, created.RepositorySubfolder));
+
+            // What the settings page sends: no path of any kind.
+            using var basics = await client.PutAsJsonAsync($"/api/projects/{created.Id}",
+                new { displayName = "Renamed", shortCode = "REN", workspaceId = DefaultWorkspace.Id, color = "#123456" });
+            var saved = (await basics.Content.ReadFromJsonAsync<ProjectSummary>())!;
+            Assert.Equal((checkout, Path.Combine(checkout, "src")), (saved.RepositoryPath, saved.RootPath));
+
+            using var byApi = await client.PutAsJsonAsync($"/api/projects/{created.Id}", new { repositoryPath = moved, rootPath = moved });
+            Assert.Equal(moved, (await byApi.Content.ReadFromJsonAsync<ProjectSummary>())!.RepositoryPath);
+        }
+        finally
+        {
+            foreach (var path in new[] { taskRepository, checkout, moved }) DeleteBestEffort(path);
+        }
+    }
+
+    [Fact]
     public async Task PutProject_RejectsCollisionsAndInvalidLaterFields_WithoutPartialPersistence()
     {
         var taskRepository = TempPath("project-basics-atomic");
@@ -1020,10 +1060,16 @@ public sealed class ProjectBasicsEndpointsTests
                 displayName = "Create Must Roll Back",
                 shortCode = "CMR",
                 workspaceId = DefaultWorkspace.Id,
+                integrationBranch = "develop",
             });
 
             Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
             Assert.False(Directory.Exists(Path.Combine(taskRepository, "projects", "PROJ-001")));
+            // Both settings are stored by name: a later project of this name must not inherit them.
+            Assert.True(string.IsNullOrEmpty(factory.Services.GetRequiredService<ProjectSettingsService>()
+                .Get("Create Must Roll Back").IntegrationBranch));
+            Assert.Equal("off", factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>()
+                .ReadSettings("Create Must Roll Back").QuickChanges);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
             Assert.Empty(new ProjectRegistry(
                 BuildConfiguration(taskRepository), NullLogger<ProjectRegistry>.Instance).List());

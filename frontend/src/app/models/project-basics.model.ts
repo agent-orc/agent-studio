@@ -15,8 +15,10 @@ export interface ProjectBasicsValue {
   displayName: string;
   shortCode: string;
   color: string;
+  /** An existing folder on this computer; only the create dialog of the local profile offers it. */
   repositoryPath: string;
-  rootPath: string;
+  /** Folder inside the repository where the CLI starts. */
+  subfolder: string;
   repositoryUrl: string;
   agentOverrideEnabled: boolean;
   cliDefault: CliType;
@@ -28,7 +30,7 @@ export type ProjectBasicsField =
   | 'displayName'
   | 'shortCode'
   | 'repositoryPath'
-  | 'rootPath'
+  | 'subfolder'
   | 'repositoryUrl';
 
 export type ProjectBasicsValidationErrors = Partial<Record<ProjectBasicsField, string>>;
@@ -98,9 +100,8 @@ export function validateProjectBasics(
     errors.repositoryPath = 'Enter an absolute local Windows or POSIX path. Network paths are not supported.';
   }
 
-  const rootPath = value.rootPath.trim();
-  if (rootPath && !isAbsoluteLocalPath(rootPath)) {
-    errors.rootPath = 'Enter an absolute local Windows or POSIX path. Network paths are not supported.';
+  if (!isRepositorySubfolder(value.subfolder.trim())) {
+    errors.subfolder = 'Enter a folder inside the repository, for example apps/web.';
   }
 
   const repositoryUrl = value.repositoryUrl.trim();
@@ -122,8 +123,10 @@ export function projectRepositoryUrl(project: RegistryProjectSummary): string {
   return project.urls.find((url) => url.id === 'repo')?.url ?? '';
 }
 
-export function effectiveProjectRootPath(rootPath: string, repositoryPath: string): string {
-  return rootPath.trim() || repositoryPath.trim();
+/** Mirrors the backend rule: relative, inside the repository, and not Git's own folder. */
+function isRepositorySubfolder(value: string): boolean {
+  return !/^[\\/]|:/.test(value)
+    && !value.split(/[\\/]/).some((segment) => segment === '..' || segment.toLowerCase() === '.git');
 }
 
 function isAbsoluteLocalPath(value: string): boolean {

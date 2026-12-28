@@ -51,6 +51,7 @@ describe('ExecutionAssignmentCardComponent', () => {
       id: 'agent-runner-01', role: 'remote', serviceRole: 'coding', status: 'online',
     } as RemoteHost]);
 
+    fixture.componentRef.setInput('nextStep', 'Verify commands');
     fixture.componentInstance.assign('agent-runner-01');
     const request = http.expectOne('/api/projects/Agent%20Studio/execution-runner');
     expect(request.request.method).toBe('PUT');
@@ -60,7 +61,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     expect(fixture.componentInstance.selectedHostId()).toBe('agent-runner-01');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="project-execution-save-confirmation"]')?.textContent)
-      .toContain('Execution location saved.');
+      .toBe('Execution location saved. Next step: Verify commands.');
     flushRunnerInfrastructureFailures(http);
     http.verify();
   });

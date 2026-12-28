@@ -166,7 +166,7 @@ internal sealed class GateHostMemory(
 
                 var exclusive = resources is null || measuredClamped;
                 var needed = IsReplay || exclusive ? Capacity
-                    : (int)Math.Clamp(1 + (estimate - 1) / _unit, 1, Capacity);
+                    : UnitsFor(estimate);
                 // Exclusive stages wait for every lease, with the same minimum
                 // live-headroom check as an exclusive legacy stage.
                 if (HasLiveHeadroom(exclusive ? Math.Min(_unit, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
@@ -202,6 +202,8 @@ internal sealed class GateHostMemory(
                                     measuredClamped ? "measured-clamped" : sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
                                         : resources is null ? "exclusive-legacy" : "declared");
                             }
+                            // Without the units of the warm copy this stage could start now.
+                            if (memoryLeases.Count + UnitsFor(QuickWarmCopy.ReservedBytes) >= needed) AskWarmCopyToStop();
                         }
                     }
                     finally
@@ -213,9 +215,33 @@ internal sealed class GateHostMemory(
                         }
                     }
                 }
+                else AskWarmCopyToStop();
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
         }
+    }
+
+    private int UnitsFor(long bytes) => (int)Math.Clamp(1 + (bytes - 1) / _unit, 1, Capacity);
+
+    // AGT-5573: the warm copy holds its reservation between gate runs, so a waiting
+    // stage says when the copy is in its way. A gate always goes before the copy.
+    private const string WarmCopyRuns = "runs";
+    private const string WarmCopyMustStop = "stop";
+    private string WarmCopyPath => lockPrefix + ".quick-warm";
+
+    internal void AnnounceWarmCopy() => File.WriteAllText(WarmCopyPath, WarmCopyRuns);
+
+    internal void WithdrawWarmCopy() => File.Delete(WarmCopyPath);
+
+    /// <summary>A stage waits for the memory of the warm copy, or the host uses more than admission allows.</summary>
+    internal bool WarmCopyIsInTheWay => ReadLines(WarmCopyPath) is [WarmCopyMustStop] || !HasLiveHeadroom(0);
+
+    private void AskWarmCopyToStop()
+    {
+        if (!File.Exists(WarmCopyPath)) return;
+        try { File.WriteAllText(WarmCopyPath, WarmCopyMustStop); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { SilentCatch.Note(ex, "GateHostMemory: could not ask the warm copy to stop"); }
     }
 
     private static string Digest(params string[] fields)

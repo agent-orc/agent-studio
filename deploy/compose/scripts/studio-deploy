@@ -1773,10 +1773,10 @@ class Installation:
         self.reserve_way_back()
         self.require_hosts_follow()
         self.check_before()
+        self.host_release = self.release_for_hosts()
         if self.prepared:
             # The checks can take minutes, and the Owner may have set the hold meanwhile.
             self.require_start()
-        self.host_release = self.release_for_hosts()
         # No host can open between the last look and the marker.
         with self.host_lock():
             self.require_hosts_follow(close=True)
@@ -2859,6 +2859,10 @@ class ReviewContainer:
         return self.inspect("{{.State.Health.Status}}") == "healthy"
 
     def processes(self):
+        # A connection that ended between stop and start leaves the container down. It then runs nothing,
+        # and docker top would fail.
+        if self.inspect("{{.State.Status}}") not in ("running", "paused"):
+            return []
         lines = self.driver.review_repeat("docker", "top", self.container, "-eo", "pid,etimes,args").splitlines()[1:]
         return [(int(pid), int(seconds), argv) for pid, seconds, argv in (line.split(None, 2) for line in lines)]
 
@@ -3137,6 +3141,10 @@ class Hosts(Installation):
                 heed_signals()
             self.publish_reader(host)
             self.prove(host)
+        except Unreachable:
+            # The other hosts still have their turn, and a stop signal must end it.
+            heed_signals()
+            raise
         except Abort:
             raise
         except ERRORS as error:
@@ -3164,10 +3172,8 @@ class Hosts(Installation):
                 raise HostsPaused("a server switch is not finished")
             self.tell("The hosts wait for the end of a server switch")
             time.sleep(HOST_POLL)
-        try:
-            self.require_no_hold()
-        except Refusal as error:
-            raise HostsPaused(str(error)) from error
+        if self.hold.exists():
+            raise HostsPaused(f"the hold is set: {self.hold}. Find the cause, then remove this file")
         if self.part_commit(self.stack, "api") != self.commit:
             raise HostsPaused(f"another version than {self.commit[:9]} is live now. Its hosts follow in their own attempt")
 

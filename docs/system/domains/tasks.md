@@ -1277,12 +1277,13 @@ schedules it, its outcome is kept in `results/history/legacy-git.json`, and the
 Project onboarding is one product workflow, not a configurable project-source
 catalogue. The onboarding UI has no source-type selector and Workspace Settings
 has no Project Sources administration page. A repository URL records the
-project's repository location; it does not promise a managed clone or a cloud
-workspace workflow.
+project's repository location, and Studio makes its own copy of it on the
+Studio server; it does not promise a cloud workspace workflow.
 
 `POST /api/projects` is the product onboarding mutation. It accepts project
-identity plus optional `repositoryPath`, `repositoryUrl`, and
-`executionRunner`, creates the central
+identity plus optional `repositoryUrl`, `integrationBranch`,
+`repositorySubfolder`, `repositoryPath`, `rootPath` and `executionRunner`,
+creates the central
 `<TaskRepository>/projects/PROJ-NNN/tasks/` store, and activates registry-backed
 scanning and watching without editing `WatchPaths` or restarting the backend.
 The repository URL is stored as the well-known `repo` project URL. New projects
@@ -1298,8 +1299,8 @@ eligible for scanning again.
 
 The same basic values remain editable after creation in Project Settings.
 `PUT /api/projects/{PROJ-NNN}` is the canonical update mutation for display
-name, short code, workspace, colour, repository checkout, working directory,
-repository URL, default CLI/model, and execution runner. The request uses
+name, short code, workspace, colour, repository checkout, working directory or
+`repositorySubfolder`, repository URL, default CLI/model, and execution runner. The request uses
 optional patch fields plus explicit `clear*` flags for optional values. Registry
 fields are validated together before they are persisted. Registry settings saves
 serialize the registry mutation, project preflight invalidation, settings rekey
