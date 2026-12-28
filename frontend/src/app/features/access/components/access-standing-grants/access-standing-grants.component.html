@@ -37,7 +37,7 @@
               <td class="grants__reason">{{ grant.reason }}</td>
               <td class="access-actions">
                 @if (grant.state === 'active') {
-                  <button type="button" class="access-quiet" [attr.data-testid]="'access-grant-renew-' + grant.id" [disabled]="grantsService.busy()" (click)="renew(grant)">Renew</button>
+                  <button type="button" class="access-quiet" [attr.data-testid]="'access-grant-renew-' + grant.id" [disabled]="grantsService.busy()" (click)="renewing.set(grant)">Renew</button>
                   <button type="button" class="access-quiet" [attr.data-testid]="'access-grant-revoke-' + grant.id" [disabled]="grantsService.busy()" (click)="revoke(grant)">Revoke</button>
                 }
               </td>
@@ -46,6 +46,14 @@
         </tbody>
       </table>
     </div>
+    @if (renewPurpose(); as purpose) {
+      <section aria-label="Renew standing grant" data-testid="access-grant-renewal">
+        <app-owner-step-up [purpose]="purpose" [disabled]="grantsService.busy()" codeLabel="Verify and renew" acceptedText="Verified. Renewing the grant…"
+          inputTestId="access-grant-renew-code" (verified)="renew()">
+          <button type="button" class="access-secondary" [disabled]="grantsService.busy()" (click)="renewing.set(null)">Cancel</button>
+        </app-owner-step-up>
+      </section>
+    }
   } @else {
     <p class="access-hint" data-testid="access-grants-empty">No standing grants. Without one, an operator agent can observe but runs no routine operation.</p>
   }
@@ -114,10 +122,11 @@
         <label class="grants__wide">Reason
           <input data-testid="access-grant-reason" placeholder="Why the operator agent needs this" [value]="reason()" (input)="reason.set($any($event.target).value)" />
         </label>
-        <app-owner-step-up [disabled]="grantsService.busy()" inputTestId="access-grant-code" />
+        <app-owner-step-up [purpose]="issuePurpose()" missingText="Complete the grant first. Your confirmation is given for exactly this grant."
+          [disabled]="grantsService.busy()" inputTestId="access-grant-code" />
         <button type="button" data-testid="access-grant-issue" [disabled]="!canIssue() || grantsService.busy()" (click)="issue()">Issue grant</button>
       </div>
-      <p class="access-hint">Issuing or renewing a grant asks for a fresh second factor. Renew uses the lifetime above.</p>
+      <p class="access-hint">Issuing or renewing a grant asks for a fresh second factor of its own. Renew uses the lifetime above.</p>
     </section>
   }
 </div>

@@ -83,6 +83,12 @@ limit counts for itself: a page that already loads too much data still raises an
 item when it also becomes slow. A deploy that could not measure the page changes
 nothing.
 
+## Reader
+
+The [Performance engineer](../system/contracts/team-definition.md#performance-engineer)
+reads the last ten measured deploys, reports after every deploy and twice a
+week, and drafts cards for the slowest pages.
+
 ## Stored results
 
 Each deploy has one file in `installation/page-speed/` of the

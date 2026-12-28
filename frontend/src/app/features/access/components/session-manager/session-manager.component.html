@@ -36,10 +36,10 @@
       <button type="button" (click)="revokeOthers()" [disabled]="busy() || verifying()">Revoke all other sessions</button>
       @if (pendingRevocation()) {
         <section class="session-manager__step-up" aria-label="Verify session action" data-testid="session-step-up">
-          <p>Verify a second factor to revoke these sessions.</p>
-          <app-owner-step-up [disabled]="busy()" codeLabel="Verify and revoke"
-            (pendingChange)="verifying.set($event)" (verified)="confirmStepUp()" />
-          <button type="button" (click)="pendingRevocation.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+          <app-owner-step-up [purpose]="revocation()" [disabled]="busy()" codeLabel="Verify and revoke"
+            (pendingChange)="verifying.set($event)" (verified)="confirmStepUp()">
+            <button type="button" (click)="pendingRevocation.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+          </app-owner-step-up>
         </section>
       }
       @if (!userId()) {
@@ -51,9 +51,10 @@
           @if (pendingEnrollment()) {
             <div data-testid="enrollment-step-up">
               <p>Verify your current factor before registering a new one.</p>
-              <app-owner-step-up [disabled]="busy()" codeLabel="Verify"
-                (pendingChange)="verifying.set($event)" (verified)="confirmEnrollmentStepUp()" />
-              <button type="button" (click)="pendingEnrollment.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+              <app-owner-step-up [purpose]="enrollment()" [disabled]="busy()" codeLabel="Verify"
+                (pendingChange)="verifying.set($event)" (verified)="confirmEnrollmentStepUp()">
+                <button type="button" (click)="pendingEnrollment.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+              </app-owner-step-up>
             </div>
           }
           @if (totpSecret()) {

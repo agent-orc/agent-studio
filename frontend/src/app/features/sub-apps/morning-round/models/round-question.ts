@@ -4,11 +4,14 @@ import type { DecideItem, DecideOption, DecideQuestion } from '../../../decide';
 import { filled } from './round-page';
 import type { RoundProject } from './round-project';
 import type { RoundStoredText } from './round-record';
+import type { StepUpTarget } from '../../../../models/step-up.model';
 import { counted } from './round-text';
 
 /** What became of a chosen answer; null while it was not sent. */
 export type RoundResult =
-  | { readonly kind: 'sending' | 'sent' | 'waits' | 'changed' }
+  | { readonly kind: 'sending' | 'sent' | 'changed' }
+  /** The second factor confirms exactly this request. */
+  | { readonly kind: 'waits'; readonly target: StepUpTarget }
   | { readonly kind: 'failed'; readonly message: string };
 
 /** One question of the round with the answer the person chose on the open page. */

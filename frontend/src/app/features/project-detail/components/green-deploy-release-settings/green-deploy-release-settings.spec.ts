@@ -1,7 +1,8 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../../../../services/auth.service';
+import { sessionSecurityInterceptor } from '../../../../services/session-security.interceptor';
 import { GreenDeployReleaseSettingsComponent } from './green-deploy-release-settings';
 
 describe('GreenDeployReleaseSettingsComponent', () => {
@@ -9,7 +10,7 @@ describe('GreenDeployReleaseSettingsComponent', () => {
   const stepUp = { error: 'step-up-required', message: 'Verify a second factor.' };
 
   function setup(canEdit = true) {
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()] });
     const verify = vi.spyOn(TestBed.inject(AuthService), 'verifyStepUp').mockResolvedValue(undefined as never);
     const fixture = TestBed.createComponent(GreenDeployReleaseSettingsComponent);
     fixture.componentRef.setInput('projectName', 'Website');
@@ -54,7 +55,10 @@ describe('GreenDeployReleaseSettingsComponent', () => {
     fixture.detectChanges();
     host.querySelector<HTMLButtonElement>('app-owner-step-up button')!.click();
     await fixture.whenStable();
-    expect(verify).toHaveBeenCalledExactlyOnceWith({ code: '123456' });
+    expect(verify).toHaveBeenCalledExactlyOnceWith({ code: '123456' }, {
+      action: 'project.green-deploy-release.set', method: 'PUT', url, body: { enabled: true },
+      sentence: 'You confirm: turn on automatic release after a green deploy for Website.',
+    });
     const write = http.expectOne(request => request.method === 'PUT');
     expect(write.request.body).toEqual({ enabled: true });
     write.flush({ enabled: true, canEdit: true });

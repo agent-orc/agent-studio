@@ -122,7 +122,7 @@ export function receiptEffect(effect: NonNullable<DecisionReceipt['effect']>): s
   return laneName(effect.lane);
 }
 
-export function decisionErrorCode(value: unknown): string | undefined {
+function decisionErrorCode(value: unknown): string | undefined {
   const body = value instanceof HttpErrorResponse ? value.error : value;
   return body?.errorCode ?? body?.error;
 }

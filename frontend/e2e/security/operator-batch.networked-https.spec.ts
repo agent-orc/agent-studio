@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { addCheckoutOrigin } from '../helpers/checkout-origin';
+import { purposeOf } from '../helpers/step-up';
+import type { StepUpAction } from '../../src/app/models/step-up.model';
 import { setTheme } from '../helpers/theme';
 
 function totp(secret: string): string {
@@ -56,7 +58,13 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   const enrollment = await ok(await owner.post('/api/auth/totp/start'));
   const factors = await ok(await owner.post('/api/auth/totp/confirm', { data: { code: totp(enrollment.secret) } }));
   let recovery = 0;
-  const stepUp = async () => ok(await owner.post('/api/auth/step-up', { data: { code: factors.recoveryCodes[recovery++] } }));
+  const confirmed = async (action: StepUpAction, path: string, data: unknown, method: 'POST' | 'PUT' = 'POST') => {
+    await ok(await owner.post('/api/auth/step-up', { data: { code: factors.recoveryCodes[recovery++], purpose: purposeOf(action, path, data, method) } }));
+    return ok(await owner.fetch(path, { method, data }));
+  };
+  // A click is this class's default level; the Owner raises it, so the batch needs a second factor.
+  await confirmed('confirmation-level.change', '/api/auth/iam/operator-confirmation-levels',
+    { changes: [{ operation: 'card.accept-override', level: 'second-factor' }] }, 'PUT');
   const agent = await ok(await owner.post('/api/auth/iam/operator-agents', { data: { name: 'ops console',
     bindings: [{ role: 'operator-agent', scope: { kind: 'workspace' } }] } }));
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -70,9 +78,8 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   };
   const start = await ok(await anonymous.post('/api/auth/operator-sign-in', { data: {
     publicKey: jwk, deviceLabel: 'Batch test console', operatorAgent: agent.id, classes: ['cards.accept-override'] } }));
-  await stepUp();
-  await ok(await owner.post('/api/auth/iam/operator-sign-ins/confirm', { data: {
-    code: start.userCode, operatorAgentId: agent.id, classes: ['cards.accept-override'], lifetimeHours: 8 } }));
+  await confirmed('operator-sign-in.confirm', '/api/auth/iam/operator-sign-ins/confirm', {
+    code: start.userCode, operatorAgentId: agent.id, classes: ['cards.accept-override'], lifetimeHours: 8 });
   const issued = await ok(await anonymous.post('/api/auth/operator-sign-in/poll', { headers: { DPoP: proofFor(start.pollHandle, '/api/auth/operator-sign-in/poll') }, data: { pollHandle: start.pollHandle } }));
   const paths = await (await owner.get('/api/watch-paths')).json();
   const wp = paths[0];
@@ -174,10 +181,11 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   // Wait for the next unused authenticator timestep; the terminal confirmation used a recovery code.
   const step = Math.floor(Date.now() / 30000);
   await expect.poll(() => Math.floor(Date.now() / 30000), { timeout: 35000 }).toBeGreaterThan(step);
-  await sheet.getByLabel('Authenticator or recovery code').fill(totp(enrollment.secret));
-  await sheet.getByRole('button', { name: 'Verify code', exact: true }).click();
-  await expect(sheet.getByText('Verification completed.', { exact: true })).toBeVisible();
   await sheet.getByRole('button', { name: 'Confirm 9 items', exact: true }).click();
+  await expect(sheet.getByTestId('step-up-action')).toHaveText('You confirm: run 9 items of this batch by ops console.');
+  await page.screenshot({ path: join(results, 'round1-390-step-up--real.png'), animations: 'disabled' });
+  await sheet.getByLabel('Authenticator or recovery code').fill(totp(enrollment.secret));
+  await sheet.getByRole('button', { name: 'Verify and send', exact: true }).click();
   await expect(sheet.getByText('Batch confirmed. This batch cannot be confirmed again.')).toBeVisible({ timeout: 150_000 });
   expect(steps).toBe(1);
   for (const item of items) {

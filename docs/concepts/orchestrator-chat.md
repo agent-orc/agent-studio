@@ -1082,6 +1082,8 @@ reply with its proposals. Transcripts written before CH-7 load unchanged.
   answers the stored outcome, so approving twice creates one card. An
   approval that never finished (the backend stopped) is closed as `failed`
   after 10 minutes on the next approval, never run twice.
+  One exception is
+  [`member.presentation.set`](#own-look-and-voice-of-a-member-agt-5580).
 - `POST .../proposals/{proposalId}/reject` closes a `proposed` proposal.
 - `POST .../proposals/{proposalId}/undo` deletes the Backlog card an executed
   `card.create` made, through the same draft deletion as
@@ -1248,6 +1250,7 @@ arguments, context and run ID. The names are `card.create` in Backlog →
 `card.requeue`, `dossier.document` → `dossier.set`, `document.create` →
 `dossier.create`, `document.publish` → `dossier.publish`, `document.move` →
 `dossier.move`, `goal.set` → `goal.change`, `member.model.set` →
+`team-member.change-request`, `member.presentation.set` →
 `team-member.change-request`, `agent-rule.set` → `catalogue.change`, and
 `team.edit` → `team.edit`. A draft publish uses
 `document.publish`, including when the proposed effect is a lifecycle move.
@@ -1280,6 +1283,48 @@ carry the same payload. Owner options are only sent with the Owner's HTTP
 reply or transcript. Member answer text is streamed as completed messages
 after stripping proposal blocks. Older turns have no decision references and
 Studio turns keep the CH-7 behavior.
+
+### Own look and voice of a member (AGT-5580)
+
+With `member.presentation.set` a member proposes to change how it writes and
+presents itself. The fields and limits are those of
+[look and voice](../system/contracts/team-definition.md#look-and-voice).
+
+| Argument | Content |
+|---|---|
+| `reason` | Required, at most 500 characters: what the member noticed |
+| `line`, `habit` | Optional text |
+| `tone` | Optional, any of the six sliders |
+| `answerLength` | Optional, any of `chat`, `alert`, `round` |
+
+- **Only for itself.** The server takes the member from the turn. It refuses a
+  proposal that names a member or has any other argument, also `voice`,
+  `portrait` and `presentationStyle`, and one that changes nothing.
+- **When.** The member needs an entry for `team-member.change-request` in the
+  team file, and the installation must write look and voice
+  (`TeamPresentation:Write`). Otherwise the kind is not offered. The member
+  instructions say to propose only after the Owner asked for the same kind of
+  change at least three times.
+- **The Owner always decides**, whatever right the team file gives. The
+  proposal shows old value, new value and reason in the chat, in the open
+  decisions and on the page of the decision. Nothing is saved before Approve.
+- **Style text.** The server makes `voice` from tone and habit and shows it as
+  one of the changed values.
+- **Approve** needs the [change preview](../system/contracts/change-impact.md)
+  and publishes through the team editor on the team version of the proposal.
+  When the team file changed since, the answer is `409 team-version-changed`,
+  nothing is applied, and the decision closes with the step
+  `chat-proposal-not-applied`. The member can propose again at once.
+- **An approval the backend stopped in** can be approved again after 10
+  minutes. The version check keeps it from saving twice.
+- **One at a time.** A member has at most one open proposal, and none for 14
+  days after a rejection. Its next grounds hold the last decision and, after a
+  rejection, `noNewProposalBefore`.
+
+Outside the chat, `GET /api/decision-records/{id}/chat-proposal` returns the
+proposal with its preview request to the Owner. Approve and Reject go to the
+proposal routes above. `resolve-chat-proposal` accepts only `reject` for this
+kind, for a decision whose chat no longer has the proposal.
 
 ### Second opinions (AGT-5103)
 
@@ -1401,13 +1446,38 @@ question from the round gets the field: second opinions and lookups do not.
 **Storage.** `mark` is an optional turn field in local JSONL and in the Task
 Server's `member_turn_json`. Earlier turns load unchanged.
 
+### A question to the whole team (AGT-5551)
+
+On the start page of the morning round the Owner asks the whole team. One
+question is one turn: the chief of staff answers, and a colleague is asked only
+when the Owner taps the handover offer. No route is added.
+
+**Request.** `recipient` names the chief of staff. Without one that can answer
+it is `{ "instanceId": null }`, the Studio chat, and the page says so.
+`navigationContext.pageRef` is `apps/morning-round/<project>/all`; only this
+form asks the team. `pageExcerpt` holds one line for each member with a text in
+today's round: name, role, main sentences, mark and sources. All lines together
+stay within the 4,000 characters a turn reads.
+
+**Instructions.** Such a turn asks for at most five short sentences. A member
+also reads that it may name at most two colleagues who know more. The
+[handover block](#handover-between-team-members-agt-5102) offers the first one
+and its summary names the second, because one reply holds one offer; the first
+colleague can then offer the second. The mark is asked for as on a member's
+page. The Studio chat gets the short form only: it neither hands over nor marks.
+
+**Tap.** "Ask <name>" sends the stored offer as `handover: { turnId }` with the
+same `navigationContext`, so the colleague answers under the same instructions.
+The page shows no further offer after two colleagues.
+
 ### Lookups (AGT-5519)
 
 A lookup sends one self-contained question to one team member's chat model and
 returns a checked result. It runs beside the conversation: it reads and writes
 no transcript, so earlier turns load unchanged and the next chat turn does not
 know the lookup. The first consumer is the
-[voice conversation of the morning round](../operations/setup/voice-conversation.md) (AGT-5520).
+[voice conversation](../operations/setup/voice-conversation.md) of the morning round (AGT-5520) and of
+the phone view (AGT-5595).
 
 **Routes.** For `project:<PROJ>`, under
 `/api/runner/project:<PROJ>/orchestrator-chat`:

@@ -9,7 +9,7 @@
       @if (error(); as message) { <p role="alert">{{ message }}</p> }
       @if (awaiting(); as decision) {
         <p>{{ decision === 'approve' ? 'Approving' : 'Rejecting' }} this request needs your second factor.</p>
-        <app-owner-step-up inputTestId="approval-code" [codeLabel]="decision === 'approve' ? 'Verify and approve' : 'Verify and reject'"
+        <app-owner-step-up [purpose]="purpose()" inputTestId="approval-code" [codeLabel]="decision === 'approve' ? 'Verify and approve' : 'Verify and reject'"
           [disabled]="!service.canDecide()" (pendingChange)="verifying.set($event)" (verified)="verified()" />
         <div class="actions"><button type="button" class="btn" [disabled]="verifying()" (click)="awaiting.set(null)">Cancel</button></div>
       } @else {

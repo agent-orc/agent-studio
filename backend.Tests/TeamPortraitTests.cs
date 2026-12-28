@@ -29,6 +29,10 @@ public sealed class TeamPortraitTests
         Assert.True(validator.Matches(path));
         Assert.Null(validator.Error(path, Picture));
         Assert.False(validator.Matches("workspaces/ws-default/team/team.json"));
+        // The repository lists folders too: the portrait folder is no portrait, a folder or stray file inside it is refused.
+        Assert.False(validator.Matches("workspaces/ws-default/portraits"));
+        Assert.True(validator.Matches("workspaces/ws-default/portraits/nested"));
+        Assert.True(validator.Matches("workspaces/ws-default/portraits/nested/a.svg"));
     }
 
     /// <summary>The drawing style Pixel, as the page "Look and voice" sends it (AGT-5550).</summary>

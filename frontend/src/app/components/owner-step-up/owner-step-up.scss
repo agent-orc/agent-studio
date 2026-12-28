@@ -12,6 +12,11 @@
 label { @include m.form-field; }
 input { @include m.form-control('sm'); }
 
+.factor-action {
+  margin: 0 0 var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
 // For a page with large controls: a finger hits them, and iOS does not zoom into the input.
 :host(.touch-size) {
   label {

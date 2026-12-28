@@ -157,6 +157,8 @@ public static class TeamMemberGroundsPolicy
             ["quality-lead"] = [("review.rounds", ["review", "round"]), ("tests.gaps", ["test", "flaky"]),
                 ("review.evidence", ["evidence", "proof"])],
             ["design-lead"] = [("frontend.visual", ["ui", "visual", "screen", "style", "theme", "design"])],
+            [PerformanceEngineerRole.Id] = [(PerformanceEngineerRole.Area,
+                ["speed", "performance", "slow", "fast", "latency", "page", "frontend"])],
             ["product-manager"] = [("product.roadmap", ["roadmap", "goal"]),
                 ("dossiers.decisions", ["decision", "dossier", "concept"]), ("board.backlog", ["backlog", "outcome"])],
             ["documentation-editor"] = [("docs.drift", ["doc", "readme", "guide"]),

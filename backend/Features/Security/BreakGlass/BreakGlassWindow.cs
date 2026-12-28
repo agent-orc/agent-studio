@@ -30,7 +30,7 @@ public sealed partial class AccessSecurityStore
         {
             var next = Copy(StateLocked());
             RequireActiveOwnerLocked(next, owner.User.Id);
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before issuing the offline credential.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.BreakGlassCredentialIssue, "Verify a second factor before issuing the offline credential.");
             var credential = "bg." + PasswordSecretHasher.RandomToken();
             next.BreakGlassCredentialHash = PasswordSecretHasher.HashSecret(credential);
             SaveLocked(next);
@@ -88,7 +88,7 @@ public sealed partial class AccessSecurityStore
             if (sessions.Any(id => !active.Contains(id)))
                 throw new SecurityOperationException(400, "break-glass-session-ended", "Every named operator session must be live.");
             if (owner is not null)
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before opening a break-glass window.");
+                ConsumeStepUpLocked(next, owner, StepUpActions.BreakGlassWindowOpen, "Verify a second factor before opening a break-glass window.");
             else
             {
                 var user = next.Users.First(item => item.Id == ownerId);

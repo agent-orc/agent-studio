@@ -49,7 +49,7 @@ export class RoundChat {
   say(text: string): void { this.emit(this.running!, { type: 'text.completed', label: 'Text', text }); }
 
   /** The member's answer is stored; the first question of the queue starts. */
-  finish(text: string, more: Partial<OrchestratorChatTurn> = {}, instanceId = this.running!.body.recipient?.instanceId ?? 'TMI-1'): void {
+  finish(text: string, more: Partial<OrchestratorChatTurn> = {}, instanceId = this.answers(this.running!)): void {
     this.end('turn.finished', 'completed', { text, ...this.author(instanceId), ...more });
     this.sendQueue();
   }
@@ -57,7 +57,11 @@ export class RoundChat {
   /** A failed turn leaves the queue as it is. */
   fail(message: string): void { this.end('turn.failed', 'failed', { text: '', errorMessage: message }, message); }
 
-  private author(instanceId: string): Partial<OrchestratorChatTurn> {
+  /** The member a turn goes to; null for the Studio chat. */
+  private answers({ body }: Turn): string | null { return body.recipient ? body.recipient.instanceId : 'TMI-1'; }
+
+  private author(instanceId: string | null): Partial<OrchestratorChatTurn> {
+    if (instanceId === null) return {};
     const { handle, name, role } = memberOf(instanceId);
     return { memberInstanceId: instanceId, memberHandle: handle, memberName: name, memberRole: role };
   }
@@ -106,7 +110,7 @@ export class RoundChat {
         if (!turn) return refuse(404, 'Unknown chat turn.');
         if (act === 'stop') {
           const said = turn.events.filter(event => event.type === 'text.completed').map(event => event.text).join('\n\n');
-          this.end('turn.stopped', 'stopped', { text: said, ...this.author(turn.body.recipient?.instanceId ?? 'TMI-1') });
+          this.end('turn.stopped', 'stopped', { text: said, ...this.author(this.answers(turn)) });
           this.sendQueue();
           return json(route, { contextKey: this.key, turnId: id, status: 'stopped' });
         }

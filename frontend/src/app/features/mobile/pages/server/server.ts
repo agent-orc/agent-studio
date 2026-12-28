@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { MobileHeaderActionsComponent } from '../../kit/mobile-header-actions/mobile-header-actions';
 import { MobileLineChartComponent } from '../../kit/mobile-line-chart/mobile-line-chart';
+import { MobileLinkDirective } from '../../kit/mobile-link/mobile-link';
 import { MobileMarkComponent } from '../../kit/mobile-mark/mobile-mark';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { stateWord } from '../../models/project-brief';
@@ -11,7 +12,7 @@ import { serversPage } from '../projects/servers-page';
 /** One server, `#/m/server/<id>`: why it is fine or needs a look, its load over fourteen days, its cards and its backup. */
 @Component({
   selector: 'app-mobile-server-page',
-  imports: [MobileHeaderActionsComponent, MobileLineChartComponent, MobileMarkComponent, MobileStateComponent],
+  imports: [MobileHeaderActionsComponent, MobileLineChartComponent, MobileLinkDirective, MobileMarkComponent, MobileStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './server.html',
   styleUrl: './server.scss',
@@ -30,7 +31,6 @@ export class MobileServerPageComponent {
     return {
       server, word: stateWord(server.state), reading: readingText(server, now), backup: backupText(server, now), places: [more, placesText(server)].filter(Boolean).join(' '),
       lines: serverLines(server), noDays: brief?.shortened === 'history',
-      cards: server.cards.map(card => ({ ...card, address: `#/tasks/${encodeURIComponent(card.key)}` })),
     };
   });
   /** Only an answer of the server says that it does not know the name. */

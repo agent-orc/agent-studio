@@ -159,7 +159,7 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
         "This installation does not write look and voice yet. The operator turns on " + TeamPresentationPolicy.WriteSetting + ".";
 
     // Off by default: a Studio version without these fields refuses a team file that has them.
-    private bool WritesPresentation => configuration.GetValue(TeamPresentationPolicy.WriteSetting, false);
+    internal bool WritesPresentation => configuration.GetValue(TeamPresentationPolicy.WriteSetting, false);
 
     internal static StudioDataAuthor Author(TeamActor actor) => actor.Human is { } owner
         ? StudioDataAuthor.For(owner.User)

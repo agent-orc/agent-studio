@@ -4,6 +4,8 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.Review;
 using AgentStudio.Runner;
+using AgentStudio.Orchestrator;
+using AgentStudio.Tasks;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -97,7 +99,9 @@ internal static class StudioDecisionEndpoints
             if (store.Read(id) is not { } record || !CanRead(context, record, projects)
                 || record.Timeline[0].ChatProposal is not { Mode: TeamDecisionRight.OwnerOnly } proposal)
                 return Results.NotFound();
-            if (ChatActionKinds.IsConfigurationChange(proposal.Kind))
+            // A presentation proposal can be rejected here, also when its chat has no block for it any more.
+            if (ChatActionKinds.IsConfigurationChange(proposal.Kind)
+                && !(proposal.Kind == ChatActionKinds.MemberPresentationSet && request.Choice == "reject"))
                 return Results.Conflict(new { error = "chat-preview-required", message = "Decide this change in the chat with its impact preview." });
             if (!record.Options.Any(option => option.Id == request.Choice))
                 return Results.BadRequest(new { error = "invalid-decision-choice" });
@@ -107,6 +111,19 @@ internal static class StudioDecisionEndpoints
             var settled = store.Read(id)!;
             return settled.Choice == request.Choice ? Results.Ok(settled)
                 : Results.Conflict(new { error = "decision-changed", message = "This decision already has an outcome." });
+        }).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        // AGT-5580: the chat proposal of a decision, so the Owner can approve it outside the chat too.
+        records.MapGet("/{id}/chat-proposal", (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, AccessSecurityStore security, TaskScannerService scanner, ChatActionService actions) =>
+        {
+            if (StudioDecisionContext.Owner(context, security) is null) return Results.StatusCode(403);
+            return store.Read(id) is { } record && CanRead(context, record, projects)
+                && record.Timeline[0].ChatProposal is { Kind: ChatActionKinds.MemberPresentationSet } link
+                && OrchestratorContextKey.TryParse(link.ContextKey, out var key)
+                && scanner.GetWatchPaths().FirstOrDefault(entry => entry.Name == key.ProjectId) is { } entry
+                && actions.Find(entry.Path, link.ContextKey, link.ProposalId) is { } proposal
+                    ? Results.Ok(proposal) : Results.NotFound();
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         // AGT-4975: each listed version then and today, marked when it changed since.
@@ -225,7 +242,12 @@ internal static class StudioDecisionEndpoints
                 Status = record.Status,
                 AddresseeKind = record.Timeline[0].RevertProposal?.AddresseeKind,
             });
-        return team.Concat(reverts)
+        // AGT-5580: a member's proposal for its own look and voice waits for the Owner alone.
+        var own = (owner ? store.ChatProposals(ChatActionKinds.MemberPresentationSet) : [])
+            .Where(record => record.Status == StudioDecisionStatuses.Open && CanRead(viewer, record, projects))
+            .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind, record.Timeline[0].AtUtc, true, 0, null)
+                { Status = record.Status, AddresseeKind = "owner" });
+        return team.Concat(reverts).Concat(own)
             .OrderByDescending(entry => entry.Pinned).ThenByDescending(entry => entry.AtUtc).ToArray();
     }
 

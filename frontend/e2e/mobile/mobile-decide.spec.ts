@@ -284,7 +284,7 @@ async function expectFits(page: Page): Promise<void> {
 }
 
 const items = (page: Page) => page.getByTestId('decide-item');
-const row = (page: Page, text: string) => items(page).filter({ hasText: text }).getByRole('link');
+const row = (page: Page, text: string) => items(page).filter({ hasText: text }).getByRole('heading').getByRole('link');
 const done = (page: Page) => page.getByTestId('decide-done-title');
 
 async function choose(page: Page): Promise<void> {
@@ -302,12 +302,12 @@ test('one list: what is due today, what work waits for, and the rest', async ({ 
   await expect(page.locator('.m-lead')).toHaveText('Two due today, work waits for 2 more. The rest can wait.');
   const groups = page.getByTestId('decide-group');
   await expect(groups.locator('.m-section')).toHaveText(['Due today', 'Work waits for it', 'When you have time']);
-  await expect(groups.nth(0).getByRole('link')).toHaveText([CLUSTER, VERSION]);
+  await expect(groups.nth(0).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText([CLUSTER, VERSION]);
   await expect(groups.nth(0).getByTestId('decide-item')).toContainText(['Question · 3 cards wait for it', 'Permission · waiting 12 min']);
   await expect(groups.nth(0).getByTestId('decide-due')).toContainText([/^Until (today|tomorrow), \d\d:\d\d\. The question asks for an answer by then\.$/, 'Then the request expires.']);
-  await expect(groups.nth(1).getByRole('link')).toHaveText([RESTORE, BACKUPS]);
+  await expect(groups.nth(1).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText([RESTORE, BACKUPS]);
   await expect(groups.nth(1).locator('.m-row p')).toHaveText(['Document · 2 cards wait for it', 'Stuck · 1 card waits for it']);
-  await expect(groups.nth(2).getByRole('link')).toHaveText(['Restore a server in one hour', 'Show the disk space of every host']);
+  await expect(groups.nth(2).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText(['Restore a server in one hour', 'Show the disk space of every host']);
   await expect(groups.nth(2).locator('.m-row p').first()).toHaveText('Result · waiting 30 h');
   await expect(page.getByTestId('decide-results')).toHaveCount(0);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('4');
@@ -326,7 +326,7 @@ test('a long group shows five, and many finished results have a list of their ow
   await expect(later.getByTestId('decide-item')).toHaveCount(5);
   await later.getByTestId('decide-more').tap();
   await expect(later.getByTestId('decide-item')).toHaveCount(7);
-  await expect(later.getByTestId('decide-item').nth(5).getByRole('link'), 'the focus goes on with the new rows').toBeFocused();
+  await expect(later.getByTestId('decide-item').nth(5).getByRole('heading').getByRole('link'), 'the focus goes on with the new rows').toBeFocused();
   await expect(page.getByTestId('decide-more')).toHaveCount(0);
   await page.getByTestId('decide-results').getByRole('link').tap();
   await expect(page).toHaveURL(/#\/m\/decide\/results$/);
@@ -772,7 +772,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(items(page)).toHaveCount(1);
     await expect(page.getByTestId('decide-round'), 'one question needs no round').toHaveCount(0);
     await shoot(page, 'sign-in-list');
-    await items(page).getByRole('link').tap();
+    await items(page).getByRole('heading').getByRole('link').tap();
     await expect(title(page)).toHaveText(SIGN_IN.title);
     await expect(page.getByText('kori-1 (since 2026-12-27 08:52 UTC)')).toBeVisible();
     await shoot(page, 'sign-in-question');

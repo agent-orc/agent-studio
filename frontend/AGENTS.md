@@ -528,6 +528,12 @@ level and last create path preferences at test and file boundaries. Use
 owns. The helper restores prior values even when setup, assertions or teardown
 fail.
 
+`src/test-browser-address-guard.ts` starts every test on the path of the test page
+without search and hash. It restores silently and dispatches no `hashchange`. Set
+an address a test needs in the test or in its `beforeEach`, not in `beforeAll`.
+Board filters in `localStorage` (`activeProjects`, `sharedTagFilters`) are not
+part of this reset; a spec that changes them restores them with `withStorageValues`.
+
 **Start tests** (`(smoke)` in the name). `node scripts/generate-smoke-specs.mjs` writes a `<name>.spec.ts` for every standalone component without one. The test creates the component with the standard provider stack (`provideZonelessChangeDetection`, `provideHttpClient` + `provideHttpClientTesting`, `provideRouter([])`) and renders it once. A failed creation or a failed first render fails the test; do not catch the error. When a generated test fails, stub the missing provider in `providers` and seed the required input with `fixture.componentRef.setInput(name, value)` in that spec.
 
 Two exceptions are visible by name. A component that stubs of at most 40 lines cannot render keeps only the creation in a test named `is created, not rendered`. A broken component whose creation fails with correct stubs keeps its test as `it.skip` with the error text.

@@ -33,7 +33,8 @@ public static class GreenDeployReleaseSettingEndpoints
             if (request.Enabled is not { } enabled)
                 return Results.BadRequest(new { error = "enabled-required", message = "An enabled value is required." });
             if (Find(scanner, projectName) is not { } project) return Results.NotFound();
-            security.ConsumeOwnerStepUp(owner, "Verify a second factor before changing the release after a green deploy.");
+            security.ConsumeOwnerStepUp(owner, StepUpActions.GreenDeployReleaseSet,
+                "Verify a second factor before changing the release after a green deploy.");
             var entry = new ControlPlaneAuditRecord(ControlPlaneAuditStreams.Operator, TimelineActors.Human(owner.User.Id),
                 "project.green-deploy-release.set", "requested", project,
                 Details: new { before = settings.Get(project).ReleaseAfterGreenDeploy, after = enabled });

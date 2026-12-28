@@ -118,11 +118,12 @@ public sealed class ChatActionService(
         return Validate(proposal, watchPath);
     }
 
-    internal ChatActionProposal? PrepareMemberChange(ChatActionProposal proposal, string member)
+    internal ChatActionProposal? PrepareMemberChange(ChatActionProposal proposal, TeamMemberActivationV1 member)
     {
         try
         {
-            return services?.GetRequiredService<ChatConfigurationChanges>().Prepare(proposal with { ProposedByMember = member });
+            return services?.GetRequiredService<ChatConfigurationChanges>().Prepare(
+                proposal with { ProposedByMember = ChatRecipient.FromMember(member).Handle }, proposer: member);
         }
         catch (Exception error) when (error is JsonException or SecurityOperationException or IOException)
         {
@@ -147,7 +148,8 @@ public sealed class ChatActionService(
     public IReadOnlyList<OrchestratorChatTurn> Attach(
         string watchPath, string contextKey, IReadOnlyList<OrchestratorChatTurn> turns)
     {
-        var proposals = store.Read(watchPath, contextKey)
+        var now = Now;
+        var proposals = store.Read(watchPath, contextKey).Select(item => Resumable(item, now))
             .Where(item => item.TurnId.Length > 0
                 && item.Status is not (ChatActionStatuses.AwaitingOpinion or ChatActionStatuses.Withheld))
             .GroupBy(item => item.TurnId, StringComparer.Ordinal)
@@ -164,7 +166,31 @@ public sealed class ChatActionService(
         return directives.Length == 0 ? attached.ToArray() : attached.Concat(directives).OrderBy(turn => turn.Ts).ToArray();
     }
 
-    public ChatActionProposal? Find(string watchPath, string contextKey, string id) => store.Find(watchPath, contextKey, id);
+    public ChatActionProposal? Find(string watchPath, string contextKey, string id) =>
+        store.Find(watchPath, contextKey, id) is { } proposal ? Resumable(proposal, Now) : null;
+
+    /// <summary>
+    /// An approval of a presentation change that the Studio stopped in shows its buttons again: the member can
+    /// propose nothing while the decision is open, and publishing the same file twice changes nothing.
+    /// </summary>
+    private static ChatActionProposal Resumable(ChatActionProposal proposal, DateTime now) =>
+        proposal is { Kind: ChatActionKinds.MemberPresentationSet, Status: ChatActionStatuses.Approved, DecidedAt: { } decided }
+            && now - decided > StaleApproval
+            ? proposal with { Status = ChatActionStatuses.Proposed, DecidedAt = null, DecidedBy = null } : proposal;
+
+    /// <summary>A presentation proposal whose decision is already closed takes over that outcome and can no longer run.</summary>
+    private void FollowDecision(ChatActionProposal? proposal, string watchPath, string contextKey, DateTime now)
+    {
+        if (proposal is not { Kind: ChatActionKinds.MemberPresentationSet, DecisionId: { } decision }
+            || decisions?.Read(decision) is not { } record || record.Status == StudioDecisionStatuses.Open) return;
+        store.Update(watchPath, contextKey, proposal.Id, current => Resumable(current, now).Status != ChatActionStatuses.Proposed ? null
+            : record.Choice switch
+            {
+                "approve" => current with { Status = ChatActionStatuses.Executed, FinishedAt = now },
+                "reject" => current with { Status = ChatActionStatuses.Rejected, FinishedAt = now },
+                _ => current with { Status = ChatActionStatuses.Failed, FinishedAt = now, Error = record.Reasons ?? "The decision is closed." },
+            });
+    }
 
     /// <summary>
     /// Approve and execute one proposal. Only the call that moves it from
@@ -174,7 +200,8 @@ public sealed class ChatActionService(
     public async Task<ChatActionOutcome> ApproveAsync(
         HttpContext context, string projectName, string watchPath, string contextKey, string id, CancellationToken ct)
     {
-        var existing = store.Find(watchPath, contextKey, id);
+        FollowDecision(store.Find(watchPath, contextKey, id), watchPath, contextKey, Now);
+        var existing = Find(watchPath, contextKey, id);
         if (existing is null) return new(StatusCodes.Status404NotFound, null, "proposal-not-found", "Unknown chat proposal.");
         var configurationChange = ChatActionKinds.IsConfigurationChange(existing.Kind);
         var refusalProposal = configurationChange ? null : existing;
@@ -207,7 +234,7 @@ public sealed class ChatActionService(
 
         var actor = OperatorEndpoints.Actor(context);
         var now = Now;
-        var (current, won) = store.Update(watchPath, contextKey, id, proposal => proposal.Status switch
+        var (current, won) = store.Update(watchPath, contextKey, id, proposal => Resumable(proposal, now).Status switch
         {
             ChatActionStatuses.Proposed when ChatActionKinds.IsConfigurationChange(proposal.Kind) || RecordChoice(proposal, actor, "approve", now) =>
                 proposal with { Status = ChatActionStatuses.Approved, DecidedAt = now, DecidedBy = actor },
@@ -241,6 +268,7 @@ public sealed class ChatActionService(
         }
         else if (found is { DecisionId: not null } member && RefuseNonPerson(context) is { } refusal)
             return refusal with { Proposal = member };
+        FollowDecision(found, watchPath, contextKey, now);
         var (current, won) = store.Update(watchPath, contextKey, id, proposal => proposal.Status == ChatActionStatuses.Proposed
             && RecordChoice(proposal, actor, "reject", now)
             ? proposal with { Status = ChatActionStatuses.Rejected, DecidedAt = now, DecidedBy = actor, FinishedAt = now }
@@ -471,7 +499,8 @@ public sealed class ChatActionService(
         var succeeded = status is >= 200 and < 300;
         var now = Now;
         // The editor refused before writing. Leave the proposal available after verification.
-        if (failureCode == "step-up-required")
+        var presentation = approved.Kind == ChatActionKinds.MemberPresentationSet;
+        if (failureCode is "step-up-required" or "step-up-other-action" || presentation && failureCode == "team-data-changed")
         {
             var (pending, _) = store.Update(watchPath, approved.ContextKey, approved.Id, proposal =>
                 proposal.Status == ChatActionStatuses.Approved
@@ -480,6 +509,9 @@ public sealed class ChatActionService(
         }
         if (succeeded && ChatActionKinds.IsConfigurationChange(approved.Kind))
             RecordChoice(approved, actor, "approve", now);
+        else if (presentation && approved.DecisionId is { } decision)
+            // An open decision would keep the member from proposing again. No choice, so the 14 days do not start.
+            decisions?.ResolveOpen(decision, StudioDecisionWriter.Step("chat-proposal-not-applied", now, null, ErrorText(result, status), actor));
         var (settled, _) = store.Update(watchPath, approved.ContextKey, approved.Id, proposal =>
             proposal.Status != ChatActionStatuses.Approved
                 ? null
@@ -753,7 +785,7 @@ public sealed class ChatActionService(
     /// <summary>The permission of the board route each kind runs through.</summary>
     internal static string PermissionFor(string kind) => kind switch
     {
-        ChatActionKinds.GoalSet or ChatActionKinds.MemberModelSet or ChatActionKinds.AgentRuleSet or ChatActionKinds.TeamEdit
+        ChatActionKinds.GoalSet or ChatActionKinds.MemberModelSet or ChatActionKinds.MemberPresentationSet or ChatActionKinds.AgentRuleSet or ChatActionKinds.TeamEdit
             => IamPermissions.WorkspaceAdminister,
         ChatActionKinds.CardContinue => IamPermissions.ProjectRunsOperate,
         ChatActionKinds.DossierDocument => IamPermissions.ProjectDocsWrite,
