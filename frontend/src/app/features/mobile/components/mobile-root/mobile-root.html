@@ -17,7 +17,7 @@
   }
   @if (!subPage()) {
     <nav class="m-tabs" aria-label="Pages" data-testid="mobile-tabs">
-      @for (page of pages; track page.id) {
+      @for (page of tabs; track page.id) {
         <a class="m-tab" [href]="path(page)" [attr.aria-current]="page.id === activePage() ? 'page' : null"
            [attr.data-testid]="'mobile-tab-' + page.id" (click)="select($event, page)">
           <svg viewBox="0 0 24 24" aria-hidden="true">

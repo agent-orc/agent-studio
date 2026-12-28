@@ -95,6 +95,8 @@ public static class ContributorAccessPolicy
             // handler filters its collection by the session's project
             // bindings; sub-resources of these roots stay closed.
             return path.StartsWith("/api/tasks", StringComparison.OrdinalIgnoreCase)
+                // AGT-5587: the phone's page of a card, readable like the card itself.
+                || segments is ["api", "operator", "cards", _, "brief"]
                 || path.Equals("/api/projects", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/workspaces", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/watch-paths", StringComparison.OrdinalIgnoreCase)

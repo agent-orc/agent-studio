@@ -62,6 +62,10 @@
               </div>
               <p>{{ row.line }}</p>
             </div>
+            <a class="now-row__card" appMobileLink="card" [subPath]="[row.card.key]" [attr.aria-label]="'Open the card: ' + row.card.title"
+               data-testid="mobile-now-card-page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </a>
           </div>
         }
       </div>

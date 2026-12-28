@@ -54,6 +54,12 @@
           </label>
         }
         <div class="m-list">
+          @if (cardKeyOf(question.item); as key) {
+            <a class="m-row decide-row" appMobileLink="card" [subPath]="[key]" data-testid="decide-card">
+              <div><h3>Open the card</h3></div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </a>
+          }
           <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-details" (click)="detailsOpen.set(true)">
             <div><h3>{{ detailsLabel() }}</h3></div>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>

@@ -4,7 +4,7 @@ import {
   untracked, viewChild, type Type,
 } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
-import { MOBILE_PAGES, type MobilePage } from '../../mobile-pages';
+import { MOBILE_PAGES, MOBILE_TABS, type MobileTab } from '../../mobile-pages';
 import { MOBILE_MENU, type MobileMenu } from '../../kit/mobile-menu';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
@@ -47,7 +47,7 @@ export class MobileRootComponent implements MobileMenu {
   private readonly destroyRef = inject(DestroyRef);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
 
-  protected readonly pages = MOBILE_PAGES;
+  protected readonly tabs = MOBILE_TABS;
   protected readonly updates = inject(MobileUpdateService);
   protected readonly badges = inject(MobileBadgesService).counts;
   protected readonly activePage = computed(() => this.route.page() ?? 'decide');
@@ -82,11 +82,11 @@ export class MobileRootComponent implements MobileMenu {
     this.menuOpen.set(true);
   }
 
-  protected path(page: MobilePage): string {
+  protected path(page: MobileTab): string {
     return '#' + mobileRoutePath({ page: page.id, subPath: [] });
   }
 
-  protected select(event: MouseEvent, page: MobilePage): void {
+  protected select(event: MouseEvent, page: MobileTab): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (page.id === this.activePage() && !this.subPage()) {

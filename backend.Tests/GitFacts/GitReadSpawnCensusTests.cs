@@ -278,6 +278,18 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get("/api/operator/attention/brief");
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
+        Scenario("Phone page of a card: cold and published catalogue", "R13",
+            ["/api/operator/cards/{key}/brief"],
+            async host =>
+            {
+                // OperatorNowEndpointTests.CardBrief reads a card that names a document under the same strict guard.
+                var url = $"/api/operator/cards/{GitFactsBoardFixture.IntegratedReview}/brief";
+                await host.GetCold(url);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
         Scenario("Team view: cold and published catalogue", "R13",
             ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
              "/api/workspaces/{id}/team-members/brief/members/{instanceId}"],

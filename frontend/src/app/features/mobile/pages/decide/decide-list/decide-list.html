@@ -18,14 +18,21 @@
         </article>
       }
       @for (item of items(); track item.occurrenceId) {
-        <article class="m-card m-open" data-testid="decide-item">
-          <p class="m-meta">{{ meta(item) }}</p>
-          <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
-          @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
-          @if (item.recommended; as recommended) {
-            <p class="m-hint">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Recommended: {{ recommended }}
-            </p>
+        <article class="m-card" data-testid="decide-item">
+          <div class="m-open decide-item">
+            <p class="m-meta">{{ meta(item) }}</p>
+            <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
+            @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
+            @if (item.recommended; as recommended) {
+              <p class="m-hint">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Recommended: {{ recommended }}
+              </p>
+            }
+          </div>
+          @if (cardKeyOf(item); as key) {
+            <a class="decide-item__card" appMobileLink="card" [subPath]="[key]" [attr.aria-label]="'Open the card: ' + item.title" data-testid="decide-item-card">
+              Open the card<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </a>
           }
         </article>
       } @empty {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StudioRoute } from '../../../core/navigation/studio-route';
 import { parseStudioRoute } from '../../../core/navigation/studio-route';
-import { PHONE_ENTRY, isPhone, pathBelow, phoneEntryRoute, shortAddressRoute, type PhoneEntry } from './mobile-entry';
+import { PHONE_ENTRY, isPhone, pathBelow, phoneAddress, phoneEntryRoute, shortAddressRoute, type PhoneEntry } from './mobile-entry';
 
 const START = '/m/decide';
 /** An address of every kind, what the table says, and the route a phone opens (null keeps the address). */
@@ -17,7 +17,7 @@ const KINDS: Record<StudioRoute['kind'], readonly [hash: string, entry: PhoneEnt
   'graph': ['#/graph', 'phone-start', START],
   'workbenches': ['#/workbenches', 'phone-start', START],
   'workbench': ['#/projects/PROJ-1/workbenches/two%20servers', 'phone-page', '/m/read/PROJ-1/two%20servers'],
-  'task': ['#/tasks/AGT-1/runs', 'keep', null],
+  'task': ['#/tasks/AGT-1/runs', 'phone-page', '/m/card/AGT-1'],
   'workspace-settings': ['#/workspace/settings/tokens', 'phone-start', START],
   'deployment-dashboard': ['#/workspace/deployments', 'phone-start', START],
   'structure': ['#/workspace/operations/structure', 'phone-start', START],
@@ -67,6 +67,14 @@ describe('phone entry', () => {
     expect(open('', '?job=slug&watchPath=x')).toBeNull();
     expect(open('#/decisions', '?decisionProject=PROJ-1&decisionReceipt=r-1')).toBeNull();
     expect(open('#/m/read')).toBeNull();
+  });
+
+  it('opens a card with and without a pane, and links to it inside the phone view', () => {
+    for (const hash of ['#/tasks/AGT-1', '#/tasks/AGT-1/runs', '#/tasks/AGT-1?view=log']) {
+      expect(open(hash), hash).toBe('/m/card/AGT-1');
+      expect(phoneAddress(hash), hash).toBe('#/m/card/AGT-1');
+    }
+    expect(phoneAddress('#/decisions')).toBe('#/decisions');
   });
 
   it('reads the short address below the base path', () => {

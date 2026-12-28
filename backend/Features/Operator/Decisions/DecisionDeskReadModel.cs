@@ -488,7 +488,7 @@ internal sealed partial class DecisionDeskReadModel(
             && scanner.FindJob(key, project.StorageLocation) is { Fixture: false } card
             ? new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")) : null;
 
-    private static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
+    internal static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
         => "/api/tasks/" + Uri.EscapeDataString(card.Id) + (path.Length == 0 ? "" : "/" + path)
             + "?project=" + Uri.EscapeDataString(project.Id);
 

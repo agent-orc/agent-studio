@@ -95,7 +95,7 @@ describe('team brief texts', () => {
     const target = { title: 'T', project: 'P', key: 'K' };
     expect(targetPath({ ...target, kind: 'goal' })).toEqual({ page: 'team', subPath: ['goal', 'P', 'K'] });
     expect(targetPath({ ...target, kind: 'document' })).toEqual({ page: 'read', subPath: ['P', 'K'] });
-    expect(targetPath({ ...target, kind: 'card' })).toBeNull();
+    expect(targetPath({ ...target, kind: 'card' })).toEqual({ page: 'card', subPath: ['K'] });
     expect(readTeamBrief([])).toBeNull();
     expect(readTeamBrief(null)).toBeNull();
   });

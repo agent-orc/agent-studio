@@ -1,7 +1,10 @@
 import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
-/** The four pages of the phone view, in the order of the navigation bar. */
-const MOBILE_PAGE_IDS = ['decide', 'read', 'team', 'now'] as const;
+/** The pages of the navigation bar, in their order. */
+const MOBILE_TAB_IDS = ['decide', 'read', 'team', 'now'] as const;
+export type MobileTabId = typeof MOBILE_TAB_IDS[number];
+/** `card` has no tab and always names one card: `#/m/card/<key>` (AGT-5587). */
+const MOBILE_PAGE_IDS = [...MOBILE_TAB_IDS, 'card'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
@@ -31,7 +34,7 @@ export function parseMobileRoute(hash: string): MobileRoute | null {
   const segments = path.split('/').filter(Boolean);
   if (segments[0] !== 'm') return null;
   const page = segments[1];
-  if (!isMobilePage(page)) return { page: MOBILE_DEFAULT_PAGE, subPath: [] };
+  if (!isMobilePage(page) || page === 'card' && !segments[2]) return { page: MOBILE_DEFAULT_PAGE, subPath: [] };
   return { page, subPath: segments.slice(2).map(decodeRoutePart) };
 }
 

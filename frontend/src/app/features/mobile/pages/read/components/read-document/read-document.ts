@@ -198,7 +198,7 @@ export class ReadDocumentComponent {
     await firstValueFrom(this.itemOf(path), { defaultValue: null });
     const key = this.key();
     if (path !== this.path() || this.content()) return;
-    const copy = await this.copy.readDocument<ReadingContent>(key);
+    const copy = await this.copy.readOpened<ReadingContent>('document', key);
     if (!copy || path !== this.path() || this.content() || this.state() !== 'loading') return;
     this.memory.open(key);
     this.content.set(copy.value);
@@ -214,7 +214,7 @@ export class ReadDocumentComponent {
     this.readAt.set(Date.now());
     this.fromCopy.set(false);
     this.refreshFailed.set(false);
-    void this.copy.writeDocument(this.key(), content);
+    void this.copy.writeOpened('document', this.key(), content);
   }
 
   /** The person may not read the document any more, or it is gone; then this device does not keep it either. */
@@ -222,7 +222,7 @@ export class ReadDocumentComponent {
     this.content.set(null);
     this.readAt.set(null);
     this.state.set(state);
-    void this.copy.removeDocument(this.key());
+    void this.copy.removeOpened('document', this.key());
   }
 
   protected back(): void {

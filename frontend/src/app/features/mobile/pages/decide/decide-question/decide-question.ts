@@ -8,12 +8,13 @@ import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/ow
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MOBILE_MENU } from '../../../kit/mobile-menu';
+import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import {
-  DecideListService, DecideQuestionService, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
+  DecideListService, DecideQuestionService, cardKeyOf, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
 } from '../../../../decide';
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
@@ -52,7 +53,7 @@ function historySettled(): Promise<void> {
 @Component({
   selector: 'app-mobile-decide-question',
   imports: [
-    DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
+    DecideDeliveryComponent, MobileLinkDirective, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
     RovingFocusDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -90,6 +91,7 @@ export class DecideQuestionComponent {
   protected readonly proofOpen = signal(false);
   protected readonly factor = signal<Answer | null>(null);
   protected readonly proofText = proofText;
+  protected readonly cardKeyOf = cardKeyOf;
   protected readonly detailsLabel = computed(() => this.question()?.kind === 'approval' ? 'Show the request' : 'More details');
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;

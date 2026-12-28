@@ -357,7 +357,7 @@ test('gives a stuck card an instruction, and leaving the page sends it at once',
   await open(page);
   await page.getByTestId('decide-segment-stuck').tap();
   await expect(page.getByTestId('decide-item')).toHaveCount(1);
-  await page.getByTestId('decide-item').getByRole('link').tap();
+  await page.getByTestId('decide-item').getByRole('link').first().tap();
   await page.getByTestId('decide-instruction').fill('Write to the second disk.');
   await expect(answer(page)).toHaveText('Send instruction');
   await answer(page).tap();

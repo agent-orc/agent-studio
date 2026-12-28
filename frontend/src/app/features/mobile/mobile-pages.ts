@@ -1,20 +1,21 @@
 import type { Type } from '@angular/core';
-import type { MobilePageId } from './models/mobile-route';
+import type { MobilePageId, MobileTabId } from './models/mobile-route';
 
-/**
- * One page of the phone view: its navigation label, icon and lazy component.
- * Each page owns its folder under `pages/`; AGT-5395 to AGT-5398 change only
- * the folder of their page.
- */
+/** One page of the phone view; each owns its folder under `pages/` and loads lazily. */
 export interface MobilePage {
   readonly id: MobilePageId;
-  readonly label: string;
-  /** Path data of the 24 px stroke icon (`viewBox="0 0 24 24"`). */
-  readonly icon: readonly string[];
   readonly load: () => Promise<Type<unknown>>;
 }
 
-export const MOBILE_PAGES: readonly MobilePage[] = [
+/** A page with a tab in the navigation bar. */
+export interface MobileTab extends MobilePage {
+  readonly id: MobileTabId;
+  readonly label: string;
+  /** Path data of the 24 px stroke icon (`viewBox="0 0 24 24"`). */
+  readonly icon: readonly string[];
+}
+
+export const MOBILE_TABS: readonly MobileTab[] = [
   {
     id: 'decide',
     label: 'Decide',
@@ -42,4 +43,9 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     icon: ['M3 12h4l2.5-6 4.5 12 2.5-6H21'],
     load: () => import('./pages/now/now').then(m => m.MobileNowPageComponent),
   },
+];
+
+export const MOBILE_PAGES: readonly MobilePage[] = [
+  ...MOBILE_TABS,
+  { id: 'card', load: () => import('./pages/card/card').then(m => m.MobileCardPageComponent) },
 ];

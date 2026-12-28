@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, effect, inject, signal } from '@angular/core';
-import type { MobilePageId } from '../models/mobile-route';
+import type { MobileTabId } from '../models/mobile-route';
 
 /** Not every browser has a number on the app icon. */
 interface BadgeNavigator {
@@ -20,7 +20,7 @@ function showOnAppIcon(count: number): void {
  */
 @Injectable({ providedIn: 'root' })
 export class MobileBadgesService {
-  private readonly state = signal<Partial<Record<MobilePageId, number>>>({});
+  private readonly state = signal<Partial<Record<MobileTabId, number>>>({});
   readonly counts = this.state.asReadonly();
 
   constructor() {
@@ -28,7 +28,7 @@ export class MobileBadgesService {
     inject(DestroyRef).onDestroy(() => showOnAppIcon(0));
   }
 
-  set(page: MobilePageId, count: number | null): void {
+  set(page: MobileTabId, count: number | null): void {
     this.state.update(counts => ({ ...counts, [page]: count && count > 0 ? count : undefined }));
   }
 }

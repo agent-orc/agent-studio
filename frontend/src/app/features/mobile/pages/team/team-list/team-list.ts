@@ -14,7 +14,7 @@ import {
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { TeamBriefService } from '../../../services/team-brief.service';
-import { age } from '../../now/models/now-text';
+import { age } from '../../../models/moment';
 import { TeamResultsComponent } from '../team-results/team-results';
 
 /** Results shown before "Show more". */

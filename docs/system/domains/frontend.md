@@ -354,12 +354,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Decide, Read, Team and
-Now; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Now, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
-  a history entry, `up()` returns from a sub-path. It is created before the app
+  a history entry, `up()` returns from a sub-path and `back()` to where a page
+  without a tab was opened, else to the start page. A plain `#/m/...` link inside
+  the phone view goes through `open()`. It is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
 - What the Studio opens (AGT-5586) is in `models/mobile-entry.ts`. The path `/m`
@@ -382,7 +384,8 @@ lives in `features/mobile/`:
   settings effects do not write the hash. The phone view therefore requests no
   board, no `/api/tasks` and no live board connection;
   `frontend/e2e/mobile/mobile-shell.spec.ts` fails if it does.
-- `mobile-pages.ts` lists the pages with label, icon and lazy component; each
+- `mobile-pages.ts` lists the tabs with label, icon and lazy component
+  (`MOBILE_TABS`) and all pages (`MOBILE_PAGES`); each
   page owns `pages/<page>/`. The kit (`kit/`) holds `_mobile-kit.scss` (the
   mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
   text sizes, loaded by the root without encapsulation under `.m-app`),
@@ -397,11 +400,20 @@ lives in `features/mobile/`:
 - The Now page (`pages/now/`, AGT-5398) reads
   [`GET /api/operator/now`](../../operations/operator-api.md#now) and no other
   route. `MobileNowService` reads it every 20 seconds while the page is open and
-  visible, and at once on return. A failed read keeps the last answer on
+  visible, and at once on return; `services/live-answer.ts` holds that cycle for
+  the card page, too. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page. The rows Review and Recovery stand in for the
   status bar that phones do not show; a person without installation access sees
   no Recovery row. Recoveries are decided in the full Studio from 768 px.
+- The card page (`pages/card/`, AGT-5587) is `#/m/card/<KEY>`; `PHONE_ENTRY` sends
+  a `#/tasks/<KEY>` link there, with or without a pane. It reads
+  [`GET /api/operator/cards/{key}/brief`](../../operations/operator-api.md#card-brief)
+  and takes what waits for the person from `DecideListService`; such an item
+  turns the state into "Waits for you", except on a stuck or finished card.
+  `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
+  and `app-mobile-pictures` are shared with the sheet on Now and with Decide. A
+  step nobody recorded reads "Not measured" once the work is past it.
 - The Decide page (AGT-5395) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
@@ -436,7 +448,7 @@ lives in `features/mobile/`:
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
   `workbenches?view=brief`, `operator/now` and `team-members/brief`, the last ten
-  opened documents and the answers that were not sent, in the IndexedDB database
+  opened documents, the last ten opened cards and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
   same time, shows the copy first and replaces it when the server answers.
   `MobileScrollService.keep()` holds the first visible card in its place

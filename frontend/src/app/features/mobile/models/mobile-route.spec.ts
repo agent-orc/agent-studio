@@ -17,6 +17,11 @@ describe('phone view route', () => {
     expect(needsCanonicalMobilePath('#/m/decide', parseMobileRoute('#/m/decide')!)).toBe(false);
   });
 
+  it('names a card only with its key', () => {
+    expect(parseMobileRoute('#/m/card/AGT-1')).toEqual({ page: 'card', subPath: ['AGT-1'] });
+    expect(parseMobileRoute('#/m/card')).toEqual({ page: 'decide', subPath: [] });
+  });
+
   it('leaves the desktop routes alone', () => {
     expect(parseMobileRoute('')).toBeNull();
     expect(parseMobileRoute('#/board')).toBeNull();
