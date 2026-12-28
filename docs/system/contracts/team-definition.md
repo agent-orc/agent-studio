@@ -820,4 +820,6 @@ these items so the member page can show it in the feed and proposal list.
 Existing Dossier proposals retain their current format and promotion behavior.
 A proposal with a draft card also accepts the optional object `improvement`; its
 fields and refusals are in [improvements](../../operations/improvements.md#the-improvement-scout).
-The item then returns it as `improvement`.
+The item then returns it as `improvement`. The improvement scout also sends
+`lesson` on a proposal and `modelCard` on a draft card (AGT-5598); the item
+returns `lesson`.

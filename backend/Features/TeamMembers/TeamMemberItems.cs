@@ -41,6 +41,12 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
     /// <summary>AGT-5424: the loss and target the card of an accepted draft carries.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SetImprovementRequest? Improvement { get; init; }
+    /// <summary>AGT-5598: the lesson an accepted proposal of the improvement scout writes to its card.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImprovementLessonProposal? Lesson { get; init; }
+    /// <summary>AGT-5598: the earlier improvement card whose change a draft of the improvement scout repeats or adapts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelCard { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GoalKeys { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -73,6 +79,9 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
     /// <summary>AGT-5424: the loss and target the card of an accepted draft carries.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SetImprovementRequest? Improvement { get; init; }
+    /// <summary>AGT-5598: the lesson an accepted proposal of the improvement scout writes to its card.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImprovementLessonProposal? Lesson { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -142,7 +151,8 @@ public static class TeamMemberFingerprint
                 JsonSerializer.Serialize(new { draft.Kind, draft.Title, draft.Body, Paths = paths.Order(StringComparer.Ordinal) }));
         if (draft.FingerprintKey.StartsWith("ops:", StringComparison.Ordinal))
             return draft.FingerprintKey;
-        var caseFingerprint = grounds?.Sources.FirstOrDefault(source =>
+        // A lesson belongs to its card, whatever Watcher case it cites.
+        var caseFingerprint = draft.Lesson is not null ? null : grounds?.Sources.FirstOrDefault(source =>
             source.Kind == "watcher-case" && source.Fingerprint is not null &&
             draft.Evidence.Any(e => e.Ref == source.Ref))?.Fingerprint;
         return caseFingerprint ?? WatcherFingerprint.Compute(TeamMemberDataNames.LegacyKind, draft.Project ?? "_workspace",
@@ -256,6 +266,7 @@ public sealed class TeamMemberItemStore
                     Summary = draft.Summary,
                     DesignWalk = draft.DesignWalk,
                     Improvement = draft.Improvement,
+                    Lesson = draft.Lesson,
                 };
                 items.Add(item);
             }
@@ -307,7 +318,7 @@ public sealed class TeamMemberItemStore
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
         DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
         DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk, EnvironmentPaths = draft.EnvironmentPaths,
-        Improvement = draft.Improvement,
+        Improvement = draft.Improvement, Lesson = draft.Lesson,
     };
 
     public TeamMemberItemV1? Find(string workspaceId, string itemId)
