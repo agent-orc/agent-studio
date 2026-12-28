@@ -1,0 +1,9 @@
+{
+  "about": "The names an SVG portrait of a team member may use. TeamPortrait.cs accepts exactly these, and member-pictures.spec.ts and people.spec.ts hold every drawing to them.",
+  "elements": ["g", "path", "rect", "svg"],
+  "attributes": [
+    "aria-hidden", "d", "fill", "fill-opacity", "fill-rule", "height", "opacity", "rx", "ry", "shape-rendering", "stroke",
+    "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity",
+    "stroke-width", "transform", "viewBox", "width", "x", "y"
+  ]
+}

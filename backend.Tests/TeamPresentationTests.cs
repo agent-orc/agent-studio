@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -70,12 +71,42 @@ public sealed class TeamPresentationTests
         Assert.Empty(Check(With("m.recipe", Recipe(2048))));
     }
 
+    [Theory]
+    [InlineData("flowers")]
+    [InlineData("birds")]
+    [InlineData("animals")]
+    [InlineData("toys")]
+    [InlineData("patterns")]
+    [InlineData("people")]
+    public void Every_set_the_page_offers_is_accepted(string set) =>
+        Assert.Empty(Check(With("presentationStyle.set", $"\"{set}\"")));
+
+    [Fact]
+    public void The_look_history_names_the_commits_that_changed_the_look_of_a_listed_member()
+    {
+        var bare = TeamDefinition.Parse(Plain);
+        var drawn = Parse(Valid());
+        var quieter = Parse(With("m.line", "\"Says less.\""));
+        var retired = quieter with { Members = ["lead"], MemberSettings = null };
+        // Newest first: a member left, a line changed, an unreadable version, a budget changed, the look came, the team began.
+        (string, TeamDefinition?)[] history =
+            [("6", retired), ("5", quieter), ("4", null), ("3", drawn with { WeeklyBudgetUsd = 7 }), ("2", drawn), ("1", bare)];
+        Assert.Equal(["5", "2"], Versions(history, complete: true));
+        // Without the beginning nobody knows whether the oldest commit read brought its look.
+        Assert.Equal(["5"], Versions(history[..5], complete: false));
+        Assert.Equal(["5", "2"], Versions(history[..5], complete: true));
+
+        static string[] Versions((string Sha, TeamDefinition? Team)[] rows, bool complete) => TeamLookHistory.Changes(
+            rows.Select(row => (new StudioDataCommit(row.Sha, DateTime.UnixEpoch, "Owner"), row.Team)), complete)
+            .Select(version => version.Version).ToArray();
+    }
+
     public static TheoryData<string, string, string> OverTheLimit()
     {
         static string Long(int length) => JsonSerializer.Serialize(new string('x', length));
         var data = new TheoryData<string, string, string>
         {
-            { "presentationStyle.set", "\"animals\"", "flowers, toys, patterns or people" },
+            { "presentationStyle.set", "\"cars\"", "flowers, birds, animals, toys, patterns or people" },
             { "m.line", Long(91), "90 characters as line" },
             { "m.line", "\"  \"", "90 characters as line" },
             { "m.habit", Long(161), "160 characters as habit" },

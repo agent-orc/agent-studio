@@ -28,6 +28,8 @@ internal static class TeamDefinitionEditorEndpoints
         group.RequirePermission(IamPermissions.WorkspaceAdminister);
         group.MapPost("/load", (HttpContext context, TeamDefinitionEditor editor) =>
             Execute(context, scope, (team, owner) => Results.Ok(editor.Load(team, owner.User))));
+        group.MapGet("/look-history", (HttpContext context, TeamDefinitionEditor editor) =>
+            Execute(context, scope, (team, _) => Results.Ok(editor.LookHistory(team))));
         group.MapPost("/check", (HttpContext context, JsonElement draft, TeamDefinitionEditor editor) =>
             Execute(context, scope, (team, _) => Results.Ok(editor.Check(team, TeamDefinition.Parse(draft.GetRawText())))));
         group.MapPost("/publish", (HttpContext context, JsonElement request, TeamDefinitionEditor editor) =>

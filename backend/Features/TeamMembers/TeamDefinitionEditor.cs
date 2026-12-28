@@ -14,7 +14,7 @@ internal sealed record TeamEditorOperation(string Id, string Title, bool OwnerOn
 internal sealed record TeamEditorState(TeamScope Scope, string Owner, TeamDefinition Definition, string? Version,
     IReadOnlyList<TeamEditorMember> Members, IReadOnlyList<TeamEditorRole> Roles,
     IReadOnlyList<TeamEditorOperation> Operations, IReadOnlyList<string> WorkspaceMembers,
-    TeamMemberNamingStrategy? InstallationNamingStrategy = null);
+    TeamMemberNamingStrategy? InstallationNamingStrategy = null, bool PresentationWrite = false);
 internal sealed record TeamEditorDraft(TeamDefinition Definition, string? BaseVersion, string? Reason = null);
 internal sealed record TeamEditorCheck(IReadOnlyList<TeamDefinitionIssue> Issues);
 internal sealed record TeamEditorPublication(string? Version, IReadOnlyList<TeamDefinitionIssue> Issues);
@@ -49,8 +49,11 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
                 : 0)).OrderBy(role => role.Title, StringComparer.Ordinal).ToArray();
         return new(scope, owner, Definition(snapshot, scope) ?? EmptyTeam, Version(snapshot, scope),
             members, roles, Operations, scope.ProjectId is null ? [] : Definition(snapshot, scope.Workspace)?.Members ?? [],
-            InstallationNaming(snapshot));
+            InstallationNaming(snapshot), WritesPresentation);
     }
+
+    /// <summary>The last changes of the look and voice of a team, newest first (AGT-5550).</summary>
+    internal TeamLookHistory LookHistory(TeamScope scope) => TeamLookHistory.Read(data, scope);
 
     // AGT-4985: the editor shows the installation default as the preselected strategy.
     private static TeamMemberNamingStrategy InstallationNaming(StudioDataSnapshot snapshot) =>

@@ -1,6 +1,7 @@
 import { PICTURE_COLOURS } from './drawing/colours';
-import { shapeToSvg } from './drawing/shapes';
-import type { MemberPicture, MemberPictureRecipe } from './models/member-picture.model';
+import { box } from './drawing/geometry';
+import { fill, shapeToSvg } from './drawing/shapes';
+import type { MemberPicture, MemberPictureRecipe, PictureShape } from './models/member-picture.model';
 import { ANIMALS } from './sets/animals';
 import { BIRDS } from './sets/birds';
 import { FLOWERS } from './sets/flowers';
@@ -32,9 +33,7 @@ export const memberPictureColours: readonly string[] = PICTURE_COLOURS.map(({ na
  * Throws a RangeError for a name that is not in the lists above.
  */
 export function draw(set: string, picture: string, colour: string): string {
-  const { pictures } = byName(SETS, set, 'set');
-  const { shapes } = byName(pictures, picture, `picture in ${set}`);
-  const tones = byName(PICTURE_COLOURS, colour, 'colour');
+  const { shapes, tones } = parts(set, picture, colour);
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" aria-hidden="true">' +
     `<rect width="200" height="200" fill="${tones.background}"/>` +
@@ -44,6 +43,18 @@ export function draw(set: string, picture: string, colour: string): string {
 
 export const drawRecipe = ({ set, picture, colour }: MemberPictureRecipe): string =>
   draw(set, picture, colour);
+
+/** The shapes of a picture from back to front, with its background, to compare it with others. */
+export function recipeShapes({ set, picture, colour }: MemberPictureRecipe): readonly PictureShape[] {
+  const { shapes, tones } = parts(set, picture, colour);
+  return [fill(box(0, 0, 200, 200), tones.background), ...shapes(tones)];
+}
+
+function parts(set: string, picture: string, colour: string) {
+  const { pictures } = byName(SETS, set, 'set');
+  const { shapes } = byName(pictures, picture, `picture in ${set}`);
+  return { shapes, tones: byName(PICTURE_COLOURS, colour, 'colour') };
+}
 
 function byName<T extends { readonly name: string }>(
   items: readonly T[],

@@ -58,6 +58,8 @@ function readPath(path: string, scale: number): Outline[] {
   let points: Point[] = [];
   let x = 0;
   let y = 0;
+  /** The last control point of the curve before. */
+  let handle: Point = [0, 0];
   const add = (toX: number, toY: number) => {
     x = toX;
     y = toY;
@@ -74,6 +76,12 @@ function readPath(path: string, scale: number): Outline[] {
       case 'L':
         add(n[0], n[1]);
         break;
+      case 'H':
+        add(n[0], y);
+        break;
+      case 'V':
+        add(x, n[0]);
+        break;
       case 'h':
         add(x + n[0], y);
         break;
@@ -81,8 +89,13 @@ function readPath(path: string, scale: number): Outline[] {
         add(x, y + n[0]);
         break;
       case 'Q':
-      case 'C': {
+      case 'C':
+      case 'S':
+      case 'T': {
         const start: Point = [x, y];
+        // A smooth curve starts in the direction in which the curve before it ended.
+        if (command === 'S' || command === 'T') n.unshift(2 * x - handle[0], 2 * y - handle[1]);
+        handle = [n[n.length - 4], n[n.length - 3]];
         for (let step = 1; step <= CURVE_STEPS; step++) {
           add(
             curveAt(step / CURVE_STEPS, [start[0], ...n.filter((_, i) => i % 2 === 0)]),

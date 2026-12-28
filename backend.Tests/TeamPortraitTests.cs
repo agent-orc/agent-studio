@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AgentStudio.TeamMembers;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -30,6 +32,21 @@ public sealed class TeamPortraitTests
         Assert.Null(validator.Error(path, Picture));
         Assert.False(validator.Matches("workspaces/ws-default/team/team.json"));
     }
+
+    /// <summary>The drawings of the frontend are held to the same file by <c>member-pictures.spec.ts</c> and <c>people.spec.ts</c>.</summary>
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void The_accepted_names_are_those_the_drawings_are_checked_against()
+    {
+        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "testdata", "member-portrait-svg.json")));
+        string[] Names(string kind) => file.RootElement.GetProperty(kind).EnumerateArray().Select(name => name.GetString()!).ToArray();
+        Assert.Equal(TeamPortrait.Elements.Order(StringComparer.Ordinal), Names("elements").Order(StringComparer.Ordinal));
+        Assert.Equal(TeamPortrait.Attributes.Order(StringComparer.Ordinal), Names("attributes").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_drawing_as_the_page_makes_it_is_accepted() => Assert.Null(TeamPortrait.Error(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" aria-hidden="true"><rect width="200" height="200" fill="#cdd7f6"/><path d="M10 10h12.5v-3z" fill="#2f4fc4" shape-rendering="crispEdges"/><path d="M1 2C3 4 5 6 7 8" fill="none" stroke="#1d2c6b" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" opacity="0.35"/></svg>"""));
 
     [Theory]
     [InlineData("""<script>alert(1)</script>""")]

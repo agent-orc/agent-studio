@@ -162,6 +162,56 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    public async Task The_look_history_lists_the_last_ten_changes_with_time_and_person_for_the_Owner_only()
+    {
+        using var factory = BuildFactory();
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var route = $"/api/projects/{project.Id}/team";
+        Assert.Empty((await ReadOk(owner.GetAsync(route + "/look-history"))).GetProperty("versions").EnumerateArray());
+        Assert.False((await ReadOk(owner.PostAsync(route + "/load", null))).GetProperty("presentationWrite").GetBoolean());
+        Write(factory, true);
+        Assert.True((await ReadOk(owner.PostAsync(route + "/load", null))).GetProperty("presentationWrite").GetBoolean());
+
+        var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{project.WorkspaceId}/team-members/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var team = new TeamDefinition(1, [member.InstanceId!], [], []);
+        var version = await Publish(team, null);
+        var looks = new List<string?>();
+        for (var number = 1; number <= 11; number++)
+        {
+            team = team with
+            {
+                PresentationStyle = new(number % 2 == 0 ? "birds" : "animals"),
+                MemberSettings = new Dictionary<string, TeamMemberSettings> { [member.InstanceId!] = new(Presentation: new($"Line {number}.")) },
+            };
+            looks.Add(version = await Publish(team, version));
+        }
+        await Publish(team with { WeeklyBudgetUsd = 7 }, version);
+
+        var versions = (await ReadOk(owner.GetAsync(route + "/look-history"))).GetProperty("versions").EnumerateArray().ToArray();
+        Assert.Equal(Enumerable.Reverse(looks).Take(10), versions.Select(row => row.GetProperty("version").GetString()));
+        var state = await ReadOk(owner.PostAsync(route + "/load", null));
+        Assert.All(versions, row => Assert.Equal(state.GetProperty("owner").GetString(), row.GetProperty("author").GetString()));
+        Assert.All(versions, row => Assert.Equal(DateTimeKind.Utc, row.GetProperty("atUtc").GetDateTime().Kind));
+        Assert.Equal("animals", versions[0].GetProperty("presentationStyle").GetProperty("set").GetString());
+        Assert.Equal("Line 11.", versions[0].GetProperty("members").GetProperty(member.InstanceId!).GetProperty("line").GetString());
+
+        using var viewer = Viewer(factory, project);
+        using (var read = await viewer.GetAsync(route + "/look-history")) Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
+        using (var load = await viewer.PostAsync(route + "/load", null)) Assert.Equal(HttpStatusCode.Forbidden, load.StatusCode);
+        using (var publish = await viewer.PostAsJsonAsync(route + "/publish", new TeamEditorDraft(team, version)))
+            Assert.Equal(HttpStatusCode.Forbidden, publish.StatusCode);
+
+        async Task<string?> Publish(TeamDefinition definition, string? before)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            return (await ReadOk(owner.PostAsJsonAsync(route + "/publish", new TeamEditorDraft(definition, before)))).GetProperty("version").GetString();
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task A_team_top_cannot_change_look_or_voice()
     {
         using var factory = BuildFactory();

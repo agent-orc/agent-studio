@@ -12,7 +12,7 @@ namespace AgentStudio.TeamMembers;
 internal sealed record TeamPresentationStyle(string Set,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamPeopleStyle? People = null)
 {
-    internal static readonly string[] Sets = ["flowers", "toys", "patterns", "people"];
+    internal static readonly string[] Sets = ["flowers", "birds", "animals", "toys", "patterns", "people"];
 
     [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; init; }
 }
@@ -120,7 +120,7 @@ internal static class TeamPresentationPolicy
     private static TeamMemberPresentation? Of(TeamDefinition? team, string member) =>
         team?.MemberSettings?.GetValueOrDefault(member)?.Presentation;
 
-    private static IEnumerable<(string Member, TeamMemberPresentation Presentation)> Presentations(TeamDefinition team) =>
+    internal static IEnumerable<(string Member, TeamMemberPresentation Presentation)> Presentations(TeamDefinition team) =>
         from entry in team.MemberSettings ?? new Dictionary<string, TeamMemberSettings>()
         where entry.Value?.Presentation is not null
         select (entry.Key, entry.Value.Presentation);

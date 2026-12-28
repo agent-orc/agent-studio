@@ -18,10 +18,11 @@ internal static partial class TeamPortrait
     private const string Svg = "http://www.w3.org/2000/svg";
     private const string Extension = ".svg";
 
-    private static readonly HashSet<string> Elements = new(StringComparer.Ordinal) { "svg", "g", "rect", "path" };
-    private static readonly HashSet<string> Attributes = new(StringComparer.Ordinal)
+    // testdata/member-portrait-svg.json holds the same names; the drawings of the frontend are checked against it.
+    internal static readonly HashSet<string> Elements = new(StringComparer.Ordinal) { "svg", "g", "rect", "path" };
+    internal static readonly HashSet<string> Attributes = new(StringComparer.Ordinal)
     {
-        "viewBox", "width", "height", "x", "y", "rx", "ry", "d", "transform", "opacity",
+        "aria-hidden", "shape-rendering", "viewBox", "width", "height", "x", "y", "rx", "ry", "d", "transform", "opacity",
         "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
         "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
     };

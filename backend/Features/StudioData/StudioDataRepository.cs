@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using AgentStudio.Bus;
@@ -32,6 +33,8 @@ internal interface IStudioDataValidator
 internal sealed record StudioDataValidationError(string Path, string Message);
 
 internal sealed record StudioDataFile(string? Content, string? CommitSha);
+
+internal sealed record StudioDataCommit(string Sha, DateTime AtUtc, string Author);
 
 internal sealed record StudioDataSnapshot(string? CommitSha, IReadOnlyDictionary<string, string> Files)
 {
@@ -94,6 +97,17 @@ internal sealed class StudioDataRepository(
         CheckPath(path);
         var sha = StudioDataGit.Run(Root, ["--literal-pathspecs", "log", "-1", "--format=%H", snapshotSha, "--", path]).Trim();
         return sha.Length > 0 ? sha : throw new IOException("The Studio data file has no commit history.");
+    }
+
+    /// <summary>The commits that touched <paramref name="path"/> up to <paramref name="snapshotSha"/>, newest first.</summary>
+    internal IReadOnlyList<StudioDataCommit> FileCommits(string path, string snapshotSha, int limit)
+    {
+        CheckPath(path);
+        return StudioDataGit.Run(Root, ["--literal-pathspecs", "log", "-" + limit.ToString(CultureInfo.InvariantCulture),
+                "--format=%H%x1f%aI%x1f%an", snapshotSha, "--", path])
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split('\x1f', 3))
+            .Select(parts => new StudioDataCommit(parts[0],
+                DateTimeOffset.Parse(parts[1], CultureInfo.InvariantCulture).UtcDateTime, parts[2])).ToArray();
     }
 
     internal StudioDataSnapshot Observe()

@@ -16,7 +16,7 @@ export { DEFAULT_FACES } from './face/default-faces';
 export { faceFromRecipe, faceRecipe } from './face/face-recipe';
 export { COLOUR_PLACES, FACE_FEATURES, FACE_PROPORTIONS } from './face/options';
 export { randomFace } from './face/random-face';
-export { tellApart } from './tell-apart';
+export { tellApart, tellPicturesApart } from './tell-apart';
 
 /** What a style can be made of, in display order. Each slider goes from 0 to 100. */
 export const STYLE_CHOICES = {
