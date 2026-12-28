@@ -324,6 +324,61 @@ public sealed class DeployQuickChangesTests : IDisposable
         Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
     }
 
+    [Fact]
+    public async Task The_Owner_sets_the_goal_and_the_hold_line_and_the_change_is_audited()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        Assert.Equal((95, 90), Limits(await Read(client, Existing)));
+
+        using var saved = await Put(client, new { quickChangeGoal = 97, quickChangeHoldLine = 93 });
+        Assert.Equal((97, 93), Limits(await saved.Content.ReadFromJsonAsync<JsonElement>()));
+        // An older request and a repeat keep the stored values, and only the change is audited.
+        (await Put(client, new { deployClass = "K2" })).EnsureSuccessStatusCode();
+        (await Put(client, new { quickChangeGoal = 97 })).EnsureSuccessStatusCode();
+        Assert.Equal((97, 93), Limits(await Read(client, Existing)));
+        var entry = Assert.Single(factory.Services.GetRequiredService<DeployStore>().ReadAudit(Existing, 20));
+        Assert.Equal("deploy-settings-changed", entry.Action);
+        Assert.Contains("Quick change goal 95 to 97. Hold line 90 to 93.", entry.Detail);
+        Assert.False(string.IsNullOrWhiteSpace(entry.Actor));
+
+        foreach (var (body, error) in new (object, string)[]
+                 {
+                     (new { quickChangeGoal = 95, quickChangeHoldLine = 95 }, "lower than the goal"),
+                     (new { quickChangeHoldLine = 97 }, "lower than the goal"),
+                     (new { quickChangeGoal = 93 }, "lower than the goal"),
+                     (new { quickChangeGoal = 100 }, "between 50 and 99"),
+                     (new { quickChangeHoldLine = 49 }, "between 50 and 99"),
+                 })
+        {
+            using var refused = await Put(client, body);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains(error, await refused.Content.ReadAsStringAsync());
+        }
+        using var bounds = await Put(client, new { quickChangeGoal = 99, quickChangeHoldLine = 50 });
+        Assert.Equal((99, 50), Limits(await bounds.Content.ReadFromJsonAsync<JsonElement>()));
+    }
+
+    [Fact]
+    public async Task Only_the_Owner_sets_the_goal_and_a_pair_that_cannot_be_used_reads_as_the_default()
+    {
+        await using var factory = Factory();
+        using var client = Client(factory);
+        using var refused = await Put(client, new { quickChangeGoal = 97, quickChangeHoldLine = 93 });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal(DeployOutcomeKind.Forbidden, factory.Services.GetRequiredService<DeployService>().SaveDeploySettings(
+            Existing, new(null, null, QuickChangeGoal: 97), new("maintainer", true, "Maintainer")).Kind);
+        Assert.False(File.Exists(SettingsFile(Existing)));
+
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile(Existing))!);
+        await File.WriteAllTextAsync(SettingsFile(Existing),
+            """{"deployClass":"K2","holdAutomatic":false,"changes":[],"quickChangeGoal":80}""");
+        Assert.Equal((95, 90), Limits(await Read(client, Existing)));
+    }
+
+    private static (int Goal, int HoldLine) Limits(JsonElement settings)
+        => (settings.GetProperty("quickChangeGoal").GetInt32(), settings.GetProperty("quickChangeHoldLine").GetInt32());
+
     private static string? ReleaseBy(JsonElement settings) => settings.GetProperty("betaReleaseBy").GetString();
 
     private static void AssertQuick(JsonElement settings, string value, string? note)
