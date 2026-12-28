@@ -212,6 +212,13 @@ that is already allowed to edit that project's checkout.
   `project.green-deploy-release.set`. The
   [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
   describes what the setting releases.
+- The project setting **Read the morning round aloud** (AGT-5606) sends the
+  texts of the morning round to Google, which may use them in the free tier. It
+  is off by default, and only the Owner changes it, signed in as a person. With
+  the setting off, a round sends nothing. The key is sent in a header and
+  appears in no answer, log or file outside the secret store. The
+  [speech contract](../../system/contracts/filesystem.md#speech-agt-5606)
+  lists the routes.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered

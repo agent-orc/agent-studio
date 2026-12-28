@@ -61,6 +61,7 @@ public sealed class WorkspaceRepositoryMaintenanceServiceTests : IDisposable
         // clock-independent: the date is only a file name.
         const string round = ".metadata/morning-rounds/ws-default/PROJ-001/2026-12-28.json";
         Assert.Equal(round, Git("check-ignore", round).Trim());
+        Assert.Equal(".metadata/speech/budget.json", Git("check-ignore", ".metadata/speech/budget.json").Trim());
         Assert.Contains("README.md", Git("show", "--name-only", "--format=", "HEAD"));
         Assert.True(LooseObjectCount() < looseBefore,
             $"Expected maintenance to reduce {looseBefore} loose objects, found {LooseObjectCount()}.");
