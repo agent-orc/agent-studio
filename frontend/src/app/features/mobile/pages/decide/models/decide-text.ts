@@ -59,7 +59,7 @@ export function waitsOf(question: DecideQuestion): { readonly text: string; read
 }
 
 export interface DecideAdvice {
-  readonly member: Pick<TeamMember, 'name' | 'role'> | null;
+  readonly member: TeamMember | null;
   readonly option: string;
   readonly reason: string | null;
 }

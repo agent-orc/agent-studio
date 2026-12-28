@@ -182,6 +182,9 @@
     "visible-cli-task": [
       "features/visible-cli-task/index.ts"
     ],
+    "voice-conversation": [
+      "features/voice-conversation/index.ts"
+    ],
     "watcher": [
       "features/watcher/index.ts"
     ],

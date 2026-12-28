@@ -92,6 +92,69 @@ public sealed class VoiceConversationTests : IDisposable
         AssertNoKey(await response.Content.ReadAsStringAsync());
     }
 
+    [Theory]
+    [InlineData("today", "page Today open", true)]
+    [InlineData("question", "one question open", true)]
+    [InlineData("team", "whole team", false)]
+    [InlineData("member", "your own work", false)]
+    public async Task The_server_builds_the_instructions_from_the_page_the_conversation_starts_on(string place, string about, bool proposes)
+    {
+        await using var host = Factory();
+        await StoreKey(host);
+        Enable(host);
+        using var client = Client(host);
+
+        using var response = await client.PostAsJsonAsync(Session, new { instanceId = Lead, pageText = "Two cards wait.", place, pageTitle = "When do we move?" });
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var bound = Assert.Single(_google.Calls).Body["bidiGenerateContentSetup"]!;
+        var instructions = bound["systemInstruction"]!["parts"]![0]!["text"]!.GetValue<string>();
+        Assert.Contains(about, instructions, StringComparison.Ordinal);
+        Assert.Contains("When do we move?\nTwo cards wait.", instructions.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain("morning round", instructions, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("{{", instructions, StringComparison.Ordinal);
+        Assert.Equal(proposes, instructions.Contains("call propose_answer", StringComparison.Ordinal));
+        Assert.Equal(proposes, bound["tools"]!.ToJsonString().Contains("propose_answer", StringComparison.Ordinal));
+        // The rights and the limits of time are those of the morning round.
+        Assert.Equal(1, _google.Calls[0].Body["uses"]!.GetValue<int>());
+        Assert.Equal("2026-12-28T07:15:00Z", _google.Calls[0].Body["expireTime"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_morning_round_sends_no_place_and_keeps_its_own_instructions()
+    {
+        await using var host = Factory();
+        await StoreKey(host);
+        Enable(host);
+        using var client = Client(host);
+
+        using var response = await Start(client);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var setup = Assert.Single(_google.Calls).Body["bidiGenerateContentSetup"]!.ToJsonString();
+        Assert.Contains("talks with you in the morning round", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("propose_answer", setup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_team_of_the_phone_names_the_project_a_member_answers_in()
+    {
+        await using var host = Factory();
+        using var client = Client(host);
+        var workspace = host.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
+        var address = $"/api/workspaces/{workspace}/team-members/brief";
+
+        var members = (await client.GetFromJsonAsync<JsonElement>(address)).GetProperty("members").EnumerateArray()
+            .ToDictionary(member => member.GetProperty("id").GetString()!);
+
+        var chat = members[Lead].GetProperty("chat");
+        Assert.Equal(("@quality", "alpha"), (chat.GetProperty("handle").GetString(), chat.GetProperty("projectName").GetString()));
+        Assert.Equal(chat.GetRawText(), (await client.GetFromJsonAsync<JsonElement>($"{address}/members/{Lead}")).GetProperty("chat").GetRawText());
+        Assert.False(members[Paused].TryGetProperty("chat", out _), "a paused member does not answer");
+        Assert.All((await client.GetFromJsonAsync<JsonElement>(address + "?view=work")).GetProperty("members").EnumerateArray(),
+            member => Assert.False(member.TryGetProperty("chat", out _)));
+    }
+
     [Fact]
     public async Task A_project_without_a_value_has_the_conversation_off_and_google_is_not_asked()
     {
@@ -162,6 +225,12 @@ public sealed class VoiceConversationTests : IDisposable
         await AssertRefused(await Start(client, Lead, " "), HttpStatusCode.BadRequest, "voice-invalid");
         await AssertRefused(await Start(client, Lead, new string('x', 12_001)), HttpStatusCode.BadRequest, "voice-invalid");
         await AssertRefused(await Start(client, ""), HttpStatusCode.BadRequest, "voice-invalid");
+        foreach (var body in new object[]
+        {
+            new { instanceId = Lead, pageText = "Text", place = "board" },
+            new { instanceId = Lead, pageText = "Text", place = "today", pageTitle = new string('x', 301) },
+        })
+            await AssertRefused(await client.PostAsJsonAsync(Session, body), HttpStatusCode.BadRequest, "voice-invalid");
         // The browser cannot bring its own instructions.
         using var extra = await client.PostAsJsonAsync(Session, new { instanceId = Lead, pageText = "Text", setup = new { model = "other" } });
         Assert.Equal(HttpStatusCode.BadRequest, extra.StatusCode);

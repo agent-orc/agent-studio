@@ -3,7 +3,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
 import { shortModelName } from '../../../../../services/format.util';
 import { counted } from '../../models/round-text';
-import type { LookupResult, VoiceLookup } from '../../services/voice-lookups';
+import type { LookupResult, VoiceLookup } from '../../../../voice-conversation';
 
 const CARD_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 const MARKS: Readonly<Record<LookupResult['mark'], { label: string; tone: StatusTone }>> = {

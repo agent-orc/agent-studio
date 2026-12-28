@@ -9,13 +9,11 @@ import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
 import { VOICE_KEY_NAME, voiceConversationUrl, type VoiceConversationState } from '../../../../../models/voice-conversation.model';
 import { copyTextToClipboard } from '../../../../../services/clipboard.util';
 import { copyFeedback, type CopyState } from '../../../../../services/copy-feedback.util';
+import { VoiceAudio, VoiceConversation, VoiceLookups } from '../../../../voice-conversation';
 import type { RoundProject } from '../../models/round-project';
 import type { RoundPageText } from '../../models/round-page';
 import { pageText } from '../../models/round-page-text';
 import { seatLabel, type RoundMember, type RoundSeat } from '../../models/round-seat';
-import { VoiceAudio } from '../../services/voice-audio';
-import { VoiceConversation } from '../../services/voice-conversation';
-import { VoiceLookups } from '../../services/voice-lookups';
 import { RoundLookupComponent } from '../round-lookup/round-lookup';
 
 const NOTE_KINDS: Readonly<Record<string, string>> = { 'follow-up': 'Follow-up', question: 'Question', remark: 'Remark' };

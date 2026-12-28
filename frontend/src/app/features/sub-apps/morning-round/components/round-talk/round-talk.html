@@ -24,6 +24,7 @@
           </span>
         </div>
       }
+      @if (talk.screenMayTurnOff()) { <p class="voice__note" role="status" data-testid="morning-round-voice-screen">Your screen may turn off. Touch it now and then.</p> }
       @if (talk.problem()) { <p class="voice__problem" role="alert" data-testid="morning-round-voice-problem">{{ talk.problem() }}</p> }
       @if (talk.ending()) { <p class="voice__note" role="status" data-testid="morning-round-voice-ending">{{ talk.ending() }}</p> }
 

@@ -8,6 +8,7 @@
     <h1 class="m-title" data-testid="mobile-page-title">{{ headline() ?? 'Today' }}</h1>
     @if (lead(); as lead) { <p class="m-lead" data-testid="today-lead">{{ lead }}</p> }
   </div>
+  <app-mobile-talk-button [topic]="topic()" />
 
   @for (entry of outbox.unsent(); track entry.question.item.occurrenceId) {
     <app-mobile-not-sent [message]="entry.message" [repeatable]="entry.repeatable" (retry)="outbox.retry(entry)">
