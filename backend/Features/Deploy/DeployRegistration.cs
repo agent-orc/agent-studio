@@ -20,6 +20,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<InstanceDeployService>();
         registrations.AddSingleton<StudioVersionStore>();
         registrations.AddSingleton<StudioVersionService>();
+        registrations.AddSingleton<StudioVersionMessages>();
         registrations.AddSingleton<ProdPromotionService>();
         registrations.AddSingleton<ProdPromotionVerdictRunner>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))

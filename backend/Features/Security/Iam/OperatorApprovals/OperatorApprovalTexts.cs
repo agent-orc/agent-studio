@@ -383,6 +383,8 @@ internal static class OperatorApprovalTexts
         [
             On("POST", "/api/projects/{project}/deploy/records", "Record a deployment of commit {@toCommit|that is not shown} for project {project}",
                 "The deployment history shows one more entry. Nothing is deployed.", "no, entries stay in the history"),
+            On("POST", "/api/projects/{project}/deploy/version-summary", "Write what is new in commit {@commit|that is not shown} of project {project}",
+                "The message to the Owner about this version uses the text. Nothing is deployed.", "yes, by writing another text"),
             Any("Record a deployment of {target}", "The deployment history shows one more entry.", "no, entries stay in the history"),
         ],
         [OperatorOperationIds.StageDeploy] =

@@ -50,6 +50,12 @@ partial and rolled-back attempts, within 30 minutes after it ends. Use the
 commits, component versions, observed steps, timestamps, outcome and outage.
 Keep the stable attempt ID and the saved record for replay if reporting fails.
 
+The deploy service sends the Owner a short message about each version. It uses
+the plain-language texts of the cards. To say it better, write one text for the
+commit before the switch, see
+[Texts for a message](../../docs/operations/studio-versions.md#texts-for-a-message).
+The switch does not wait for it.
+
 ## How to roll back
 
 Follow [Recover an interrupted attempt](../../docs/operations/setup/studio-deploy.md#recover-an-interrupted-attempt).
