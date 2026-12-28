@@ -44,11 +44,12 @@ For example, run `npx http-server docs/design -p 4044`.
 
 AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (212 px, or a 56 px icon rail stored as a UI preference), the header and the weekly-quota footer. One view shows at a time. Until its area card (AGT-5020 to AGT-5023) replaces it, each sidebar item opens an existing view. An area with more than one view shows the others as view tabs in the view bar, so every view of the retired activity bar, Explorer tree, tab strip and header More menu stays reachable. The mapping lives in `frontend/src/app/features/studio-shell/studio-nav.model.ts`.
 
-"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project. Progress & Story, Wiki, Goals and Insights instead open their workspace-wide form with All projects: they read every active project of the header workspace and carry a Project filter (AGT-5116).
+"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project. Journal, Progress & Story, Wiki, Goals and Insights instead open their workspace-wide form with All projects: they read every active project of the header workspace and carry a Project filter (AGT-5116).
 
 | Group | Item | Opens (first view tab) | Other view tabs | Hash route |
 | --- | --- | --- | --- | --- |
 | Work | Overview | Increment 3 Overview across all projects (AGT-5020); before any view is open the Studio shows the welcome page | Activity (orchestrator feed), Chat sessions, Magazine (installation) | `#/overview`, `#/feed`, `#/chats`, `#/magazine/installation` |
+| Work | Journal | What changed, what the team learned and what waits, with the opened entry beside the list and a Project filter (AGT-5599); see [the journal](../operations/journal.md) | none | `#/journal` (the header workspace), `#/journal/<project>` |
 | Work | Taskboard | Board of the scoped project, else all projects, in the groups Plan, Run and Decide with group sums, then Done; Board and List switch | none | `#/board`, `#/projects/<id>/board` |
 | Work | Projects | Workspace-grouped portfolio with completed and open work, pending decision cards, seven-day token usage, environment health and human-attention counts. Project names open the hub, which reaches the project's board, documents, wiki, deploy, operations, URL previews and settings. Workspaces and projects are managed in Workspace settings > Workspaces (AGT-5388 removed the lane counts and the workspace directory) | none | `#/projects`, `#/projects/<id>` |
 | Work | Workspaces (AGT-5561; listed only below 768 px, where the header has no workspace name) | Every registry workspace as a tile with running, review, decision, escalated and recently completed cards, open goals and projects, independent of the header's workspace. From 768 px the workspace name in the header opens it | none | `#/workspaces` |
@@ -71,7 +72,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
-Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
+Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Journal and Progress & Story are owner and operator items like Decisions.
 
 AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and the Style system page links to it. The sidebar footer links to the Handbook. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 

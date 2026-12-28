@@ -191,6 +191,12 @@ widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
 `<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
 budget; see [Speech](#speech-agt-5606).
 
+`<TaskRepository>/.metadata/journal-visits/<person>.json` holds when a person last
+opened the [journal](../../operations/journal.md) (AGT-5599): `At`, and `Since` for
+the visit before. `<person>` is the SHA-256 of the user id, or `local` in a local
+installation. The file is runtime state: workspace commits exclude the directory,
+and a deleted or damaged file only loses the line "New since your last visit" once.
+
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
 repair. It lists both marked commits and ambiguous cards left untouched. The

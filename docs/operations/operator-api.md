@@ -727,6 +727,12 @@ the table, 400 `invalid-target` for a missing or negative target or more than
 100 percent, and 404 `project-not-found`. A number the project does not have
 yet is accepted; its verdict is `not-measured` until there is a value.
 
+### Read what changed
+
+`GET /api/journal` answers with the deploys, milestones, closed improvement
+checks and open decisions of the projects a person can read, newest first. See
+[the journal](journal.md#read-model).
+
 ### Push messages to a phone
 
 `/api/operator/push` registers the phones of a signed-in person, which then get

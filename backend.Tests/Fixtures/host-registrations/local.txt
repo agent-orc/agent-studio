@@ -329,6 +329,8 @@ AgentStudio.Integration.WorkspaceArtifactPushQueue | Singleton | AgentStudio.Int
 AgentStudio.Integration.WorkspaceEvidenceBatcher | Singleton | factory -> AgentStudio.Integration.WorkspaceEvidenceBatcher
 AgentStudio.Integration.WorkspaceEvidenceQueue | Singleton | AgentStudio.Integration.WorkspaceEvidenceQueue
 AgentStudio.Integration.WorkspaceRepositoryMaintenanceService | Singleton | AgentStudio.Integration.WorkspaceRepositoryMaintenanceService
+AgentStudio.Journal.JournalReader | Singleton | AgentStudio.Journal.JournalReader
+AgentStudio.Journal.JournalVisitStore | Singleton | AgentStudio.Journal.JournalVisitStore
 AgentStudio.Magazine.AcceptedResearchArticlePublisher | Singleton | AgentStudio.Magazine.AcceptedResearchArticlePublisher
 AgentStudio.Magazine.DailyLeadArticle | Singleton | factory -> AgentStudio.Magazine.DailyLeadArticle
 AgentStudio.Magazine.MagazineOwnerNotifications | Singleton | AgentStudio.Magazine.MagazineOwnerNotifications

@@ -24,6 +24,9 @@ internal static class DecisionBriefGroups
 internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind, string SubjectKey, string Group,
     string Title, string ShortText, DateTime WaitingSince)
 {
+    /// <summary>The whole title for a reader on the server (AGT-5599); the answer sends <see cref="Title"/> only.</summary>
+    [JsonIgnore]
+    public string? FullTitle { get; init; }
     public string? Project { get; init; }
     public string? ProjectName { get; init; }
     public string? CardKey { get; init; }
@@ -81,9 +84,13 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
 
     internal async Task<byte[]> Read(HttpContext context, CancellationToken ct)
     {
-        var waiting = Join(context, (await attention.Read(context, ct)).Items, ct);
+        var waiting = await Waiting(context, ct);
         return Write(waiting.Items, waiting.Unread);
     }
+
+    /// <summary>The same list for a reader on the server that needs the items and not the answer (AGT-5599).</summary>
+    internal async Task<WaitingDecisions> Waiting(HttpContext context, CancellationToken ct)
+        => Join(context, (await attention.Read(context, ct)).Items, ct);
 
     /// <summary>
     /// The same list for a person who sends no request (AGT-5446). Null until the task board is
@@ -166,10 +173,12 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? native?.Options.FirstOrDefault(option => string.Equals(option.Id, native.RecommendedOptionId,
                 StringComparison.OrdinalIgnoreCase))?.Label
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
+        var question = FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason);
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
-            Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
+            Title(question),
             native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
         {
+            FullTitle = DecisionShortText.Plain(question),
             OwnerReason = item.OwnerAcceptance is { } owner ? new(owner.Sentence, owner.Selectable, owner.LaterCheck?.Href) : null,
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
@@ -189,6 +198,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         => new(detail.OccurrenceId, detail.SubjectKind, detail.SubjectKey, DecisionBriefGroups.Questions,
             Title(FirstText(detail.Question, detail.Title)), DecisionShortText.Of(workbench.Summary, workbench.Title), workbench.UpdatedAtUtc)
         {
+            FullTitle = DecisionShortText.Plain(FirstText(detail.Question, detail.Title)),
             Project = project.Id,
             ProjectName = project.DisplayName,
             CardKey = workbench.Key,
@@ -206,6 +216,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         return new("record|" + record.Id, "record", record.Id, DecisionBriefGroups.Questions,
             Title(record.Question), DecisionShortText.Of(first.Reasons, record.Question), first.AtUtc)
         {
+            FullTitle = DecisionShortText.Plain(record.Question),
             Project = project?.Id,
             ProjectName = project?.DisplayName,
             Choices = record.Options.Count,

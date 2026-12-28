@@ -178,6 +178,8 @@
 /api/integrations/quality-studio/connection	free	-	-	-
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
+/api/journal	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/journal/entry	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/operations/deploy-records	free	-	-	-
 /api/operations/studio-version	free	-	-	-
 /api/operator/access	free	-	-	-

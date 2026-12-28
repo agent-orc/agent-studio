@@ -108,6 +108,14 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/projects/demo-app/progress')).toMatchObject({ kind: 'hub', section: 'progress' });
   });
 
+  it('opens the Journal at #/journal and names the project in #/journal/<project> (AGT-5599)', () => {
+    expect(parseStudioRoute('#/journal')).toEqual({ kind: 'journal' });
+    expect(parseStudioRoute('#/journal/demo-app')).toEqual({ kind: 'journal', projectSlug: 'demo-app' });
+    expect(parseStudioRoute('#/journal/demo-app/extra')).toBeNull();
+    expect(studioRouteForTab({ kind: 'welcome', page: 'journal' })).toBe('/journal');
+    expect(studioRouteForTab({ kind: 'welcome', page: 'journal', projectName: 'Demo App' })).toBe('/journal/demo-app');
+  });
+
   it('opens the Benchmark board at #/benchmark (AGT-5182)', () => {
     expect(parseStudioRoute('#/benchmark')).toEqual({ kind: 'welcome', page: 'benchmark' });
     expect(parseStudioRoute('#/benchmark/extra')).toBeNull();
