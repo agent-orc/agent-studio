@@ -359,6 +359,9 @@ public static class MonolithTransitionAdapter
         => RedDevelopRepairPolicy.Decide(facts);
     public static RecurringRepairCardAction RecurringRepairCard(string? lane)
         => RedDevelopRepairPolicy.RecurringCard(lane);
+    public static ReviewRedTestDecision ReviewRedTest(ReviewRedTestFacts facts) => ReviewRedTestPolicy.Decide(facts);
+    public static bool ReviewIncidentClosesWithRepair(string? repairLane)
+        => ReviewRedTestPolicy.ClosesWithRepair(repairLane);
     public static bool MayCreateRelease(bool developRed)
         => RedDevelopRepairPolicy.MayCreateRelease(developRed);
     public static RedTestTriageDecision RedTestTriage(RedTestTriageFacts facts) => RedTestTriagePolicy.Decide(facts);

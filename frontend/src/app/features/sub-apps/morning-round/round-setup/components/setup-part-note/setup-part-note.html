@@ -1,0 +1,8 @@
+@switch (state()) {
+  @case ('loading') { <p aria-busy="true">Loading</p> }
+  @case ('missing') { <p data-testid="round-setup-missing">Not available in this version</p> }
+  @case ('failed') {
+    <p role="alert">Studio could not read this part.</p>
+    <button type="button" class="btn" data-testid="round-setup-retry" (click)="retry.emit()">Try again</button>
+  }
+}

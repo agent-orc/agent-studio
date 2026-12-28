@@ -413,7 +413,10 @@ like the rest of the installation-wide runner facts. The answer is
   gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
   `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
   and `reason`, what closed a closed gate: `load`, `memory-available` or
-  `memory-pressure` (AGT-4234; null while open or from an older runner);
+  `memory-pressure` (AGT-4234; null while open or from an older runner). An open
+  gate has the reason `worker-throttled` while `throttledWorker`
+  (`<unit>/<cgroup>`, else null) alone explains the host's memory pressure
+  (AGT-5623, see [Memory next to load](setup/linux-runner-host.md#claim-load-threshold));
 - `claimHold`: a current coding heartbeat hold with `code`, `reason`,
   `since` and `observedAt`, or null when absent or expired;
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
@@ -810,11 +813,15 @@ with `goal`, `responsible` (see [Goals](goals.md#responsible-member); empty
 fields are left out), `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
 unreadable or drafted goal is 404 `goal-not-found`.
+`GET .../team-members/brief/archive` returns `goals`, the achieved, closed and
+dropped goals of the workspace, newest first ([archive](goals.md#archive-and-return)).
+Each has `project`, `key`, `title`, `state`, `by` (who answers for it) and `at`
+(the time it ended); `by` and `at` are absent when they are not known.
 `GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,
 the last five `results`, `budget` (`used` and `allowance` in tokens for this
 week) and `chat` (`handle` and `projectName`), which is absent while the member
 cannot answer; an unknown or former member is 404 `team-member-not-found`.
-Both need `workspace.read`.
+All three need `workspace.read`.
 
 ### Read one decision
 

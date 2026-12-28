@@ -797,7 +797,8 @@ idle, the same host claims immediately.
 
 **Idle means it can start soon (AGT-4803).** In the monolith a host counts as
 an idle alternative only when its heartbeat is fresh, its admission is open,
-its active review leases are below its parallelism, the
+its review executor is neither draining nor in a deploy switch (AGT-5630), its
+active review leases are below its parallelism, the
 [start memory rule](pipeline.md#host-capacity-memory-for-run-starts-agt-5431)
 admits another run on it, *and* no fresh telemetry
 reading (at most three minutes old) of any identity on that host says it is
@@ -831,7 +832,7 @@ CPU fact), `review-host-preference-expired` and `review-host-no-other-host`.
 or running attempt as `reviewPlacements`, and `studio-op why KEY` prints it
 for a card in Auto Review. The server logs `review-host-placement` when an
 attempt's verdict changes. The standalone Task Server still uses the
-slot-only check without the load rule or the bounded wait.
+slot-only check without the load rule, the drain rule or the bounded wait.
 
 Set
 `PUT /api/projects/{projectName}/review-host-requirement` with
@@ -2305,6 +2306,51 @@ that verdict.
 | Clean repeat green without history, or required evidence unavailable | `unclassified-first-occurrence` | no |
 | Clean repeat green, baseline red on cached state, clean baseline repeat green | `DependencyCacheDefect` or `BaselineResultCacheDefect` | no |
 | Reviewer block without evidence against a changed path | `concern` | no |
+
+**Repair of a red integration branch (AGT-5621).** A review that ends as
+`IntegrationBranchDefect` and names failing tests opens their repair without
+waiting for a post-merge run. The evidence worker hands each such finding of
+the accepted report to `PostMergeIncidentService.ReportReviewFindings`, in both
+orchestration modes. The names come from the `preExistingFailures` of the
+command evidence, or from the verdict text when a report lacks them. Reviews
+with another outcome and findings without a named test open nothing.
+`ReviewRedTestPolicy` decides for each test, first match first:
+
+| Fact | Result |
+|---|---|
+| An incident already carries this review for the test | nothing |
+| The compared commit is not on the project's integration branch | nothing |
+| An open incident or an open repair card names the test | the review is added there as evidence |
+| The test is quarantined | nothing |
+| A post-merge run passed the test on a tip that contains the compared commit | nothing |
+| A completed repair of the test is published, and the compared commit does not contain it | nothing |
+| Otherwise | repair |
+
+The remaining tests of one finding share one repair card. It has the route,
+the first place in Ready and the creation source `post-merge-attribution` of a
+post-merge repair. Its brief names the review, the command, the compared commit
+and the tests, and starts with a repeat of these tests on the current tip; when
+they pass, the card ends without a change. A .NET theory case counts as its
+test method, as in post-merge receipts.
+
+The incident is stored with the post-merge incidents of the project.
+`sourceReviewAttemptId` names the review that opened it, and `reviewEvidence`
+lists every review that reported its tests. It closes when its repair card is
+Completed or archived, or when a green post-merge run passed the tests on a tip
+that contains the compared commits. Studio checks the card once a minute, on
+each post-merge receipt and on each new review finding. A review never
+quarantines a test, stops develop or takes the owner question of a stop. When a
+post-merge run finds the same tests red, it uses the same repair card and its
+own rules apply.
+
+A failed handoff, for example because the integration branch cannot be fetched,
+does not hold back the review evidence. The journaled retry of the evidence
+projection repeats it up to five times, and a repeat creates no second card.
+This also holds for a review that a newer one has replaced. When every repeat
+fails, the journal records `review-red-branch-report-exhausted`. The waiting
+repeat is held in memory: after a restart, only the current review of a card is
+replayed, and only while the monolith owns `ReviewReport`. In the other cases
+the next review or post-merge run reports the red tests again.
 
 **Missing test reports.** A successful custom command with no recognized test
 runner can supply exit-status evidence. `dotnet test`, `node --test`, Jest, and

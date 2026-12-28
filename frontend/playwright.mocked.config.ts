@@ -80,6 +80,7 @@ export default defineConfig({
       '**/mobile/mobile-team.spec.ts',
       '**/mobile/mobile-messages.spec.ts',
       '**/sub-apps/sub-apps.spec.ts',
+      '**/sub-apps/morning-round-setup.spec.ts',
       '**/sub-apps/morning-round-board.spec.ts',
     ],
     use: { ...devices['Desktop Chrome'], channel: undefined, serviceWorkers: 'block' },

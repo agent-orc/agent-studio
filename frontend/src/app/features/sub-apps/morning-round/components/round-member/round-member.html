@@ -4,7 +4,7 @@
     @if (head().time; as time) { <p class="head__time" data-testid="morning-round-time">{{ time }}</p> }
     <p class="head__links">
       <a class="btn btn--ghost" data-testid="morning-round-overview" [href]="overviewHref()">Overview</a>
-      <a class="btn" data-testid="morning-round-setup" [href]="setupHref">Schedule and skills</a>
+      <a class="btn" data-testid="morning-round-setup" [href]="setupHref()">Schedule and skills</a>
     </p>
   </header>
 
@@ -105,7 +105,7 @@
     </div>
     <div class="column">
       @if (board(); as figures) { <app-round-comparison [comparison]="figures.comparison" /> }
-      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref" [roleSetupHref]="roleSetupHref()" /> }
+      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref()" [roleSetupHref]="roleSetupHref()" /> }
       @if (runsFailed()) {
         <p class="notice" data-testid="morning-round-runs-failed">How this report was made could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
       }

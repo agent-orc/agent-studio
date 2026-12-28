@@ -7,7 +7,7 @@ import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { goalSentence, nextStep } from '../../../models/goal-text';
 import { TEAM_GOALS_TAB } from '../../../models/mobile-route';
-import { goalSince, goalState, limitText, momentText, responsibleOf, stepDate, stepState, type TeamGoalDetail } from '../../../models/team-brief';
+import { goalSince, goalState, isEnded, limitText, momentText, responsibleOf, stepDate, stepState, type TeamGoalDetail } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
 import { TeamGoalQuestionComponent } from '../team-goal-question/team-goal-question';
@@ -64,7 +64,9 @@ export class TeamGoalComponent {
   }
 
   protected back(): void {
-    this.route.up([TEAM_GOALS_TAB]);
+    // An ended goal stands in the archive, not in the tab Goals.
+    const goal = this.detail()?.goal;
+    this.route.up(goal && isEnded(goal) ? ['archive'] : [TEAM_GOALS_TAB]);
   }
 
   protected async load(): Promise<void> {

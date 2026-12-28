@@ -422,7 +422,12 @@ public static partial class LeaseEndpoints
                     loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
                     configuration.GetValue("Runner:RemoteClaimFailureBudget", RemoteClaimFailureBudget.MaxAttempts));
                 var clientId = context.Items["ClientId"] as string;
-                if (route == RemoteLeaseReleaseRoute.LostWorker && !leases.IsCompletionPending(req.TaskKey))
+                var interrupted = InterruptedRunWork.From(
+                    req.SalvageBranch, req.SalvageCommitSha, req.SalvageChangedFiles);
+                if (interrupted is not null && leases.IsInterruptedAttempt(req))
+                    await RecordInterruptedWorkAsync(req, interrupted, scanner, states, timeline, clock,
+                        leases.Inspect(req.TaskKey).Lease?.Hostname, loggerFactory);
+                else if (route == RemoteLeaseReleaseRoute.LostWorker && !leases.IsCompletionPending(req.TaskKey))
                     await ApplyLostWorkerContinuationAsync(
                         req, scanner, continuations, humanReviewEscalation, orchestratorLog,
                         reviewInputDecisions, loggerFactory, ct);
@@ -1047,6 +1052,7 @@ public static partial class LeaseEndpoints
                                     replayedTask,
                                     settings,
                                     prompts,
+                                    timeline,
                                     dossierMaintenance,
                                     ReadPersistedQuotaPlan(replayedTask), decisionReceipts, orchestratorDefaults),
                                 replayedTask, replay.Lease.AttemptId),
@@ -1862,7 +1868,7 @@ public static partial class LeaseEndpoints
                         currentRoute.UseOwnSession != candidate.UseOwnSession)
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "Card routing changed during admission. Retry the claim.")));
-                    var runSpec = BuildRunSpec(candidate, settings, prompts, dossierMaintenance,
+                    var runSpec = BuildRunSpec(candidate, settings, prompts, timeline, dossierMaintenance,
                         candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
                     runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(
                         runSpec, candidate,
@@ -4260,6 +4266,7 @@ public static partial class LeaseEndpoints
         TaskInfo task,
         ProjectSettingsService settings,
         AgentStudio.Prompts.RuntimePromptService prompts,
+        TimelineLog timeline,
         DossierMaintenanceService? dossierMaintenance,
         QuotaAdmissionPlan? admissionPlan = null,
         OrchestratorDecisionStore? decisionReceipts = null,
@@ -4282,8 +4289,10 @@ public static partial class LeaseEndpoints
             ? null
             : ModelMetadataRegistry.ResolveThinkingLevel(cliType, model, thinkingLevel);
 
-        var modeFraming = DeliveryFailureEvidence.Append(task.FolderPath,
-            BuildModeFraming(task, prompts, dossierMaintenance) ?? string.Empty);
+        var modeFraming = InterruptedRunWork.AppendSection(
+            DeliveryFailureEvidence.Append(task.FolderPath,
+                BuildModeFraming(task, prompts, dossierMaintenance) ?? string.Empty),
+            timeline.ReadAll(task.FolderPath));
 
         var emergency = orchestratorDefaults?.ResolveCodingEmergencyLimit(task.ProjectName)
             ?? (AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds, "platform");
@@ -4444,6 +4453,44 @@ public static partial class LeaseEndpoints
             Reason: marker.Reason ?? "replayed quota fallback",
             NextResetAt: null,
             Projection: null);
+    }
+
+    /// <summary>
+    /// AGT-5627: stores the work a host saved for its dead run on the card, before
+    /// the release lets another host claim it. A failure keeps the release going;
+    /// the branch stays on origin and the log names it.
+    /// </summary>
+    private static async Task RecordInterruptedWorkAsync(
+        RunLeaseReleaseRequest req,
+        InterruptedRunWork work,
+        TaskScannerService scanner,
+        TaskStateMachine states,
+        TimelineLog timeline,
+        TimeProvider clock,
+        string? host,
+        ILoggerFactory loggerFactory)
+    {
+        var recorded = false;
+        Exception? failure = null;
+        try
+        {
+            // The lane lock keeps a concurrent move from leaving the row in the old folder.
+            if (FindTask(scanner, req.TaskKey) is { } task)
+                await states.ApplyIfCurrentAsync(task.Id, task.WatchPath, static _ => true, live =>
+                {
+                    recorded = work.Record(
+                        timeline, live.FolderPath, req.AttemptId!, host, clock.GetUtcNow().UtcDateTime);
+                    return Task.CompletedTask;
+                });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            failure = ex;
+        }
+        loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerRelease").Log(
+            recorded ? LogLevel.Information : LogLevel.Error, failure,
+            "interrupted-run-work task={TaskKey} attempt={AttemptId} ref={Ref} sha={Sha} recorded={Recorded}",
+            req.TaskKey, req.AttemptId, work.Ref, work.CommitSha, recorded);
     }
 
     /// <summary>

@@ -45,6 +45,11 @@ const goals = [
   { ...PROJECT, key: 'FIX-G4', title: 'Every server can be restored', kind: 'limit', state: 'at-risk', check: 'The nightly restore test', threshold: 'One hour',
     trend: 'worsening', since: at(-20) },
 ];
+const archived = [
+  { project: PROJECT.project, key: 'FIX-G7', title: 'The old ticket system is switched off', state: 'closed', by: 'Quinn', at: at(-60) },
+  { project: PROJECT.project, key: 'FIX-G5', title: 'Every server has a backup', state: 'achieved', by: 'Noah', at: at(-200) },
+  { project: PROJECT.project, key: 'FIX-G6', title: 'A second office in another city with its own servers', state: 'dropped', by: 'The owner', at: at(-9_000) },
+];
 const people = [
   { id: 'prs_iris', name: 'Iris', role: 'Design lead', department: 'design', run: 'The phone pages follow the design rules.', hours: -3 },
   { id: 'prs_noah', name: 'Noah', role: 'Reliability engineer', department: 'reliability', run: 'All servers answer. One disk fills up in nine days.', hours: -26 },
@@ -120,8 +125,10 @@ const goalDetail = {
   documents: [{ project: PROJECT.project, key: 'FIX-W4', title: 'The plan for the move' }],
   page: { project: PROJECT.project, key: 'move-page', title: 'How the websites move' },
 };
-const limitDetail = { goal: goals[3], who: 'Noah',
-  responsible: responsible('prs_noah', 'Noah', 'reliability-engineer'), steps: [], journal: [], documents: [] };
+const NOAH = responsible('prs_noah', 'Noah', 'reliability-engineer');
+const archivedDetail = { goal: { ...PROJECT, key: 'FIX-G5', title: archived[1].title, kind: 'goal', state: 'achieved', steps: 1, stepsDone: 1, since: at(-200) },
+  who: 'Noah', responsible: NOAH, steps: [{ title: 'The last server is added', due: '2026-12-19', state: 'reached', reachedAt: at(-200) }], journal: [], documents: [] };
+const limitDetail = { goal: goals[3], who: 'Noah', responsible: NOAH, steps: [], journal: [], documents: [] };
 
 function memberDetail(id: string, backend: Backend): Record<string, unknown> | null {
   const person = people.find(candidate => candidate.id === id);
@@ -159,9 +166,11 @@ async function mockBackend(page: Page, state: State = 'working', options: Partia
   await page.route('**/api/operator/attention/brief', route => backend.questions === null ? json(route, {}, 500)
     : json(route, { counts: {}, items: backend.questions, unread: 0 }));
   await page.route(`**${TEAM}/brief`, route => backend.briefStatus === 200 ? json(route, brief(backend)) : json(route, {}, backend.briefStatus));
+  await page.route(`**${TEAM}/brief/archive`, route => json(route, { goals: backend.empty ? [] : archived }));
   await page.route(`**${TEAM}/brief/goals/PROJ-001/*`, route => {
     const key = new URL(route.request().url()).pathname.split('/').at(-1);
-    return key === 'FIX-G1' ? json(route, goalDetail) : key === 'FIX-G4' ? json(route, limitDetail) : json(route, { error: 'goal-not-found' }, 404);
+    return key === 'FIX-G1' ? json(route, goalDetail) : key === 'FIX-G4' ? json(route, limitDetail)
+      : key === 'FIX-G5' ? json(route, archivedDetail) : json(route, { error: 'goal-not-found' }, 404);
   });
   await page.route(`**${TEAM}/brief/members/*`, route => {
     const detail = memberDetail(new URL(route.request().url()).pathname.split('/').at(-1)!, backend);
@@ -370,7 +379,7 @@ test('no goals, no members and a server error say what is missing', async ({ pag
   await expect(page.getByTestId('team-permission')).toHaveCount(0);
   await page.getByTestId('team-tab-goals').tap();
   await expect(page.locator('.m-lead')).toHaveText('No goal runs right now.');
-  await expect(page.getByTestId('mobile-state-empty')).toHaveText('There is no goal yet. The owner creates goals on the desktop.');
+  await expect(page.getByTestId('mobile-state-empty')).toHaveText('There is no open goal. The owner creates goals on the desktop.');
   await expect(page.getByTestId('team-notice')).toHaveCount(0);
   backend.briefStatus = 500;
   await emptyCopy(page);
@@ -461,6 +470,39 @@ test('a member opens by its address, also one without a result, and leads back t
   await expect(page.getByTestId('team-member-state').getByRole('heading')).toHaveText('Checks the goal “A new version every day” now');
 });
 
+test('the link Archive leads to the ended goals and back', async ({ page }) => {
+  const backend = await mockBackend(page);
+  await open(page, '/#/m/team/goals');
+  await expect(page.getByTestId('team-goal')).toHaveCount(2);
+  await page.getByTestId('team-archive-link').getByRole('link', { name: 'Archive' }).tap();
+  await expect(page).toHaveURL(/#\/m\/team\/archive$/);
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('Archive');
+  const rows = page.getByTestId('team-archived-goal');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Quinn · 24 December');
+  await expect(rows.nth(0)).toContainText('Closed');
+  await expect(rows.nth(1)).toContainText('Reached');
+  await expect(rows.nth(2)).toContainText('Given up');
+  await expectFits(page);
+  await rows.nth(1).getByRole('link').tap();
+  await expect(page).toHaveURL(/#\/m\/team\/goal\/PROJ-001\/FIX-G5$/);
+  await expect(page.getByTestId('team-goal-standing')).toContainText('Reached');
+  await page.getByTestId('mobile-page-back').tap();
+  await expect(rows).toHaveCount(3);
+  await page.getByTestId('mobile-page-back').tap();
+  await expect(page).toHaveURL(/#\/m\/team\/goals$/);
+  await expect(page.getByTestId('team-goal')).toHaveCount(2);
+  // Opened directly, an ended goal leads to the archive and the archive to the goals.
+  await page.goto('about:blank');
+  await open(page, '/#/m/team/goal/PROJ-001/FIX-G5');
+  await expect(page.getByTestId('team-goal-standing')).toContainText('Reached');
+  await page.getByTestId('mobile-page-back').tap();
+  await expect(page).toHaveURL(/#\/m\/team\/archive$/);
+  await page.getByTestId('mobile-page-back').tap();
+  await expect(page).toHaveURL(/#\/m\/team\/goals$/);
+  expect(backend.errors).toEqual([]);
+});
+
 test('one member shows its purpose, results, next run and budget, and the chat opens for it', async ({ page }) => {
   const backend = await mockBackend(page);
   await open(page);
@@ -517,6 +559,11 @@ for (const theme of ['light', 'dark'] as const) {
     await shoot('03-goals');
     await page.getByTestId('team-limit').last().scrollIntoViewIfNeeded();
     await shoot('03-limits');
+    await page.getByTestId('team-archive-link').scrollIntoViewIfNeeded();
+    await shoot('03-archive-link');
+    await page.getByTestId('team-archive-link').getByRole('link').tap();
+    await expect(page.getByTestId('team-archived-goal')).toHaveCount(3);
+    await shoot('03-archive');
     await show('ended', true, '/#/m/team/goals');
     await shoot('04-goals-stand-still');
     await show('ended');

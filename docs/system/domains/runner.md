@@ -2547,6 +2547,15 @@ unreported claim expires with its lease and is queued again.
   delegation, killing only what is attributable to a generation it is not
   adopting and older than the run timeout. Membership in the unit cgroup is the
   only signal, never a process name.
+- `runner/WorkerMemoryThrottleWatch.cs`, `runner/WorkerMemoryThrottle.cs`,
+  `runner/WorkerCommandTree.cs`, and `runner/WorkerPressureObserver.cs`: what
+  the daemon does about a worker the kernel slows down at `memory.high`
+  (AGT-5623). One watch per running coding or review worker raises its limit at
+  most twice or ends the largest command of the agent; the policy is pure. The
+  observer reads the worker cgroups of all role units for
+  `HostMemoryAdmission`, which keeps the claim gate open when one throttled
+  worker explains the host's memory pressure. See the
+  [per-worker resource envelope](../../operations/setup/linux-runner-host.md#per-worker-resource-envelope).
 - `deploy/agent-host/agent-runner-deploy`, its configuration policy, and
   `scripts/harden-agent-runner-host.sh`: the root-owned least-privilege release
   and role-configuration boundary. Release promotion retains its fixed
@@ -3153,7 +3162,10 @@ unreported claim expires with its lease and is queued again.
   identity. Each persisted Coding slot emits one startup reconciliation line:
   `reattached`, `purged` with the process-proof reason, or fail-closed
   `retained`. Missing or mismatched coding processes are actively released and
-  returned to Ready. A review whose worker is gone while its lease is still
+  returned to Ready. Their unfinished files are saved on a branch first, and the
+  next run's prompt names it
+  ([saved work](../../concepts/platform-architecture/fencing-leases-and-authority.md#work-of-a-run-that-died-with-its-host)).
+  A review whose worker is gone while its lease is still
   valid is relaunched within the same attempt and resumes from
   `review-progress.json`; a stop during workspace preparation hands the slot
   over and the replacement prepares again (AGT-3647). Only after

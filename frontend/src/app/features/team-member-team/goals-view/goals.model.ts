@@ -1,8 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
-import type { GoalHistoryEntry, GoalType, GoalView, OutcomeHealth } from '../../../models/project-goals.model';
-import { goalStateLabel, sentenceCase } from '../../../domain/goals/goal-labels';
-export { goalStateLabel, teamMemberLabel } from '../../../domain/goals/goal-labels';
+import type { GoalHistoryEntry, GoalResponsible, GoalType, GoalView, OutcomeHealth } from '../../../models/project-goals.model';
+import { goalStateLabel, isArchivedGoal, sentenceCase, teamMemberLabel } from '../../../domain/goals/goal-labels';
+export { goalStateLabel, isArchivedGoal, teamMemberLabel } from '../../../domain/goals/goal-labels';
 export type { GoalDocument, GoalList, GoalView } from '../../../models/project-goals.model';
 
 export { goalsRoute } from '../../../core/navigation/studio-route';
@@ -29,6 +29,27 @@ export function sortGuardrails(goals: readonly GoalView[]): GoalView[] {
 /** Unfilled first, then Outcomes by key number. */
 export function sortOutcomes(goals: readonly GoalView[]): GoalView[] {
   return goals.filter(goal => goal.type === 'outcome').sort((a, b) => compareFilled(a, b) || compareGoalKeys(a.key, b.key));
+}
+
+/** Guardrails, then the Outcomes that did not end. */
+export function openGoals(goals: readonly GoalView[]): GoalView[] {
+  return [...sortGuardrails(goals), ...sortOutcomes(goals).filter(goal => !isArchivedGoal(goal))];
+}
+
+/** Orders the archive: the newest end first, an unknown date last (AGT-5558). */
+export function newestArchivedFirst(a: GoalView, b: GoalView): number {
+  const time = (goal: GoalView) => Date.parse(goal.archivedAt ?? '') || 0;
+  return time(b) - time(a);
+}
+
+/** The achieved, closed and dropped Outcomes, newest first. */
+export function archivedGoals(goals: readonly GoalView[]): GoalView[] {
+  return sortOutcomes(goals).filter(isArchivedGoal).sort(newestArchivedFirst);
+}
+
+/** Who answered for an ended goal: nobody has to act on it, so a member that left still stands with its name. */
+export function archivedResponsible(goal: GoalView): GoalResponsible {
+  return goal.responsible.filled ? goal.responsible : { name: goal.ownerName || teamMemberLabel(goal.owner), filled: true };
 }
 
 /** Keep the existing rank or key order within each lifecycle state. */

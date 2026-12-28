@@ -48,6 +48,17 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             results.Take(ActivityLimit).Select(result => result.Resolve()).ToArray());
     }
 
+    /// <summary>The achieved, closed and dropped goals of the readable projects, newest first (AGT-5558).</summary>
+    internal TeamBriefArchiveResponse ReadArchive(HttpContext context, string workspaceId)
+    {
+        var view = View(context, workspaceId);
+        return new(view.Projects.SelectMany(project => view.GoalList(project)
+                .Where(goal => GoalContracts.IsArchived(goal.Type, goal.State))
+                .Select(goal => new TeamBriefArchivedGoal(project.Id, goal.Key, view.Text.Title(goal.Title), goal.State,
+                    goal.Responsible.Name ?? goal.OwnerName, GoalStanding.Date(goal.ArchivedAt))))
+            .OrderByDescending(goal => goal.At ?? DateTime.MinValue).ThenBy(goal => goal.Key, StringComparer.Ordinal).ToArray());
+    }
+
     /// <summary>One goal with its steps, journal and documents; null for an unknown, hidden or drafted goal.</summary>
     internal TeamBriefGoalResponse? ReadGoal(HttpContext context, string workspaceId, string projectId, string key)
     {
@@ -126,7 +137,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
         var row = new TeamBriefGoal(project.Id, project.DisplayName, goal.Key, view.Text.Title(goal.Title),
             limit ? TeamBriefGoalKinds.Limit : TeamBriefGoalKinds.Goal, standing.State) { Since = standing.SinceUtc };
         string? Title(string? text) => view.Text.Title(text) is { Length: > 0 } title ? title : null;
-        var wait = standing.Waits.FirstOrDefault(wait => wait.Title is not null);
+        var wait = standing.Waits.FirstOrDefault(wait => Title(wait.Title) is not null);
         return limit
             ? row with { Check = Title(goal.Check?.What), Threshold = Title(goal.Threshold?.Value), Trend = goal.LastReport?.Trend }
             : row with

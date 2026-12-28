@@ -57,7 +57,8 @@ public static class HostAdmissionPolicy
         HostDiskPressureDecision? diskPressure,
         bool isReview,
         DateTime now,
-        int declaredReviewSlots = 0)
+        int declaredReviewSlots = 0,
+        IReadOnlyList<WorkerMemoryPressure>? workers = null)
     {
         if (sample is null)
             return new(0, "current load telemetry is unavailable (sample age unknown)", null, HoldCode: "load-telemetry-unavailable");
@@ -121,7 +122,7 @@ public static class HostAdmissionPolicy
         var normalized = load / sample.CpuCores;
         // AGT-4234: memory next to load. Missing memory facts never close
         // claims; they are named in the reason instead.
-        var memory = HostMemoryAdmission.Decide(sample);
+        var memory = HostMemoryAdmission.Decide(sample, workers);
         if (memory.Closed)
             return Denied(memory.Detail, memory.Reason, normalized) with { Memory = memory };
         if (normalized >= maxLoadPerCore)

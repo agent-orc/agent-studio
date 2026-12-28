@@ -1091,6 +1091,12 @@ public sealed record ReviewArtifactEvidenceDto(
     long SizeBytes,
     string? ContentBase64 = null);
 
+public static class ReviewArtifactNames
+{
+    /// <summary>AGT-5623: one line per raise of the review worker's memory limit and per command stopped at it.</summary>
+    public const string WorkerMemory = "worker-memory.log";
+}
+
 public static class ReviewToolchainFailurePolicy
 {
     public static bool IsUnavailable(

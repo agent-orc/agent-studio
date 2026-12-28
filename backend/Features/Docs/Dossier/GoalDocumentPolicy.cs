@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Goals;
 
 namespace AgentStudio.Docs;
 
@@ -48,6 +49,22 @@ internal static class GoalDocumentPolicy
         .ThenByDescending(item => item.UpdatedAtUtc)
         .ThenBy(item => item.Id, StringComparer.Ordinal)
         .FirstOrDefault();
+
+    /// <summary>
+    /// The state the page takes after its goal (AGT-5558): <c>done</c> with an archived Outcome, <c>active</c>
+    /// after the Owner brought it back, null when it stays. With <paramref name="onlyMissed"/> a page that
+    /// somebody changed after the move of the goal stays as it is.
+    /// </summary>
+    public static string? FollowingState(GoalView goal, WorkbenchListItem page, bool onlyMissed)
+    {
+        if (goal.LastStateChange is not { } change) return null;
+        var target = GoalContracts.IsArchived(goal.Type, goal.State) ? "done"
+            : goal.Type == GoalContracts.Outcome && goal.State == change.To && GoalContracts.IsReturn(change.From, change.To) ? "active" : null;
+        if (target is null || IsArchived(page) == (target == "done")) return null;
+        var changed = (page.LifecycleHistory is { Count: > 0 } history ? GoalStanding.Date(history[^1].EditedAtUtc) : null)
+            ?? page.UpdatedAtUtc;
+        return onlyMissed && changed > GoalStanding.Date(change.At) ? null : target;
+    }
 
     public static bool IsArchived(WorkbenchListItem item) => item.Column == DocumentLifecycleMap.Archived;
 

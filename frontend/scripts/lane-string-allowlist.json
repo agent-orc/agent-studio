@@ -128,5 +128,20 @@
     "file": "src/app/features/task-detail/components/protocol-pane/previous-results-control/previous-results-control.component.html",
     "literal": "previous.lane",
     "reason": "Pre-existing `{{ ... }}` lane binding baselined when the AGT-3591 raw-lane-key rule landed; previous-result provenance line, not audited in AGT-3591."
+  },
+  {
+    "file": "src/app/features/team-member-team/goals-view/goals-view.ts",
+    "literal": "Archive",
+    "reason": "Tab with the achieved, closed and dropped goals of the project (AGT-5558). Not the 7-archive lane; the cards of a goal keep their lanes."
+  },
+  {
+    "file": "src/app/features/team-member-team/workspace-goals/workspace-goals.ts",
+    "literal": "Archive",
+    "reason": "Tab with the achieved, closed and dropped goals of all projects (AGT-5558). Not the 7-archive lane."
+  },
+  {
+    "file": "src/app/features/mobile/pages/team/team-archive/team-archive.html",
+    "literal": "Archive",
+    "reason": "Title of the phone page with the achieved, closed and dropped goals (AGT-5558). Not the 7-archive lane."
   }
 ]
