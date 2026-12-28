@@ -21,6 +21,16 @@ export interface ImprovementLossList {
 
 export type ImprovementOutcome = 'better' | 'worse' | 'no-visible-effect' | 'not-attributable';
 
+/** The decision after a closed check (AGT-5598); the fields are those of docs/operations/improvements.md. */
+export interface ImprovementLesson {
+  readonly decision: 'standard' | 'taken-back' | 'try-other';
+  readonly reason: string;
+  /** Set for the decision `standard` only. */
+  readonly standardText: string | null;
+  readonly documentPath: string | null;
+  readonly followUpCard: string | null;
+}
+
 /** One card of `GET /api/projects/{projectName}/improvements`. */
 export interface ImprovementCard {
   readonly key: string;
@@ -35,6 +45,8 @@ export interface ImprovementCard {
   readonly beforeMinutesPerCard: number | null;
   readonly afterMinutesPerCard: number | null;
   readonly reason: string | null;
+  readonly summary: string | null;
+  readonly lesson: ImprovementLesson | null;
 }
 
 export interface ImprovementCardsResponse {

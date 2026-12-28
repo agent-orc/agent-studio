@@ -88,12 +88,12 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests
         var (project, member) = await ScoutAsync(factory);
         StoreLosses(factory, project);
         SeedImprovementCard(factory, "ALP-8", "review.build", closed: true);
-        SeedImprovementCard(factory, "ALP-9", "coding.other", closed: true, liveDaysAgo: 40);
+        SeedImprovementCard(factory, "ALP-9", "coding.other", closed: true, liveDaysAgo: 140, lesson: Lesson("standard", 100));
 
         var first = await AnswerAsync(factory, member, "first", ScoutDraft("Faster builds", new { lossKey = "coding.build", targetMinutesPerCard = 20 }));
         Assert.Equal("Where the time goes", first.OpenItems[0].Title);
         Assert.Equal("Largest loss: Builds in coding runs: 12 h, 29.4 min per card, down 25% from the week before; cards ALP-1, ALP-2\n" +
-            "Closed since the last report: ALP-8 ALP-8 title; review.build: worse, 31 min per card, target 5 not reached. The value rose.",
+            "Closed since the last report: ALP-8 ALP-8 title; review.build: worse, 31 min per card, target 5 not reached. The value rose. No lesson yet.",
             first.OpenItems[0].Body);
         Assert.DoesNotContain(first.SourcesRead, reference => reference.Contains("ALP-9", StringComparison.Ordinal));
 
@@ -153,11 +153,12 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests
             report => report.OccurrenceKey == receipt.Key);
     }
 
-    private static object ScoutDraft(string title, object? improvement, bool draftCard = true) => new
+    private static object ScoutDraft(string title, object? improvement, bool draftCard = true, string? modelCard = null,
+        string? cited = null) => new
     {
-        kind = "proposal", title, body = "The builds repeat the restore.", project = "alpha", evidence = new[] { new { @ref = "dossier:AGT-1" } },
+        kind = "proposal", title, body = "The builds repeat the restore.", project = "alpha", evidence = new[] { "dossier:AGT-1", cited }.OfType<string>().Select(reference => new { @ref = reference }).ToArray(),
         impact = 3, urgency = 2, confidence = 0.5, fingerprintKey = title, draftCard, dossierKey = "AGT-1", dossierSection = "plan",
-        draftTitle = draftCard ? title : null, draftPrompt = draftCard ? "Restore once." : null, improvement, goalKeys = Array.Empty<string>(),
+        draftTitle = draftCard ? title : null, draftPrompt = draftCard ? "Restore once." : null, improvement, modelCard, goalKeys = Array.Empty<string>(),
     };
 
     private static void StoreLosses(WebApplicationFactory<Program> factory, ProjectRecord project)
@@ -168,7 +169,8 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests
                 29.4 - index, 39.2, -25, ["ALP-1", "ALP-2"])).ToList(),
         });
 
-    private void SeedImprovementCard(WebApplicationFactory<Program> factory, string key, string lossKey, bool closed, int liveDaysAgo = 10)
+    private void SeedImprovementCard(WebApplicationFactory<Program> factory, string key, string lossKey, bool closed, int liveDaysAgo = 10,
+        TaskImprovementLesson? lesson = null)
     {
         var folder = Path.Combine(_workspace, "projects", "alpha", TaskStates.Completed, key);
         Directory.CreateDirectory(folder);
@@ -182,6 +184,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests
                 {
                     LiveSince = _clock.GetUtcNow().UtcDateTime.AddDays(-liveDaysAgo), AfterMinutesPerCard = 31, Outcome = "worse", Reason = "The value rose.",
                 } : null,
+                Lesson = lesson,
             },
         }, ScoutJson));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Fixture card.");

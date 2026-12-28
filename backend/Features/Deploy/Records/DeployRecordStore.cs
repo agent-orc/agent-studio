@@ -178,10 +178,17 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         if (previous is { CardsInRange: { } known, CardRangeVersion: CurrentCardRangeVersion, CardRangeDetail: null }
             && previous.FromCommit == row.FromCommit && previous.ToCommit == row.ToCommit)
             return row with { CardsInRange = known, CardRangeVersion = CurrentCardRangeVersion };
-        if ((row.Project ?? instance.SourceProject) is not { } project || git.ResolveRepoRootForProject(project) is not { } repo)
-            return row with { CardRangeDetail = "Configure the Studio source project and its repository, then repost this record." };
-        return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, row.FromCommit, row.ToCommit) is { } range
-            ? row with { CardsInRange = range.Keys, CardRangeDetail = range.Detail, CardRangeVersion = CurrentCardRangeVersion }
-            : row with { CardRangeDetail = "Make both commits and their full history available in the Studio source repository, then repost this record." };
+        var (keys, detail) = CardRange(row.Project ?? instance.SourceProject, row.FromCommit, row.ToCommit);
+        return keys is null ? row with { CardRangeDetail = detail + ", then repost this record." }
+            : row with { CardsInRange = keys, CardRangeDetail = detail, CardRangeVersion = CurrentCardRangeVersion };
+    }
+
+    /// <summary>The cards between two commits. Without keys the range cannot be read, and the detail says what is missing.</summary>
+    internal (string[]? Keys, string? Detail) CardRange(string? project, string from, string to)
+    {
+        if (project is null || git.ResolveRepoRootForProject(project) is not { } repo)
+            return (null, "Configure the Studio source project and its repository");
+        return Directory.Exists(repo) && git.DeployRangeCardKeys(repo, from, to) is { } range ? range
+            : (null, "Make both commits and their full history available in the Studio source repository");
     }
 }

@@ -282,12 +282,14 @@ export interface ClaimLoadGate {
   sustainedSeconds: number;
   since: string | null;
   activeSlots: number;
-  /** AGT-4234: why a closed gate is closed; absent from older runners means load. */
-  reason?: 'load' | 'memory-available' | 'memory-pressure' | null;
+  /** AGT-4234: why a closed gate is closed; absent from older runners means load. An open gate has only `worker-throttled` (AGT-5623). */
+  reason?: 'load' | 'memory-available' | 'memory-pressure' | 'worker-throttled' | null;
   memoryAvailableBytes?: number | null;
   minimumMemoryAvailableBytes?: number | null;
   memoryPressureAvg10?: number | null;
   maximumMemoryPressureAvg10?: number | null;
+  /** AGT-5623: the worker, `<unit>/<cgroup>`, whose own memory limit explains the host's memory pressure. */
+  throttledWorker?: string | null;
 }
 
 export interface ReviewPlaneBudget {

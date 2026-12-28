@@ -9,6 +9,7 @@
 .team-header--goals > div:first-child { display: flex; align-items: center; gap: var(--studio-spacing-3); }
 .team-header--goals h1 { margin: 0; font-size: var(--studio-font-size-2xl); }
 .team-header p { margin: 0; color: var(--studio-text-muted, var(--studio-compat-ink-22)); }
+.team-header .team-member-state { --status-font-size: 1em; }
 .team-actions, .team-filters { @include team.actions; }
 .team-actions button, .team-actions select, .team-filters select, .team-link, .team-charter button { @include team.control; }
 .team-actions button:disabled { cursor: default; opacity: .5; }

@@ -44,8 +44,8 @@
   gap: var(--studio-spacing-1) var(--studio-spacing-2);
 }
 
-// A settings row is already the container: no tinted box inside the card.
-:host-context(.setting-row) .checkout-notice {
+// A settings row or group is already the container: no tinted box inside the card.
+:host-context(.setting-group) .checkout-notice {
   padding: 0;
   background: none;
 }

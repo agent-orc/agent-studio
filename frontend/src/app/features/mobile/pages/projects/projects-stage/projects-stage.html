@@ -1,0 +1,32 @@
+<app-mobile-page [title]="question()" [context]="name()" [back]="true" (backRequest)="back()" data-testid="mobile-page-projects-stage">
+  @if (page.age(); as age) { <p mobileLead class="m-meta" role="status" data-testid="projects-age">{{ age }}</p> }
+  @if (view(); as view) {
+    <article class="m-card" data-testid="stage-total">
+      @if (view.total.value; as value) {
+        <p class="m-figure">{{ value }}</p>
+        <p>{{ view.total.long }}{{ stage() === 'run' ? ', the average of all projects' : ', all projects together' }}</p>
+      } @else {
+        <p class="m-figure">Not measured</p>
+        <p>There is no number for this stage yet.</p>
+      }
+    </article>
+    @if (view.shortened; as text) { <p class="m-meta">{{ text }}</p> }
+    <h2 class="m-section">Projects</h2>
+    @if (view.rows.length > 0) {
+      <div class="m-list">
+        @for (row of view.rows; track row.id) {
+          <div class="m-row m-open" data-testid="stage-project">
+            <app-mobile-mark [state]="row.state" />
+            <div><h3><a appMobileLink="project" [subPath]="[row.id, stage()]">{{ row.name }}</a></h3><p [class.m-look]="row.state === 'warning'">{{ row.text }}</p></div>
+            @if (row.value; as value) { <p class="m-value">{{ value }}</p> }
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
+      </div>
+    } @else {
+      <app-mobile-state kind="empty" message="There is no project yet." />
+    }
+  } @else {
+    <app-mobile-state [kind]="page.stateKind()" [message]="page.stateMessage()" (retry)="projects.load()" />
+  }
+</app-mobile-page>

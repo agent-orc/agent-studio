@@ -76,7 +76,7 @@ async function mockDecisions(page: Page, questions: Question[]): Promise<Backend
   const backend: Backend = { ...traffic, writes: [], revisions: {}, broken: new Set(), verified: false, parallel: 0 };
   page.on('request', request => {
     const url = new URL(request.url());
-    if (!url.pathname.startsWith('/api/') || request.method() === 'GET' || url.pathname.endsWith('/attention/detail')) return;
+    if (!url.pathname.startsWith('/api/') || request.method() === 'GET' || /\/(?:attention\/detail|orchestrator-chat\/recipient)$/.test(url.pathname)) return;
     backend.writes.push({ method: request.method(), url: url.pathname + url.search, body: request.postDataJSON(), ifMatch: request.headers()['if-match'] });
   });
   /** An answer takes a moment, so two at once would be seen. */

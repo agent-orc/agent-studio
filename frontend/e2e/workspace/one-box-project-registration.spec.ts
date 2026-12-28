@@ -74,25 +74,29 @@ test('an owner registers the first repository and grants its coding host project
     await page.getByTestId('onboard-project-workspace').selectOption({ label: 'Delivery' });
     await page.getByTestId('onboard-project-display-name').fill('Disposable repository');
     await page.getByTestId('onboard-project-short-code').fill('DEMO');
-    await page.getByTestId('onboard-project-runner').selectOption(runner);
     await page.getByTestId('onboard-project-repository-url').fill(origin);
-    await page.getByTestId('onboard-project-integration-ref').fill('integration');
+    await page.getByTestId('onboard-project-more').click();
+    await page.getByTestId('onboard-project-runner').selectOption(runner);
+    await page.getByTestId('onboard-project-integration-branch').fill('integration');
     if (process.env.JOB_RESULTS_DIR)
       await page.screenshot({ path: join(process.env.JOB_RESULTS_DIR, 'project-dialog--real.png') });
-    await page.getByTestId('onboard-project-integration-ref').fill('invalid..branch');
+    await page.getByTestId('onboard-project-integration-branch').fill('invalid..branch');
     await page.getByTestId('onboard-project-submit').click();
-    await expect(page.getByTestId('onboard-project-error')).toContainText('Integration ref is not a valid Git ref name');
+    const dialog = page.getByTestId('onboard-project-dialog');
+    await expect(dialog.getByRole('alert')).toHaveText('Enter a valid Git branch name.');
+    await expect(page.getByTestId('onboard-project-integration-branch')).toBeFocused();
     expect(await read('projects')).toEqual([]);
     if (process.env.JOB_RESULTS_DIR)
-      await page.getByTestId('onboard-project-error').screenshot({ path: join(process.env.JOB_RESULTS_DIR, 'rejected-branch--real.png') });
-    await page.getByTestId('onboard-project-integration-ref').fill('integration');
+      await dialog.getByRole('alert').screenshot({ path: join(process.env.JOB_RESULTS_DIR, 'rejected-branch--real.png') });
+    await page.getByTestId('onboard-project-integration-branch').fill('integration');
     const receipt = page.waitForResponse(r => r.url().endsWith('/api/v1/projects/registrations') && r.request().method() === 'POST');
     await page.getByTestId('onboard-project-submit').click();
     const created = await receipt;
     expect(created.status(), await created.text()).toBe(201);
     expect(created.headers()['x-studio-backend']).toBe('studio-bff');
     const { projectId } = await created.json();
-    await expect(page.getByTestId('onboard-project-dialog')).toBeHidden();
+    await dialog.getByTestId('onboard-project-open-settings').click();
+    await expect(dialog).toBeHidden();
 
     const replay = await page.request.post('/api/v1/projects/registrations', { headers: ownerHeaders,
       data: created.request().postDataJSON() });

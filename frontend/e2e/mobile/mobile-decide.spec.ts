@@ -289,13 +289,29 @@ test('walks through three kinds of questions with one undo and one second factor
 
   await expect(title(page)).toHaveText('Which restore path should we use?');
   await expect(page.getByTestId('decide-place')).toHaveText('2 of 3');
+  const comment = page.getByRole('textbox', { name: 'Comment' });
+  await expect(comment).toHaveAttribute('rows', '4');
+  const height = async () => (await comment.boundingBox())!.height;
+  const fourRows = await height();
+  expect(fourRows).toBeGreaterThan(80);
+  await expect(page.getByTestId('decide-comment-help')).toHaveText('Say why, or what must be different.');
+  await comment.fill(Array.from({ length: 7 }, (_, index) => `Reason ${index + 1}`).join('\n'));
+  await expect(comment).toHaveAttribute('rows', '7');
+  await comment.fill(Array.from({ length: 20 }, (_, index) => `Reason ${index + 1}`).join('\n'));
+  await expect(comment).toHaveAttribute('rows', '12');
+  expect(await height()).toBeGreaterThan(fourRows * 2.5);
+  expect(await comment.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await comment.fill('One hour is fast enough for us.');
+  await expect(comment).toHaveAttribute('rows', '4');
+  await expectFits(page);
   expect(backend.sent[0]).toMatchObject({ url: '/api/tasks/ALPHA-1/decision', ifMatch: 'card-r1', body: { optionId: 'three' } });
   await answer(page).tap();
   await passUndo(page);
 
   await expect(title(page)).toHaveText('Put version v2.4 of project PROJ-1 into production');
   expect(backend.sent[1].body).toMatchObject({ confirmed: true, expectedFingerprint: 'print-2',
-    responses: [{ decisionId: 'restore', selectedOptionIds: ['cold'] }] });
+    responses: [{ decisionId: 'restore', selectedOptionIds: ['cold'], comment: 'One hour is fast enough for us.' }] });
+  await expect(page.getByTestId('decide-comment'), 'an approval takes no comment').toHaveCount(0);
   await expect(page.getByTestId('decide-can-undo')).toHaveText('Can be undone: yes, by deploying the earlier version again.');
   await expect(page.getByTestId('decide-agent-words')).toContainText('Reason in the words of Release agent, not checked by Studio');
   await expect(page.locator('.m-actions').getByTestId('decide-unseen')).toContainText('too long to show');
@@ -580,6 +596,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-undo')).toBeVisible();
     await shoot('06-undo');
     await page.getByTestId('mobile-undo-button').tap();
+    await page.getByTestId('decide-comment').fill('Coding work must not wait while the websites move.\nStart with one test node.');
+    await page.getByTestId('decide-comment').scrollIntoViewIfNeeded();
+    await shoot('16-comment');
     backend.revisions['ALPHA-1'] = 'r2';
     await answer(page).tap();
     await expect(page.getByTestId('decide-notice')).toHaveText(CHANGED, { timeout: 10_000 });

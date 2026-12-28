@@ -53,6 +53,8 @@ export interface DecideQuestion {
 export interface DecideReply {
   readonly optionIds: readonly string[];
   readonly instruction: string;
+  /** Why, or what must be different, in the person's own words. */
+  readonly comment?: string;
 }
 
 /** The parts of `GET /api/decision-records/{id}` a team question needs. */
@@ -81,6 +83,11 @@ const EMPTY = { facts: [], checks: [], pictures: [], files: [], fileCount: 0, op
 const NOT_ALLOWED = 'You do not have the right to answer this.';
 const PICTURE = /\.(png|jpe?g|webp|gif|svg)$/i;
 export const OWN_INSTRUCTION = 'own-instruction';
+
+/** The longest comment of an answer; the server keeps a question of a card shorter. */
+export function commentLimit(question: DecideQuestion): number | null {
+  return question.kind === 'dossier' ? 20_000 : question.kind === 'card' ? 4_000 : null;
+}
 
 /** What stops "Accept", by readiness class of the server. */
 const MISSING: Readonly<Record<string, string>> = {

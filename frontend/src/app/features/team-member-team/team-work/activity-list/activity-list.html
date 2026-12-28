@@ -8,7 +8,7 @@
       @for (row of rows(); track row.id) {
         <li data-testid="work-activity-row">
           <time [attr.datetime]="row.at">{{ row.when }}</time>
-          <span class="avatar" aria-hidden="true">{{ row.initial }}</span>
+          <span class="avatar" aria-hidden="true"><app-member-picture [monogram]="row.initial" [url]="row.portraitUrl" /></span>
           <div class="text">
             <p>@if (row.href) { <a class="link" [href]="row.href">{{ row.text }}</a> } @else { {{ row.text }} }</p>
             <p class="second-line"><a class="link" [href]="row.memberHref">{{ row.name }}</a>{{ row.detail }}</p>

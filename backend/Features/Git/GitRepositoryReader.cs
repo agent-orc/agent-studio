@@ -159,6 +159,20 @@ internal sealed partial class GitRepositoryReader
         return ResolveGitToplevel(repo) ?? repo;
     }
 
+    /// <summary>
+    /// The same root from the files alone, for read requests, which may not
+    /// start Git: the nearest folder with a <c>.git</c> entry, or else the
+    /// configured path.
+    /// </summary>
+    public string? FindRepoRootForProject(string projectName)
+    {
+        var repo = ProjectRepoResolver.ResolveForProject(projectName, _scanner, _registry);
+        if (string.IsNullOrWhiteSpace(repo)) return null;
+        for (var folder = new DirectoryInfo(repo); folder is not null; folder = folder.Parent)
+            if (Path.Exists(Path.Combine(folder.FullName, ".git"))) return folder.FullName;
+        return repo;
+    }
+
     public string? ResolveRepoRootForWatchPath(string? watchPath)
     {
         var entry = FindWatchPathEntry(watchPath);

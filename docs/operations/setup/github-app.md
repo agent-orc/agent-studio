@@ -186,6 +186,29 @@ a repository no installation lists keeps its project setting (unset is public).
 When GitHub cannot be asked, the last answer stays, so an outage never turns a
 private repository public.
 
+### Repositories for a new project
+
+The **Create a project** dialog offers the same repositories as a searchable
+list. The Owner-only `GET /api/v1/management/github-app/repositories` returns
+them:
+
+```json
+{
+  "connected": true,
+  "repositories": [
+    { "name": "example/library", "cloneUrl": "https://github.com/example/library.git",
+      "private": true, "defaultBranch": "main" }
+  ],
+  "problem": null
+}
+```
+
+`connected` is false without an adopted App, and the list is empty. `problem`
+says in one sentence why the list may be incomplete, for example because GitHub
+did not answer. `defaultBranch` is null when GitHub did not report it. Anyone who
+may not create a project with a repository is refused like on the other routes of
+this page and receives no list.
+
 ## How Git finds the token
 
 Tokens live in a `git credential-store` file: `github-app/<role>/git-credentials`

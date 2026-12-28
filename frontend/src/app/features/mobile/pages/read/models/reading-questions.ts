@@ -1,5 +1,5 @@
 import type { WorkbenchDocument } from '../../../../../models/project-docs.model';
-import type { DecisionState } from '../../../../dossier-reader';
+import { documentSettled, type DecisionState } from '../../../../dossier-reader';
 import { firstSentence, plainText } from './reading-text';
 
 interface ReadingOption {
@@ -20,8 +20,6 @@ export interface ReadingQuestion {
   readonly choice: readonly string[];
 }
 
-const SETTLED = new Set(['decided', 'documented', 'archived']);
-
 /**
  * The questions that wait for an answer, by the same rule as the count of the
  * list (`WorkbenchBriefPolicy.OpenQuestions`). `answered` names the questions
@@ -31,8 +29,7 @@ const SETTLED = new Set(['decided', 'documented', 'archived']);
 export function readingQuestions(document: WorkbenchDocument, states: readonly DecisionState[],
   answered: ReadonlySet<string>): ReadingQuestion[] {
   const workbench = document.workbench;
-  if (!workbench.openDecisionCount || SETTLED.has(workbench.status)
-    || (workbench.decision?.state === 'succeeded' && (workbench.decision.outcome as string) !== 'record-only')) return [];
+  if (!workbench.openDecisionCount || documentSettled(document)) return [];
   const entries = workbench.decisionEntries ?? null;
   const open = entries?.filter(entry => entry.status === 'open') ?? null;
   const decided = entries ? new Set<string>() : decidedPoints(document.html);

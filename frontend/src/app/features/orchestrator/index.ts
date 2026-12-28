@@ -3,6 +3,12 @@ export { OrchestratorSideSheetHostComponent } from './components/orchestrator-si
 export { OrchestratorPanelStateService } from './state/orchestrator-panel-state.service';
 export { OrchestratorChatSessionsStore } from './state/orchestrator-chat-sessions.store';
 export { OrchestratorFeedStore } from './state/orchestrator-feed.store';
+// AGT-5546: a page that asks through a chat follows its turn in the same stores as the side sheet.
+export { OrchestratorChatActivityService } from './state/orchestrator-chat-activity.service';
+export { OrchestratorChatTurnStreamStore, type LiveChatTurn } from './state/orchestrator-chat-turn-stream.store';
+export type { FollowUpSendBody } from './state/orchestrator-chat-follow-ups.store';
+export { handoverOfferEvent, handoverReply } from './chat-handover';
+export { unavailableReason } from './chat-recipient';
 // AGT-1812: the standalone OrchestratorSettingsModalComponent was retired; its
 // content (the platform-global lifecycle flags) now renders as the "Orchestrator"
 // section of the consolidated Settings view, so the panel itself is the export.

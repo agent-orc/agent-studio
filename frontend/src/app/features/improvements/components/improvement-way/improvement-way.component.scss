@@ -1,0 +1,107 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.way {
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) repeat(2, minmax(0, 10fr)) minmax(0, 6fr) minmax(0, 12fr) minmax(0, 13fr);
+  gap: var(--studio-spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--studio-font-size-sm);
+}
+
+// The line above the steps shows how far the improvement has come.
+.way__step {
+  display: grid;
+  align-content: start;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding-top: var(--studio-spacing-1);
+  border-top: 2px solid var(--studio-border);
+  color: var(--studio-fg-dim);
+}
+
+.way__step--recorded { border-top-color: var(--studio-accent-3); }
+.way__step--recorded .way__text { color: var(--studio-fg); }
+
+.way__name {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+.way__content {
+  display: grid;
+  justify-items: start;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.way__figure { font-variant-numeric: tabular-nums; }
+
+.way__path { font-family: var(--font-mono); }
+
+.way__link { color: var(--studio-accent-3-strong); }
+
+.way__link:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 1px;
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: 3rem minmax(2rem, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  width: 100%;
+}
+
+.bar__track {
+  height: 8px;
+  background: var(--studio-bg-muted);
+}
+
+.bar__fill {
+  display: block;
+  height: 100%;
+  background: var(--studio-fg-dim);
+}
+
+[data-bar='After'] .bar__fill { background: var(--studio-accent-3); }
+
+.bar__value {
+  color: var(--studio-fg-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1099.98px) {
+  .way { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 699.98px) {
+  .way {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  // Below each other the steps read as rows, so a quiet line separates them.
+  .way__step,
+  .way__step--recorded {
+    grid-template-columns: 5rem minmax(0, 1fr);
+    gap: var(--studio-spacing-2);
+    padding-block: var(--studio-spacing-2);
+    border-top: 1px solid var(--studio-border);
+  }
+
+  .way__link {
+    display: flex;
+    align-items: center;
+    min-width: var(--studio-target-coarse-min);
+    min-height: var(--studio-target-coarse-min);
+  }
+}

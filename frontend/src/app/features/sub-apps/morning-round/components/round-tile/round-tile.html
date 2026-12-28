@@ -1,7 +1,7 @@
 <article class="tile" [class.tile--speaking]="spoken() !== null" [style.--spoken]="spoken()" [attr.data-speaking]="spoken() !== null ? '' : null"
          [attr.data-testid]="'round-tile-' + tile().role.id" [attr.aria-label]="tile().name" [attr.aria-busy]="loading() || !tile().widget">
   <header class="who">
-    <img class="who__face" [class.who__face--absent]="tile().absent" [src]="portrait()" alt="" width="38" height="38" />
+    <img class="who__face" [class.who__face--absent]="tile().absent" [src]="tile().portrait" alt="" width="38" height="38" />
     <h3 class="who__name">{{ tile().name }}@if (tile().name !== tile().role.title) { <span class="who__role">{{ tile().role.title }}</span> }</h3>
     @if (project(); as project) {
       @if (tile().instanceId; as id) { <app-member-player class="listen" [project]="project" [instanceId]="id" [name]="tile().name" /> }

@@ -55,11 +55,11 @@ describe('MobileRootComponent', () => {
     setHash(originalHash);
   });
 
-  it('shows the open page and the four tabs with Decide marked', () => {
+  it('shows the open page and the five tabs with Decide marked', () => {
     expect(root.querySelector('[data-testid="mobile-page-title"]')?.textContent).toBe('Decide');
     const tabs = [...root.querySelectorAll<HTMLAnchorElement>('[data-testid^="mobile-tab-"]')];
-    expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['Today', 'Decide', 'Read', 'Team']);
-    expect(tabs.map(tab => tab.getAttribute('href'))).toEqual(['#/m/today', '#/m/decide', '#/m/read', '#/m/team']);
+    expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['Today', 'Decide', 'Projects', 'Read', 'Team']);
+    expect(tabs.map(tab => tab.getAttribute('href'))).toEqual(['#/m/today', '#/m/decide', '#/m/projects', '#/m/read', '#/m/team']);
     expect(tabs[1].getAttribute('aria-current')).toBe('page');
     expect(tabs[0].getAttribute('aria-current')).toBeNull();
   });

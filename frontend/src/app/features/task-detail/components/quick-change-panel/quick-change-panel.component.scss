@@ -23,6 +23,8 @@
 .quick-change__time { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
 .quick-change__text { margin: var(--studio-spacing-0); font-size: var(--studio-compat-type-7); overflow-wrap: anywhere; }
 
+a.quick-change__text { justify-self: start; color: var(--studio-accent); }
+
 .quick-change__pictures {
   display: flex;
   gap: var(--studio-spacing-3);
@@ -42,6 +44,7 @@
   text-decoration: none;
 }
 
+a.quick-change__text:focus-visible,
 .quick-change__picture:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
 
 .quick-change__picture img {

@@ -22,7 +22,7 @@ public static class RemoteGateWorker
         Action<string>? progress = null, CancellationToken shutdown = default,
         Func<ILogger<BuildTestGateRunner>, BuildTestGateRunner>? runnerFactory = null,
         IHostFilesystemProbe? diskProbe = null, GateHostCacheRoots? cacheRoots = null,
-        FileStream? sourceCacheLease = null)
+        FileStream? sourceCacheLease = null, QuickWarmCopy? quickWarm = null)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -265,11 +265,14 @@ public static class RemoteGateWorker
             var previousPhaseReporter = GateRunPhaseProgress.Current;
             GateRunPhaseProgress.Current = (phase, _) => Phase(phase);
             Phase(GateRunPhases.Queue);
+            quickWarm ??= QuickWarmCopy.ForThisHost();
+            if (!quickWarm.Enabled) quickWarm.RequestStop();
             try
             {
                 var limit = TimeSpan.FromSeconds(invocation.TimeoutSeconds);
                 result = request.IsQuickCheck
-                    ? await runner.RunQuickCheckAsync(request, artifactDirectory, limit, lifetime.Token)
+                    ? await runner.RunQuickCheckAsync(request, artifactDirectory, limit, lifetime.Token,
+                        quickWarm.ReadyFor(request.ResourceProject))
                     : await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
                         invocation.Mode, limit, lifetime.Token);
             }
@@ -279,6 +282,8 @@ public static class RemoteGateWorker
                 GateStageProgress.Current = previousStageReporter;
                 GateRunPhaseProgress.Current = previousPhaseReporter;
             }
+            if (request.IsQuickCheck && invocation.CachePath is { } warmSource)
+                await quickWarm.FollowLiveAsync(request.ResourceProject, warmSource, repository, sha, logger, ct);
         }
         catch (OperationCanceledException)
         {

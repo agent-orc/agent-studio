@@ -1,0 +1,9 @@
+<button type="button" class="more-options__head" [attr.data-testid]="testid()" [attr.aria-expanded]="open()"
+        (click)="open.set(!open())">
+  <app-disclosure-marker [open]="open()" />
+  <span class="more-options__name">More options</span>
+  @if (!open()) { <span class="more-options__summary" [attr.data-testid]="testid() + '-summary'">{{ summary() }}</span> }
+</button>
+@if (open()) {
+  <div class="more-options__body" [attr.data-testid]="testid() + '-body'"><ng-content /></div>
+}

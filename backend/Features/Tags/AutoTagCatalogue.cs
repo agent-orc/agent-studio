@@ -16,7 +16,7 @@ internal static partial class AutoTagCatalogue
     }
 
     public static Projection Full(IEnumerable<TagRegistryEntry> registry, TagMaintenanceSnapshot snapshot) =>
-        new(registry.OrderBy(tag => tag.Id, StringComparer.Ordinal).ToArray(),
+        new(registry.Where(tag => tag.Id != TagRegistryService.WaitForOwner).OrderBy(tag => tag.Id, StringComparer.Ordinal).ToArray(),
             snapshot.Glossaries.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .ToDictionary(pair => pair.Key, pair => pair.Value.Take(20).ToArray(), StringComparer.Ordinal));
 

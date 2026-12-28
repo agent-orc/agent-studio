@@ -18,16 +18,27 @@
       [(displayName)]="displayName"
       [(shortCode)]="shortCode"
       [(color)]="color"
-      [(repositoryPath)]="repositoryPath"
-      [(rootPath)]="rootPath"
+      [(subfolder)]="subfolder"
       [(repositoryUrl)]="repositoryUrl"
       [(agentOverrideEnabled)]="agentOverrideEnabled"
       [(cliDefault)]="cliDefault"
       [(modelDefault)]="modelDefault">
-      @if (topic() === 'repository') {
-        <sui-setting-row codeLocationNotice class="pbc__server-checkout" data-setting-key="server-checkout" [block]="true">
-          <app-server-checkout-notice [projectId]="project()?.id ?? null" [loadOnOpen]="true" />
+      @if (topic() === 'repository' ? checkoutState() : null; as state) {
+        <sui-setting-row codeLocationNotice label="Server checkout" [hint]="state.hint"
+                         data-setting-key="server-checkout repository-path" data-testid="project-basics-checkout">
+          <app-status-indicator [tone]="state.tone" [label]="state.label" testId="project-basics-checkout-state" />
+          @if (state.path) {
+            <span class="pbc__path">
+              <code data-testid="project-basics-checkout-path">{{ state.path }}</code>
+              <button type="button" class="studio-button studio-button--secondary" data-testid="project-basics-checkout-copy"
+                      aria-label="Copy the checkout path" (click)="copyPath(state.path)">{{ pathCopied() ? 'Copied' : 'Copy' }}</button>
+            </span>
+          }
         </sui-setting-row>
+      }
+      @if (topic() === 'repository' ? outsideDirectory() : null; as directory) {
+        <p subfolderNotice class="pbc__outside" data-testid="project-basics-outside-directory">Cards start in
+          <code>{{ directory }}</code>, outside the repository folder. Saving a subfolder replaces it.</p>
       }
       @if (remoteRepositoryWarning()) {
         <sui-setting-row codeLocationNotice data-testid="project-remote-repository-warning" role="alert">
@@ -71,7 +82,7 @@
         @if (saveError(); as error) {
           <span class="pbc__error" role="alert" data-testid="project-basics-save-error">{{ error }}</span>
         } @else if (savedMessage(); as message) {
-          <span class="pbc__saved" data-testid="project-basics-save-success">{{ message }}</span>
+          <span class="pbc__saved" data-testid="project-basics-save-success">{{ message }}{{ missingStep() ? ' Next step: ' + missingStep() + '.' : '' }}</span>
         } @else if (!saving() && dirty() && !validationValid()) {
           <span>Resolve the highlighted fields before saving.</span>
         } @else if (!pageChanges().length) {

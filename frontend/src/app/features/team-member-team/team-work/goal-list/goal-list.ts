@@ -3,6 +3,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { goalHref, teamHref } from '../../../../core/navigation/studio-route';
 import { initial, momentText } from '../../../../domain/team/team-brief';
 import { WORKSPACE_GOALS_ROUTE } from '../../goals-view/goals.model';
+import { MemberPictureComponent } from '../../member-picture/member-picture';
 import { dayText, nameList, type WorkGoal, type WorkStep } from '../team-work.model';
 
 const STATES: Readonly<Record<string, { tone: StatusTone; label: string }>> = {
@@ -19,13 +20,15 @@ const STEP_TEXT: Readonly<Record<StepMark, string>> = { done: 'Done', missed: 'M
 /** The goals of the team: who works on them, how far they are and what was said last. */
 @Component({
   selector: 'app-work-goal-list',
-  imports: [StatusIndicatorComponent],
+  imports: [MemberPictureComponent, StatusIndicatorComponent],
   templateUrl: './goal-list.html',
   styleUrl: './goal-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GoalListComponent {
   readonly goals = input.required<readonly WorkGoal[]>();
+  /** Address of the picture by member id; a member without one shows its first letter. */
+  readonly portraits = input<ReadonlyMap<string, string>>(new Map());
   readonly now = input.required<Date>();
   readonly workspaceId = input.required<string>();
   /** The person decides for the team, so a goal that waits for the owner waits for them. */
@@ -37,6 +40,7 @@ export class GoalListComponent {
   protected readonly rows = computed(() => this.goals().filter(goal => goal.kind === 'goal').map(goal => ({
     id: `${goal.project} ${goal.key}`, title: goal.title, href: goalHref({ projectName: goal.project, goalKey: goal.key }),
     state: this.state(goal), initial: initial(goal.lead?.name ?? goal.title), people: this.people(goal),
+    portraitUrl: this.portraits().get(goal.lead?.member ?? ''),
     steps: steps(goal.stepList ?? [], this.now()),
     report: goal.lastReport?.text ?? 'No report yet.', foot: this.foot(goal),
   })));
