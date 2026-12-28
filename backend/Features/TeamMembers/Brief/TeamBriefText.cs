@@ -20,6 +20,10 @@ internal sealed partial class TeamBriefText(Func<string, TeamBriefName?> nameOf)
     internal string Sentence(string? text, int limit = SentenceLimit)
         => DecisionShortText.Sentence(Named(text), limit);
 
+    /// <summary>The first <paramref name="count"/> sentences, for a short paragraph (AGT-5587).</summary>
+    internal string Sentences(string? text, int count, int limit)
+        => DecisionShortText.Cut(DecisionShortText.Sentences(DecisionShortText.Body(Named(text)), count), limit);
+
     internal string Title(string? text) => DecisionShortText.Cut(DecisionShortText.Plain(Named(text)), TitleLimit);
 
     private string? Named(string? text)

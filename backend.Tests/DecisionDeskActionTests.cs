@@ -161,7 +161,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         var login = security.Login("desk.owner", Password, "desk-test", SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         owner = security.AuthenticateSession(login.SessionToken)!;
         _clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
+        owner = security.ConfirmStepUp(owner, StepUpActions.OperatorApprovalDecide, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         security.DecideOperatorApproval(approvalId, true, new DecideOperatorApprovalRequest(null), owner);
 
         var refused = await Receipt(Command(client, "accept-with-reason", detail, approval: approvalId), HttpStatusCode.Conflict);

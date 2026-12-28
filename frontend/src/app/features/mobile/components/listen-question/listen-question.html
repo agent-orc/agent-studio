@@ -1,0 +1,25 @@
+<div class="m-ask" data-testid="listen-question">
+  @if (undo(); as undo) {
+    @if (sending()) { <p class="m-podtime" role="status">Sending your answer</p> }
+    @else { <app-mobile-undo [message]="undo.message" [send]="undo.send" (undone)="this.undo.set(null)" /> }
+  } @else if (state() === 'loading') {
+    <p class="m-podtime" role="status">Loading the choices</p>
+  } @else {
+    @if (answered()) { <p class="m-podtime" role="status" data-testid="listen-answered">This question is answered.</p> }
+    @else if (problem(); as problem) { <p class="m-podtime" role="alert" data-testid="listen-problem">{{ problem.message }}</p> }
+    @else if (state() === 'failed') { <p class="m-podtime" role="alert" data-testid="listen-problem">The choices could not be loaded.</p> }
+    @else if (offline()) { <p class="m-podtime" data-testid="listen-problem">You are offline. Answer when the connection is back.</p> }
+    @else { <p class="m-podtime">{{ options().length > 0 ? 'What do you choose?' : 'Read this question before you answer.' }}</p> }
+    @if (options().length > 0 && problem()?.repeatable !== false) {
+      <div class="m-two" role="group" aria-label="Choices">
+        @for (option of options(); track option.id) {
+          <button type="button" class="btn" [disabled]="offline()" [attr.data-testid]="'listen-option-' + option.id" (click)="choose(option)">{{ option.label }}</button>
+        }
+      </div>
+    }
+    <div class="m-two">
+      @if (!answered()) { <a class="btn btn--ghost" appMobileLink="decide" [subPath]="[occurrenceId()]" data-testid="listen-open-question">Open question</a> }
+      <button type="button" class="btn btn--ghost" data-testid="listen-later" (click)="goOn.emit()">{{ answered() ? (last() ? 'Close' : 'Go on') : last() ? 'Later' : 'Later, go on' }}</button>
+    </div>
+  }
+</div>

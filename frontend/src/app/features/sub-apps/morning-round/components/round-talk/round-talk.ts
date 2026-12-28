@@ -6,7 +6,8 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { map } from 'rxjs';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
-import { VOICE_KEY_NAME, voiceConversationUrl, type VoiceConversationState } from '../../../../../models/voice-conversation.model';
+import { GEMINI_SETTINGS_ROUTE } from '../../../../../models/gemini-key.model';
+import { voiceConversationUrl, type VoiceConversationState } from '../../../../../models/voice-conversation.model';
 import { copyTextToClipboard } from '../../../../../services/clipboard.util';
 import { copyFeedback, type CopyState } from '../../../../../services/copy-feedback.util';
 import { VoiceAudio, VoiceConversation, VoiceLookups } from '../../../../voice-conversation';
@@ -52,7 +53,6 @@ export class RoundTalkComponent {
   });
   /** Set only when the setting is on and this person is the Owner. */
   protected readonly voice = computed(() => this.setting.hasValue() ? this.setting.value() : null);
-  protected readonly keyName = VOICE_KEY_NAME;
   protected readonly copied = signal<CopyState>('idle');
   protected readonly copyText = computed(() => copyFeedback(this.copied()).text);
   protected readonly notes = computed(() => this.talk.notes().map(note => ({ ...note, kind: NOTE_KINDS[note.kind] ?? 'Remark' })));
@@ -86,8 +86,8 @@ export class RoundTalkComponent {
     });
   }
 
-  protected secretsHref(): string {
-    return withRouteSegment(window.location.hash, '/workspace/settings/secrets');
+  protected keyHref(): string {
+    return withRouteSegment(window.location.hash, GEMINI_SETTINGS_ROUTE);
   }
 
   protected start(): void {

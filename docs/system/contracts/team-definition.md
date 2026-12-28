@@ -184,7 +184,7 @@ them reads and shows as before.
 
 | Field | Content | Limit |
 |---|---|---|
-| `presentationStyle.set` | The drawing style of the team; required in `presentationStyle` | `flowers`, `toys`, `patterns` or `people` |
+| `presentationStyle.set` | The drawing style of the team; required in `presentationStyle` | `flowers`, `birds`, `animals`, `toys`, `patterns` or `people` |
 | `presentationStyle.people.family`, `.palette`, `.background` | Names of the drawn people | 1 to 40 characters each |
 | `presentationStyle.people.stroke`, `.round`, `.colour`, `.contrast`, `.detail`, `.rough` | Sliders of the drawn people | 0 to 100 each |
 | `presentation.line` | Sentence under the name | 1 to 90 characters |
@@ -221,7 +221,9 @@ installation must be able to go back to its former version. The operator turns
 it on when the live version and the one before it both read the fields (both
 contain AGT-5549): in a networked Compose install set
 `STUDIO_TEAM_PRESENTATION_WRITE=true` in the stack's `.env` and recreate the
-API service. While it is off:
+API service. The sets `birds` and `animals`, and pictures with
+`shape-rendering`, need AGT-5550 in both versions, because an earlier one
+refuses them. While it is off:
 
 - A draft that sets or changes one of the fields has the error
   `presentation-off`, so `/publish` returns HTTP 422 and commits nothing.
@@ -231,6 +233,15 @@ API service. While it is off:
   `presentation-off`.
 - Reading, storing pictures and hand commits are not affected. A hand commit
   that sets the fields earlier has the same risk on a way back.
+
+- `POST /load` answers `savesPresentation: false`, and the page
+  [Look and voice](../domains/frontend.md#look-and-voice-agt-5550) says so.
+
+**Style text.** The page makes `voice` from tone and habit as
+`Tone: <words>. Habit: <habit>.` A slider from 0 to 34 gives the word of its
+low end, one from 66 to 100 the word of its high end, and the middle none. The
+rule is `presentationStyleText`; its cases are in
+`testdata/presentation-style-text.json`.
 
 **Where Studio shows them.** The lookup is the one of the chat model: the
 project team file, else the workspace team file, each only for the members it
@@ -522,7 +533,8 @@ as resolution.
 
 | Method and suffix | Request | Successful response |
 |---|---|---|
-| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. `installationNamingStrategy` is the installation default strategy as `{kind, theme, names, order}`, which the editor shows as the preselected value. |
+| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. `installationNamingStrategy` is the installation default strategy as `{kind, theme, names, order}`, which the editor shows as the preselected value. `savesPresentation` says whether this installation writes [look and voice](#look-and-voice). |
+| `POST /presentation/versions` | No body | `versions`: the last ten changes of [look and voice](#look-and-voice) in the history of the team file, newest first, each with `version`, `atUtc`, `person`, `style` and `members` (the `presentation` per member). Commits that change something else are left out. Owner only. |
 | `POST /check` | The draft definition in file format | `issues` from the fixed limits. Every issue has `severity`, `code`, `message` and `memberIds` with the affected instance IDs when available. Resolution warnings also include `memberIds`. A workspace check includes errors in dependent project teams. |
 | `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication, and optional `reason` | `version` and `issues`. The server checks again and commits under the caller's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
 | `POST /members/{memberId}/retire` | Stable instance ID and optional body with `reason`, `successor` and `relations` | The retired member, with its identity and history retained. The handover removes it from the team files, reassigns or empties the relations and rights it holds, and moves its notes and goals ([retirement with handover](people-partner-review.md#retirement-with-handover)). An unknown member in this team returns 404; repeating the retirement of a member the handover already removed returns it. A retirement that would violate a fixed limit of the team checks, as the handover leaves the teams, returns 422 `change-fixed-limit` ([change impact](change-impact.md)). |
@@ -555,7 +567,8 @@ serving members in the same step. It needs a human Owner session with
 `workspace.administer` and one fresh step-up, and answers `duration`, the
 renewed `grants` and `skipped`, the members without an active access identity.
 The choice is saved even when every member is skipped. An unknown value returns 400 `invalid-grant-duration` and
-leaves the step-up unused. A missing step-up returns 403 `step-up-required`.
+leaves the step-up unused. A missing step-up returns 403 `step-up-required`,
+one given for another request or duration `step-up-other-action`.
 Service accounts and member sessions get 403.
 
 A grant with `until-ended` pauses when its member completed no run for 30 days,
@@ -708,7 +721,7 @@ HTTP 404. Bad JSON or an ambiguous comparison returns HTTP 400. Placement at an
 occupied destination or a preference path already in use returns HTTP 409.
 Policy check errors return HTTP 422 with
 the publication issues. A missing step-up returns HTTP 403 with
-`step-up-required`. Repository failures return HTTP 503 and can be retried
+`step-up-required`, one given for another request or draft `step-up-other-action`. Repository failures return HTTP 503 and can be retried
 using the same placement ID.
 
 ### Template drafts in the editor
@@ -820,6 +833,43 @@ to the Owner as decision requests. In `team` mode it chooses and orders a
 round's allowed moves with a one-sentence reason each; see
 [Quota steward in team mode](model-selection-api.md#quota-steward-in-team-mode-agt-5247).
 
+## Performance engineer
+
+The Performance engineer (`performance-engineer`, AGT-5640) watches the speed
+of the Studio pages. It is a role in the Quality aspect at autonomy A1 for a
+workspace or project place, and reports every Tuesday and Friday with the
+template `department-v1`. It has the operations of the Design lead without
+those that begin with `design`. It never edits code and never changes a limit.
+
+`deploy.completed` and `deploy.rolled-back` are its triggers and its alarms, so
+a finished deploy starts a session. Both come from the
+[deploy records](../../operations/deploy-records.md) of Studio itself (no
+`project`); deploys of other apps leave its pages as they are. After a
+successful deploy the session waits until the pages are measured, for at most
+30 minutes. After a rollback it starts at once. Only the last finished deploy of
+the past seven days counts.
+
+The grounds hold the last ten measured deploys of
+[page speed](../../operations/page-speed.md) in area `frontend.speed`:
+
+| Source | Content |
+|---|---|
+| `page-speed:deploys` | The deploys, the limits and the meaning of the columns. |
+| `page-speed:<page>` | One page over these deploys with its values and largest answers. |
+| `page-speed-card:<item>` | One of the last five cards it drafted, with the value before the change, the value to reach and the lane of the card. |
+
+The platform writes the status, the first line and the figures. The first line
+is the short version: how many pages are within their limits and which one is
+slowest. The status is `good` when every page is within its limits, else
+`watch`. Without measurements the first line says so and no speed is named. The
+same holds when the project of Studio is outside the place of the member.
+
+The member drafts at most three cards a week. A card cites the source of a
+measured page (`page-speed-evidence-required`), and its brief has the lines
+"Measured before:" and "Value to reach:" (`page-speed-values-required`). An
+answer that misses one is refused. After delivery the member compares the new
+measurement with the value to reach.
+
 ## Team evaluation and archive
 
 Owner decision E32 measures a team by fixed figures per team version and a
@@ -920,6 +970,21 @@ decision in Studio. Repository writes remain with the operator workflow.
 `GET /api/workspaces/{id}/team-members/items` returns the path array for
 these items so the member page can show it in the feed and proposal list.
 Existing Dossier proposals retain their current format and promotion behavior.
+
+On any `decision-request` the same route takes `chosenOption`, the exact text
+of one of the item's `options`. It implies `outcome: "accepted"`, which may be
+left out. Another kind, another outcome or a text that is no option returns
+`400 invalid-team-member-item-decision` and stores nothing. The stored
+`decisionOutcome` returns `chosenOption`, and so does the decision history in
+the member's next grounds. A decision without it works as before. On an approval
+request of the Platform member only the option that approves the change counts as
+approval; an accepted request with another chosen option admits no proposal.
+
+A decision request may carry `optionNotes`: one consequence of at most 300
+characters per option, in the order of `options`. An occurrence whose notes are
+blank, too long, of another count or on another kind is refused with
+`decision-option-notes-invalid`. Items without notes stay valid.
+
 A proposal with a draft card also accepts the optional object `improvement`; its
 fields and refusals are in [improvements](../../operations/improvements.md#the-improvement-scout).
 The item then returns it as `improvement`. The improvement scout also sends

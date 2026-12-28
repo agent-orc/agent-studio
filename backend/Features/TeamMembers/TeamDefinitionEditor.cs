@@ -14,7 +14,7 @@ internal sealed record TeamEditorOperation(string Id, string Title, bool OwnerOn
 internal sealed record TeamEditorState(TeamScope Scope, string Owner, TeamDefinition Definition, string? Version,
     IReadOnlyList<TeamEditorMember> Members, IReadOnlyList<TeamEditorRole> Roles,
     IReadOnlyList<TeamEditorOperation> Operations, IReadOnlyList<string> WorkspaceMembers,
-    TeamMemberNamingStrategy? InstallationNamingStrategy = null);
+    TeamMemberNamingStrategy? InstallationNamingStrategy = null, bool SavesPresentation = false);
 internal sealed record TeamEditorDraft(TeamDefinition Definition, string? BaseVersion, string? Reason = null);
 internal sealed record TeamEditorCheck(IReadOnlyList<TeamDefinitionIssue> Issues);
 internal sealed record TeamEditorPublication(string? Version, IReadOnlyList<TeamDefinitionIssue> Issues);
@@ -49,7 +49,7 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
                 : 0)).OrderBy(role => role.Title, StringComparer.Ordinal).ToArray();
         return new(scope, owner, Definition(snapshot, scope) ?? EmptyTeam, Version(snapshot, scope),
             members, roles, Operations, scope.ProjectId is null ? [] : Definition(snapshot, scope.Workspace)?.Members ?? [],
-            InstallationNaming(snapshot));
+            InstallationNaming(snapshot), WritesPresentation);
     }
 
     // AGT-4985: the editor shows the installation default as the preselected strategy.

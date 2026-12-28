@@ -114,7 +114,8 @@ public static class ProjectDocsEndpoints
         // query because both UI variants intentionally consume the identical
         // projection and ordering policy. Scoped network users only receive
         // projects assigned to their account. view=brief answers the small list
-        // of the phone view (AGT-5396); any other value keeps the full answer.
+        // of the phone view (AGT-5396) and view=index the references and counts
+        // every desktop page needs (AGT-5641); any other value keeps the full answer.
         app.MapGet("/api/workbenches", (string? project, string? view, HttpContext context,
             WorkbenchCatalogueService workbenches,
             ProjectDocsService docs,
@@ -134,9 +135,12 @@ public static class ProjectDocsEndpoints
                     .Where(name => ProjectAccessAuthorization.Allows(human.User, name, projects))
                     .ToList();
             }
-            return view == "brief"
-                ? Results.Ok(docs.GetWikiWorkbenchBrief(names))
-                : Results.Ok(docs.GetWikiWorkbenchOverview(names, requested));
+            return view switch
+            {
+                "brief" => Results.Ok(docs.GetWikiWorkbenchBrief(names)),
+                "index" => Results.Ok(WorkbenchIndexResponse.From(docs.GetWikiWorkbenchOverview(names, requested))),
+                _ => Results.Ok(docs.GetWikiWorkbenchOverview(names, requested)),
+            };
         });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{id}", (string projectName, string id, ProjectDocsService docs, DossierCardsService cards, WorkbenchRevisionRoundService revisions,

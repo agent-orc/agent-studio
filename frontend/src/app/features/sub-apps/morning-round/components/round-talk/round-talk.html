@@ -3,9 +3,9 @@
     @if (!setting.keyStored) {
       <h3 class="voice__title">Talk with {{ member().name }}</h3>
       <p class="voice__note" data-testid="morning-round-voice-no-key">
-        The voice conversation needs a Google key. Store it in the workspace secrets under the name <code>{{ keyName }}</code>.
+        The voice conversation needs a Google key. Store it in Settings, on the card Google Gemini.
       </p>
-      <a class="voice__link" [href]="secretsHref()">Open the workspace secrets</a>
+      <a class="voice__link" [href]="keyHref()">Open Google Gemini</a>
     } @else {
       @if (talk.phase() === 'idle') {
         <div class="voice__bar">

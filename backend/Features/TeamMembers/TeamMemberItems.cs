@@ -37,6 +37,9 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
     public DesignWalkProposalEvidence? DesignWalk { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? EnvironmentPaths { get; init; }
+    /// <summary>What each option of a decision request leads to, in the order of the options.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? OptionNotes { get; init; }
     public string? Summary { get; init; }
     /// <summary>AGT-5424: the loss and target the card of an accepted draft carries.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -75,6 +78,9 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
     public DesignWalkProposalEvidence? DesignWalk { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? EnvironmentPaths { get; init; }
+    /// <summary>What each option of a decision request leads to, in the order of the options.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? OptionNotes { get; init; }
     public string? Summary { get; init; }
     /// <summary>AGT-5424: the loss and target the card of an accepted draft carries.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -262,6 +268,7 @@ public sealed class TeamMemberItemStore
                     InstanceId = instanceId,
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
                     EnvironmentPaths = draft.EnvironmentPaths,
+                    OptionNotes = draft.OptionNotes,
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
                     DesignWalk = draft.DesignWalk,
@@ -294,7 +301,7 @@ public sealed class TeamMemberItemStore
                 else
                     _decisions.Create(StudioDecisionWriter.Source("team-member-item", workspaceId, instanceId,
                             occurrenceKey, draft.Kind, fingerprint),
-                        item.Project, item.Title, draft.Options?.Select(option => new StudioDecisionOption(option, option)).ToArray() ?? [],
+                        item.Project, item.Title, RecordOptions(draft.Options),
                         new StudioDecisionPlaces
                         {
                             TeamMemberIds = [instanceId],
@@ -310,6 +317,9 @@ public sealed class TeamMemberItemStore
         }
     }
 
+    private static StudioDecisionOption[] RecordOptions(IReadOnlyList<string>? options) =>
+        options?.Select(option => new StudioDecisionOption(option, option)).ToArray() ?? [];
+
     private static TeamMemberItemV1 ApplyDraftContent(TeamMemberItemV1 item, TeamMemberItemDraftV1 draft, double confidence) => item with
     {
         Title = draft.Title, Body = draft.Body, Evidence = draft.Evidence,
@@ -317,6 +327,7 @@ public sealed class TeamMemberItemStore
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
         DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
+        OptionNotes = draft.OptionNotes,
         DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk, EnvironmentPaths = draft.EnvironmentPaths,
         Improvement = draft.Improvement, Lesson = draft.Lesson,
     };
@@ -401,7 +412,7 @@ public sealed class TeamMemberItemStore
         DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null,
         string? actor = null, string? measuredResult = null, string? managerId = null,
         IReadOnlyList<StudioDecisionSource>? managerSources = null, IReadOnlyList<DecisionCitationV1>? managerCitations = null,
-        TeamMemberOccurrenceReceipt? managerRun = null)
+        TeamMemberOccurrenceReceipt? managerRun = null, string? chosenOption = null)
     {
         lock (_gate)
         {
@@ -413,7 +424,7 @@ public sealed class TeamMemberItemStore
             var updated = current with { State = outcome, UpdatedAtUtc = now,
                 DeferredUntilUtc = deferredUntil, PromotedTaskKey = promotedTaskKey ?? current.PromotedTaskKey,
                 DecisionOutcome = TeamMemberDecisionV1.Includes(current) && outcome != "deferred"
-                    ? new(outcome == "resolved" ? "changed" : outcome, reason, actor, now) : null,
+                    ? new(outcome == "resolved" ? "changed" : outcome, reason, actor, now) { ChosenOption = chosenOption } : null,
                 MeasuredResult = TeamMemberDecisionV1.Includes(current) && outcome != "deferred" ? measuredResult : null,
                 History = [.. current.History, new TeamMemberItemChangeV1(now, current.Importance,
                     current.Importance, "owner-" + outcome, reason)] };
@@ -436,7 +447,7 @@ public sealed class TeamMemberItemStore
                     .WithRun(managerRun is null ? null : StudioRunIds.TeamMember(managerRun.WorkspaceId, managerRun.Key)) with
                 { Model = managerRun?.ActualModel ?? managerRun?.Model, ThinkingLevel = managerRun?.ThinkingLevel };
             var step = new StudioDecisionStep("item-decision", now,
-                outcome == "deferred" ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, outcome, reason, [decider]);
+                outcome == "deferred" ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, chosenOption ?? outcome, reason, [decider]);
             if (_decisions is not null && current.DecisionId is { } existing)
                 _decisions.Append(existing, $"item-outcome:{current.History.Count}", step, Link, linkedCard: promotedTaskKey);
             else if (_decisions is not null && outcome is ("accepted" or "rejected"))
@@ -450,7 +461,8 @@ public sealed class TeamMemberItemStore
                     TeamMemberIds = new[] { current.InstanceId ?? current.TeamMemberId, managerId }.OfType<string>()
                         .Distinct(StringComparer.Ordinal).ToArray(),
                 };
-                var options = new[] { new StudioDecisionOption("accepted", "Accept"), new("rejected", "Reject") };
+                StudioDecisionOption[] options = chosenOption is null ? [new("accepted", "Accept"), new("rejected", "Reject")]
+                    : RecordOptions(current.Options);
                 _decisions.Create($"item:{workspaceId}:{itemId}:{current.History.Count}", current.Project,
                     current.Title, options, place,
                     step, Link);

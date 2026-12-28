@@ -776,6 +776,26 @@ describe('BoardFiltersService full-board loading', () => {
     }
   });
 
+  it('holds a first read that brought every card and asks for no second one (AGT-5641)', () => {
+    const whole = signal(true);
+    Object.defineProperty(jobs, 'wholeBoard', { value: whole });
+    boardWindow.set({});
+    jobs.grouped.set(fullBoard());
+    const fresh = TestBed.runInInjectionContext(() => new BoardFiltersService());
+    fresh.boardActive.set(true);
+    getFullBoard.mockClear();
+    TestBed.tick();
+    expect(fresh.filteredGrouped().completed.map(job => job.id)).toEqual(['done-1', 'done-old']);
+
+    // The next read is a page of the lanes: the held card stays.
+    whole.set(false);
+    boardWindow.set({ laneTotals: { completed: 2 } });
+    jobs.grouped.set(windowed([ready, recent]));
+    TestBed.tick();
+    expect(fresh.filteredGrouped().completed.map(job => job.id)).toEqual(['done-1', 'done-old']);
+    expect(fresh.loadingFilterMatches()).toBe(false);
+  });
+
   it('(d) shows a card moved by a windowed snapshot in its new lane without a full-board read', () => {
     answerLastRead();
     getFullBoard.mockClear();

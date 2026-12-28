@@ -66,7 +66,7 @@ async function openSettings(page: Page, definition: object): Promise<void> {
     autoCommit: true, crashRecoveryEnabled: true, autoPushStrategy: 'never',
     pickupMode: 'manual', executionLocation: 'local', integrationBranch: 'develop',
   };
-  await page.route('**/api/projects/settings', route => route.fulfill({ json: { [project]: settings } }));
+  await page.route('**/api/projects/settings*', route => route.fulfill({ json: { [project]: settings } }));
   await page.route(`**/api/projects/${project}/snapshot`, route => route.fulfill({ json: { settings } }));
   await page.route('**/api/v1/studio/runner/status**', route => route.fulfill({ json: { projects: {} } }));
   await page.route('**/api/cli/usage**', route => route.fulfill({ json: { items: [] } }));

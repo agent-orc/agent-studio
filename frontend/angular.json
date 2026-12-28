@@ -131,6 +131,7 @@
               "src/test-locale.ts",
               "src/test-lazy-imports.ts",
               "src/test-browser-storage-guard.ts",
+              "src/test-browser-address-guard.ts",
               "src/test-dom-prototype-guard.ts",
               "src/test-overlay-cleanup.ts"
             ],
@@ -1103,7 +1104,8 @@
             ],
             "buildTarget": "studio-ui-catalogue:build:unit-test",
             "setupFiles": [
-              "src/test-locale.ts"
+              "src/test-locale.ts",
+              "src/test-browser-address-guard.ts"
             ]
           }
         }

@@ -40,12 +40,12 @@ public sealed class BreakGlassWindowTests : IDisposable
     {
         var owner = _store.AuthenticateSession(_token)!;
         Assert.Throws<SecurityOperationException>(() => _store.OpenBreakGlassWindow(owner, "missing", [_session], 2, "PROJ-002"));
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassCredentialIssue, FreshCode());
         var credential = _store.IssueBreakGlassCredential(owner);
         var noFactor = Assert.Throws<SecurityOperationException>(() =>
             _store.OpenBreakGlassWindow(owner, credential, [_session], 2, "PROJ-002"));
         Assert.Equal("step-up-required", noFactor.Code);
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassWindowOpen, FreshCode());
         Assert.Throws<SecurityOperationException>(() => _store.OpenBreakGlassWindow(owner, "wrong", [_session], 2, "PROJ-002"));
     }
 
@@ -53,13 +53,13 @@ public sealed class BreakGlassWindowTests : IDisposable
     public void Named_session_loses_elevation_at_the_two_hour_limit()
     {
         var owner = _store.AuthenticateSession(_token)!;
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassCredentialIssue, FreshCode());
         var credential = _store.IssueBreakGlassCredential(owner);
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassWindowOpen, FreshCode());
         var window = _store.OpenBreakGlassWindow(owner, credential, [_session], 2, "PROJ-002");
         Assert.Equal(_clock.GetUtcNow().UtcDateTime.AddHours(2), window.ExpiresAt);
         Assert.Equal(window.Id, _store.ActiveBreakGlassWindow(_session)?.Id);
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassWindowOpen, FreshCode());
         Assert.Throws<SecurityOperationException>(() => _store.OpenBreakGlassWindow(owner, credential, [_session], 1, "PROJ-002"));
         _clock.Advance(TimeSpan.FromHours(2));
         Assert.Null(_store.ActiveBreakGlassWindow(_session));
@@ -70,9 +70,9 @@ public sealed class BreakGlassWindowTests : IDisposable
     public void Closing_is_idempotent_and_has_a_separate_host_journal()
     {
         var owner = _store.AuthenticateSession(_token)!;
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassCredentialIssue, FreshCode());
         var credential = _store.IssueBreakGlassCredential(owner);
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassWindowOpen, FreshCode());
         var window = _store.OpenBreakGlassWindow(owner, credential, [_session], 1, "PROJ-002");
         _store.CloseBreakGlassWindow(window.Id, $"human:{owner.User.Id}");
         _store.CloseBreakGlassWindow(window.Id, $"human:{owner.User.Id}");
@@ -85,9 +85,9 @@ public sealed class BreakGlassWindowTests : IDisposable
     public void Closing_creates_exactly_one_review_card_listing_audit_entries()
     {
         var owner = _store.AuthenticateSession(_token)!;
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassCredentialIssue, FreshCode());
         var credential = _store.IssueBreakGlassCredential(owner);
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassWindowOpen, FreshCode());
         var window = _store.OpenBreakGlassWindow(owner, credential, [_session], 1, "PROJ-002");
         _store.AppendBreakGlassRequestAudit(window, "operator-agent:test/session:test", "POST /api/tasks/sample",
             "ok", "sample", "sha256:test", 200);
@@ -110,7 +110,7 @@ public sealed class BreakGlassWindowTests : IDisposable
     public void Offline_host_entries_need_the_factor_and_stop_at_expiry()
     {
         var owner = _store.AuthenticateSession(_token)!;
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassCredentialIssue, FreshCode());
         var credential = _store.IssueBreakGlassCredential(owner);
         var window = _store.OpenBreakGlassWindowOffline(owner.User.Username,
             FreshCode(), credential, [_session], 1, "PROJ-002");
@@ -129,9 +129,9 @@ public sealed class BreakGlassWindowTests : IDisposable
     public async Task Opening_alerts_the_owner_once()
     {
         var owner = _store.AuthenticateSession(_token)!;
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassCredentialIssue, FreshCode());
         var credential = _store.IssueBreakGlassCredential(owner);
-        _store.VerifyStepUp(owner, FreshCode());
+        owner = _store.ConfirmStepUp(owner, StepUpActions.BreakGlassWindowOpen, FreshCode());
         var alerts = new RecordingAlerts();
         var service = new BreakGlassWindowService(_store, new RecordingCards(), alerts,
             new ControlPlaneAuditSinkOptions(ControlPlaneAuditSinkOptions.Https, new Uri("https://sink.example.test"), null, null),

@@ -20,6 +20,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<InstanceDeployService>();
         registrations.AddSingleton<StudioVersionStore>();
         registrations.AddSingleton<StudioVersionService>();
+        registrations.AddSingleton<StudioVersionMessages>();
         registrations.AddSingleton<ProdPromotionService>();
         registrations.AddSingleton<ReleaseVerdictRunner>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
@@ -45,6 +46,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<RunbookVerifier>();
         registrations.AddSingleton<RunbookService>();
         registrations.AddSingleton<QuickChangeLiveVersion>();
+        registrations.AddSingleton<MissingQuickChanges>();
         registrations.AddSingleton<QuickChangeService>();
         registrations.AddSingleton<QuickCheckService>();
         registrations.AddSingleton<QuickChangeEvidence>();

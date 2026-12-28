@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../../components/data-grid';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { formatAccessTime } from '../../models/access.model';
 import { armingRemaining, type ElevationClass, type OperatorSession } from '../../models/operator-agent.model';
 import { deviceBindingLabel } from '../../models/terminal-sign-in.model';
@@ -28,6 +29,13 @@ export class AccessElevatedSessionsComponent {
   private readonly http = inject(HttpClient);
   readonly busy = signal(false);
   readonly rearming = signal<{ row: ElevatedRow; classId: string } | null>(null);
+  readonly rearmPurpose = computed<StepUpTarget | null>(() => {
+    const choice = this.rearming();
+    return choice && {
+      ...this.operators.rearmRequest(choice.row.agentId, choice.row.id, choice.classId), action: STEP_UP_ACTIONS.operatorClassRearm,
+      sentence: `You confirm: re-arm ${choice.classId} for ${choice.row.agent}.`,
+    };
+  });
   readonly remaining = armingRemaining;
   readonly pendingAction = signal<string | null>(null);
   readonly error = signal<string | null>(null);

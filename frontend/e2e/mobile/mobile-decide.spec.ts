@@ -23,6 +23,7 @@ type Group = 'questions' | 'accept' | 'stuck';
 interface Item {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: Group; title: string; shortText: string; waitingSince: string;
   project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; choices?: number; recommended?: string;
+  options?: string[]; member?: { workspaceId: string; instanceId: string; roleId: string; name: string; role: string };
   ownerReason?: { sentence: string; selectable: boolean; checkHref?: string };
   dueAt?: string; dueReason?: string;
 }
@@ -45,6 +46,18 @@ const SIGN_IN: Item = {
   title: 'Sign in to Claude again on 2 machines', waitingSince: ago(0.1),
   shortText: 'The Owner has to sign in to Claude again on agent-runner-01 (since 2026-12-27 08:50 UTC) and kori-1 (since 2026-12-27 08:52 UTC). '
     + '12 waiting cards need Claude.',
+};
+
+/** AGT-5548: a question a team member asks; its item says what each option leads to. */
+const MEMBER: Item = {
+  ...project, occurrenceId: 'team-member-item|pit_1', subjectKind: 'team-member-item', subjectKey: 'pit_1', group: 'questions',
+  title: 'When does version 2.5 go live?', shortText: 'The version is ready and tested.', waitingSince: ago(3.5), choices: 2,
+  recommended: 'After the weekend', options: ['Today', 'After the weekend'],
+  member: { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' },
+};
+const MEMBER_ITEM = {
+  id: 'pit_1', kind: 'decision-request', state: 'open', title: MEMBER.title, body: 'The version is ready and tested. Without an answer nothing changes.',
+  options: MEMBER.options, optionNotes: ['People get it at once.', 'Support is back on Monday.'], recommendedOption: MEMBER.recommended,
 };
 
 /** AGT-5490: finished cards that only the Owner may accept, the longest wait first. */
@@ -240,6 +253,9 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     return take(route, key, { id: 'receipt', status: 'applied', intent: { action }, evidence: [], effect: { lane: '6-completed' } });
   });
   await page.route('**/api/v1/projects/PROJ-1/tasks/*/continue', route => take(route, 'ALPHA-9', { status: 'queued' }));
+  await page.route('**/api/workspaces/ws-1/team-members/items/pit_1', route => json(route, MEMBER_ITEM));
+  await page.route('**/api/workspaces/ws-1/team-members/items/pit_1/decision', route => take(route, 'pit_1',
+    { ...MEMBER_ITEM, state: 'accepted', decisionOutcome: { state: 'accepted', chosenOption: route.request().postDataJSON().chosenOption } }));
   await page.route('**/results/*.svg**', route => route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }));
   return backend;
 }
@@ -268,7 +284,7 @@ async function expectFits(page: Page): Promise<void> {
 }
 
 const items = (page: Page) => page.getByTestId('decide-item');
-const row = (page: Page, text: string) => items(page).filter({ hasText: text }).getByRole('link');
+const row = (page: Page, text: string) => items(page).filter({ hasText: text }).getByRole('heading').getByRole('link');
 const done = (page: Page) => page.getByTestId('decide-done-title');
 
 async function choose(page: Page): Promise<void> {
@@ -286,12 +302,12 @@ test('one list: what is due today, what work waits for, and the rest', async ({ 
   await expect(page.locator('.m-lead')).toHaveText('Two due today, work waits for 2 more. The rest can wait.');
   const groups = page.getByTestId('decide-group');
   await expect(groups.locator('.m-section')).toHaveText(['Due today', 'Work waits for it', 'When you have time']);
-  await expect(groups.nth(0).getByRole('link')).toHaveText([CLUSTER, VERSION]);
+  await expect(groups.nth(0).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText([CLUSTER, VERSION]);
   await expect(groups.nth(0).getByTestId('decide-item')).toContainText(['Question · 3 cards wait for it', 'Permission · waiting 12 min']);
   await expect(groups.nth(0).getByTestId('decide-due')).toContainText([/^Until (today|tomorrow), \d\d:\d\d\. The question asks for an answer by then\.$/, 'Then the request expires.']);
-  await expect(groups.nth(1).getByRole('link')).toHaveText([RESTORE, BACKUPS]);
+  await expect(groups.nth(1).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText([RESTORE, BACKUPS]);
   await expect(groups.nth(1).locator('.m-row p')).toHaveText(['Document · 2 cards wait for it', 'Stuck · 1 card waits for it']);
-  await expect(groups.nth(2).getByRole('link')).toHaveText(['Restore a server in one hour', 'Show the disk space of every host']);
+  await expect(groups.nth(2).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText(['Restore a server in one hour', 'Show the disk space of every host']);
   await expect(groups.nth(2).locator('.m-row p').first()).toHaveText('Result · waiting 30 h');
   await expect(page.getByTestId('decide-results')).toHaveCount(0);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('4');
@@ -310,7 +326,7 @@ test('a long group shows five, and many finished results have a list of their ow
   await expect(later.getByTestId('decide-item')).toHaveCount(5);
   await later.getByTestId('decide-more').tap();
   await expect(later.getByTestId('decide-item')).toHaveCount(7);
-  await expect(later.getByTestId('decide-item').nth(5).getByRole('link'), 'the focus goes on with the new rows').toBeFocused();
+  await expect(later.getByTestId('decide-item').nth(5).getByRole('heading').getByRole('link'), 'the focus goes on with the new rows').toBeFocused();
   await expect(page.getByTestId('decide-more')).toHaveCount(0);
   await page.getByTestId('decide-results').getByRole('link').tap();
   await expect(page).toHaveURL(/#\/m\/decide\/results$/);
@@ -723,6 +739,32 @@ for (const theme of ['light', 'dark'] as const) {
     await capture(page, `${name}--${theme}`);
   };
 
+  test(`stores the option chosen for a question of a member in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, [MEMBER]);
+    await setTheme(page, theme);
+    await page.clock.install();
+    await open(page);
+    await expect(page.getByTestId('decide-item')).toHaveCount(1);
+    await expect(page.getByTestId('decide-item')).toContainText('Question · asked by Casey, Release manager · waiting 3 h');
+    await shoot(page, 'member-list');
+    await items(page).getByRole('link').tap();
+    await expect(title(page)).toHaveText(MEMBER.title);
+    await expect(page.getByTestId('decide-why')).toContainText('Asked by Casey, Release manager.');
+    await expect(page.getByTestId('decide-advice')).toContainText('Casey recommends “After the weekend”.');
+    await expect(page.getByTestId('decide-option-option-2')).toContainText('Support is back on Monday.');
+    await expect(answer(page)).toHaveText('Choose “After the weekend”');
+    await page.getByTestId('decide-option-option-1').tap();
+    await shoot(page, 'member-question');
+    await choose(page);
+    await expect(page.getByTestId('decide-done-answer')).toHaveText('Today');
+    await page.getByTestId('decide-next').tap();
+    await expect(page).toHaveURL(/#\/m\/decide$/);
+    await expect(page.getByTestId('decide-item'), 'the answered question is gone').toHaveCount(0);
+    expect(backend.sent.map(({ url, body }) => [url, body])).toEqual([
+      ['/api/workspaces/ws-1/team-members/items/pit_1/decision', { chosenOption: 'Today' }]]);
+    expect(backend.errors).toEqual([]);
+  });
+
   test(`a lost sign-in names its machines and opens the first one in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page, [SIGN_IN]);
     await setTheme(page, theme);
@@ -730,7 +772,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(items(page)).toHaveCount(1);
     await expect(page.getByTestId('decide-round'), 'one question needs no round').toHaveCount(0);
     await shoot(page, 'sign-in-list');
-    await items(page).getByRole('link').tap();
+    await items(page).getByRole('heading').getByRole('link').tap();
     await expect(title(page)).toHaveText(SIGN_IN.title);
     await expect(page.getByText('kori-1 (since 2026-12-27 08:52 UTC)')).toBeVisible();
     await shoot(page, 'sign-in-question');

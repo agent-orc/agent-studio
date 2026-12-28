@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatComposerHandoffService } from '../../../services/chat-composer-handoff.service';
 import { VoiceConversation } from '../../voice-conversation';
 import type { TalkTopic } from '../models/talk-topic';
+import { ListenPlayerService } from './listen-player.service';
 import { MobileRouteService } from './mobile-route.service';
 import { MobileTalkService } from './mobile-talk.service';
 
@@ -27,6 +28,7 @@ describe('MobileTalkService (AGT-5595)', () => {
     end: vi.fn((reason: string) => { if (phase() !== 'idle') { phase.set('idle'); ending.set(reason); } }),
   };
   const route = { page, open: vi.fn((next: string) => page.set(next)), openStudio: vi.fn() };
+  const podcast = { close: vi.fn() };
   let talk: MobileTalkService;
   const show = (state: DocumentVisibilityState) => {
     visibility = state;
@@ -49,6 +51,7 @@ describe('MobileTalkService (AGT-5595)', () => {
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(), MobileTalkService,
       { provide: VoiceConversation, useValue: voice }, { provide: MobileRouteService, useValue: route },
+      { provide: ListenPlayerService, useValue: podcast },
     ] });
     talk = TestBed.inject(MobileTalkService);
     TestBed.tick();
@@ -62,6 +65,7 @@ describe('MobileTalkService (AGT-5595)', () => {
   it('starts inside the tap with the page as context, and ends when the page closes', () => {
     talk.start(TOPIC);
     expect(voice.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ project: 'Web Site', memberId: 'prs_rowan', place: 'today', pageTitle: 'Today' }));
+    expect(podcast.close, 'the microphone must not hear the podcast').toHaveBeenCalledOnce();
     TestBed.tick();
     expect([page(), phase(), talk.topic()?.title]).toEqual(['talk', 'live', 'Today']);
     page.set('team');

@@ -1,0 +1,40 @@
+@use '../look-card' as look;
+
+@include look.card;
+
+:host { --studio-segmented-option-height: 32px; }
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+.sets {
+  min-width: 0;
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.people {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 220px)) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--studio-spacing-3);
+
+  .quiet { padding-block-end: var(--studio-spacing-2); }
+}
+
+@media (width < 768px) {
+  :host { --studio-segmented-option-height: var(--studio-target-coarse-min); }
+
+  .people { grid-template-columns: minmax(0, 1fr); }
+}

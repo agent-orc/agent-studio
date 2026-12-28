@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5573)
+# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5573)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -13,6 +13,9 @@ pictures on the card. With the target `beta` and a green short check the change
 then [goes live in Beta](#live-in-beta) without another question. A red result of
 the normal way takes it back. A change with the target `master` ends after the
 short check for now; it does not go live yet.
+
+At most [five quick changes are open](#five-open-changes) per project and target.
+A large deploy [contains every quick change that is live](#large-deploys-contain-the-live-changes).
 
 ## Mark a card
 
@@ -38,7 +41,7 @@ the right to deploy to the target:
 | 403 `quick-deploy-right-required` | The person may not deploy to the target |
 | 404 | The card is unknown |
 | 409 `quick-refused` | The setting is `off`; the setting is `beta` and the target is `master`; nothing is live at the target; or the card is not a coding card |
-| 409 `card-delivered` | The coding run has delivered. From then on the mark can be neither set nor removed |
+| 409 `card-delivered` | The coding run has delivered. From then on the mark cannot be set, and it can be removed only while the change is [`waiting`](#five-open-changes) |
 | 409 `card-quick-busy` | A run is being admitted at this moment; try again |
 
 The setting is `quickChanges` in the
@@ -96,7 +99,27 @@ delivery of a card decides; a later review round goes the normal way only.
 
 If Studio stops in between, the next round starts again from step 1. If Git
 cannot read the delivery or the live commit, Studio tries again for 30 minutes
-after the delivery and then refuses the quick change.
+after the delivery and then refuses the quick change. For a change that waited,
+the 30 minutes start when a place became free.
+
+## Five open changes
+
+A quick change is open from `prepared` until it is `tested`, `refused`,
+`check-red` or `taken-back`. At most five are open per project and target. The
+number is fixed; there is no setting for it.
+
+A delivery that passes the rule while five are open gets the state `waiting` with
+the reason "Five quick changes are still being tested." Nothing is committed for
+it yet. When a place is free, Studio starts the oldest waiting change by itself.
+It then creates the quick commit on top of the version that is live at that time.
+
+Remove the mark to cancel a waiting change. It becomes `refused` with the reason
+"The quick mark was removed while the change was waiting." and never starts. A
+waiting card that is coded again or archived is refused as well.
+
+A change with the target `master` does not go live yet, so it stays in
+`check-green` and keeps its place. Five of them stop further quick changes to
+Master until quick changes can go live there. Beta has its own five places.
 
 ## States
 
@@ -105,6 +128,7 @@ A card has one record per project, in
 
 | State | Meaning |
 |---|---|
+| `waiting` | [Five changes are open](#five-open-changes). No quick commit exists yet. |
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
@@ -124,7 +148,7 @@ again before Studio could prepare it.
 `GET /api/projects/{projectName}/deploy/quick-changes` returns the records, newest
 first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
 `deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason` and `states`, a
-list of `{ state, atUtc }`. `quickCommit` is null for a refused change. An
+list of `{ state, atUtc }`. `quickCommit` is null for a refused and a waiting change. An
 unknown project is 404.
 
 `GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
@@ -291,9 +315,49 @@ could not read or create, or a cancelled deploy.
 - It goes live only through the quick change of its card. A person can redeploy it
   while it is live.
 - In the order of releases it counts as its base commit. The next normal release
-  from the integration branch is accepted and replaces it. If that release does not
-  contain the change yet, the Beta runs without it until the card is integrated;
-  the state stays `live` meanwhile.
+  from the integration branch replaces it as soon as it
+  [contains the change](#large-deploys-contain-the-live-changes).
+
+### Large deploys contain the live changes
+
+A normal release replaces everything that is live. It would silently remove a
+quick change whose card is not integrated yet. So it has to contain every quick
+change that is live at its target.
+
+- A change counts from the moment its deploy is queued, through `live` and
+  `tested`. A change that is taken back, or that Studio is taking back, does not
+  count. In Beta, a change that a person rolled back does not count either.
+- A commit contains a change when the card is in its history: the commit of the
+  delivery itself, or a new commit that names the card in its first line or that
+  Studio recorded as the integration of the card.
+
+| Large deploy | What happens while a change is missing |
+|---|---|
+| Staging release from the integration branch | It waits. The [integration release](../concepts/deployment-first-class.md) has the state `waiting-for-quick-changes` and names the cards. Studio creates the release by itself when they are integrated |
+| Any other deploy or redeploy of a release to Staging or Production | 409 with the reason `quick-changes-missing` and the cards. In the classes K1 and K3, Studio tries the Production deploy of a new release again by itself |
+| `studio-deploy` | It asks in step 1 and directly before it replaces the first container, and [stops](setup/studio-deploy.md#live-quick-changes) before any change |
+
+The message is: "Quick changes that are live in Master are missing in commit
+abcdef12: QC-1, QC-2." Integrate these cards, then deploy a version
+that contains them.
+
+A rollback to an earlier version is never refused. Deploys of one tenant are not
+checked, because quick changes do not go to tenants.
+
+`GET /api/projects/{projectName}/deploy/quick-changes/missing?target=<beta|master>&commit=<sha>`
+answers which cards are missing in a commit. It needs `project.read`.
+
+| Answer | When |
+|---|---|
+| 200 `{ project, target, commit, missing }` | `missing` is the list of card keys. It is empty when nothing is missing |
+| 400 | `target` is not `beta` or `master`, or `commit` is not a full 40-character commit |
+| 404 | The project is unknown |
+| 409 | Studio cannot read the commit, so it cannot tell |
+| 503 | Studio is still comparing the commit. Ask again after two seconds |
+
+A read never starts Git. The first question about a commit starts the comparison
+in the background and gets 503; the answer then stays for 90 seconds. While no
+quick change is live, the first question gets 200 at once.
 
 ### Taken back
 
@@ -330,8 +394,9 @@ test suite does not count.
 
 | State | Text |
 |---|---|
+| `waiting` | Quick change is waiting, with the reason |
 | `live` | Live in Beta since <time>, tests are still running |
 | `tested` | Live in Beta, all tests passed |
 | `taken-back` | Taken back: <reason> |
 
-All three have a link to the Beta.
+All states except `waiting` have a link to the Beta.

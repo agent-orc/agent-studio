@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { of } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import type { DecisionDetail } from '../../operator-attention';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
 import type { WorkbenchDecisionResult } from '../../../models/project-docs.model';
 import { TaskService } from '../../../services/task.service';
 import type { DecideItem } from '../models/decide-item';
@@ -31,7 +32,7 @@ describe('DecideQuestionService', () => {
   const tasks = { continueJob: vi.fn(), decideCard: vi.fn(), reopenDecision: vi.fn() };
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting(),
       { provide: TaskService, useValue: tasks }] });
     service = TestBed.inject(DecideQuestionService);
     http = TestBed.inject(HttpTestingController);
@@ -96,7 +97,9 @@ describe('DecideQuestionService', () => {
     const reply = { optionIds: ['approve'], instruction: '' };
     let sending = service.send(hire, reply);
     (await next(url)).flush({ error: 'step-up-required', message: 'Verify again.' }, { status: 403, statusText: 'Forbidden' });
-    expect(await sending).toEqual({ kind: 'step-up' });
+    expect(await sending).toEqual({ kind: 'step-up', target: {
+      action: 'team-member.change', method: 'POST', url, body: null, sentence: 'You confirm the answer “approve” to “Which path?”.',
+    } });
     sending = service.send(hire, reply);
     (await next(url)).flush({ error: 'broken', message: 'run_4f2a9c81 failed at a1b2c3d4e5' }, { status: 500, statusText: 'Error' });
     expect(await sending).toEqual({ kind: 'failed', message: 'Your answer was not saved. Please try again.' });
@@ -205,6 +208,64 @@ describe('DecideQuestionService', () => {
     expect(prepare.request.body).toMatchObject({ responses: [{ decisionId: 'restore', comment: null }] });
     prepare.flush({ success: false, error: 'stop' });
     expect((await sending).kind).toBe('failed');
+  });
+
+  describe('for a question of a member', () => {
+    const url = '/api/workspaces/ws-1/team-members/items/pit_1';
+    const asked: DecideItem = { ...base, subjectKind: 'team-member-item', subjectKey: 'pit_1', group: 'questions',
+      member: { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' } };
+    const request = { state: 'open', title: 'When does it go live?', body: 'It is ready.', options: ['Today', 'On Monday'] };
+    const decided = { ...request, state: 'accepted', decisionOutcome: { chosenOption: 'On Monday' } };
+    const reply = { optionIds: ['option-2'], instruction: '' };
+
+    async function loaded(): Promise<DecideQuestion> {
+      const loading = service.load(asked);
+      (await next(url)).flush(request);
+      return (await loading)!;
+    }
+
+    it('sends the text of the chosen option', async () => {
+      const sending = service.send(await loaded(), reply);
+      (await next(url)).flush(request);
+      const sent = await next(url + '/decision');
+      expect([sent.request.method, sent.request.body]).toEqual(['POST', { chosenOption: 'On Monday' }]);
+      sent.flush(decided);
+      expect(await sending).toEqual({ kind: 'sent' });
+    });
+
+    it('sends a comment as the reason of the decision', async () => {
+      const sending = service.send(await loaded(), { ...reply, comment: 'Not before the weekend.' });
+      (await next(url)).flush(request);
+      const sent = await next(url + '/decision');
+      expect(sent.request.body).toEqual({ chosenOption: 'On Monday', reason: 'Not before the weekend.' });
+      sent.flush(decided);
+      expect(await sending).toEqual({ kind: 'sent' });
+    });
+
+    it('sends nothing when the member wrote the question anew, or the same answer is stored', async () => {
+      const shown = await loaded();
+      for (const [now, outcome] of [
+        [{ ...request, options: ['Today', 'On Friday'] }, 'changed'], [{ ...request, body: 'It is not ready.' }, 'changed'],
+        [{ ...decided, decisionOutcome: { chosenOption: 'Today' } }, 'changed'], [decided, 'sent'],
+      ] as const) {
+        const sending = service.send(shown, reply);
+        (await next(url)).flush(now);
+        expect(await sending).toEqual({ kind: outcome });
+        http.expectNone(url + '/decision');
+      }
+    });
+
+    it('reads a conflict as answered by somebody else, and does not confirm an answer the server did not store', async () => {
+      const shown = await loaded();
+      for (const [body, status, outcome] of [
+        [{ error: 'team-member-item-already-decided', message: 'Already decided.' }, 409, 'changed'], [{ ...decided, decisionOutcome: {} }, 200, 'failed'],
+      ] as const) {
+        const sending = service.send(shown, reply);
+        (await next(url)).flush(request);
+        (await next(url + '/decision')).flush(body, { status, statusText: 'Answer' });
+        expect(await sending).toMatchObject({ kind: outcome });
+      }
+    });
   });
 
   it('reads an item that does not wait any more as no question', async () => {

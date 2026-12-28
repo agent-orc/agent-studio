@@ -65,6 +65,7 @@ export function studioPageOf(figure: FigureId, project: RoundProject): StudioPag
 }
 
 function questionRoute(item: DecideItem): string {
+  if (item.member) return `/workspace/team/${encodeURIComponent(item.member.instanceId)}?workspace=${encodeURIComponent(item.member.workspaceId)}`;
   if (item.subjectKind === 'card') return cardRoute(item.cardKey ?? item.subjectKey);
   return item.subjectKind === 'record' ? `/decisions/${encodeURIComponent(item.subjectKey)}` : '/decisions';
 }
@@ -81,7 +82,7 @@ export function questionsFigure(waiting: readonly DecideItem[], unread: number, 
     tone: unread || oldest > DAY_MS ? 'warning' : 'plain',
     rowsTitle: 'Questions that wait for you',
     rows: items.slice(0, MAX_ROWS).map(item => ({
-      id: item.occurrenceId, label: item.cardKey ?? (item.subjectKind === 'record' ? item.subjectKey : 'Question'),
+      id: item.occurrenceId, label: item.cardKey ?? (item.subjectKind === 'record' ? item.subjectKey : item.member?.name ?? 'Question'),
       route: questionRoute(item), text: item.title, meta: waitText(nowMs - Date.parse(item.waitingSince)), state: null,
     })),
     more: studioPageOf('questions', project),

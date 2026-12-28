@@ -305,6 +305,7 @@ test('a team that stands still says so first and works again after the second fa
   await expect(page.getByRole('dialog', { name: 'Second factor' })).toHaveCount(0);
   expect(backend.renewals).toBe(0);
   await page.getByTestId('team-renew').tap();
+  await expect(page.getByTestId('step-up-action')).toHaveText('You confirm: renew the permission of the team.');
   await page.getByTestId('team-factor-code').fill('123456');
   await page.getByRole('button', { name: 'Confirm', exact: true }).tap();
   await expect(page.getByTestId('team-renewed')).toHaveText('The permission is renewed for 7 days.');

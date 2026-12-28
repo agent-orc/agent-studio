@@ -178,17 +178,23 @@ public static class AccessSecurityEndpoints
         auth.MapPost("/passkeys/assertion-options", (PasskeyAssertionOptionsRequest request, HttpContext context, AccessSecurityStore store) =>
             Execute(() => Results.Ok(new { challenge = store.BeginPasskeyAssertion(request.Username,
                 ClientThrottleKey(context.Connection.RemoteIpAddress)), rpId = context.Request.Host.Host })));
-        auth.MapPost("/passkeys/step-up-options", (HttpContext context, AccessSecurityStore store) =>
-            Execute(() => Results.Ok(new { challenge = store.BeginPasskeyStepUp(RequireHuman(context, store)),
-                rpId = context.Request.Host.Host })));
-
-        auth.MapPost("/step-up", (StepUpRequest request, HttpContext context, AccessSecurityStore store) =>
-            Execute(() =>
+        auth.MapPost("/passkeys/step-up-options", (StepUpOptionsRequest request, HttpContext context, AccessSecurityStore store) =>
+            ExecuteAsync(async () =>
             {
                 var principal = RequireHuman(context, store);
+                var purpose = await StepUpPurposeRequest.ResolveAsync(request.Purpose, context.RequestAborted);
+                return Results.Ok(new { challenge = store.BeginPasskeyStepUp(principal, purpose), rpId = context.Request.Host.Host });
+            }));
+
+        auth.MapPost("/step-up", (StepUpRequest request, HttpContext context, AccessSecurityStore store) =>
+            ExecuteAsync(async () =>
+            {
+                var principal = RequireHuman(context, store);
+                // A passkey answers the challenge that already carries its purpose.
                 if (request.Passkey is not null)
                     store.VerifyPasskeyStepUp(principal, request.Passkey, RequestOrigin(context), context.Request.Host.Host);
-                else store.VerifyStepUp(principal, request.Code);
+                else store.VerifyStepUp(principal, request.Code,
+                    await StepUpPurposeRequest.ResolveAsync(request.Purpose, context.RequestAborted));
                 return Results.NoContent();
             }));
 
@@ -429,6 +435,12 @@ public static class AccessSecurityEndpoints
         catch (SecurityOperationException ex) { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
     }
 
+    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> operation)
+    {
+        try { return await operation(); }
+        catch (SecurityOperationException ex) { return Execute(() => throw ex); }
+    }
+
     private static void MapRunnerEnrollmentRequests(WebApplication app, RouteGroupBuilder auth)
     {
         app.MapPost(RunnerEnrollmentRequestProtocol.StartPath,
@@ -493,7 +505,7 @@ public static class AccessSecurityEndpoints
 
     internal static HumanPrincipal RequireHuman(HttpContext context, AccessSecurityStore store)
         => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal
-           ?? store.AuthenticateSession(ReadSessionToken(context))
+           ?? WithRequestDigest(context, store.AuthenticateSession(ReadSessionToken(context)))
            ?? throw new SecurityOperationException(401, "authentication-required", "A human session is required.");
 
     private static HumanPrincipal RequireOwner(HttpContext context, AccessSecurityStore store)
@@ -509,10 +521,15 @@ public static class AccessSecurityEndpoints
         if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal principal)
             return principal;
         var token = ReadSessionToken(context);
-        return store.AuthenticateSession(token, touch);
+        return WithRequestDigest(context, store.AuthenticateSession(token, touch));
     }
 
-    private static string? ReadSessionToken(HttpContext context)
+    /// <summary>Names the running request on the principal, for the store's step-up check.</summary>
+    internal static HumanPrincipal? WithRequestDigest(HttpContext context, HumanPrincipal? principal)
+        => principal is null ? null
+            : principal with { RequestDigest = context.Items[AccessSecurityMiddleware.RequestDigestItem] as string };
+
+    internal static string? ReadSessionToken(HttpContext context)
     {
         var secureToken = context.Request.Cookies[AccessSecurityStore.SessionCookieName];
         if (SecurityProfiles.IsNetworked(context.RequestServices.GetRequiredService<IConfiguration>()))

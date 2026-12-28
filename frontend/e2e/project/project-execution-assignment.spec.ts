@@ -26,7 +26,7 @@ test('fresh local installation shows no invented runner and explains unavailable
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ [projectName]: {
       pickupMode: 'auto', executionLocation: 'local', localCodingAdmitted: false,
@@ -79,7 +79,7 @@ test('keeps pickup mode and execution location as independent controls', async (
       body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
     });
   });
-  await page.route('**/api/projects/settings', async (route) => {
+  await page.route('**/api/projects/settings*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -212,7 +212,7 @@ test('shows the assigned host project delivery failure beside provider refusals'
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
       [projectName]: { pickupMode: 'auto', executionLocation: 'agent-runner-01', integrationBranch: 'develop' },
@@ -271,7 +271,7 @@ test('shows server readiness for a main integration branch beside passed deliver
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ [projectName]: {
       pickupMode: 'auto', executionLocation: 'agent-runner-01', integrationBranch: 'main',
@@ -333,7 +333,7 @@ test('selects Any Linux host, lists qualifying hosts, and switches back to one h
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
   }));
-  await page.route('**/api/projects/settings', route => route.fulfill({
+  await page.route('**/api/projects/settings*', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ [projectName]: {
       pickupMode: 'auto', executionLocation: 'run-host-a', integrationBranch: 'main', maxParallelism: 2,

@@ -1,0 +1,53 @@
+<div class="m-page" data-testid="mobile-page-server">
+  <div class="m-top m-top--main">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="back()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span>Server</span>
+    <app-mobile-header-actions [usage]="true" />
+  </div>
+  @if (view(); as view) {
+    <header>
+      <h1 class="m-title" data-testid="mobile-page-title">{{ view.server.name }}</h1>
+      <p class="m-lead">{{ view.server.job }}</p>
+      @if (page.age(); as age) { <p class="m-meta" role="status" data-testid="servers-age">{{ age }}</p> }
+    </header>
+    <article class="m-card" data-testid="server-state">
+      <p class="m-verdict"><app-mobile-mark [state]="view.server.state" aria-hidden="true" /><b>{{ view.word }}</b></p>
+      <p>{{ view.server.sentence }}</p>
+      @if (view.server.hold; as hold) { @if (hold !== view.server.sentence) { <p>{{ hold }}</p> } }
+      <p class="m-meta">{{ view.reading }}</p>
+    </article>
+    @for (line of view.lines; track line.id) {
+      <article class="m-card" [attr.data-testid]="'server-' + line.id">
+        <h2>{{ line.name }}</h2>
+        <app-mobile-line-chart step="day" unit="percent" [limit]="true" [series]="line.series" [labels]="line.labels" [target]="line.measured ? target : null" />
+        @if (line.id === 'disk' && view.server.forecast; as forecast) { @if (forecast !== view.server.sentence) { <p>{{ forecast }}</p> } }
+        <p class="m-meta">{{ view.noDays ? 'The days are left out to keep the answer small.' : line.text }}</p>
+      </article>
+    }
+    @if (view.server.running !== null) {
+      <h2 class="m-section">Running cards</h2>
+      @if (view.server.cards.length > 0) {
+        <div class="m-list" data-testid="server-cards">
+          @for (card of view.server.cards; track card.key) {
+            <div class="m-row m-open">
+              <div><h3><a appMobileLink="card" [subPath]="[card.key]">{{ card.title }}</a></h3><p>{{ card.project }}</p></div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </div>
+          }
+        </div>
+      } @else {
+        <p class="m-card" data-testid="server-no-cards">{{ view.server.running ? 'Cards run here: ' + view.server.running : 'No card runs here right now.' }}</p>
+      }
+      @if (view.places; as places) { <p class="m-meta" data-testid="server-places">{{ places }}</p> }
+    }
+    <dl class="m-facts m-facts--words" data-testid="server-backup">
+      <div><dt>Last backup</dt><dd>{{ view.backup }}</dd></div>
+    </dl>
+  } @else if (missing() === 'unknown') {
+    <app-mobile-state kind="empty" message="This server does not exist any more." />
+  } @else {
+    <app-mobile-state [kind]="$any(missing())" [message]="page.stateMessage()" (retry)="page.load()" />
+  }
+</div>

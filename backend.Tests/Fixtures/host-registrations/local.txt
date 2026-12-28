@@ -79,6 +79,9 @@ AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.C
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
 AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
+AgentStudio.DailyUpdate.DailyUpdateService | Singleton | AgentStudio.DailyUpdate.DailyUpdateService
+AgentStudio.DailyUpdate.EpisodeFactReader | Singleton | AgentStudio.DailyUpdate.EpisodeFactReader
+AgentStudio.DailyUpdate.EpisodeStore | Singleton | AgentStudio.DailyUpdate.EpisodeStore
 AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.DecisionRecords.StudioDecisionCostService
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
@@ -97,6 +100,7 @@ AgentStudio.Deploy.IReleaseCheckRunner | Singleton | factory -> AgentStudio.Depl
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
+AgentStudio.Deploy.MissingQuickChanges | Singleton | AgentStudio.Deploy.MissingQuickChanges
 AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.ObservedInstallation
 AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPromotionService
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
@@ -119,6 +123,7 @@ AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDire
 AgentStudio.Deploy.RunbookService | Singleton | AgentStudio.Deploy.RunbookService
 AgentStudio.Deploy.RunbookVerifier | Singleton | AgentStudio.Deploy.RunbookVerifier
 AgentStudio.Deploy.StudioReleasesService | Singleton | AgentStudio.Deploy.StudioReleasesService
+AgentStudio.Deploy.StudioVersionMessages | Singleton | AgentStudio.Deploy.StudioVersionMessages
 AgentStudio.Deploy.StudioVersionService | Singleton | AgentStudio.Deploy.StudioVersionService
 AgentStudio.Deploy.StudioVersionStore | Singleton | AgentStudio.Deploy.StudioVersionStore
 AgentStudio.Design.DesignEvidenceService | Singleton | AgentStudio.Design.DesignEvidenceService
@@ -458,6 +463,7 @@ AgentStudio.Operator.OperatorAdmissionJournal | Singleton | AgentStudio.Operator
 AgentStudio.Operator.OperatorAdmissionService | Singleton | AgentStudio.Operator.OperatorAdmissionService
 AgentStudio.Operator.OperatorAttentionDismissals | Singleton | AgentStudio.Operator.OperatorAttentionDismissals
 AgentStudio.Operator.OperatorAttentionReadModel | Singleton | AgentStudio.Operator.OperatorAttentionReadModel
+AgentStudio.Operator.OperatorCardBriefReader | Singleton | AgentStudio.Operator.OperatorCardBriefReader
 AgentStudio.Operator.OperatorCoordinationStore | Singleton | AgentStudio.Operator.OperatorCoordinationStore
 AgentStudio.Operator.OperatorDecisionLog | Singleton | factory -> AgentStudio.Operator.OperatorDecisionLog
 AgentStudio.Operator.OperatorDecisionOptions | Singleton | factory -> AgentStudio.Operator.OperatorDecisionOptions
@@ -473,6 +479,10 @@ AgentStudio.Operator.ProjectBriefReader | Singleton | AgentStudio.Operator.Proje
 AgentStudio.Operator.ProjectBriefStore | Singleton | AgentStudio.Operator.ProjectBriefStore
 AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
+AgentStudio.Operator.ServerBackupSource | Singleton | AgentStudio.Operator.ServerBackupSource
+AgentStudio.Operator.ServerHistoryCollector | Singleton | AgentStudio.Operator.ServerHistoryCollector
+AgentStudio.Operator.ServerHistoryStore | Singleton | AgentStudio.Operator.ServerHistoryStore
+AgentStudio.Operator.ServersBriefReader | Singleton | AgentStudio.Operator.ServersBriefReader
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
 AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSender
@@ -992,6 +1002,7 @@ AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMe
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
+AgentStudio.TeamMembers.PerformanceEngineerSources | Singleton | factory -> AgentStudio.TeamMembers.PerformanceEngineerSources
 AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
 AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
 AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds
@@ -1301,6 +1312,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorDecisionPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorPushService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.ProjectBriefWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.ServerHistoryWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRunNowWorker
@@ -1314,6 +1326,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMember
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Benchmarks.BenchLimitWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.MorningRound.MorningRoundWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.MorningRound.RoundSpeechWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.DailyUpdate.DailyUpdateWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Diagnostics.PageSpeedWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService

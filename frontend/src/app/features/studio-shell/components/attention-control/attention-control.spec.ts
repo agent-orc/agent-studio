@@ -51,7 +51,7 @@ describe('AttentionControlComponent', () => {
     // AGT-5403: no counter says 0 before its sources answered.
     expect(button.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('');
     expect(button.getAttribute('aria-label')).not.toMatch(/\d/);
-    http.expectOne('/api/workbenches').flush({ items: dossierCount ? [{ projectName: 'alpha', workbench: {
+    http.expectOne('/api/workbenches?view=index').flush({ items: dossierCount ? [{ projectName: 'alpha', workbench: {
       id: 'dossier-1', key: 'DOC-1', title: 'Concept Dossier', status: 'decision-pending',
       openDecisionCount: dossierCount, updatedAtUtc: '2026-11-09T09:00:00Z',
     } }] : [] });
@@ -126,7 +126,7 @@ describe('AttentionControlComponent', () => {
   it('opens Insights for a page that became too slow', async () => {
     const item: OperatorAttentionItem = { id: 'page-speed.over-limit|board|Deploy 100', type: 'page-speed.over-limit', project: null,
       cardKey: null, cards: [], title: 'Board became too slow', reason: 'Board became too slow with Deploy 100: readable after 2.6 s, before 1.8 s, limit 2 s.',
-      observedAt: '2026-12-28T09:06:00Z', suggestedOperations: [], evidence: [{ label: 'Speed of the pages', href: '/#/insights' }] };
+      observedAt: '2026-12-28T09:06:00Z', suggestedOperations: ['owner.decide'], evidence: [{ label: 'Speed of the pages', href: '/#/insights' }] };
     const { fixture, http, openTab } = await setup('ok', 0, [item]);
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: [item], count: 1 });
@@ -447,7 +447,7 @@ describe('AttentionControlComponent', () => {
     inventory.state.set('unavailable');
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     fixture.componentInstance.toggle();
-    http.expectOne('/api/workbenches').flush({}, { status: 503, statusText: 'Unavailable' });
+    http.expectOne('/api/workbenches?view=index').flush({}, { status: 503, statusText: 'Unavailable' });
     http.expectOne('/api/operator/attention').flush({ items: [], count: 0 });
     http.expectOne('/api/operator/backups').flush({});
     await fixture.whenStable();

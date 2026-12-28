@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DecideItem, DecideQuestion } from '../../../../decide';
 import type { TeamMember } from '../../../models/team-brief';
-import { adviceOf, dueText, readableFacts, rowText, waitsOf, whyYou } from './decide-text';
+import { adviceOf, adviserOf, dueText, readableFacts, rowText, waitsOf, whyYou } from './decide-text';
 
 const NOW = new Date(2026, 11, 28, 9, 0);
 const base: DecideItem = { occurrenceId: 'decision-card.opened|P|A-1', subjectKind: 'card', subjectKey: 'A-1', group: 'questions', title: 'Which path?',
@@ -24,6 +24,18 @@ describe('Texts of the Decide page', () => {
     expect(rowText({ ...base, heldCards: 4 }, now)).toBe('Question · 4 cards wait for it');
     expect(rowText({ ...base, group: 'accept', ownerReason: { sentence: 'x', selectable: true } }, now)).toBe('Result · Only you can accept it');
     expect(rowText({ ...base, occurrenceId: 'team-rights.ending|w|x' }, now)).toBe('Permission · Without it the team stops');
+  });
+
+  it('names the member that asks in the row, as the reason and behind its recommendation', () => {
+    const member = { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' };
+    const item: DecideItem = { ...base, subjectKind: 'team-member-item', member };
+    const asked = question({ kind: 'member', item, detail: undefined });
+    expect(rowText(item, NOW.getTime())).toBe('Question · asked by Casey, Release manager · waiting 2 h');
+    expect(whyYou(asked)).toBe('Asked by Casey, Release manager.');
+    expect(adviceOf(asked, [])).toEqual({ member, option: 'Yes', reason: null });
+    const casey = { id: 'TMI-2', name: 'Casey', role: 'Release manager' } as TeamMember;
+    expect(adviserOf(asked, [casey]), 'the member to talk to').toBe(casey);
+    expect(adviserOf(asked, [])).toBeNull();
   });
 
   it('writes a date with its reason', () => {
@@ -56,6 +68,7 @@ describe('Texts of the Decide page', () => {
     expect(adviceOf(question(), [sam])).toEqual({ member: sam, option: 'Yes', reason: 'It is faster.' });
     const byRole = question({}, { requester: known(ASKED_BY.replace('member-1', 'operations-lead')) });
     expect(adviceOf(byRole, [sam])?.member).toBe(sam);
+    expect(adviserOf(question(), [sam])).toBe(sam);
     expect(adviceOf(byRole, [sam, { ...sam, id: 'member-2', name: 'Kim' }])?.member, 'two members share the role').toBeNull();
     expect(adviceOf(question(), [])).toEqual({ member: null, option: 'Yes', reason: 'It is faster.' });
     expect(adviceOf(question({ options: [{ id: 'yes', label: 'Yes' }] }), [sam])).toBeNull();

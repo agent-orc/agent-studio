@@ -12,6 +12,7 @@ import {
 } from '../../../visible-cli-task';
 import { AuthSessionState } from '../../../../services/auth.service';
 import { TaskService } from '../../../../services/task.service';
+import { STEP_UP_ACTIONS, sendConfirmed, type StepUpTarget } from '../../../../models/step-up.model';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import type { RemoteHost } from '../../models/remote-host.model';
 import {
@@ -163,21 +164,31 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
     this.handoffError.set('');
   }
 
-  async stageHandoff(): Promise<void> {
+  /** The handoff the Owner confirms, once its target is complete. */
+  readonly handoff = computed<StepUpTarget | null>(() => {
     const target = this.attachmentTarget();
     const serverUrl = runnerSetupOrigin(this.taskServerUrl());
-    if (!this.networked() || !this.canAuthorize() || !target || !serverUrl || this.staging()) return;
+    return this.networked() && this.canAuthorize() && target && serverUrl ? {
+      action: STEP_UP_ACTIONS.hostEnrollmentApprove, method: 'POST', url: '/api/v1/management/coding-role-handoffs',
+      body: {
+        sshTarget: this.sshTarget().trim(),
+        serverUrl,
+        runnerName: target.hostId,
+        attachment: { observedRunnerId: target.observedRunnerId,
+          machineFingerprint: this.machineFingerprint().trim().toLowerCase() },
+      },
+      sentence: `You confirm: attach the coding role to ${target.hostId}.`,
+    } : null;
+  });
+
+  async stageHandoff(): Promise<void> {
+    const target = this.attachmentTarget();
+    const handoff = this.handoff();
+    if (!target || !handoff || this.staging()) return;
     this.staging.set(true);
     this.resetHandoff();
     try {
-      const result = await firstValueFrom(this.http.post<StagedCodingRoleHandoff>(
-        '/api/v1/management/coding-role-handoffs', {
-          sshTarget: this.sshTarget().trim(),
-          serverUrl,
-          runnerName: target.hostId,
-          attachment: { observedRunnerId: target.observedRunnerId,
-            machineFingerprint: this.machineFingerprint().trim().toLowerCase() },
-        }).pipe(takeUntilDestroyed(this.destroyRef)));
+      const result = await firstValueFrom(sendConfirmed<StagedCodingRoleHandoff>(this.http, handoff).pipe(takeUntilDestroyed(this.destroyRef)));
       if (result.runnerId !== `${target.hostId}-coding` || !Number.isFinite(Date.parse(result.expiresAt))) {
         this.handoffError.set('Studio could not confirm the expected coding handoff. Check the target before resuming.');
         return;

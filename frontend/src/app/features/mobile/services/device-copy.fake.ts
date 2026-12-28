@@ -1,4 +1,4 @@
-import type { DeviceCopy, DeviceCopyKey } from './device-copy.store';
+import type { DeviceCopy, DeviceCopyKey, OpenedKind } from './device-copy.store';
 
 /** `DeviceCopyStore` in memory for unit specs; `e2e/mobile/mobile-offline.spec.ts` covers the real storage. */
 export class FakeDeviceCopy {
@@ -15,4 +15,10 @@ export class FakeDeviceCopy {
     return Promise.resolve();
   };
   remove = (key: DeviceCopyKey) => { this.entries.delete(key); return Promise.resolve(); };
+  readOpened = (kind: OpenedKind, key: string) => Promise.resolve(this.entries.get(`${kind}:${key}`) ?? null);
+  writeOpened = (kind: OpenedKind, key: string, value: unknown) => {
+    this.entries.set(`${kind}:${key}`, structuredClone({ at: Date.now(), value }));
+    return Promise.resolve();
+  };
+  removeOpened = (kind: OpenedKind, key: string) => { this.entries.delete(`${kind}:${key}`); return Promise.resolve(); };
 }

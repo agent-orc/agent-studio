@@ -15,7 +15,7 @@ receive a harness planning card containing the kit brief and content specificati
 
 All four routes require workspace operation permission and the Owner or
 Operator role. The existing session Origin and CSRF checks apply to mutations.
-An Owner starting a run uses a fresh team activation step-up. A human Operator
+An Owner starting a run uses a fresh step-up for that start (action `bench-run.start`). A human Operator
 may start a run when the installation has configured an active Owner sponsor
 (`Bench:OperatorSponsorId`). An operator agent or API token needs the Owner's
 approval of the exact request, using the existing team member change approval

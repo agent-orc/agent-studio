@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GEMINI_KEY_NAME } from '../gemini-key.service';
+import { GEMINI_KEY_NAME } from '../../../models/gemini-key.model';
 import { overview, record, setup } from '../testing/gemini-key.fixtures';
 import { GeminiKeyCardComponent } from './gemini-key-card.component';
 

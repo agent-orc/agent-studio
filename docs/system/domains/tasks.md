@@ -326,7 +326,8 @@ like `card.route`).
 ### Quick mark
 
 `PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
-Master until its coding run has delivered (AGT-5565). It stores
+Master until its coding run has delivered (AGT-5565). After the delivery the mark
+can only be removed, and only while the change waits for a place (AGT-5568). It stores
 `task.json.quick` and appends one `quick_mark_changed` timeline row per change.
 Rights, refusals and what Studio does with the delivery are in
 [Quick changes](../../operations/quick-changes.md).
@@ -2095,6 +2096,7 @@ again, so a body the middleware reads differently cannot widen the rules.
 | Edit fields | `PUT .../{id}/title`, `tags`, `references`, `waits-on`, `files/prompt.md` | `PUT .../{taskIdentity}`, `title`, `tags`, `references` | Card in Backlog or Ready, and the requested `state` keeps it there. A Task Server update with `mechanicalDelta` is denied. |
 | Move | `POST .../{id}/move`, `PUT .../{id}/state` | `POST .../{taskIdentity}/move`, `PUT .../{taskIdentity}/state` | Backlog and Ready among each other, or Human Review to Completed. Backend `operatorOverride` and `archiveOverride` are denied. |
 | Read a result file | `GET .../{id}/results/{**path}` | `GET .../{taskIdentity}/results/{**path}` | Only `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.html`, `.htm`, and `.md`. Both the requested path and the resolved artifact must match, so a folder-prefix match cannot return a log, TRX, JSONL, or other raw output. |
+| Read the brief of a card | `GET /api/operator/cards/{key}/brief`, outside `/api/tasks` | None | Cards of assigned projects; it carries no log, prompt or run detail. |
 | Release | `PUT .../{id}/release` | `PUT .../{taskIdentity}/release` | Requires the production approval grant for the project. |
 
 The board card menu lists only Product-permitted move targets for the card's
@@ -2636,11 +2638,28 @@ instead. The release controls in the Relations tab are unchanged.
 The project setting **Release finished cards after a green deploy** is off by
 default. It stands beside Automatic acceptance under Settings, Review and
 integration. `GET /api/projects/{projectName}/green-deploy-release` returns
-`enabled` and `canEdit`; `PUT` with `{ "enabled": true }` changes it. Only a
+`enabled` and `canEdit`; `PUT` with `{"enabled":true}` changes it. Only a
 signed-in Owner changes it, in either direction, and each change consumes one
-second factor verified in the last five minutes. Any other person and any token
-gets `403`; an Owner without the factor gets `403 step-up-required`. Each change
-is recorded in the control-plane audit as `project.green-deploy-release.set`.
+second factor verified in the last five minutes for this project and this value.
+The confirmation goes to `POST /api/auth/step-up` with a current `code` and this
+`purpose`; `path` and `body` are exactly those of the `PUT` that follows:
+
+```json
+{
+  "action": "project.green-deploy-release.set",
+  "method": "PUT",
+  "path": "/api/projects/{projectName}/green-deploy-release",
+  "query": "",
+  "body": "{\"enabled\":true}"
+}
+```
+
+Any other person and any token get `403`. An Owner without the factor gets
+`403 step-up-required`. A confirmation for a different request gives
+`403 step-up-other-action` and stays usable for its own request. The
+[security overview](../../operations/security/overview.md) describes the fields
+and the passkey form. Each change is recorded in the control-plane audit, also as
+`project.green-deploy-release.set`.
 
 While it is on, the server releases a card when all of these hold:
 
@@ -2959,7 +2978,8 @@ records the Owner's decisions for PT-14.
   and optional `measuredResult` and `decisionId`. The latter links new
   accepted or rejected items to their [installation decision record](../contracts/decision-records.md).
   The outcome object has `outcome`, `reason`,
-  `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
+  `actor` (nullable for older records), `atUtc` and, when the Owner chose an
+  option of a decision request, `chosenOption`. A card-shaped proposal has
   kind `draft-card`. Its links are evidence references, its Dossier and any
   promoted card. Other decision kinds are `proposal`, `decision-request` and
   `objection`. The feed projection keeps the original team member item kind.
@@ -3017,7 +3037,7 @@ records the Owner's decisions for PT-14.
   code points prefixed with `u` for the name part. Handle collisions add a
   number before the place suffix. A role that disallows the kind returns `400 team-member-place-not-allowed`. Production and Review
   accept only a project place. Cost, Quality, Reliability, Security, Design,
-  Documentation and Product also accept project places. A full place returns
+  Performance, Documentation and Product also accept project places. A full place returns
   `409 team-member-place-limit`. Inactive Team members retain their slot and retired
   Team members free it. The Owner can send `PUT {collection}/{instanceId}/identity`
   with `displayName` to rename an instance in any state. A rename returns the
@@ -3115,7 +3135,7 @@ records the Owner's decisions for PT-14.
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
   `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
-  Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
+  Owner and a fresh, single-use step-up (`403 step-up-required` without one, `403 step-up-other-action` for another request),
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants. The built-in Deployment and hosting role enters `active`
   on direct activation. Other roles use their existing shadow periods.
@@ -4076,6 +4096,31 @@ documents after core paint, usage after the rich view, Git with its pane,
 history and review evidence on expansion) is documented in the
 [frontend domain](frontend.md) and the task-detail feature README.
 
+## Task output after a position (AGT-5642)
+
+`GET /api/tasks/{jobId}/output` returns the stored `logs/cli-output.log`
+followed by the live lines of the current run. The optional `position` query
+selects the shape of the answer:
+
+- **Without `position`** the answer is the whole output as a list of lines
+  (`timestamp`, `stream`, `text`).
+- **With `position`** the answer is `{ startOver, position, lines }`. With
+  `startOver: false` the lines follow the ones the caller has. With
+  `startOver: true` they are the whole output and replace them. The caller
+  sends the returned `position` with its next request. The first request sends
+  `position=start`.
+
+The position is opaque. It names the run, the place in the stored log and the
+number of the next live line. The server starts over instead of refusing when
+the position is unknown, a new run started, the log was rotated, a line the
+caller does not have was dropped, or a line entered the stored log before the
+live lines. The live buffer keeps the newest 5,000 lines of a run, and dropping
+lines the caller already has does not start over. An unknown task answers
+`startOver: true` with no lines.
+
+`CliOutputPollService` is the caller that follows a running card. It also
+accepts the plain list, which a server without this parameter returns.
+
 ## Conditional board reads (AGT-2703)
 
 `GET /api/tasks/grouped` and `GET /api/tasks/` are validated reads. Both emit a
@@ -4350,6 +4395,10 @@ disk for runner state.
 
 ## Project Git inventory contract
 
+- `GET /api/git/inventory?project=X&view=branches` answers only
+  `{ branches: [{ name, upstream }] }` of that snapshot, for a branch picker
+  (AGT-5641). Project settings read it when General opens. Any other `view`
+  value answers 400.
 - `GET /api/git/inventory` and `GET /api/git/history` return an in-memory
   snapshot and never start Git on the request path. `GitInventoryRefreshHostedService`
   warms every configured project at startup. A cold read returns an explicit

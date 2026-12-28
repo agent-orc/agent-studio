@@ -1,9 +1,9 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import type { WorkbenchOverview, WorkbenchOverviewItem } from '../../../models/project-docs.model';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
+import type { DossierList, DossierListItem } from '../../../services/dossier-reference.util';
 import { ShellAccessService } from '../../../services/shell-access.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import type { OperatorAttentionItem } from '../models/operator-attention.model';
@@ -16,25 +16,25 @@ const fact = (type: string, key: string, project = 'Alpha'): OperatorAttentionIt
   id: type + key, type, project, cardKey: key, cards: [key], title: key, reason: 'Waiting',
   observedAt: '2026-12-16T08:00:00Z', suggestedOperations: [],
 });
-const document = (status: string, valid = true) => ({ workbench: { status, valid } }) as WorkbenchOverviewItem;
+const document = (status: string, valid = true) => ({ status, valid }) as DossierListItem;
 
 function setup() {
   const escalated = Array.from({ length: 12 }, (_, i) => card('ESC-' + i));
   const humanReview = Array.from({ length: 15 }, (_, i) => card('REV-' + i));
   const grouped = signal({ escalated, humanReview } as GroupedJobs);
   const attention = signal<OperatorAttentionItem[]>([]);
-  const overview = signal<WorkbenchOverview | null>(null);
+  const list = signal<DossierList | null>(null);
   const scope = signal('Alpha');
   const operator = signal(true);
   const boardRead = new ReadStatus(() => undefined);
   const factsRead = new ReadStatus(() => undefined);
   TestBed.configureTestingModule({ providers: [
-    { provide: DossierCatalogueService, useValue: { overview } },
+    { provide: DossierCatalogueService, useValue: { list } },
     { provide: WorkspaceScopeService, useValue: { grouped, boardRead, includes: (project: string) => project === scope() } },
     { provide: OperatorAttentionService, useValue: { decisions: attention, factsRead } },
     { provide: ShellAccessService, useValue: { operator } },
   ] });
-  return { r3: TestBed.inject(R3CountsService), grouped, attention, overview, scope, operator, boardRead, factsRead };
+  return { r3: TestBed.inject(R3CountsService), grouped, attention, list, scope, operator, boardRead, factsRead };
 }
 
 describe('R3CountsService', () => {
@@ -88,7 +88,7 @@ describe('R3CountsService', () => {
   });
 
   it('keeps archive and active counts on the same catalogue snapshot, including legacy statuses', () => {
-    const { r3, overview } = setup();
+    const { r3, list } = setup();
     expect(r3.counts().activeDocsCount).toBeUndefined();
     const items = [
       ...Array.from({ length: 86 }, () => document('active')),
@@ -96,11 +96,11 @@ describe('R3CountsService', () => {
       ...Array.from({ length: 64 }, () => document('archived')),
       document('active', false),
     ];
-    overview.set({ items } as WorkbenchOverview);
+    list.set({ items });
     expect(r3.counts()).toMatchObject({ activeDocsCount: 87, archivedDocsCount: 64 });
-    overview.set({ items: [document('archived'), ...items.slice(1)] } as WorkbenchOverview);
+    list.set({ items: [document('archived'), ...items.slice(1)] });
     expect(r3.counts()).toMatchObject({ activeDocsCount: 86, archivedDocsCount: 65 });
-    overview.set({ items: [] } as unknown as WorkbenchOverview);
+    list.set({ items: [] });
     expect(r3.counts()).toMatchObject({ activeDocsCount: 0, archivedDocsCount: 0 });
   });
 });

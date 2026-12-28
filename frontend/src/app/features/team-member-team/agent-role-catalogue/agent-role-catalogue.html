@@ -1,4 +1,4 @@
-<section class="team-catalogue" aria-label="Agent roles"><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification()" />
+<section class="team-catalogue" aria-label="Agent roles"><p>Activation requires Owner verification.</p><div class="team-verification"><ng-container *ngTemplateOutlet="verification()" /></div>
   @for (entry of roles(); track entry.id) {
     @let availableProjects = projectOptions(entry);
     @let selectedProject = selectedProjectId(entry, availableProjects);

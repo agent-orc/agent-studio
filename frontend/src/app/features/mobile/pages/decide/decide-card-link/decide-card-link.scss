@@ -1,0 +1,22 @@
+// Lies above the hit area of the row, which opens the question, and holds its own.
+:host {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  align-self: center;
+  font-size: var(--studio-mobile-small);
+  color: var(--studio-fg-muted);
+}
+
+:host-context(.m-card) { align-self: flex-end; }
+
+a {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--studio-spacing-1);
+  min-width: var(--studio-mobile-tap);
+  min-height: var(--studio-mobile-tap);
+}
+
+svg { width: 18px; height: 18px; }

@@ -177,7 +177,7 @@ public sealed class VoiceConversationTests : IDisposable
 
         Assert.Equal((true, false, true), State(await client.GetFromJsonAsync<JsonElement>(Setting)));
         var error = await AssertRefused(await Start(client), HttpStatusCode.Conflict, "voice-key-missing");
-        Assert.Contains("gemini-api-key", error, StringComparison.Ordinal);
+        Assert.Equal("No Google key is stored. Store it in Settings, on the card Google Gemini.", error);
 
         // A revoked key is as good as none.
         await StoreKey(host);
@@ -187,6 +187,27 @@ public sealed class VoiceConversationTests : IDisposable
         Assert.Equal((true, false, true), State(await client.GetFromJsonAsync<JsonElement>(Setting)));
         await AssertRefused(await Start(client), HttpStatusCode.Conflict, "voice-key-missing");
         Assert.Empty(_google.Calls);
+    }
+
+    /// <summary>AGT-5624: the name is written out, because the card in Settings stores the key under exactly this one.</summary>
+    [Fact]
+    public async Task One_key_stored_as_the_settings_card_does_serves_the_conversation_and_reading_aloud()
+    {
+        await using var host = Factory();
+        Enable(host);
+        using var client = Client(host);
+        async Task<(bool Voice, bool Speech)> KeyStored() => (
+            State(await client.GetFromJsonAsync<JsonElement>(Setting)).KeyStored,
+            (await client.GetFromJsonAsync<JsonElement>("/api/workspace/speech")).GetProperty("keyStored").GetBoolean());
+        Assert.Equal((false, false), await KeyStored());
+
+        using var stored = await client.PostAsJsonAsync("/api/secrets/workspace", new { name = "gemini-api-key", value = _key });
+        Assert.True(stored.IsSuccessStatusCode, await stored.Content.ReadAsStringAsync());
+
+        Assert.Equal((true, true), await KeyStored());
+        using var started = await Start(client);
+        Assert.True(started.IsSuccessStatusCode, await started.Content.ReadAsStringAsync());
+        Assert.Equal(_key, Assert.Single(_google.Calls).Key);
     }
 
     [Theory]
@@ -231,9 +252,11 @@ public sealed class VoiceConversationTests : IDisposable
             new { instanceId = Lead, pageText = "Text", place = "today", pageTitle = new string('x', 301) },
         })
             await AssertRefused(await client.PostAsJsonAsync(Session, body), HttpStatusCode.BadRequest, "voice-invalid");
+        await AssertRefused(await Start(client, new string('m', 201)), HttpStatusCode.BadRequest, "voice-invalid");
         // The browser cannot bring its own instructions.
         using var extra = await client.PostAsJsonAsync(Session, new { instanceId = Lead, pageText = "Text", setup = new { model = "other" } });
         Assert.Equal(HttpStatusCode.BadRequest, extra.StatusCode);
+        Assert.DoesNotContain("errorCode", await extra.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         using var unknown = await client.PostAsJsonAsync("/api/projects/unknown/morning-round/voice-session", new { instanceId = Lead, pageText = "Text" });
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
 

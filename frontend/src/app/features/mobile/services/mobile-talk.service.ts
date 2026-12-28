@@ -6,6 +6,7 @@ import { voiceConversationUrl, type VoiceConversationState } from '../../../mode
 import { ChatComposerHandoffService } from '../../../services/chat-composer-handoff.service';
 import { VoiceConversation } from '../../voice-conversation';
 import type { TalkPerson, TalkTopic } from '../models/talk-topic';
+import { ListenPlayerService } from './listen-player.service';
 import { MobileRouteService } from './mobile-route.service';
 
 /** A short look at another app or a message does not end the conversation; a locked phone is away for longer. */
@@ -29,6 +30,7 @@ export class MobileTalkService {
   private readonly http = inject(HttpClient);
   private readonly route = inject(MobileRouteService);
   private readonly chat = inject(ChatComposerHandoffService);
+  private readonly podcast = inject(ListenPlayerService);
   readonly voice = inject(VoiceConversation);
   readonly topic = signal<TalkTopic | null>(null);
 
@@ -99,6 +101,8 @@ export class MobileTalkService {
       project: topic.person.project, memberId: topic.person.id, place: topic.place, pageTitle: topic.title, pageText: () => topic.text,
       questions: topic.questions,
     });
+    // The microphone would hear the podcast. The start comes first, because it asks for the wake lock in the tap.
+    this.podcast.close();
   }
 
   /**

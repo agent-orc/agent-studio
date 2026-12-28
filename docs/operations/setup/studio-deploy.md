@@ -11,7 +11,7 @@ Run the chain on the Studio host after the owner's approval for this K3 deployme
 
 Copy [studio-deploy.example.json](../../../deploy/compose/scripts/studio-deploy.example.json) to `/etc/agent-studio/studio-deploy.json` and set the installed values. `STUDIO_DEPLOY_CONFIG` or `--config` selects another file. Use the Studio host's local hostname and paths and SSH targets in OpenSSH form, such as a configured alias or `user@host`. `gate.studioSshHost` is the gate name the API itself uses. It may differ from the operator's SSH destination. The Studio and engine Compose projects each use their own `.env`. Set `studio.engineEnvFile` when the engine uses another environment file. Run as the stack operator with Docker access, Python 3 and PyYAML. Give that account a private journal directory, write access to the stack configuration and the catalog, and the installed sudo rules for the preflight wrapper and runner promotion. The preflight wrapper must be installed beside the Studio Compose files so it resolves the live data mounts.
 
-Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the installation's credential store. It needs project access to read batch state, `workspace.operate` with installation scope to close and open integration admission, the workspace grant to upsert deployment history and, for the [hosts](#runner-hosts), the client drain and resume permissions. The [checks](#checks-and-watch) need more rights, listed there. Keep the token out of configuration, command arguments and logs. SSH host keys and access must already be configured for both destinations.
+Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the installation's credential store. It needs project access to read batch state and the [live quick changes](#live-quick-changes), `workspace.operate` with installation scope to close and open integration admission, the workspace grant to upsert deployment history and, for the [hosts](#runner-hosts), the client drain and resume permissions. The [checks](#checks-and-watch) need more rights, listed there. Keep the token out of configuration, command arguments and logs. SSH host keys and access must already be configured for both destinations.
 
 Keep the review stack's `REVIEW_IMAGE_REF` parameter wired to every configured service. Supply the immutable review base image from the existing review build, register a distinct client for each configured service, and set each work root to that client's disposable work directories. The review SSH account needs Docker and a non-interactive `sudo -n lsof` rule for those roots. Quarantine moves old directories to a sibling named `<root>-deploy-stale`. The catalog reads the review runner directory from the running container. The configured Studio runner services are the coding and review units managed by `agent-runner-deploy`. `studio.runnerClients` lists the client IDs of these services in Studio, and each service below `review.services` has a `role` of `review` or `coding`. See [Runner hosts](#runner-hosts).
 
@@ -67,6 +67,23 @@ A normal deploy ends a quick change:
 - After a successful switch the script removes version folders that came to the server more than seven days ago. The targets of `current` and of the link that this attempt removed stay.
 
 [`--server-only`](#switch-only-the-server) keeps the web container, so it leaves the link and the version folders alone and does not report the mount. The [networked deploy](networked-deploy.md) does not change the link.
+
+### Live quick changes
+
+A deploy must not remove a [quick change](../quick-changes.md#large-deploys-contain-the-live-changes) that is live in Master. The script therefore asks Studio which quick changes are missing in the commit, for the project of the Studio source and the target `master`. It asks in step 1, and again in step 9 directly before it replaces the first container. The chain, `--switch`, `--prepared` and `--server-only` all ask. A preparation and the hosts do not.
+
+| Message | What to do |
+| --- | --- |
+| `quick changes that are live in Master are missing in <commit>: <cards>` | Integrate these cards, then deploy a version that contains them. |
+| `Studio did not say which quick changes are missing: <answer>` | Give the token `project.read` for the project, or fix what the answer names. |
+| `did not answer for 2 minutes` | Start again when Studio answers. |
+
+Each of them stops the attempt before a container changes. In step 9 the settings go back too, and a prepared attempt stays `prepared`.
+
+- A target that is an earlier version than the live one is never refused, and Studio is not asked. This also applies to the way back and to `--resume`.
+- A live server from before this question counts as nothing missing. It answers with 404, 204 or 403 `permission-undeclared`. A 404 for an unknown project stops the deploy.
+
+### Install the folder for quick interface changes
 
 **Owner step.** The installed stack needs the folder and two changed files, `compose.yaml` and `Caddyfile.frontend`. Run these commands on the Studio host from a trusted checkout of the approved version. Replace the paths with the installed `STUDIO_DATA_DIR` and `studio.stack`, and the account if it is not `studio-deploy`.
 
@@ -223,7 +240,7 @@ sudo journalctl -fu "studio-deploy-switch@$attempt.service"
 
 The unit runs `studio-deploy --switch <attempt>`. It has no timer and needs no laptop. It accepts only an attempt with the outcome `prepared`. It asks Studio before step 1 and again after step 3, and ends without closing admission unless the answer is `may-start`. Two minutes without an answer end it as well. Then it does this:
 
-1. It compares the commit, the image IDs, the agent-host release and the gate worker again (step 1 of the [chain](#chain), without a build). It stops if one of them changed, or if another version became live after the preparation. Then prepare the commit again. It also adds the [files for open tabs](#files-for-open-tabs) again.
+1. It compares the commit, the image IDs, the agent-host release and the gate worker again (step 1 of the [chain](#chain), without a build). It stops if one of them changed, if a [live quick change](#live-quick-changes) is missing in the commit, or if another version became live after the preparation. Then prepare the commit again. It also adds the [files for open tabs](#files-for-open-tabs) again.
 2. It reserves the way back: the images that the current settings name are the running ones and are on the disk, and the Docker disk and the journal disk have 5 GB free each.
 3. It runs the [checks](#checks-and-watch) once. A check that fails now stops the attempt.
 4. It closes integration admission and waits up to 45 minutes for the quiet moment (steps 5 and 6).
@@ -324,12 +341,14 @@ The unit runs an installed copy of the scripts, never the scripts of the target 
   sudo install -m 0440 deploy/systemd/studio-deploy-prepare.sudoers /etc/sudoers.d/studio-deploy-prepare
   sudo install -m 0644 deploy/systemd/studio-deploy-prepare@.service deploy/systemd/studio-deploy-switch@.service \
     deploy/systemd/studio-deploy-resume.service deploy/systemd/studio-deploy-load.service \
-    deploy/systemd/studio-deploy-load.timer deploy/systemd/studio-deploy-hosts.service \
+    deploy/systemd/studio-deploy-load.timer deploy/systemd/studio-deploy-messages.service \
+    deploy/systemd/studio-deploy-messages.timer deploy/systemd/studio-deploy-hosts.service \
     deploy/systemd/studio-deploy-hosts.timer /etc/systemd/system/
   sudo systemctl daemon-reload
   systemd-analyze verify "/etc/systemd/system/studio-deploy-prepare@$sha.service" \
     /etc/systemd/system/studio-deploy-switch@prepare.service /etc/systemd/system/studio-deploy-resume.service \
-    /etc/systemd/system/studio-deploy-load.timer /etc/systemd/system/studio-deploy-hosts.timer
+    /etc/systemd/system/studio-deploy-load.timer /etc/systemd/system/studio-deploy-messages.timer \
+    /etc/systemd/system/studio-deploy-hosts.timer
   sudo systemctl enable studio-deploy-resume.service
 )
 ```
@@ -377,13 +396,19 @@ After the configuration and the journal directory exist, start the load samples 
 sudo systemctl enable --now studio-deploy-load.timer
 ```
 
+Start the timer that repeats [messages](#messages-about-a-version) until they are accepted:
+
+```sh
+sudo systemctl enable --now studio-deploy-messages.timer
+```
+
 After `agent-runner-deploy` with the option `--closed-host` is installed on this host, let the [runner hosts](#runner-hosts) follow each switch:
 
 ```sh
 sudo systemctl enable --now studio-deploy-hosts.timer
 ```
 
-If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all five services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service`, `studio-deploy-load.service` and `studio-deploy-hosts.service`).
+If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all six services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service`, `studio-deploy-load.service`, `studio-deploy-messages.service` and `studio-deploy-hosts.service`).
 
 #### Install the scripts that ask Studio
 
@@ -443,6 +468,7 @@ Every refusal comes before a build and changes nothing on the server.
 | --- | --- |
 | `Studio does not allow a switch now`, `waits for the Owner`, `Studio gave no answer`, `has no Owner facts` | Only for a prepared version. See [When a version may start](../studio-versions.md#when-a-version-may-start). For the last one, prepare the commit again. |
 | `the hold is set`, `went back before and is not tried again` | See [Clear a hold or an exclusion](#clear-a-hold-or-an-exclusion). |
+| `quick changes that are live in Master are missing`, `did not say which quick changes are missing` | See [Live quick changes](#live-quick-changes). |
 | `does not contain the live server commit`: the live commit is not in the first-parent history of the commit. | Choose a commit that was integrated after the live one. |
 | `is already the live server commit` | Nothing to switch. |
 | `outside the server folders`, with the files: a change outside `backend/`, `contracts/`, `backend.Tests/`, `docs/` and `frontend/`. | Use the full chain. |
@@ -508,7 +534,7 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 
 | Step | Host | Precondition and action | Failure exit |
 | --- | --- | --- | --- |
-| 1. Builds | Studio and gate | Capture the live API commit. Report whether [quick interface changes](#quick-interface-changes) are possible. Wait up to 120 minutes for the image, agent-host and gate-worker producer statuses. Verify image revisions, agent-host build identity and approval presence, and the gate worker DLL and commit. | Stop with `image build not green`, `agent-host build missing` or `worker DLL missing`. |
+| 1. Builds | Studio and gate | Capture the live API commit. Ask Studio for [live quick changes](#live-quick-changes) that the commit does not contain. Report whether [quick interface changes](#quick-interface-changes) are possible. Wait up to 120 minutes for the image, agent-host and gate-worker producer statuses. Verify image revisions, agent-host build identity and approval presence, and the gate worker DLL and commit. | Stop with `quick changes that are live in Master are missing`, `image build not green`, `agent-host build missing` or `worker DLL missing`. |
 | 2. Full verification | Gate | Start the full check of the exact commit as its own process, or join the one that runs. Within 100 minutes, it restores, builds .NET and Angular, runs the frontend tests in regular order and with two shuffle seeds, runs frontend and repository lint, runs non-MachineBound .NET tests including the engine, and runs guards. It repeats up to three failed tests. | Continue with `green` and `green-after-repeat`. Stop with `red` and `no-result`. See [Results of the full check](#results-of-the-full-check). |
 | 3. Review image | Review | Copy the verified agent-host publish output into a review image build context. Replace an unused tag left by an earlier attempt. A target image already serving a container can be reused after its revision is checked. | Stop on copy, identity or image build failure. No review or coding container is recreated in this step. |
 | 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. A preparation also takes the values for the [Owner facts](#owner-facts) from the two API images. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
@@ -516,7 +542,7 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | 6. Idle integration lane | Studio | Repeat the check of step 5 and read API logs for the last 30 minutes every 20 seconds, for the rest of the 45 minutes. The last integration-lane line must not be a `remote-delivery-integration started` line. | Stop with `integration lane busy` on timeout. A container or log inspection error stops the deploy. |
 | 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. A preparation also reports the [Owner facts](#owner-facts) and a [new deploy service](#a-new-deploy-service). Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then start the live version on the same copy and [read back what the target wrote](#way-back-on-the-copy). A failure of this second start is a note in the step and does not stop the chain. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous settings if validation or writing fails. The attempt is `prepared` again, or `needs-operator` if the restoration fails. |
-| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, remove the link of a [quick interface change](#quick-interface-changes) once the frontend is healthy, then switch the engine. Open integration admission and [watch the new version](#checks-and-watch) for 30 minutes. Remove the web files and quick interface changes of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services, verify health and restore the link. A check that fails twice in a row in the watch does the same, and then decides between an excluded version and the hold. If a third image or another deployment replaced a container, stop with `replaced` in the phase [`needs-operator`](#phase-needs-operator). |
+| 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Ask for [live quick changes](#live-quick-changes) again. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, remove the link of a [quick interface change](#quick-interface-changes) once the frontend is healthy, then switch the engine. Open integration admission and [watch the new version](#checks-and-watch) for 30 minutes. Remove the web files and quick interface changes of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services, verify health and restore the link. A check that fails twice in a row in the watch does the same, and then decides between an excluded version and the hold. If a third image or another deployment replaced a container, stop with `replaced` in the phase [`needs-operator`](#phase-needs-operator). |
 | 10. Agent host install | Studio | Close the coding and the review service of this host, wait until they are idle and install the approved publish output with `agent-runner-deploy --closed-host`. The installer verifies root-managed provenance, restarts both services and checks the restart. Then follow [each host](#what-happens-on-each-host) to its end. | Put back the last release and stop as `partial`. Retain the successful server switch. |
 | 11. Catalog after the host install | Studio | Studio must resolve every reader of the catalog within 5 minutes. Each host adds its own release to the catalog in its turn. | Stop as `partial`. |
 | 12. Review host rollout | Review and Studio API | The same for one review container, then the other ones, then coding. Move unused work folders older than six hours aside before each change. Then return to the hosts that were still busy, until 7 hours after the start of step 10. | Put back the last image of the failed container and stop as `partial`. A late or sleeping host is no failure. It stays closed. |
@@ -593,7 +619,7 @@ sudo rm "$journal/excluded/$commit"
 
 **Records.** The deploy record gets one step per check and stage, for example `Watch: Board and one card`, with first start, last end, last result, the number of runs and failures, and the last failure. `checks.jsonl` in the attempt directory holds every run with its times.
 
-**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts, catalog, the question before a switch and the hold, `project.read` for the board, the cards and the claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
+**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts, catalog, the question before a switch, the hold and the messages, `project.read` for the board, the cards, the claim decisions and the live quick changes of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
 
 **Owner step: test project.** Without a test project the check reports `not configured` and never leads to a way back. The script never creates a project. To turn the check on:
 
@@ -604,6 +630,42 @@ sudo rm "$journal/excluded/$commit"
 5. Set `"watch": {"testProject": "Deploy test"}` in `/etc/agent-studio/studio-deploy.json`.
 
 Each switch then runs about four to six small cards in this project.
+
+## Messages about a version
+
+The deploy service writes one short message in plain words for each of these events:
+
+| Event | When | `id` |
+| --- | --- | --- |
+| `live` | The new version has passed its watch. | `<attempt>-live` |
+| `waits-for-owner` | Studio answers `needs-owner` to the question before a switch. | `<sha40>-waits-for-owner` |
+| `went-back` | The old version runs again. After a failed check this is known when the check has run on the old version. | `<attempt>-went-back` |
+
+`<attempt>` is the name of the attempt directory, so each switch has its own message and `--resume` does not repeat it. A version waits only once, also when the switch unit is started again. An attempt that stops before the server changes sends nothing.
+
+**Content.** Before a message or a switch the script reads the texts from Studio once, for at most about 30 seconds plus one request. Without an answer the message has no part "New for you", and the switch goes on. The part uses the [summary of the Release manager](../studio-versions.md#summary-of-the-release-manager). Without one it takes the first sentence of the plain-language text of each feature card, or its title, for at most five cards. Bugs and chores are only counted as repairs. The part about what is to do comes from the [Owner facts](#owner-facts) and the result of the attempt, never from a text. A deploy with `--commit` but without `--prepared` has no Owner facts.
+
+A text that looks like a host name, address, path, file name or setting, or that contains a host name or a value from the installed environment files, is left out. The title takes its place, or the card is only counted.
+
+**Delivery.** A message is a file in `<journalDirectory>/messages/queue`. `waitingFor` in it names the receivers that have not accepted it yet. When the list is empty, the file moves to `messages/sent`, which prevents a second message with the same `id`. The script tries once at the end of an attempt, and `studio-deploy-messages.timer` tries every minute. There is no time limit. Receivers are independent of each other, so the webhook gets the message while Studio is down.
+
+- **Studio** [stores the message](../studio-versions.md#store-a-message) and shows it under Activity, in the project that is the source of Studio. It keeps each `id` once.
+- **The webhook** gets a `POST` with the JSON fields `id`, `event` (`studio-version-live`, `studio-version-waits-for-owner`, `studio-version-went-back`), `text` and `at`. Any 2xx answer counts as accepted, and redirects are not followed. If the connection breaks after the chat took the message, the chat can get it a second time with the same `id`.
+
+Without a webhook a message is complete when Studio has accepted it. A webhook that is configured later gets only messages that are written after that. If the address is removed, waiting messages no longer wait for it.
+
+The address is in the file that `messages.webhookFile` of `/etc/agent-studio/studio-deploy.json` names. It is not in the configuration itself, because everyone on the host can read that. A missing or empty file means that there is no webhook. If the file cannot be read or holds no http or https address, messages wait. The Owner chooses the chat in the [setup step of the outage watch](studio-outage-watch.md#owner-step-choose-the-chat).
+
+To see what still waits, and to try again now:
+
+```sh
+journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+sudo find "$journal/messages/queue" -name '*.json' -exec cat {} +
+sudo systemctl start studio-deploy-messages.service
+sudo journalctl -u studio-deploy-messages.service -n 20
+```
+
+**Outage watch.** While integration admission is closed, `GET /healthz` has the header `X-Agent-Studio-Planned-Switch: true`. The [outage watch](studio-outage-watch.md#planned-switch) reads it once a minute and then pauses its alarm for at most 10 minutes. The script therefore replaces the server at the earliest 90 seconds after it has closed admission.
 
 ## Runner hosts
 
@@ -732,7 +794,7 @@ The script writes the phase to the disk before the action that it names. From st
 | `hosts` | Steps 10 to 13 of a second attempt: the [hosts](#runner-hosts) follow. `switch-pending` does not name it. | Nothing. `studio-deploy-hosts.timer` goes on with it. |
 | `needs-operator` | The way back stopped. `cause` says why. | `way-back-failed`: tries the way back again. `replaced`: nothing until the operator acts. |
 
-`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. For `server-only`, the API is the only container and `engine.env` is not saved. `failedCheck` names the check that started the way back, and `baseline` holds the load of the hour before the switch. `hostRelease` holds the agent-host release and the review image that the hosts install after this switch, or null for `server-only`.
+`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. `switchedAtUtc`, `outageSeconds` and `wentBackAtUtc` are for the [message](#messages-about-a-version), and are null until they are known. `message.json` beside it holds the Owner facts and the card texts of the message. For `server-only`, the API is the only container and `engine.env` is not saved. `failedCheck` names the check that started the way back, and `baseline` holds the load of the hour before the switch. `hostRelease` holds the agent-host release and the review image that the hosts install after this switch, or null for `server-only`.
 
 ### After an interrupted switch
 

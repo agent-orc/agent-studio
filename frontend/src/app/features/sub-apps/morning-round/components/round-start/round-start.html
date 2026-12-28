@@ -8,4 +8,8 @@
 
 <app-gemini-key-link />
 
-<app-round-board />
+<app-round-board #board />
+
+@if (chief(); as member) {
+  <app-round-ask class="ask" [member]="member" [project]="project()" [excerpt]="excerpt(board.day())" />
+}

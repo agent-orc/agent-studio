@@ -6,7 +6,7 @@ import { MobileTalkButtonComponent } from '../../../kit/mobile-talk-button/mobil
 import { questionTopic, talkPerson } from '../../../models/talk-topic';
 import { TeamBriefService } from '../../../services/team-brief.service';
 import { roleId } from '../../../models/team-brief';
-import { adviceOf, dueText, waitsOf, whyYou } from '../models/decide-text';
+import { adviceOf, adviserOf, dueText, waitsOf, whyYou } from '../models/decide-text';
 
 /** Why the person is asked, what waits for the answer and until when, and who recommends what. A row nobody knows is left out. */
 @Component({
@@ -35,7 +35,7 @@ export class DecideContextComponent {
   /** The member who recommends an answer can explain it. */
   protected readonly topic = computed(() => {
     const question = this.question();
-    const member = this.advice()?.member;
+    const member = adviserOf(question, this.team.brief()?.members ?? []);
     const person = talkPerson(member, member?.chat, question.item.projectName);
     return person && questionTopic(person, question, { why: this.why(), waits: this.waits()?.text ?? null, due: this.due() });
   });
