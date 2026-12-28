@@ -75,6 +75,7 @@ The unit ends as `inactive (dead)` after success and as `failed` after a stop. T
 
 | Field | Meaning |
 | --- | --- |
+| `schemaVersion` | Format of this file, now `1`. |
 | `id` | Name of the attempt and of its directory. |
 | `outcome` | `prepared` when all five steps succeeded, `failed` after a stop, `running` during the attempt or after the process was killed. |
 | `commit`, `version`, `liveCommit` | The prepared commit and version, and the commit that was live at the start. |
@@ -82,8 +83,8 @@ The unit ends as `inactive (dead)` after success and as `failed` after a stop. T
 | `agentHostReleaseId`, `workerCommit` | Identity of the agent-host release and of the gate worker. Null until step 1 has succeeded. |
 | `reviewImage` | Reference and image ID on the review host. Null with `--skip-kori` or before step 3 has succeeded. |
 | `verification` | `result` of the full check and `repeatedTests`, the names of the tests that were repeated. Null before step 2 has a result. |
-| `ownerFacts` | The [changes that need the Owner](#owner-facts). An empty list means none. Null before step 7. |
-| `serviceUpdate` | `true` if the version brings a [new deploy service](#a-new-deploy-service), or if that cannot be read. Null before step 7. |
+| `ownerFacts` | The [changes that need the Owner](#owner-facts). An empty list means none. Null until the comparison at the start of step 7. A failed preflight keeps the list. |
+| `serviceUpdate` | `true` if the version brings a [new deploy service](#a-new-deploy-service), or if that cannot be read. Set together with `ownerFacts`. |
 | `startedAtUtc`, `endedAtUtc`, `note` | Time and notes of the attempt. |
 | `steps` | Name, `outcome`, start, end and note of each step. |
 
@@ -91,28 +92,42 @@ Build, verification and preflight logs are in the same directory. If the unit fa
 
 ### Owner facts
 
-Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. The result is information for the operator. It stops nothing. The log and the notes carry the same list as one line:
+Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. The result is information for the operator. It stops nothing. The list applies to the `liveCommit` of the same file. The switch does not compare again. If another version became live after the preparation, prepare the version again to get a current list.
+
+The log, the note of step 7 and the note of the attempt carry the list as one line, or `Owner facts: none`:
 
 ```text
 Owner facts: stored-data (TaskServerStore): 48 -> 49; server-setup (installed stack): none -> compose.yaml
 ```
 
-Each fact has `rule`, `subject`, `old` and `new`:
+The line shortens a digest to 12 characters. It prints `not readable` for null and `none` for an empty list. `prepared.json` has the full values. Each fact there has `rule`, `subject`, `old` and `new`:
 
 | `rule` | `subject` | `old` and `new` |
 | --- | --- | --- |
-| `stored-data` | `TaskServerStore` or `AttemptAuthorityService`, one fact for each store | Schema number of the store. |
-| `roles` | `role catalogue` | SHA-256 digest of the roles and permissions in `IamCatalog.cs`. Display names and descriptions do not count. |
-| `sign-in` | `sign-in sources` | SHA-256 digest of the files named in [`backend/sign-in-sources.txt`](../../../backend/sign-in-sources.txt). Every edit of a listed file counts, also a comment. |
+| `stored-data` | Name of the store, now `TaskServerStore` or `AttemptAuthorityService`. One fact for each changed store. | Schema number of the store. A store that only one version has is null on the other side. |
+| `roles` | `role catalogue` | SHA-256 digest of the roles and permissions in `IamCatalog.cs` with their levels, scopes and second-factor rules. Display names, descriptions and the order do not count. |
+| `sign-in` | `sign-in sources` | SHA-256 digest of the list [`backend/sign-in-sources.txt`](../../../backend/sign-in-sources.txt) and the content of the files it names. Every edit of a listed file counts, also a comment. A new, removed or moved line in the list counts too. |
 | `server-setup` | `installed stack` | `old` is always an empty list. `new` lists the differences that this version introduces, from the [stack comparison](#check-installed-stack-differences). Older differences do not count. |
 
-A value that cannot be read is null and counts as changed. For `server-setup`, null means `not checked`. An image from before this comparison has no values, so a preparation names all of them until the live version has the values too. The facts contain numbers, digests, file names, setting names and route lines of the release, never a setting value.
+A value that cannot be read is null and counts as changed, also when it is null on both sides. For `server-setup`, null means that the stack comparison reports `not checked`. An image from before this comparison has no values. A preparation therefore names both stores, `roles` and `sign-in` until the live version has the values too. The facts contain numbers, digests, file names, setting names and route lines of the release, never a setting value.
 
-The first three rules come from `/app/version-facts.json` in the two API images. `backend/Dockerfile` writes the file with `OrchestratorApi.dll --version-facts`. The preparation reads it in step 4 and starts no container for it. If sign-in code moves to another file, change `backend/sign-in-sources.txt` in the same commit. The build and a guard test fail when a listed file does not exist.
+The first three rules come from `/app/version-facts.json` in the live and the new API image. The build in `backend/Dockerfile` writes the file with `dotnet OrchestratorApi.dll --version-facts`. This command prints one JSON object and ends without starting the server:
+
+```json
+{"stores":{"AttemptAuthorityService":7,"TaskServerStore":49},"roleCatalogue":"<sha256>","signInSources":"<sha256>"}
+```
+
+| Field | Content | Rule |
+| --- | --- | --- |
+| `stores` | Schema number of each store, as an integer | `stored-data` |
+| `roleCatalogue` | Digest of 64 lowercase hexadecimal characters | `roles` |
+| `signInSources` | Digest of 64 lowercase hexadecimal characters | `sign-in` |
+
+A missing file, a missing field or a value of another type counts as not readable. The preparation reads the file in step 4 from the image archives of the runtime catalog. It starts no container for it. If sign-in code moves to another file, change `backend/sign-in-sources.txt` in the same commit. The build and a guard test fail when a listed file does not exist.
 
 #### A new deploy service
 
-`serviceUpdate` is `true` when the commit changes a file that [Install or update the unit](#install-or-update-the-unit) installs, compared with the commit of the installed copy. The version can still be switched with the installed service. That service stays until a person updates it.
+`serviceUpdate` is `true` when the commit changes a file that [Install or update the unit](#install-or-update-the-unit) installs, except the tests in `deploy/compose/scripts/tests`. The comparison starts at the last common commit of the installed copy and the new version, so an installed copy that is newer than the version is no change. A run from a Git checkout uses its `HEAD` as the installed copy. The log and the notes carry the result in a line that starts with `Deploy service:`. The version can still be switched with the installed service. That service stays until a person updates it.
 
 ### Start the switch with the prepared attempt
 
@@ -230,7 +245,7 @@ The [preparation unit](#prepare-a-version-on-the-server) starts these builds its
 
 | Producer | Output and success condition |
 | --- | --- |
-| Studio image builds | Build `backend/Dockerfile`, `frontend/Dockerfile` and `orchestrator-engine/Dockerfile` from the repository root with `--build-arg SHA=<sha40>` and `--build-arg VERSION=<version>`, using the target commit's `VERSION`. Tag API and web as `v<version>-<sha9>` in the configured repositories. Tag the engine as `<sha9>`. Publish `<buildStatusRoot>/<sha40>/images.status` after all three builds complete. |
+| Studio image builds | Build `backend/Dockerfile`, `frontend/Dockerfile` and `orchestrator-engine/Dockerfile` from the repository root with `--build-arg SHA=<sha40>` and `--build-arg VERSION=<version>`, using the target commit's `VERSION`. Tag API and web as `v<version>-<sha9>` in the configured repositories. Tag the engine as `<sha9>`. The API Dockerfile also writes [`/app/version-facts.json`](#owner-facts) into the image. Without this file, the build is still accepted, but a preparation counts the values as not readable. Publish `<buildStatusRoot>/<sha40>/images.status` after all three builds complete. |
 | Studio agent-host build | From a `git archive` of the commit, run `dotnet publish runner/AgentRunner.csproj -c Release -p:SourceRevisionId=<sha40> -o <publish>`. Publish the directory as `<runnerBuildRoot>/<sha40>` with `COMMIT` containing the full SHA and `release-id` containing the publisher's UTC build timestamp and target tag, in `YYYYMMDDTHHMMSSZ-v<version>-<sha9>` form. The source revision property is required because the archive has no `.git`. The trusted publisher must supply the matching root-managed `<release-id>.sha256` approval using the [agent-host release approval procedure](linux-runner-host.md#2-build-agent-host). Publish `<buildStatusRoot>/<sha40>/runner.status` once the build and approval are in place. |
 | Gate worker build | On the gate host, publish `backend/OrchestratorApi.csproj` at the same commit with `-p:SourceRevisionId=<sha40>`. Place `OrchestratorApi.dll`, its dependencies and a `COMMIT` file with the full SHA in `<releases>/<sha40>/backend`. Publish `<releases>/<sha40>/build.status` when the worker is ready. Ensure the gate's source repository also contains that commit for step 2. |
 
@@ -262,10 +277,10 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | 1. Builds | Studio and gate | Capture the live API commit. Wait up to 120 minutes for the image, agent-host and gate-worker producer statuses. Verify image revisions, agent-host build identity and approval presence, and the gate worker DLL and commit. | Stop with `image build not green`, `agent-host build missing` or `worker DLL missing`. |
 | 2. Full verification | Gate | Start the full check of the exact commit as its own process, or join the one that runs. Within 100 minutes, it restores, builds .NET and Angular, runs the frontend tests in regular order and with two shuffle seeds, runs frontend and repository lint, runs non-MachineBound .NET tests including the engine, and runs guards. It repeats up to three failed tests. | Continue with `green` and `green-after-repeat`. Stop with `red` and `no-result`. See [Results of the full check](#results-of-the-full-check). |
 | 3. Review image | Review | Copy the verified agent-host publish output into a review image build context. Replace an unused tag left by an earlier attempt. A target image already serving a container can be reused after its revision is checked. | Stop on copy, identity or image build failure. No review or coding container is recreated in this step. |
-| 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
+| 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. A preparation also takes the values for the [Owner facts](#owner-facts) from the two API images. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
 | 5. Switch window | Studio API | Poll `GET /api/projects/<project>/batch-gate/state` with the environment token for up to 120 minutes. Require null `pushWait`, no queued push waits and no running batch or live flight. | Stop with `no switch window` on timeout. An API or schema failure stops the deploy. |
 | 6. Idle integration lane | Studio | Read API logs for the last 30 minutes every 20 seconds, for up to 20 minutes. The last integration-lane line must not be a `remote-delivery-integration started` line. | Stop with `integration lane busy` on timeout. A container or log inspection error stops the deploy. |
-| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
+| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. A preparation also reports the [Owner facts](#owner-facts) and a [new deploy service](#a-new-deploy-service). Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous override if validation or writing fails. A recovery marker remains if restoration fails. |
 | 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. Remove the web files of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced the API, stop with `replaced` and preserve the recovery marker for the operator. |
 | 10. Agent host install | Studio | Copy the approved publish output into the existing agent-owned deploy incoming directory using the approved release ID. Promote with `agent-runner-deploy --restart-review-drain`. The installer verifies root-managed provenance, restarts the coding and review services, and checks restart completion. Check the release and both active units. | Stop as `partial` on a staging, promotion or service failure. Retain the successful server switch. |
@@ -311,7 +326,7 @@ Before the switch, step 7 compares the installed `compose.yaml` and `Caddyfile.*
 
 A preparation uses the introduced differences for the `server-setup` rule of the [Owner facts](#owner-facts).
 
-The full comparison is printed and saved in the preflight step and the attempt note in `deploy-record.json`. Run reporting carries the comparison in the preflight message, with both categories shortened if necessary to fit the 512-character limit. If the check cannot complete, the report says `Stack comparison: not checked`. This observation is advisory. The existing preflight and switch checks still determine the deploy outcome.
+The full comparison is printed and saved in the preflight step and the attempt note in `deploy-record.json`, or in `prepared.json` for a preparation. Run reporting carries the comparison in the preflight message, with both categories shortened if necessary to fit the 512-character limit. If the check cannot complete, the report says `Stack comparison: not checked`. This observation is advisory. The existing preflight and switch checks still determine the deploy outcome.
 
 To inspect the stack independently, set `live_commit` to the full commit of the currently serving API and `commit` to the target release commit, both available in the checkout. Run on the Studio host using the same configuration as the deploy:
 
