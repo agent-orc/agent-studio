@@ -49,6 +49,7 @@
       @if (view() === 'overview') { <app-project-instance-deploy-section [project]="projectName()" [now]="now()" (openCard)="openCard($event)" /> }
       @switch (view()) {
         @case ('overview') {
+          <app-project-beta-release [project]="projectName()" [now]="now()" (released)="refresh()" />
           <app-project-deploy-overview [panel]="overviewPanel()" [cards]="cards()" [now]="now()" [busy]="environmentActionBusy()"
             [projectName]="projectName()" [definition]="pipelineDefinition()"
             [actions]="deployActions.cards()" [actionState]="deployActions.state()"

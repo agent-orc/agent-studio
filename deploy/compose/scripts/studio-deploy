@@ -56,6 +56,7 @@ STEPS = (
 # Step 0 belongs only to --server-only. Every other step has the same number in each kind of attempt.
 SCOPE_STEP = ("Server-only scope", "scope", "other")
 STEP_OF = {action: (index, name, kind) for index, (name, action, kind) in enumerate((SCOPE_STEP, *STEPS))}
+SERVER_ACTIONS = tuple(action for _, action, _ in STEPS[:9])
 PREPARE_ACTIONS = ("builds", "verification", "review_image", "catalog_before", "preflight")
 ERRORS = (RuntimeError, ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError)
 # The gate host gets these files for each full check.
@@ -82,7 +83,8 @@ STORES = ("AttemptAuthorityService", "TaskServerStore")
 SERVICE_PATHS = ("deploy/compose/scripts", "deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py",
                  "deploy/systemd/studio-deploy-prepare@.service", "deploy/systemd/studio-deploy-switch@.service",
                  "deploy/systemd/studio-deploy-resume.service", "deploy/systemd/studio-deploy-load.service",
-                 "deploy/systemd/studio-deploy-load.timer", "deploy/systemd/studio-deploy-prepare.sudoers",
+                 "deploy/systemd/studio-deploy-load.timer", "deploy/systemd/studio-deploy-hosts.service",
+                 "deploy/systemd/studio-deploy-hosts.timer", "deploy/systemd/studio-deploy-prepare.sudoers",
                  ":(exclude)deploy/compose/scripts/tests")
 RETRY_SECONDS = 600
 SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
@@ -97,6 +99,20 @@ QUIET_SECONDS = 45 * 60
 QUIET_SILENCE_SECONDS = 180
 OPEN_SECONDS = 120
 PHASES = ("prepared", "closing", "switching", "watching", "live", "went-back", "needs-operator")
+# Phase of an attempt that updates the hosts. It has its own lock and never blocks a server switch.
+HOSTS = "hosts"
+# For all hosts together. A busy host gets an equal share before the next one has its turn.
+HOSTS_SECONDS = 7 * 3600
+HOST_POLL = 60
+# An updated host runs this long without a restart, then its report may be this late.
+HOST_PROOF_SECONDS = 15 * 60
+HOST_REPORT_SECONDS = 5 * 60
+HOST_PROOF_POLL = 30
+STOP_SECONDS = 90
+# The API calls a review executor stale after two minutes. A coding host reports as often.
+HOST_FRESH_SECONDS = 5 * 60
+HOST_CATALOG_SECONDS = 5 * 60
+WORKER_PROCESS = re.compile(r"--detached-(?:review-)?worker(?=\s|$)")
 # Causes of needs-operator. Only a failed way back is tried again.
 REPLACED = "replaced"
 WAY_BACK_FAILED = "way-back-failed"
@@ -163,10 +179,19 @@ class Abort(Refusal):
 
 class Unreachable(Abort):
     """A host did not answer for the whole time of repeated tries."""
+    host = None
 
 
 class Undecided(Refusal):
     """A check that needs more time. It counts neither as passed nor as failed."""
+
+
+class Locked(Refusal):
+    """Another process does this work now."""
+
+
+class HostsPaused(Refusal):
+    """The hosts have to wait for something else. The rollout goes on later without an operator."""
 
 
 class NotMeasured(Refusal):
@@ -188,6 +213,15 @@ def sync(path):
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def deploy_token():
+    """Take the token out of the environment, so that no child process gets it. A second driver gets the same."""
+    deploy_token.value = os.environ.pop("STUDIO_DEPLOY_TOKEN", "") or deploy_token.value
+    return deploy_token.value
+
+
+deploy_token.value = ""
 
 
 def revision(value):
@@ -243,7 +277,9 @@ def repeat(host, operation, lost=ssh_lost, seconds=RETRY_SECONDS):
             if deadline is None:
                 deadline = now + seconds
             if now >= deadline:
-                raise Unreachable(f"{host} did not answer for {seconds // 60} minutes: {error}") from error
+                lost_host = Unreachable(f"{host} did not answer for {seconds // 60} minutes: {error}")
+                lost_host.host = host
+                raise lost_host from error
             print(f"{host} did not answer, trying again: {error}", file=sys.stderr, flush=True)
             time.sleep(min(pause, deadline - now))
             pause = min(pause * 2, 60)
@@ -672,13 +708,13 @@ def prune_web_assets(config):
 
 
 @contextmanager
-def deploy_lock(root):
+def deploy_lock(root, name="lock", taken="another deploy or preparation is running"):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (root / "lock").open("a") as lock:
+    with (root / name).open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise Refusal("another deploy or preparation is running") from error
+            raise Locked(taken) from error
         yield
 
 
@@ -838,7 +874,7 @@ class RunReporter:
             # the producer has not yet published its timestamped release ID.
             with suppress(OSError, Refusal, ValueError):
                 components["agent-host"] = driver.runner_release_id()
-        if not skip_review:
+        if not skip_review and "review_rollout" in driver.actions:
             components["review-host"] = tag
         self.start_run(record, components)
 
@@ -862,7 +898,8 @@ class RunReporter:
 
 
 class Installation:
-    actions = DryRun.actions
+    """Steps 1 to 9. The hosts follow in an attempt of their own, so a late host does not hold the server."""
+    actions = SERVER_ACTIONS
     completed = "succeeded"
     needs_token = True
     prepared = None
@@ -883,12 +920,15 @@ class Installation:
     # Directory of the quick interface changes, and the target of the link that this attempt removed.
     live_root = live_noted = None
     kind = None
+    # What the hosts install when this version is live. Null for a server-only switch.
+    host_release = None
     health_seconds = 180
     trial_options = ()
 
     def __init__(self, config, commit, skip_review):
         self.read_config(config)
         self.review = None if skip_review else config["review"]
+        self.hosts = self.read_hosts() if {"switch", "install"} & set(self.actions) else ()
         self.commit = commit
         for path in CHECK_FILES:
             if not path.is_file():
@@ -932,7 +972,7 @@ class Installation:
             raise Refusal("run studio-deploy on the configured Studio host")
         if any(service.startswith("studio-deploy") for service in self.studio.get("runnerServices", ())):
             raise Refusal("studio.runnerServices names a studio-deploy unit; the chain must not restart itself")
-        self.token = os.environ.pop("STUDIO_DEPLOY_TOKEN", "")
+        self.token = deploy_token()
         url = urlsplit(config["studioUrl"])
         if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
             raise Refusal("studioUrl must be the installation HTTPS URL")
@@ -1097,7 +1137,7 @@ class Installation:
             "kind": self.kind,
             "images": self.ids, "oldImages": self.base_images,
             "webLive": {"root": str(self.live_root), "target": self.live_noted} if self.live_noted else None,
-            "failedCheck": self.failed_check, "baseline": self.baseline,
+            "failedCheck": self.failed_check, "baseline": self.baseline, "hostRelease": self.host_release,
         })
         sync(self.journal)
 
@@ -1253,6 +1293,9 @@ class Installation:
         if self.review and not prepared["reviewImage"]:
             raise Refusal(f"{attempt} has no review image; switch with --skip-kori")
         self.prepared = prepared
+
+    def prepared_release(self):
+        return {"releaseId": self.prepared["agentHostReleaseId"], "reviewImage": self.prepared["reviewImage"]}
 
     def observe_live(self):
         self.base = {service: self.container(stack, service) for stack, service, _ in self.parts}
@@ -1505,6 +1548,11 @@ class Installation:
             repeat(self.review["ssh"], build)
         self.review_id = self.review_image_id(self.review_ref)
 
+    def release_for_hosts(self):
+        """What the hosts install when this version is live. phase.json keeps it for the update of the hosts."""
+        return {"releaseId": self.runner_release_id(),
+                "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review else None}
+
     def own(self, kind, name=None):
         """A preparation records what it makes, so that a later one can remove it."""
 
@@ -1575,24 +1623,26 @@ class Installation:
             self.package(gate, "gate", "", readers)
             readers[-1].update(release=release, revision=commit)
 
+        self.runner_reader(scratch, readers)
+        if self.review:
+            self.review_readers(scratch, readers, self.review["services"])
+
+    def runner_reader(self, scratch, readers):
         current = self.absolute(self.studio["runnerCurrent"]).resolve(strict=True)
-        release = current.name
-        marker = current / "COMMIT"
-        if marker.exists():
-            runner_commit = revision(marker.read_text().strip())
-        else:
-            version = run([current / "agent-host", "--version"])
-            match = re.search(r"\+sha\.([0-9a-fA-F]{40})$", version)
-            if not match:
-                raise Refusal("runtime compatibility catalog: Studio runner reports no revision")
-            runner_commit = revision(match[1])
         runner = scratch / "runner.tar"
         self.archive_command(["tar", "-C", current, "-cf", "-", "."], runner)
         self.package(runner, "runner", "", readers)
-        readers[-1].update(release=release, revision=runner_commit)
+        readers[-1].update(release=current.name, revision=self.runner_commit(current))
 
-        if self.review:
-            self.review_readers(scratch, readers)
+    @staticmethod
+    def runner_commit(current):
+        marker = current / "COMMIT"
+        if marker.exists():
+            return revision(marker.read_text().strip())
+        match = re.search(r"\+sha\.([0-9a-fA-F]{40})$", run([current / "agent-host", "--version"]))
+        if not match:
+            raise Refusal("runtime compatibility catalog: Studio runner reports no revision")
+        return revision(match[1])
 
     def package(self, source, role, prefix, readers):
         archive, checksum, files = release_zip(source, source.parent, role, prefix)
@@ -1622,9 +1672,9 @@ class Installation:
             raise Refusal("runtime compatibility catalog: live gate revision differs from its worker")
         return [target, (old_path, release, commit)]
 
-    def review_readers(self, scratch, readers):
+    def review_readers(self, scratch, readers, services):
         seen = set()
-        for service in self.review["services"]:
+        for service in services:
             container = self.review_container(service)
             raw = self.review_repeat("docker", "inspect", "-f", "{{json .Config.Env}}", container)
             environment = dict(item.split("=", 1) for item in json.loads(raw) if "=" in item)
@@ -1648,7 +1698,8 @@ class Installation:
     def publish_catalog(self, scratch, readers):
         self.catalog_root.mkdir(mode=0o755, parents=True, exist_ok=True)
         with (self.catalog_root / ".catalog.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A preparation and a host update can publish at the same time.
+            fcntl.flock(lock, fcntl.LOCK_EX)
             path = self.catalog_root / "catalog.json"
             existing = json.loads(path.read_text()) if path.exists() else []
             if not isinstance(existing, list) or not all(isinstance(row, dict) for row in existing):
@@ -1677,15 +1728,6 @@ class Installation:
 
     def catalog_before(self):
         self.runtime_catalog([self.base_images["api"], self.ids["api"]])
-
-    def catalog_after_install(self):
-        current = docker("inspect", "-f", "{{.Image}}", self.container(self.stack, "api"))
-        if current != self.ids["api"]:
-            raise Refusal("replaced: API image changed after the server switch")
-        self.runtime_catalog([current])
-
-    def catalog_final(self):
-        self.catalog_after_install()
 
     def reserve_way_back(self):
         """Going back must need neither a download nor more space than there is."""
@@ -1729,11 +1771,16 @@ class Installation:
     def switch_window(self):
         self.require_no_hold()
         self.reserve_way_back()
+        self.require_hosts_follow()
         self.check_before()
+        self.host_release = self.release_for_hosts()
         if self.prepared:
             # The checks can take minutes, and the Owner may have set the hold meanwhile.
             self.require_start()
-        self.open_transaction()
+        # No host can open between the last look and the marker.
+        with self.host_lock():
+            self.require_hosts_follow(close=True)
+            self.open_transaction()
         self.enter("closing")
         # Steps 5 and 6 share this time.
         self.quiet_deadline = time.monotonic() + QUIET_SECONDS
@@ -2517,102 +2564,131 @@ class Installation:
                 if image not in (self.base_images[service], self.ids[role]):
                     raise Refusal(f"replaced: {service} is running another image")
 
-    def install(self):
-        self.require_no_hold()
-        incoming = self.absolute(self.studio["runnerIncoming"])
-        release = self.runner_release_id()
-        installer = self.studio["runnerInstaller"]
-        current = self.absolute(self.studio["runnerCurrent"])
-        if current.resolve().name != release:
-            if not any(incoming.iterdir()):
-                # The agent owns incoming, but its parent belongs to root.
-                # Write the identity last so a partial copy cannot be promoted.
-                shutil.copytree(self.publish, incoming, dirs_exist_ok=True, ignore=shutil.ignore_patterns("release-id"))
-                shutil.copyfile(self.publish / "release-id", incoming / "release-id")
-            if not (incoming / "release-id").is_file() or (incoming / "release-id").read_text().strip() != release:
-                raise Refusal("runner incoming already contains a different or incomplete release")
-            run(["sudo", "-n", installer, "--restart-review-drain"], seconds=900)
-        if current.resolve().name != release or revision((current / "COMMIT").read_text().strip()) != self.commit:
-            raise Refusal("runner promotion did not activate the target release")
-        for service in self.studio["runnerServices"]:
-            run(["systemctl", "is-active", service])
+    def version_before_live(self, live=None):
+        live = live or self.previous
+        switches = []
+        try:
+            for path in self.journal_root.glob("*/deploy-record.json"):
+                record = json.loads(path.read_text())
+                if (record["toCommit"] == live and record["fromCommit"] not in (None, live)
+                        and any(step["name"] == "Server switch" and step["outcome"] == "succeeded"
+                                for step in record["steps"])):
+                    switches.append((record["startedAtUtc"], record["fromCommit"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return max(switches)[1] if switches else None
+
+    # The hosts that take work with this server: which version each one runs, and whether it is closed.
+
+    def read_hosts(self):
+        """In the order of an update: this server, one review container, the other ones, coding."""
+        clients = self.studio.get("runnerClients")
+        if not isinstance(clients, list) or not clients:
+            raise Refusal("set studio.runnerClients to the client IDs of the agent host on this server; "
+                          "see studio-deploy.md, Runner hosts")
+        services = (self.config.get("review") or {}).get("services", {})
+        for service, item in services.items():
+            if item.get("role") not in ("review", "coding"):
+                raise Refusal(f"set role to review or coding for review.services.{service}; "
+                              "see studio-deploy.md, Runner hosts")
+        known = [*clients, *(item["clientId"] for item in services.values())]
+        if len(set(known)) != len(known):
+            raise Refusal("each runner host needs its own registered clients")
+        # sorted() keeps the configured order within a role.
+        return (StudioHost(self), *(ReviewContainer(self, service)
+                                    for service in sorted(services, key=lambda name: services[name]["role"] == "coding")))
+
+    _host_lock_depth = 0
+
+    @contextmanager
+    def host_lock(self):
+        """Held for the moment in which a host opens or a switch begins. Both read what the other one writes."""
+        if self._host_lock_depth:
+            yield
+            return
+        with (self.journal_root / "hosts-state-lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self._host_lock_depth = 1
+            try:
+                yield
+            finally:
+                self._host_lock_depth = 0
+
+    @property
+    def host_state(self):
+        return self.journal_root / "hosts.json"
+
+    def rollout(self):
+        """The last update of the hosts, and what is known about each host."""
+        if not self.host_state.exists():
+            return {"schemaVersion": 1, "commit": None, "startedAtUtc": None, "endedAtUtc": None, "stopped": None,
+                    "hosts": {}}
+        return json.loads(self.host_state.read_text())
+
+    def note_rollout(self, **fields):
+        with self.host_lock():
+            write_catalog_file(self.host_state, {**self.rollout(), **fields})
+            sync(self.journal_root)
+
+    def note_host(self, host, **fields):
+        with self.host_lock():
+            hosts = self.rollout()["hosts"]
+            self.note_rollout(hosts={**hosts, host.name: {**hosts.get(host.name, {}), **fields, "atUtc": timestamp()}})
+
+    def host_entry(self, host):
+        return self.rollout()["hosts"].get(host.name, {})
 
     def client_status(self, client):
-        return self.api(f"/api/clients/{quote(client, safe='')}/drain-status")
-
-    def review_rollout(self):
-        if not self.review:
-            return
-        services = self.review["services"]
-        drained = set()
-        changed = set()
         try:
-            for service, config in services.items():
-                container = self.review_container(service)
-                if self.remote_image_id(container) == self.review_id:
-                    wait_until(180, 3, lambda: self.require_review_target(service),
-                               f"{service} health timed out")
-                    if self.client_status(config["clientId"])["draining"]:
-                        raise Refusal(f"{service} is already on target but has a drain to resolve")
+            return self.api(f"/api/clients/{quote(client, safe='')}/drain-status")
+        except HTTPError as error:
+            if error.code == 404:
+                raise Refusal(f"{client} is not registered in Studio") from error
+            raise
+
+    def close_host(self, host, state, reason):
+        """The host takes no new work until open_host(). Safe to repeat."""
+        # The note goes first, so that a drain with a lost answer still counts as ours.
+        self.note_host(host, closed=True, state=state, reason=reason)
+        for client in host.clients:
+            self.api(f"/api/clients/{quote(client, safe='')}/drain", post=True, again=True)
+
+    def host_reports(self):
+        """The commit and the time of the last report of each registered client."""
+        def moment(value):
+            # UTC with up to seven decimals.
+            return datetime.fromisoformat(value[:19]).replace(tzinfo=timezone.utc)
+
+        hosts = self.api("/api/operator/hosts")
+        readers = {reader["instance"]: reader["revision"] for reader in
+                   self.api("/api/operator/runtime-compatibility/readers")["readers"] if reader["role"] == "runner"}
+        now = moment(hosts["observedAtUtc"])
+        return {row["runnerId"]: {"commit": (readers.get(f"{row['runnerId']}/{row['instanceId']}") or "").lower() or None,
+                                  "seen": moment(row["lastSeenAt"]),
+                                  "fresh": (now - moment(row["lastSeenAt"])).total_seconds() <= HOST_FRESH_SECONDS}
+                for row in hosts["runners"]}
+
+    def require_hosts_follow(self, close=False):
+        """After the switch each open host may be one version behind, not two."""
+        reports = None
+        for host in self.hosts:
+            opened = [client for client in host.clients if not self.client_status(client)["draining"]]
+            if not opened:
+                continue
+            reports = reports or self.host_reports()
+            for client in opened:
+                report = reports.get(client, {"commit": None, "fresh": False})
+                commit = report["commit"] or (None if report["fresh"] else self.host_entry(host).get("commit"))
+                if commit in (self.previous, self.commit):
                     continue
-                client = config["clientId"]
-                if self.client_status(client)["draining"]:
-                    raise Refusal(f"{service} already has a drain")
-                # Include an ambiguous POST in cleanup.
-                drained.add(service)
-                self.api(f"/api/clients/{quote(client, safe='')}/drain", post=True)
-            pending = set(drained)
-
-            def roll_idle():
-                if pending:
-                    print("Review services still on the old image: " + ", ".join(sorted(pending)), flush=True)
-                for service in sorted(pending):
-                    config = services[service]
-                    status = self.client_status(config["clientId"])
-                    if not status["draining"]:
-                        raise Refusal(f"{service} lost its drain")
-                    if not status["drained"] or status["running"] or status["reportedActiveSlots"]:
-                        continue
-                    container = self.review_container(service)
-                    processes = self.review_repeat("docker", "top", container, "-eo", "args")
-                    if re.search(r"--detached-(?:review-)?worker(?:\s|$)", processes):
-                        continue
-                    self.require_no_hold()
-                    self.quarantine_review_work(config)
-                    if self.review_image_id(self.review_ref) != self.review_id:
-                        raise Refusal("review image changed after preparation")
-                    changed.add(service)
-                    self.review_compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
-                                        service, image=self.review_ref, seconds=120)
-                    wait_until(180, 3, lambda: self.require_review_target(service),
-                               f"{service} health timed out")
-                    self.catalog_after_install()
-                    self.resume_review(config["clientId"])
-                    drained.remove(service)
-                    pending.remove(service)
-                return not pending
-
-            wait_until(7200, 60, roll_idle, "review host rollout timed out")
-            self.persist_review_image()
-        finally:
-            # A service changed by this attempt stays drained on an ambiguous
-            # switch. An untouched service can admit work again.
-            for service in sorted(drained - changed):
-                try:
-                    self.resume_review(services[service]["clientId"])
-                except ERRORS as error:
-                    print(f"Review drain cleanup failed for {service}: {error}", file=sys.stderr)
-
-    def require_review_target(self, service):
-        container = self.review_container(service)
-        if self.remote_image_id(container) != self.review_id:
-            raise Refusal(f"replaced: {service} is running another review image")
-        return self.review_repeat("docker", "inspect", "-f", "{{.State.Health.Status}}", container) == "healthy"
-
-    def resume_review(self, client):
-        self.api(f"/api/clients/{quote(client, safe='')}/resume", post=True)
-        if self.client_status(client)["draining"]:
-            raise Refusal(f"{client} is still drained after resume")
+                if report["fresh"]:
+                    raise Refusal(f"{host.name} ({client}) works with {(commit or 'an unknown version')[:18]} and would be "
+                                  f"two versions behind. The hosts must follow {self.previous[:9]} first")
+                if close:
+                    reason = f"{host.name} does not report and is not on the live version. It stays closed until its update"
+                    self.close_host(host, "asleep", reason)
+                    print(reason, flush=True)
+                break
 
     def quarantine_review_work(self, config):
         source = Path(__file__).with_name("studio-deploy-review.py").read_text()
@@ -2621,8 +2697,8 @@ class Installation:
 
     def persist_review_image(self):
         source = Path(__file__).with_name("studio-deploy-review.py").read_text()
-        run(self.review_command("python3", "-B", "-c", source, "image",
-                                Path(self.review["stack"]) / ".env", self.review_ref))
+        # Writes the same line again when it is repeated.
+        self.review_repeat("python3", "-B", "-c", source, "image", Path(self.review["stack"]) / ".env", self.review_ref)
 
 
 class PreparedSwitch(Installation):
@@ -2635,17 +2711,595 @@ class PreparedSwitch(Installation):
             raise Refusal(f"another version became live after {self.prepared['id']}; prepare the commit again")
         return self.retain_web_assets(self.stack_services(self.stack))
 
+    def release_for_hosts(self):
+        return self.prepared_release()
+
+
+def process_list(rows):
+    """Name up to three processes, the oldest first. Without arguments, because they can hold secrets."""
+    names = []
+    for pid, seconds, argv in sorted(rows, key=lambda row: -row[1])[:3]:
+        flag = WORKER_PROCESS.search(argv)
+        name = " ".join(filter(None, (os.path.basename(argv.split()[0]), flag and flag[0])))
+        age = f"{seconds // 3600} h" if seconds >= 7200 else f"{seconds // 60} min"
+        names.append(f"{name} (pid {pid}, running {age})")
+    return ", ".join(names)
+
+
+def forgotten(rows):
+    """Everything beside the daemon and the programs that only start it."""
+    return [row for row in rows if "agent-host" not in row[2]
+            and os.path.basename(row[2].split()[0]) not in ("tini", "docker-init", "sh", "bash", "ps")]
+
+
+class StudioHost:
+    """The agent host on this server, with its coding and its review service."""
+    machine = None
+
+    def __init__(self, driver):
+        self.driver, self.name = driver, driver.studio["hostname"]
+        self.clients = tuple(driver.studio["runnerClients"])
+
+    @property
+    def current(self):
+        return self.driver.absolute(self.driver.studio["runnerCurrent"]).resolve(strict=True)
+
+    @property
+    def target(self):
+        return self.driver.host_release["releaseId"]
+
+    def commit(self):
+        return self.driver.runner_commit(self.current)
+
+    def on_target(self):
+        return self.current.name == self.target
+
+    def way_back(self):
+        return {"release": self.current.name}
+
+    def helper(self, *args):
+        # The helper waits 90 s for the stop of a service and up to two minutes for each start.
+        run(["sudo", "-n", self.driver.studio["runnerInstaller"], *args], seconds=900)
+
+    def install(self):
+        if (self.current.parent / self.target).exists():
+            self.helper("activate", self.target)
+        else:
+            if self.driver.runner_release_id() != self.target:
+                raise Refusal(f"{self.driver.publish} holds another release than {self.target}")
+            self.helper("--closed-host", self.driver.publish)
+        if not self.on_target() or self.commit() != self.driver.commit:
+            raise Refusal("runner promotion did not activate the target release")
+
+    def put_back(self, last):
+        self.helper("activate", last["release"])
+
+    def units(self):
+        for unit in self.driver.studio["runnerServices"]:
+            output = run(["systemctl", "show", "-p", "ActiveState", "-p", "InvocationID", "-p", "NRestarts", unit])
+            yield dict(line.split("=", 1) for line in output.splitlines())
+
+    def runs(self):
+        """What changes at each start, and the number of automatic restarts."""
+        units = list(self.units())
+        return tuple(unit["InvocationID"] for unit in units), sum(int(unit["NRestarts"]) for unit in units)
+
+    # The counter of a unit goes on across an update.
+    counts_from_zero = False
+
+    def running(self):
+        return all(unit["ActiveState"] == "active" for unit in self.units())
+
+    def processes(self):
+        rows = []
+        for line in run(["ps", "-eo", "pid=,etimes=,unit=,args="]).splitlines():
+            pid, seconds, unit, argv = line.split(None, 3)
+            if unit in self.driver.studio["runnerServices"] or WORKER_PROCESS.search(argv):
+                rows.append((int(pid), int(seconds), argv))
+        return rows
+
+    def reader(self, scratch, readers):
+        self.driver.runner_reader(scratch, readers)
+
+
+class ReviewContainer:
+    """One service of the review Compose project, for review or for coding."""
+    counts_from_zero = True
+
+    def __init__(self, driver, service):
+        config = driver.config["review"]
+        self.driver, self.service, self.item, self.machine = driver, service, config["services"][service], config["ssh"]
+        self.name = f"{self.machine.split('@')[-1]} {service}"
+        self.clients = (self.item["clientId"],)
+
+    @property
+    def container(self):
+        return self.driver.review_container(self.service)
+
+    def inspect(self, form):
+        return self.driver.review_repeat("docker", "container", "inspect", "-f", form, self.container)
+
+    def commit(self):
+        return revision(self.driver.review_repeat("docker", "image", "inspect", "-f", IMAGE_REVISION,
+                                                  self.driver.remote_image_id(self.container)))
+
+    def on_target(self):
+        return self.driver.remote_image_id(self.container) == self.driver.review_id
+
+    def way_back(self):
+        ref, image = self.inspect("{{.Config.Image}} {{.Image}}").split()
+        if self.driver.review_image_id(ref) != image:
+            raise Refusal(f"no way back: {ref} is not the running image of {self.service}")
+        return {"image": ref}
+
+    def up(self, image):
+        self.driver.review_compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", self.service,
+                                   image=image, seconds=120)
+        wait_until(180, 3, self.running, f"{self.service} health timed out")
+
+    def install(self):
+        self.driver.quarantine_review_work(self.item)
+        if self.driver.review_image_id(self.driver.review_ref) != self.driver.review_id:
+            raise Refusal("review image changed after preparation")
+        self.driver.review_compose("stop", "-t", str(STOP_SECONDS), self.service, seconds=STOP_SECONDS + 60)
+        if self.inspect("{{.State.ExitCode}}") == "137":
+            raise Refusal(f"{self.service} did not stop within {STOP_SECONDS} s and was killed")
+        self.up(self.driver.review_ref)
+        if not self.on_target():
+            raise Refusal(f"{self.service} is running another review image")
+
+    def put_back(self, last):
+        self.up(last["image"])
+
+    def runs(self):
+        started, restarts = self.inspect("{{.Id}}/{{.State.StartedAt}} {{.RestartCount}}").split()
+        return started, int(restarts)
+
+    def running(self):
+        return self.inspect("{{.State.Health.Status}}") == "healthy"
+
+    def processes(self):
+        # A connection that ended between stop and start leaves the container down. It then runs nothing,
+        # and docker top would fail.
+        if self.inspect("{{.State.Status}}") not in ("running", "paused"):
+            return []
+        lines = self.driver.review_repeat("docker", "top", self.container, "-eo", "pid,etimes,args").splitlines()[1:]
+        return [(int(pid), int(seconds), argv) for pid, seconds, argv in (line.split(None, 2) for line in lines)]
+
+    def reader(self, scratch, readers):
+        self.driver.review_readers(scratch, readers, (self.service,))
+
+
+class LiveServer(Installation):
+    """Reads which version is live and what its hosts have to install."""
+    needs_token = False
+
+    def __init__(self, config):
+        self.read_config(config)
+
+    def hosts_follow(self):
+        """Return the live commit and the host release of its last attempt, or why there is nothing to follow."""
+        if self.pending.exists():
+            return None, "a server switch is not finished"
+        if self.hold.exists():
+            return None, f"the hold is set: {self.hold}"
+        live, found = self.part_commit(self.stack, "api"), []
+        for path in self.journal_root.glob("*/phase.json"):
+            with suppress(OSError, ValueError, KeyError):
+                state = json.loads(path.read_text())
+                if (state["phase"], state["commit"]) == ("live", live) and state.get("hostRelease"):
+                    found.append((state["atUtc"], state["hostRelease"]))
+        return (live, max(found, key=lambda item: item[0])[1]) if found else (
+            None, f"no attempt built an agent host for the live version {live[:9]}")
+
 
 class Hosts(Installation):
-    """Steps 10 to 13 of a version that is live on the server."""
+    """Steps 10 to 13: the hosts follow a version that is live, one after the other."""
     actions = ("builds", "install", "catalog_after_install", "review_rollout", "catalog_final")
+    begun = False
+    deadline = None
+
+    def __init__(self, config, commit, skip_review, release=None):
+        super().__init__(config, commit, skip_review)
+        self.host_release = release
+        self.queue, self.waiting = [], []
+        # The record of each host, its start, and the machines that did not answer.
+        self.rows, self.started, self.silent = {}, {}, set()
+
+    @contextmanager
+    def attempt(self, record_id):
+        """Has its own lock. The next version can be prepared and switched while a host is late."""
+        with deploy_lock(self.journal_root, "hosts-lock", "another update of the hosts is running"):
+            for path in self.journal_root.glob(HOSTS + "-*/tmp*"):
+                shutil.rmtree(path)
+            self.journal = self.journal_root / record_id
+            self.journal.mkdir(mode=0o700)
+            yield
+
+    def perform(self, action, reason):
+        try:
+            return super().perform(action, reason)
+        except ERRORS as error:
+            if self.begun and self.goes_on_later(error):
+                # The history leaves this attempt out. "partial" would hide that the version is live.
+                self.outcome = "stopped-before-switch"
+            self.end_rollout(error)
+            raise
+
+    @staticmethod
+    def goes_on_later(error):
+        """A stop signal, a pause or a lost connection. The next start of the timer continues, and no host has failed."""
+        return isinstance(error, (Abort, HostsPaused))
+
+    def with_checks(self, steps):
+        """Add one step per host, with the reason when it did not follow."""
+        return [step for step in steps if step["name"] not in self.rows] + list(self.rows.values())
+
+    # What is to do.
+
+    def targets(self):
+        """Without a review image of this version the review host keeps its containers."""
+        return [host for host in self.hosts if host.machine is None or self.host_release["reviewImage"]]
+
+    def due(self):
+        """The hosts that can be updated now. Changes nothing."""
+        state = self.rollout()
+        same = state["commit"] == self.commit
+        if same and state["stopped"]:
+            print(f"The hosts do not follow {self.commit[:9]}: {state['stopped']}")
+            return []
+        return [host for host in self.targets() if self.is_due(host, state["hosts"].get(host.name, {}), same)]
+
+    def is_due(self, host, entry, same):
+        if entry.get("state") == "done" and entry.get("commit") == self.commit:
+            return False
+        if not same or entry.get("state") not in ("late", "asleep", "foreign"):
+            return True
+        try:
+            if entry["state"] == "foreign":
+                return not any(self.client_status(client)["draining"] for client in host.clients)
+            if host.machine:
+                # One try. The next look comes in five minutes.
+                run(ssh(host.machine, "true"))
+            return entry["state"] == "asleep" or self.busy(host) is None
+        except ERRORS as error:
+            if isinstance(error, Abort) and not isinstance(error, Unreachable):
+                raise
+            print(f"{host.name} still waits: {error}")
+            return False
+
+    def image_unsaved(self):
+        """All hosts follow, but the review stack does not name their image yet. A stop came in between."""
+        state, image = self.rollout(), self.host_release["reviewImage"]
+        return bool(image and self.review and not (state["commit"] == self.commit and state["stopped"])
+                    and state.get("savedReviewImage") != image["ref"] and self.all_done())
+
+    def image_due(self):
+        """The image can be saved now. One try, as for a host."""
+        if not self.image_unsaved():
+            return False
+        try:
+            run(ssh(self.review["ssh"], "true"))
+            return True
+        except ERRORS as error:
+            if isinstance(error, Abort):
+                raise
+            print(f"The review image is not saved yet: {error}")
+            return False
+
+    def all_done(self):
+        return all((entry.get("state"), entry.get("commit")) == ("done", self.commit)
+                   for entry in map(self.host_entry, self.targets()))
 
     def builds(self):
-        super().builds()
+        if self.pending.exists():
+            raise HostsPaused("a server switch is not finished")
+        self.require_no_hold()
+        self.observe_live()
         if self.previous != self.commit:
             raise Refusal(f"{self.commit} is not live; the hosts follow the server")
-        self.review_image()
+        if self.prepared:
+            self.host_release = self.prepared_release()
+            if not self.review:
+                self.host_release["reviewImage"] = None
         self.outcome = "partial"
+        self.enter(HOSTS)
+        self.begin()
+        if self.host_release["reviewImage"]:
+            self.review_ref, self.review_id = (self.host_release["reviewImage"][key] for key in ("ref", "id"))
+        return "To update: " + (", ".join(host.name for host in self.queue) or "none")
+
+    def begin(self):
+        state, elapsed = self.rollout(), 0
+        if state["commit"] == self.commit and state["startedAtUtc"] and not state["endedAtUtc"] and not self.prepared:
+            # An interrupted update keeps its limit.
+            elapsed = (utc() - datetime.fromisoformat(state["startedAtUtc"])).total_seconds()
+        self.queue = self.targets() if self.prepared else self.due()
+        fields = {} if elapsed else {"startedAtUtc": timestamp()}
+        self.note_rollout(commit=self.commit, endedAtUtc=None, stopped=None, **fields)
+        self.begun = True
+        self.deadline = time.monotonic() + max(0, HOSTS_SECONDS - elapsed)
+
+    def end_rollout(self, error=None):
+        """Give untouched hosts their work back and note whether a later start may go on."""
+        if not self.begun:
+            return
+        ignore_signals()
+        if error is not None:
+            for host in self.targets():
+                entry = self.host_entry(host)
+                if entry.get("closed") and entry["state"] == "waiting":
+                    try:
+                        self.open_host(host)
+                    except (*ERRORS, HTTPException) as failure:
+                        print(f"{host.name} stays closed: {failure}", file=sys.stderr, flush=True)
+        if isinstance(error, Abort) and not isinstance(error, Unreachable):
+            # An interrupted update keeps its start and with it the limit.
+            return
+        stopped = str(error) if error and not self.goes_on_later(error) else None
+        self.note_rollout(endedAtUtc=timestamp(), stopped=stopped)
+
+    # The steps.
+
+    def install(self):
+        self.take_turns([host for host in self.queue if host.machine is None])
+        return self.summary()
+
+    def catalog_after_install(self):
+        self.require_catalog()
+
+    def review_rollout(self):
+        self.take_turns([host for host in self.queue if host.machine])
+        while self.waiting and time.monotonic() < self.deadline:
+            time.sleep(min(HOST_POLL, max(1, self.deadline - time.monotonic())))
+            self.waiting = [host for host in self.waiting if self.follow(host, time.monotonic()) == "waiting"]
+        for host in self.waiting:
+            reason = f"{self.host_entry(host)['reason']}. It stays closed after {HOSTS_SECONDS // 3600} h"
+            self.note_host(host, state="late", reason=reason)
+            self.row(host, "failed", reason)
+        if self.image_unsaved():
+            self.persist_review_image()
+            self.note_rollout(savedReviewImage=self.review_ref)
+        return self.summary()
+
+    def catalog_final(self):
+        self.require_catalog()
+        self.end_rollout()
+
+    def summary(self):
+        return "\n".join(row["note"] for row in self.rows.values() if row["outcome"] != "succeeded") or None
+
+    def row(self, host, outcome, note):
+        name = f"Host {host.name}"
+        self.rows[name] = {"name": name, "startedAtUtc": self.started[host.name], "endedAtUtc": timestamp(),
+                           "outcome": outcome, "note": note}
+        print(f"{name}: {note}", flush=True)
+
+    def take_turns(self, hosts):
+        """A busy host stays closed and gives the turn to the next one. It is looked at again after the others."""
+        for host in hosts:
+            left = len(self.queue) - self.queue.index(host)
+            now = time.monotonic()
+            if self.follow(host, now + max(0, self.deadline - now) / left) == "waiting":
+                self.waiting.append(host)
+
+    def follow(self, host, until):
+        """Update one host. Returns its state, or raises when the rollout has to stop."""
+        self.started.setdefault(host.name, timestamp())
+        try:
+            if host.machine in self.silent:
+                raise self.lost_host(host.machine, "did not answer before")
+            return self.update(host, until)
+        except Unreachable as error:
+            if host.machine is None or error.host != host.machine:
+                raise
+            self.silent.add(host.machine)
+            reason = f"{host.name} does not answer. It stays closed and is updated first when it answers"
+            self.close_host(host, "asleep", reason)
+            self.row(host, "skipped", reason)
+            return "asleep"
+
+    @staticmethod
+    def lost_host(machine, reason):
+        error = Unreachable(f"{machine} {reason}")
+        error.host = machine
+        return error
+
+    def update(self, host, until):
+        self.require_current()
+        entry = self.host_entry(host)
+        if not entry.get("closed") and any(self.client_status(client)["draining"] for client in host.clients):
+            reason = f"{host.name} was closed by another hand and is left alone"
+            self.note_host(host, state="foreign", reason=reason)
+            self.row(host, "skipped", reason)
+            return "foreign"
+        on_target = host.on_target()
+        if on_target and not entry.get("closed"):
+            self.note_host(host, state="done", commit=self.commit, reason=None)
+            self.row(host, "succeeded", f"{host.name} runs {self.commit[:9]} already")
+            return "done"
+        if not on_target:
+            if not entry.get("closed"):
+                self.note_host(host, commit=host.commit())
+            self.close_host(host, "waiting", None)
+            busy = self.wait_idle(host, until)
+            if busy:
+                self.note_host(host, reason=f"{host.name} is not idle: {busy}")
+                return "waiting"
+            last = host.way_back()
+            self.close_host(host, "updating", None)
+            self.note_host(host, last=last)
+        else:
+            # A stop came after the installation. The proof starts again.
+            last = entry.get("last")
+            self.close_host(host, "updating", None)
+        try:
+            if not on_target:
+                # Studio must not kill the installer in the middle of its work.
+                ignore_signals()
+                host.install()
+                heed_signals()
+            self.publish_reader(host)
+            self.prove(host)
+        except Unreachable:
+            # The other hosts still have their turn, and a stop signal must end it.
+            heed_signals()
+            raise
+        except Abort:
+            raise
+        except ERRORS as error:
+            if host.machine and getattr(error, "returncode", None) == 255:
+                # The connection ended, not the command. The next look finds out how far it came.
+                heed_signals()
+                raise self.lost_host(host.machine, f"did not answer: {error}") from error
+            self.put_back(host, last, error)
+        if not self.open_host(host):
+            raise HostsPaused(self.host_entry(host)["reason"])
+        self.require_catalog()
+        self.note_host(host, state="done", reason=None)
+        self.row(host, "succeeded", f"{host.name} runs {self.commit[:9]}")
+        return "done"
+
+    def tell(self, message):
+        """The journal of the unit and the run report both name what the hosts wait for."""
+        print(message, flush=True)
+        self.progress(message)
+
+    def require_current(self):
+        """A host changes only while its version is live and no switch runs."""
+        while self.pending.exists():
+            if time.monotonic() >= self.deadline:
+                raise HostsPaused("a server switch is not finished")
+            self.tell("The hosts wait for the end of a server switch")
+            time.sleep(HOST_POLL)
+        if self.hold.exists():
+            raise HostsPaused(f"the hold is set: {self.hold}. Find the cause, then remove this file")
+        if self.part_commit(self.stack, "api") != self.commit:
+            raise HostsPaused(f"another version than {self.commit[:9]} is live now. Its hosts follow in their own attempt")
+
+    def busy(self, host):
+        """Name what a closed host still runs, or None when it is idle."""
+        found, slots = [], 0
+        for client in host.clients:
+            status = self.client_status(client)
+            if not status["draining"]:
+                raise Refusal(f"{client} lost its drain")
+            found += [f"{attempt['kind']} of {attempt['taskKey']}" for attempt in status["running"]]
+            slots += status["reportedActiveSlots"]
+        processes = host.processes()
+        workers = [row for row in processes if WORKER_PROCESS.search(row[2])]
+        if not found and not slots and not workers:
+            return None
+        if slots:
+            found.append(f"{slots} reported slots")
+        names = process_list(workers or forgotten(processes))
+        return ", ".join(found) + (f"{'; ' if found else ''}process {names}" if names else "")
+
+    def wait_idle(self, host, until):
+        """Return None when the host is idle, or what it still runs at the end of its turn."""
+        for number in count():
+            self.require_current()
+            busy = self.busy(host)
+            if busy is None or time.monotonic() >= until:
+                return busy
+            if number % 10 == 0:
+                self.tell(f"{host.name} finishes its work: {busy}")
+            time.sleep(min(HOST_POLL, max(1, until - time.monotonic())))
+
+    def prove(self, host):
+        """15 minutes without a restart, and a report of the exact commit from after the last start."""
+        wait_until(180, 3, host.running, f"{host.name} is not healthy")
+        last = host.runs()
+        restarts = last[1] if host.counts_from_zero else 0
+        since, quiet = utc().replace(microsecond=0), time.monotonic()
+        for number in count():
+            if restarts >= 2:
+                raise Refusal(f"{host.name} restarted {restarts} times after its update")
+            reports, late = self.host_reports(), []
+            for client in host.clients:
+                report = reports.get(client)
+                if not report or report["seen"] < since or not report["fresh"]:
+                    late.append(f"{client} sent no new report")
+                elif report["commit"] != self.commit:
+                    late.append(f"{client} reports {report['commit'] or 'no commit'}")
+            elapsed = time.monotonic() - quiet
+            if elapsed >= HOST_PROOF_SECONDS:
+                if not late and host.running():
+                    return
+                if elapsed >= HOST_PROOF_SECONDS + HOST_REPORT_SECONDS:
+                    raise Refusal(f"{host.name} does not prove its version: "
+                                  + ("; ".join(late) or "it is not healthy"))
+            if number % 10 == 0:
+                self.tell(f"{host.name} runs the new version. It must run 15 minutes without a restart")
+            time.sleep(HOST_PROOF_POLL)
+            now = host.runs()
+            if now != last:
+                restarts += max(1, now[1] - last[1])
+                last, since, quiet = now, utc().replace(microsecond=0), time.monotonic()
+
+    def put_back(self, host, last, reason):
+        """Start the last release of the host again and stop the rollout. The server stays."""
+        ignore_signals()
+        text = f"{host.name}: {reason}"
+        try:
+            if not last:
+                raise Refusal("its last release is unknown")
+            host.put_back(last)
+            wait_until(180, 3, host.running, "it is not healthy")
+        except ERRORS as error:
+            text += f". The last release does not run again: {error}. The host stays closed"
+            self.note_host(host, state="failed", reason=text)
+        else:
+            text += ". Its last release runs again" + ("" if self.open_host(host) else ", but the host stays closed")
+            self.note_host(host, state="failed", reason=text)
+        self.row(host, "failed", text)
+        raise Refusal(f"{text}. The other hosts do not follow this version") from reason
+
+    def allowed_commits(self):
+        """The live version and the last one. While a switch runs, only the version that is safe with both ends."""
+        if self.pending.exists():
+            state = json.loads((Path(self.pending.read_text().strip()) / "phase.json").read_text())
+            return {state["fromCommit"]}
+        live = self.part_commit(self.stack, "api")
+        return {live, self.version_before_live(live)}
+
+    def open_host(self, host):
+        """Let the host take work again, but only with the live version or the last one."""
+        with self.host_lock():
+            commit = host.commit()
+            if commit not in self.allowed_commits():
+                self.note_host(host, commit=commit, reason=f"{host.name} stays closed: {commit[:9]} is neither the live "
+                                                           "version nor the last one")
+                return False
+            for client in host.clients:
+                self.api(f"/api/clients/{quote(client, safe='')}/resume", post=True, again=True)
+                if self.client_status(client)["draining"]:
+                    raise Refusal(f"{client} is still drained after resume")
+            self.note_host(host, closed=False, state="open", commit=commit, reason=None)
+        return True
+
+    def publish_reader(self, host):
+        """Add the new release of this host to the catalog. The rows of all other readers exist already."""
+        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
+            scratch, readers = Path(scratch), []
+            host.reader(scratch, readers)
+            if not all(known_reader(reader) for reader in readers):
+                raise Refusal("runtime compatibility catalog: a reader reports no release or revision")
+            self.publish_catalog(scratch, readers)
+
+    def require_catalog(self):
+        """Studio must resolve every reader. A new process can need a moment to report."""
+        deadline = time.monotonic() + HOST_CATALOG_SECONDS
+        while True:
+            try:
+                self.check_catalog()
+                return
+            except (*ERRORS, HTTPException) as error:
+                if stops_a_check(error):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise Refusal(f"catalog check failed: {error}") from error
+            time.sleep(HOST_PROOF_POLL)
 
 
 class LoadSampler(Installation):
@@ -2680,7 +3334,7 @@ class Recovery(Installation):
         # Attempts of an earlier script version have no such note.
         if live := state.get("webLive"):
             self.live_root, self.live_noted = Path(live["root"]), live["target"]
-        self.kind = state.get("kind")
+        self.kind, self.host_release = state.get("kind"), state.get("hostRelease")
         if state["serverOnly"]:
             self.actions, self.OUTCOMES = PreparedSwitch.actions, {**self.OUTCOMES, "live": "succeeded"}
 
@@ -2955,19 +3609,6 @@ class Builder(Installation):
         path = self.api_environment().get("RemoteGate__WorkerPath")
         return Path(path).parent.name if path else None
 
-    def version_before_live(self):
-        switches = []
-        try:
-            for path in self.journal_root.glob("*/deploy-record.json"):
-                record = json.loads(path.read_text())
-                if (record["toCommit"] == self.previous and record["fromCommit"] not in (None, self.previous)
-                        and any(step["name"] == "Server switch" and step["outcome"] == "succeeded"
-                                for step in record["steps"])):
-                    switches.append((record["startedAtUtc"], record["fromCommit"]))
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-        return max(switches)[1] if switches else None
-
     def last_prepared(self):
         for path in sorted(self.journal_root.glob("prepare-*/prepared.json"), reverse=True):
             result = json.loads(path.read_text())
@@ -2979,7 +3620,8 @@ class Builder(Installation):
         """Remove what older attempts of this service made, except for versions still in use or in reach."""
         # The deploy lock is held, so a scratch directory here belongs to a killed attempt.
         for path in self.journal_root.glob("*/tmp*"):
-            if path.is_dir() and not path.is_symlink():
+            # A host update has another lock and can run now. It cleans up after itself.
+            if path.is_dir() and not path.is_symlink() and not path.parent.name.startswith(HOSTS + "-"):
                 shutil.rmtree(path)
         try:
             live = self.live_commits()
@@ -3197,6 +3839,9 @@ class ServerOnly(Builder):
     def configure(self, api):
         """The gate worker and the catalog mount stay."""
 
+    def release_for_hosts(self):
+        """No agent host was built."""
+
 
 def execute(driver, record, args, reporter):
     notes = []
@@ -3205,12 +3850,13 @@ def execute(driver, record, args, reporter):
     for action in driver.actions:
         index, name, kind = STEP_OF[action]
         step = {"name": name, "startedAtUtc": timestamp()}
-        print(f"{index:02}. {name}" + (" [skipped]" if args.skip_kori and index in (3, 12) else ""),
-              flush=True)
+        # Without review containers the update of the hosts still comes back to a busy agent host in step 12.
+        skipped = args.skip_kori and index in (3, 12) and not isinstance(driver, Hosts)
+        print(f"{index:02}. {name}" + (" [skipped]" if skipped else ""), flush=True)
         driver.progress = lambda message: reporter.hook_step(
             record, {**step, "outcome": "running", "endedAtUtc": None, "note": message}, action, kind)
         try:
-            if args.skip_kori and index in (3, 12):
+            if skipped:
                 step.update(outcome="skipped", note="--skip-kori")
             else:
                 if action == "preflight" and isinstance(driver, Installation):
@@ -3222,7 +3868,8 @@ def execute(driver, record, args, reporter):
                 step["outcome"] = "succeeded"
                 if note:
                     step["note"] = "\n".join(filter(None, (step.get("note"), note)))
-                    if action in ("scope", "verification", "preflight", "switch") and note != "planned":
+                    if (action in ("scope", "verification", "preflight", "switch", "install", "review_rollout")
+                            and note != "planned"):
                         print(note, flush=True)
                         notes.append(note)
         except ERRORS as caught:
@@ -3306,6 +3953,20 @@ def heed_signals():
     handle_signals()
 
 
+def attempt_id(kind, commit):
+    return f"{kind}-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
+
+
+def run_attempt(driver, record, args, config):
+    with driver.attempt(record["id"]):
+        record.update(version=driver.version, fromCommit=driver.previous)
+        if args.server_only:
+            record.update(driver.facts())
+        driver.save(record)
+        # Deployment history and run reporting describe deploys, not preparations.
+        return execute(driver, record, args, RunReporter({} if args.prepare_only else config, args))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", help="full target Git commit")
@@ -3325,7 +3986,8 @@ def main():
     parser.add_argument("--switch", metavar="ATTEMPT",
                         help="switch the server to a finished --prepare-only attempt: steps 5, 6, 8 and 9")
     parser.add_argument("--hosts", action="store_true",
-                        help="run steps 10 to 13 for a --prepared attempt that is live on the server")
+                        help="update the hosts to the live version, one after the other: steps 10 to 13. With --commit "
+                             "and --prepared also after a failed update of the same version")
     parser.add_argument("--server-only", action="store_true",
                         help="build and switch only the API container after a trial start and a trial way back")
     parser.add_argument("--short-check", metavar="FILE", type=Path,
@@ -3337,18 +3999,20 @@ def main():
     args = parser.parse_args()
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
-    if sum(map(bool, (args.commit, args.prune_web_assets, args.sample_load, args.switch, args.resume))) != 1 or (not args.commit and (
-            args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.hosts or args.skip_kori
+    follow = args.hosts and not args.commit
+    if sum(map(bool, (args.commit, args.prune_web_assets, args.sample_load, args.switch, args.resume, follow))) != 1 or (
+            not args.commit and (
+            args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.skip_kori
             or args.server_only or args.short_check or args.accept_red_verification)):
-        parser.error("use one of --commit, --prune-web-assets, --sample-load, --switch and --resume; "
+        parser.error("use one of --commit, --prune-web-assets, --sample-load, --switch, --resume and --hosts; "
                      "the other options need --commit")
     if args.short_check and not args.server_only:
         parser.error("--short-check requires --server-only")
     if args.server_only and (args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.hosts
                              or args.skip_kori or args.accept_red_verification):
         parser.error("--server-only can be combined only with --short-check")
-    if args.hosts and not args.prepared:
-        parser.error("--hosts requires --prepared")
+    if args.hosts and args.commit and not args.prepared:
+        parser.error("--hosts with --commit requires --prepared")
     if args.check_stack != bool(args.live_commit) or (args.check_stack and args.dry_run):
         parser.error("--check-stack requires --live-commit and cannot be combined with --dry-run")
     if args.prepare_only and (args.check_stack or args.accept_red_verification or args.prepared):
@@ -3367,9 +4031,16 @@ def main():
         if args.resume:
             handle_signals()
             return resume(config)
-        commit = revision(args.commit or read_prepared(
-            Installation.absolute(config["journalDirectory"]), args.switch)["commit"])
-        record_id = f"{'prepare' if args.prepare_only else 'deploy'}-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
+        release = None
+        if follow:
+            commit, release = LiveServer(config).hosts_follow()
+            if commit is None:
+                print(f"No host to update: {release}")
+                return 0
+        else:
+            commit = revision(args.commit or read_prepared(
+                Installation.absolute(config["journalDirectory"]), args.switch)["commit"])
+        record_id = attempt_id("prepare" if args.prepare_only else HOSTS if args.hosts else "deploy", commit)
         global SOURCE
         if not (ROOT / ".git").exists() and config.get("studio", {}).get("sourceRepository"):
             SOURCE = Installation.absolute(config["studio"]["sourceRepository"])
@@ -3396,6 +4067,11 @@ def main():
         elif args.server_only:
             os.umask(0o022)
             driver = ServerOnly(config, commit, args.short_check)
+        elif follow:
+            driver = Hosts(config, commit, not release["reviewImage"], release)
+            if not driver.due() and not driver.image_due():
+                print("No host to update")
+                return 0
         else:
             # The server switch leaves the review host alone.
             args.skip_kori = args.skip_kori or bool(args.switch)
@@ -3403,13 +4079,18 @@ def main():
                 config, commit, args.skip_kori)
             if args.switch or args.prepared:
                 driver.use_prepared(args.switch or args.prepared)
-        with driver.attempt(record_id):
-            record.update(version=driver.version, fromCommit=driver.previous)
-            if args.server_only:
-                record.update(driver.facts())
-            driver.save(record)
-            # Deployment history and run reporting describe deploys, not preparations.
-            return execute(driver, record, args, RunReporter({} if args.prepare_only else config, args))
+        code = run_attempt(driver, record, args, config)
+        if code == 0 and type(driver) is Installation:
+            print("The new version is live. The hosts follow", flush=True)
+            follow = True
+            hosts = Hosts(config, commit, args.skip_kori, driver.host_release)
+            record = {"id": attempt_id(HOSTS, commit), "startedAtUtc": timestamp(), "toCommit": commit, "steps": []}
+            code = run_attempt(hosts, record, args, config)
+        return code
+    except Locked as error:
+        print(f"studio-deploy: {error}", file=sys.stderr)
+        # The other process updates the hosts to the same live version.
+        return 0 if follow else 1
     except ERRORS as error:
         print(f"studio-deploy: {error}", file=sys.stderr)
         return 1

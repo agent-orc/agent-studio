@@ -1,0 +1,15 @@
+<section class="objections" aria-labelledby="round-objections-title" data-testid="morning-round-objections">
+  <h2 id="round-objections-title">{{ rows().length > 1 ? 'Objections' : 'Objection' }}</h2>
+  <ul class="objections__list">
+    @for (row of rows(); track row.instanceId) {
+      <li class="objection" data-testid="morning-round-objection">
+        <img class="objection__face" [src]="row.portrait" width="44" height="44" alt="" />
+        <div class="objection__words">
+          <p class="objection__who">{{ row.author }}</p>
+          <p class="objection__text">{{ row.text }}</p>
+          <app-round-text-marks [sources]="row.sources" [context]="context()" />
+        </div>
+      </li>
+    }
+  </ul>
+</section>

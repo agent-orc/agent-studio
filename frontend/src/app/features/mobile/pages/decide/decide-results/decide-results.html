@@ -1,0 +1,14 @@
+<app-mobile-page title="Finished results" [lead]="lead()" context="Decide" [back]="true" (backRequest)="back()" data-testid="mobile-page-decide-results">
+  @if (list.state() === 'ready') {
+    @for (section of sections(); track section.title) {
+      <h2 class="m-section" data-testid="decide-section">{{ section.title }}</h2>
+      <div class="m-list">
+        @for (item of section.items; track item.occurrenceId) { <app-mobile-decide-row [item]="item" /> }
+      </div>
+    } @empty {
+      <app-mobile-state kind="empty" message="No finished work waits for you." />
+    }
+  } @else {
+    <app-mobile-state [kind]="$any(list.state())" (retry)="list.load()" />
+  }
+</app-mobile-page>

@@ -158,7 +158,7 @@ public static class StandardLifecyclePolicy
         {
             if (admission.Outcome == DeployClassOutcome.Start) return new(LifecycleOutcome.Queue, null, null);
             if (!request.ApproveNow) return new(LifecycleOutcome.AwaitApproval, null, null);
-            return request.Actor is { IsApprover: true, ApprovalRole: "Owner" }
+            return admission.Admits(request.Actor)
                 ? new(LifecycleOutcome.Queue, request.Actor.Id, null)
                 : new(LifecycleOutcome.Reject, null, "Deployment approval requires the Owner.", true);
         }

@@ -100,6 +100,6 @@ internal sealed class TeamGrantEndFactSource(AccessSecurityStore security, Works
                     $"The rights of {members} in {workspace.DisplayName} end on {end:d MMMM yyyy, HH:mm} UTC. Without them no member starts. Renew them on the team page or choose a longer duration there."),
                 end - TeamGrantPolicy.EndNotice,
                 [new("Team page", $"/workspace/team?tab=manage&workspace={Uri.EscapeDataString(workspace.Id)}")],
-                Title: string.Create(CultureInfo.InvariantCulture, $"Team rights end on {end:d MMMM}"));
+                Title: string.Create(CultureInfo.InvariantCulture, $"Team rights end on {end:d MMMM}")) { Due = DecisionDue.TeamPermission(end) };
         }).OfType<OperatorDecisionFact>().ToArray();
 }

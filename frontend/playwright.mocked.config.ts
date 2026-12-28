@@ -84,6 +84,7 @@ export default defineConfig({
       '**/sub-apps/morning-round-setup.spec.ts',
       '**/sub-apps/morning-round-board.spec.ts',
       '**/sub-apps/look-and-voice.spec.ts',
+      '**/sub-apps/morning-round-objections.spec.ts',
     ],
     use: { ...devices['Desktop Chrome'], channel: undefined, serviceWorkers: 'block' },
   }],

@@ -22,7 +22,7 @@ export function question(index: number, title: string) {
   return {
     occurrenceId: `decision-card.opened|PROJ-1|ALPHA-${index}`, subjectKind: 'card', subjectKey: `ALPHA-${index}`, cardKey: `ALPHA-${index}`,
     group: 'questions', title, shortText: 'Websites and coding work share two servers. One cluster decides where a program runs.',
-    waitingSince: ago(50 - index), project: 'PROJ-1', projectName: 'Agent Studio', choices: 2, recommended: 'Yes, with three nodes',
+    waitingSince: ago(50 - index), project: 'PROJ-1', projectName: 'Agent Studio', choices: 2, recommended: 'Yes, with three nodes', heldCards: 0,
   };
 }
 

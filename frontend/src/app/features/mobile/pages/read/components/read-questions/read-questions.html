@@ -18,5 +18,8 @@
     } @else {
       <p class="m-meta">This question has no choices. Answer it in the full Studio.</p>
     }
+    @if (pages().get(question.id); as page) {
+      <a class="m-link m-link--left" appMobileLink="decide" [subPath]="[page]" data-testid="read-question-page">What waits for it, and other answers</a>
+    }
   </div>
 }
