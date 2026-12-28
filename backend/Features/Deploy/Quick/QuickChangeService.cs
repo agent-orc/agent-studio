@@ -42,8 +42,19 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     {
         if (TaskModes.Normalize(card.Mode) != TaskModes.Coding || TaskKinds.IsDecision(card.Kind))
             return "Only a coding card can be a quick change.";
-        return TargetRefusal(card.ProjectName, target)
-            ?? (live.Read(card.ProjectName, target) is null ? NoLiveVersion(target) : null);
+        return TargetProblem(card.ProjectName, target);
+    }
+
+    internal string? TargetProblem(string project, string target)
+        => TargetRefusal(project, target) ?? (live.Read(project, target) is null ? NoLiveVersion(target) : null);
+
+    internal IReadOnlyList<TaskInfo> MarkedCards(string project)
+        => scanner.GetResidentIdentityFacts().Where(card => card.ProjectName == project && card.Quick is not null && card.State != TaskStates.Archive).ToArray();
+
+    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<QuickChangeRecord> records)
+    {
+        var tip = live.Read(root.Project, root.Target);
+        return QuickRollback.ContainsTip(QuickRollback.Affected(root, records), tip);
     }
 
     /// <summary>
@@ -227,7 +238,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
 
     private static string NameOf(string target) => QuickReleasePolicy.NameOf(target);
 
-    private static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
+    internal static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 

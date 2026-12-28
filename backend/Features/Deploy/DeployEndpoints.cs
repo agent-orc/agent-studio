@@ -21,6 +21,7 @@ public static class DeployEndpoints
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
 
         project.MapBetaReleaseEndpoints();
+        project.MapQuickWishEndpoints();
 
         // AGT-5565: the quick changes of the project and how far each one came, newest first.
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>

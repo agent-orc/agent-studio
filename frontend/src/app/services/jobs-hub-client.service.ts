@@ -1,3 +1,4 @@
+import { QuickChangeUpdates } from '../core/quick-change-updates';
 import { Injectable, inject, signal } from '@angular/core';
 import {
   HubConnection,
@@ -68,9 +69,10 @@ export interface PlanUpdatedEvent {
 export class JobsHubClient {
   private readonly auth = inject(AuthSessionState);
   private readonly buildUpdateNotice = inject(BuildUpdateNoticeService);
-  /** True while the hub socket is up. The poll cadence does not depend on this — it is exposed for diagnostics / tests. */
-  readonly connected = signal(false);
-  /** True between {@link start} and {@link stop}. The phone view never starts the socket, so its absence says nothing about the backend. */
+  private readonly changes = inject(QuickChangeUpdates);
+  /** True while the shared hub is connected. */
+  readonly connected = this.changes.connected;
+  /** True between {@link start} and {@link stop}. On the phone only pages using live updates start the socket. */
   readonly started = signal(false);
   /** ISO timestamp of the latest connected/disconnected transition. */
   readonly connectionChangedAtUtc = signal<string | null>(null);
@@ -113,9 +115,14 @@ export class JobsHubClient {
       .configureLogging(LogLevel.Warning)
       .build();
 
+    const refreshQuick = () => this.changes.refresh();
+    conn.on('quickChangeUpdated', refreshQuick);
+    conn.on('jobCreated', (card: TaskInfo) => { if (card?.quick) refreshQuick(); });
+    conn.on('jobUpdated', (card: TaskInfo) => { if (card?.quick) refreshQuick(); });
     if (handlers.jobCreated) conn.on('jobCreated', handlers.jobCreated);
     if (handlers.jobUpdated) conn.on('jobUpdated', handlers.jobUpdated);
     conn.on('jobMoved', event => {
+      refreshQuick();
       this.publishOrchestratorContextRefresh();
       handlers.jobMoved?.(event);
     });

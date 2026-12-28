@@ -1,3 +1,4 @@
+import { quickWishFlow } from '../helpers/quick-wish';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
@@ -326,3 +327,9 @@ for (const theme of ['light', 'dark'] as const) {
     expect(backend.errors).toEqual([]);
   });
 }
+
+quickWishFlow(390, async (page, theme, install) => {
+  await open(page, HEALTHY, theme);
+  await install();
+  await expect(page.getByTestId('mobile-now-state')).toBeVisible();
+});

@@ -1,3 +1,4 @@
+import { quickWishFlow } from '../helpers/quick-wish';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -2054,4 +2055,10 @@ test('integration stage metrics show percentiles and unknowns in both themes and
       }
     }
   }
+});
+
+quickWishFlow(1440, async (page, theme, install) => {
+  await openDeploy(page, fullMocks());
+  await install();
+  await setSettledTheme(page, theme);
 });
