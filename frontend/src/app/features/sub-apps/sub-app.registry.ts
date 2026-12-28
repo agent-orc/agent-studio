@@ -75,6 +75,9 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/projects/{project}/morning-round',
       'GET /api/projects/{project}/morning-round/board',
       'GET /api/projects/{project}/morning-round/runs',
+      // The spoken text of the round and its sound files.
+      'GET /api/projects/{project}/morning-round/speech',
+      'GET /api/speech/sounds/{id}',
       // The lanes of the cards a text names; the keys are the body.
       'POST /api/tasks/reference-status',
       // One open question; the detail takes its query as a body.

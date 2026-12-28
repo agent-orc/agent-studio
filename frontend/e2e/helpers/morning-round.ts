@@ -124,6 +124,7 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
   // Without a round of the texts, and on a Studio without the board and the runs.
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
   await page.route('**/api/projects/*/morning-round/{board,runs}**', route => route.fulfill({ status: 404, body: '' }));
+  await page.route('**/api/projects/*/morning-round/speech', route => json(route, { state: 'off', members: [] }));
   return { ...boot, sent };
 }
 

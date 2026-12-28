@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SubAppRootComponent } from '../components/sub-app-root/sub-app-root';
 import { SubAppRouteService } from '../services/sub-app-route.service';
 import { ROUND_PROJECT_KEY } from './morning-round';
+import { dayBefore, localDay } from './models/round-page';
 
 const project = (id: string, displayName: string) => ({ id, displayName, shortCode: id, archived: false });
 const WORKSPACES = [{ id: 'ws', displayName: 'W', isDefault: true, projects: [project('P-1', 'First'), project('P-2', 'Second')] }];
@@ -66,6 +67,7 @@ describe('MorningRoundComponent', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     if (stored === null) localStorage.removeItem(ROUND_PROJECT_KEY);
     else localStorage.setItem(ROUND_PROJECT_KEY, stored);
     setHash(originalHash);
@@ -170,6 +172,44 @@ describe('MorningRoundComponent', () => {
     find('morning-round-board-failed')!.querySelector('button')!.click();
     await settle();
     expect(pending().map(read => read.request.url), 'only the part that failed').toEqual(['/api/projects/First/morning-round/board']);
+  });
+
+  it('offers the player with its time only for a text of today, and starts it from the head', async () => {
+    const play = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('Audio', class extends EventTarget { play = play; pause = () => undefined; });
+    await open('#/apps/morning-round/first/quality-lead');
+    const today = localDay(new Date());
+    const stored = { writtenAtUtc: new Date().toISOString(), say: 'Two new bugs.', mark: 'proven', details: [], sources: [], questions: [], decisionNotes: [], facts: [] };
+    const rounds = (date: string) => ({ date, members: [{ roleId: 'quality-lead', instanceId: 'TMI-4', state: 'written', changedAtUtc: stored.writtenAtUtc, text: stored }] });
+    http.expectOne('/api/workspaces/ws/team-members/instances').flush([{ teamMemberId: 'q', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', displayName: 'Jordan',
+      handle: 'jordan', previousHandles: [], state: 'active', place: { kind: 'project', id: 'P-1' } }]);
+    http.expectOne('/api/projects/First/morning-round').flush(rounds(dayBefore(today, 1)));
+    await settle();
+    expect(find('morning-round-text')?.textContent).toContain('Two new bugs.');
+    expect(find('morning-round-listen-card')).toBeNull();
+    http.expectNone('/api/projects/First/morning-round/speech');
+
+    // The person comes back later, and the member has written.
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    http.expectOne('/api/projects/First/morning-round').flush(rounds(today));
+    await settle();
+    expect(find('morning-round-listen-card')?.textContent).toContain('Listen to Jordan');
+    expect(find('morning-round-listen'), 'no button before the sound is known').toBeNull();
+    http.expectOne('/api/projects/First/morning-round/speech').flush({ state: 'ready', members: [
+      { instanceId: 'TMI-4', roleId: 'quality-lead', voice: 'v', rate: 1, fixedParts: 1, parts: [{ text: 'Two new bugs.', seconds: 5, levels: [], url: '/s' }] },
+    ] });
+    await settle();
+    expect(find('morning-round-listen')?.textContent?.trim()).toBe('Listen 0:05');
+    find('morning-round-listen')!.click();
+    expect(play, 'within the click').toHaveBeenCalledTimes(1);
+    await settle();
+    expect(document.activeElement).toBe(find('morning-round-listen-card'));
+    find('morning-round-listen')!.click();
+    expect(play, 'a report that plays goes on').toHaveBeenCalledTimes(1);
   });
 
   it('reads again when the person returns after a while', async () => {

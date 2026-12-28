@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
 import { PHONES, expectNoHorizontalOverflow, json, phoneCapture } from '../helpers/mobile-phone';
+import { silence, sounding, trackSound } from '../helpers/round-sound';
 
 /**
  * AGT-5607: the player of the morning round. No Studio page holds it yet
@@ -36,15 +37,6 @@ function speech(sound: number, state = 'ready') {
     instanceId, roleId, voice: 'calm', rate: 1, fixedParts: null,
     parts: [text, ...MORE].map((line, part) => ({ text: line, seconds: 5, levels: [40, 100, 100, 60], url: `/api/speech/${instanceId}-${part + 1}/${sound}.wav` })),
   })) };
-}
-
-function silence(seconds: number): Buffer {
-  const samples = Math.round(8000 * seconds);
-  const file = Buffer.alloc(44 + samples, 0x80);
-  file.write('RIFF', 0); file.writeUInt32LE(36 + samples, 4); file.write('WAVEfmt ', 8); file.writeUInt32LE(16, 16);
-  file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(8000, 24); file.writeUInt32LE(8000, 28);
-  file.writeUInt16LE(1, 32); file.writeUInt16LE(8, 34); file.write('data', 36); file.writeUInt32LE(samples, 40);
-  return file;
 }
 
 let server: http.Server;
@@ -80,22 +72,15 @@ async function open(page: Page, answer: () => object, theme = 'light'): Promise<
     if (files.at(-1) !== part) files.push(part);
     return route.fulfill({ contentType: 'audio/wav', body: silence(Number(seconds)) });
   });
+  await trackSound(page);
   await page.addInitScript(value => {
     // Studio sets the theme on the document; the empty page has no theme service.
     document.addEventListener('DOMContentLoaded', () => document.documentElement.setAttribute('data-studio-theme', value));
-    const started: HTMLMediaElement[] = [];
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () {
-      if (!started.includes(this)) started.push(this);
-      return play.call(this);
-    };
-    Object.assign(window, { sounding: () => started.filter(sound => !sound.paused).length });
   }, theme);
   await page.goto(base);
   return { files, errors, reads: () => reads };
 }
 
-const sounding = (page: Page) => page.evaluate(() => (window as unknown as { sounding(): number }).sounding());
 /** Notes every name and every marked word the round shows; a word can be too short for an assertion to see it. */
 const record = (page: Page) => page.evaluate(() => {
   const seen = { names: [] as string[], words: [] as string[] };
