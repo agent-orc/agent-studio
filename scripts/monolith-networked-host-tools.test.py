@@ -86,6 +86,8 @@ def fake(program, args, root):
                 first_check.unlink()
             else:
                 print(os.getenv("WEB_HEALTH", "true healthy"))
+        elif (root / "live-version-on-copy").exists():
+            print(os.getenv("LIVE_HEALTH", "true healthy"))
         else:
             print(os.getenv("HEALTH", "true healthy"))
     elif args[:2] == ["network", "create"]:
@@ -115,6 +117,9 @@ def fake(program, args, root):
                 assert "Security__BootstrapCode" not in values
                 assert not any("trustedproxy" in k.lower() for k in values)
             name = "copy-api"
+            assert not (root / name).exists(), "Two API versions ran on one copy"
+            live = root / "live-version-on-copy"
+            live.touch() if args[-1].startswith("id-of-live-") else live.unlink(missing_ok=True)
         else:
             assert "container:copy-api" in args and "-p" not in args and "--publish" not in args
             if os.getenv("FAIL_WEB"):
@@ -134,6 +139,10 @@ def fake(program, args, root):
             (root / name).unlink()
     elif args[0] == "logs":
         print("startup-phase", os.environ["CANARY"])
+        projects = os.getenv("LIVE_PROJECTS", "7") if (root / "live-version-on-copy").exists() else "7"
+        print(f"registry-bootstrap-complete workspaces=2 projectsDiscovered=0 projectsTotal={projects} skipped=0")
+    elif args[0] == "stop":
+        assert (root / args[1]).exists()
     elif args[0] == "stats":
         print("32MiB cpu=0.1%")
     else:
@@ -179,6 +188,34 @@ def pinned_preflight():
     out = call(TOOLS / "preflight-start.sh", pinned, "0", HEALTH="true healthy")
     assert f"@{pinned}, deadline" in out
     assert out.splitlines()[-1].startswith("result=healthy seconds=")
+
+
+def way_back(root):
+    """The live version starts on the copy that the new version has written to."""
+    preflight = TOOLS / "preflight-start.sh"
+
+    def attempt(code, last, **env):
+        (root / "calls").unlink(missing_ok=True)
+        out = call(preflight, "candidate", "0", "--then-live", code=code, **env)
+        assert out.splitlines()[-1].startswith(f"result={last} seconds="), out
+        assert not (root / "copy-api").exists() and not list((root / "state").glob("*/run-*"))
+        return out, [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+
+    out, calls = attempt(0, "healthy")
+    assert "reverse=healthy" in out
+    mounts = [args for program, *args in calls if program == "mount"]
+    assert len(mounts) == 3, "The second start must use the same copy"
+    steps = [args for program, *args in calls if program == "docker" and args[0] in ("run", "stop", "rm")]
+    assert [args[0] for args in steps] == ["run", "stop", "rm", "run", "rm"], steps
+    assert steps[0][-1].endswith("/release/api:candidate") and steps[3][-1] == "id-of-live-backend-fixture"
+    # Apart from the image both starts are the same, including the limits and the mounts.
+    assert steps[0][:-1] == steps[3][:-1]
+    for env in ({"LIVE_HEALTH": "false"}, {"LIVE_HEALTH": "true starting"}, {"LIVE_PROJECTS": "0"}):
+        assert "reverse=no-way-back" in attempt(1, "no-way-back", **env)[0]
+    # A failed new version ends the trial, and the live version does not start.
+    out, calls = attempt(1, "exited", HEALTH="false")
+    assert "reverse=" not in out and not any("id-of-live-backend-fixture" in args[-1:] and "run" in args for args in calls)
+    call(preflight, "candidate", "0", "--other", code=2)
 
 
 def copies(root):
@@ -293,9 +330,10 @@ def main():
                           STUDIO_STACK_DIR=str(root / "stack"), STUDIO_COPY_STATE_DIR=str(root / "state"),
                           PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
         layout(root)
+        way_back(root)
         copies(root)
         prune(root)
-    print("PASS: preflight, shadow lifecycle and watchdog, disk admission, and preparation prune.")
+    print("PASS: preflight, way back on the copy, shadow lifecycle and watchdog, disk admission, and preparation prune.")
     print("Not exercised: real overlayfs, Docker image boot and networking, systemd scheduling, SSH/browser access or host PID visibility.")
 
 

@@ -120,6 +120,9 @@
     "studio-releases": [
       "features/studio-releases/index.ts"
     ],
+    "member-pictures": [
+      "features/member-pictures/lazy.ts"
+    ],
     "mobile": [
       "features/mobile/index.ts",
       "features/mobile/lazy.ts"

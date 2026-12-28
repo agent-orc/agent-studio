@@ -9,6 +9,7 @@ namespace AgentStudio.Tests;
 /// schema 2 deployment section that, uncommented, is a valid deployable definition.
 /// The container-service template ships schema 2 itself (M5).
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class ProjectTemplateDeploymentSectionTests
 {
     private const string Marker = "# --- schema 2 deployment ---";

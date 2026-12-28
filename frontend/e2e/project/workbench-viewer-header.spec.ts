@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '../helpers/touch-target';
 import { setTheme, setThemeThroughControl } from '../helpers/theme';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 // The document fields the backend's lifecycle map serves for a Plan in
 // Proposed whose cards suggest In delivery (AGT-4766).
@@ -939,6 +940,7 @@ test('compact viewer head centers controls and exposes honest live status with o
 test.describe('Phone touch targets', () => {
   test.describe.configure({ timeout: 180_000 });
   test.use({ viewport: { width: 390, height: 844 }, navigationTimeout: 60_000, actionTimeout: 30_000, hasTouch: true });
+  test.beforeEach(({ page }) => chooseFullStudio(page));
 
   test('Dossier relevance edges open the review and preserve linked content', async ({ page }, testInfo) => {
     await connectStudio(page);

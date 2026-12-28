@@ -43,6 +43,19 @@ This area covers the checks between a finished coding run and an accepted card: 
 | Test quarantine | Held quarantines hold only cards whose paths reach the test; flaky or environment failures get a 7-day report-only quarantine ([RedTestTriageFacts.cs](../../../orchestration-decisions/RedTestTriageFacts.cs)). |
 | Remote author checks | Opt-in pilot: a running coding session sends a named build to spare gate capacity through `scripts/agent-check-remote` and gets an advisory receipt. |
 
+#### Which tests are guards
+
+The guard filter `FullyQualifiedName~.Architecture.|Category=Guard` runs with every card that changes .NET code or documents. A test that compares files across the repository can break through a change that names nothing it uses, so it must be in this filter.
+
+| Test | Trait |
+|---|---|
+| Reads tracked repository files (source code, documents, prompts, scripts, project files), directly or through a helper, field, constructor or fixture class | `[Trait("Category", "Guard")]` on the method, or on the class when all its tests qualify |
+| Reads only fixture data: `Fixtures` or `Golden` of a test project, or `testdata/` | None needed |
+| Uses the repository root only to start a built component | None needed |
+| Has `Category=MachineBound` | Keeps that trait and does not get `Guard` |
+
+`ArchitectureTestSelectionGuardTests` checks the five .NET test projects of the review plan and names each test that reads the repository without one of the two traits. A new private helper that climbs to the repository root is recognized; the scan itself is in [RepositoryReadingTestScanner.cs](../../../backend.Tests/Architecture/RepositoryReadingTestScanner.cs).
+
 ### Why a card's tests did not find a fault
 
 When the full check on develop confirms a regression, the incident stores one

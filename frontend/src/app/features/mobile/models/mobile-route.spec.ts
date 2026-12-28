@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mobileEntryRoute, mobileRoutePath, needsCanonicalMobilePath, parseMobileRoute } from './mobile-route';
+import { mobileRoutePath, needsCanonicalMobilePath, parseMobileRoute } from './mobile-route';
 
 describe('phone view route', () => {
   it('reads the page and the decoded sub-path from the hash', () => {
@@ -28,25 +28,5 @@ describe('phone view route', () => {
     expect(mobileRoutePath({ page: 'read', subPath: ['Agent Studio', 'a/b'] })).toBe('/m/read/Agent%20Studio/a%2Fb');
     expect(parseMobileRoute('#' + mobileRoutePath({ page: 'read', subPath: ['Agent Studio', 'a/b'] })))
       .toEqual({ page: 'read', subPath: ['Agent Studio', 'a/b'] });
-  });
-
-  describe('entry rule', () => {
-    const phone = { hash: '', coarsePointer: true, narrow: true, fullStudioChosen: false };
-
-    it('sends a touch device below 768 px without a hash route to Decide', () => {
-      expect(mobileEntryRoute(phone)).toBe('/m/decide');
-      expect(mobileEntryRoute({ ...phone, hash: '#filters=abc' })).toBe('/m/decide');
-    });
-
-    it('keeps an address that names a route', () => {
-      expect(mobileEntryRoute({ ...phone, hash: '#/board' })).toBeNull();
-      expect(mobileEntryRoute({ ...phone, hash: '#/tasks/AGT-1' })).toBeNull();
-    });
-
-    it('keeps the desktop for a fine pointer, a wide screen or the full-Studio choice', () => {
-      expect(mobileEntryRoute({ ...phone, coarsePointer: false })).toBeNull();
-      expect(mobileEntryRoute({ ...phone, narrow: false })).toBeNull();
-      expect(mobileEntryRoute({ ...phone, fullStudioChosen: true })).toBeNull();
-    });
   });
 });

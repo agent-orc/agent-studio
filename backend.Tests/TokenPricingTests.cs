@@ -14,6 +14,7 @@ public class TokenPricingTests
     private readonly ITokenPriceProvider _provider = new TokenEconomyPriceProvider();
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void PublishedTokenEconomyPackage_IsConfiguredVersion()
     {
         var assembly = typeof(TokenEconomy.ModelPriceCatalog).Assembly;

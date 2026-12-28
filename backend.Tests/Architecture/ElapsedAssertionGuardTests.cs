@@ -10,6 +10,7 @@ public sealed class ElapsedAssertionGuardTests
     private const string BaselinePath = "backend.Tests/Architecture/Fixtures/elapsed-assertion-baseline.txt";
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Routine_backend_tests_do_not_add_elapsed_time_pass_conditions()
     {
         var root = CSharpSourceScanner.RepoRoot();

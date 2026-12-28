@@ -439,6 +439,7 @@ public sealed class ProtocolTests(StudioClassFixture fixture) : IClassFixture<St
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Published_contract_fixtures_pin_supported_and_unsupported_mixed_versions()
     {
         var root = RepositoryRoot();

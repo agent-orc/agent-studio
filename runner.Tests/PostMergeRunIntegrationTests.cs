@@ -1262,7 +1262,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var worker = DurableWorker(http, executed, clock: clock, output: output,
             beforeDigestEntry: (entry, _) =>
             {
-                if (entry != marker || Interlocked.Increment(ref stalled) != 2) return;
+                if (entry != marker) return;
+                var checkpoint = Interlocked.Increment(ref stalled);
+                // The checksum after the command is given up, so the step calculates it again and stalls.
+                if (checkpoint == 1) throw new IOException("unreadable entry");
+                if (checkpoint != 2) return;
                 entered.SetResult();
                 release.Wait();
                 returned.Set();
