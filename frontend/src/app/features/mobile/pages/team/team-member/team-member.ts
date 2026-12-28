@@ -3,17 +3,21 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { studioProjectSlug } from '../../../../../core/navigation/studio-project-slug.util';
 import { ChatComposerHandoffService } from '../../../../../services/chat-composer-handoff.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
+import { MobileFaceComponent } from '../../../kit/mobile-face/mobile-face';
+import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
-import { budgetPercent, memberState, nextRunText, type TeamMemberDetail } from '../../../models/team-brief';
+import { budgetPercent, goalState, memberState, nextRunText, roleId, sessionText, stepsText, type TeamMemberDetail } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
 import { TeamResultsComponent } from '../team-results/team-results';
 
-/** One member: what it is there for, what it did last, when it runs next, its weekly budget and its chat. */
+/** One member: what it is there for, what it does now and next, its weekly budget, its last results, its goals and its chat. */
 @Component({
   selector: 'app-mobile-team-member',
-  imports: [MobilePageComponent, MobileStateComponent, StatusIndicatorComponent, TeamResultsComponent],
+  imports: [
+    MobileFaceComponent, MobileLinkDirective, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent, TeamResultsComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './team-member.html',
   styleUrl: './team-member.scss',
@@ -33,10 +37,21 @@ export class TeamMemberComponent {
   protected readonly view = computed(() => {
     const detail = this.detail();
     if (!detail) return null;
+    const { member } = detail;
+    const budget = budgetPercent(detail);
     return {
-      detail, member: detail.member, state: memberState(detail.member), next: nextRunText(detail.member, new Date()),
-      budget: budgetPercent(detail), chat: this.readOnly() ? null : detail.chat ?? null,
+      detail, member, face: roleId(member.role), state: memberState(member), next: nextRunText(member, new Date()),
+      work: sessionText(member),
+      budget, bar: Math.min(100, budget ?? 0), chat: this.readOnly() ? null : detail.chat ?? null,
     };
+  });
+  /** The goals this member answers for; null when the server does not name who does. */
+  protected readonly goals = computed(() => {
+    const brief = this.team.brief();
+    const goals = brief?.goals.filter(goal => goal.kind === 'goal') ?? [];
+    if (!brief || goals.some(goal => !goal.responsible)) return null;
+    return goals.filter(goal => goal.responsible!.instanceId === this.memberId())
+      .map(goal => ({ goal, state: goalState(goal, brief.team.canRenew), steps: stepsText(goal) }));
   });
   protected readonly title = computed(() => this.view()?.member.name
     ?? this.team.brief()?.members.find(member => member.id === this.memberId())?.name ?? 'Member');
