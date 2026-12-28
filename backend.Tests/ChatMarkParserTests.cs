@@ -100,6 +100,16 @@ public sealed class ChatMarkParserTests
         Assert.False(ChatRoundTurn.Asks(null));
     }
 
+    [Theory]
+    [InlineData("apps/morning-round/alpha/all", true)]
+    [InlineData("apps/morning-round/all/all", true)]
+    [InlineData("apps/morning-round/all/quality-lead", false)]
+    [InlineData("apps/morning-round/alpha/all/more", false)]
+    [InlineData("docs/apps/morning-round/alpha/all", false)]
+    [InlineData(null, false)]
+    public void Only_the_start_page_of_the_round_asks_the_whole_team(string? pageRef, bool team)
+        => Assert.Equal(team, ChatRoundTurn.AsksTeam(new ChatNavigationContext(PageRef: pageRef)));
+
     private static ChatAnswerMark? Mark(string body) => ChatMarkParser.Parse("Text.\n" + Block(body), true).Mark;
 
     private static string Block(string body) => $"```studio-mark\n{body}\n```";

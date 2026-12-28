@@ -52,7 +52,7 @@ test('operator sweeps render beside pipeline health in both themes', async ({ pa
   await page.route('**/api/tasks/archive**', route => route.fulfill(json({ items: [], total: 0 })));
   await page.route('**/api/v1/studio/runner/status', route => route.fulfill(json({ projects: {} })));
   await page.route('**/api/bus/*/messages**', route => route.fulfill(json([])));
-  await page.route('**/api/projects/settings', route => route.fulfill(json({ [project]: { pipelineSteps: {}, pipelineStepOrder: [] } })));
+  await page.route('**/api/projects/settings*', route => route.fulfill(json({ [project]: { pipelineSteps: {}, pipelineStepOrder: [] } })));
   await page.route('**/api/projects/pipeline-catalogue**', route => route.fulfill(json({ pipelineId: 'default', steps: [] })));
   await page.route('**/api/projects/*/pipeline-health', route => route.fulfill(json({
     project, capturedAtUtc: '2026-10-05T01:00:00Z', status: 'alarm',

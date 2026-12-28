@@ -28,7 +28,7 @@ public sealed partial class OperatorAdmissionTests
         var missingStepUp = await Assert.ThrowsAsync<SecurityOperationException>(() =>
             f.Capacity!.ApplyAsync(f.Scope, permit.Id, confirmation, f.Owner, default));
         Assert.Equal("step-up-required", missingStepUp.Code);
-        var applied = await f.Capacity!.ApplyAsync(f.Scope, permit.Id, confirmation, f.StepUp(), default);
+        var applied = await f.Capacity!.ApplyAsync(f.Scope, permit.Id, confirmation, f.StepUp(StepUpActions.RunnerCapacityChange), default);
         Assert.Equal(12, applied.After.MaxParallelism);
         Assert.Equal(80, applied.After.TargetLoadPercent);
         Assert.Equal("balanced", applied.After.Profile);
@@ -57,7 +57,7 @@ public sealed partial class OperatorAdmissionTests
         Assert.Equal(12, receipt.RootElement.GetProperty("unattainedTarget").GetInt32());
         Assert.Equal("confirm-local-limit-and-reload", receipt.RootElement.GetProperty("localOperatorStep").GetString());
         var restore = new CapacityTrialConfirmation(receipt.RootElement.GetProperty("restoreRequest").GetProperty("digest").GetString()!);
-        var restored = await f.Capacity.RestoreAsync(f.Scope, permit.Id, restore, f.StepUp(), default);
+        var restored = await f.Capacity.RestoreAsync(f.Scope, permit.Id, restore, f.StepUp(StepUpActions.RunnerCapacityChange), default);
         Assert.Equal(10, restored.Restored!.MaxParallelism);
         Assert.Equal(10, f.CapacityClients.Find(applied.Plan.Host)!.RunnerDesiredMaxParallelism);
         f.RecordCapacityClaim(applied, f.Scope.Project, "lease-late");
@@ -77,7 +77,7 @@ public sealed partial class OperatorAdmissionTests
         using var f = new Fixture();
         f.SetUpCapacity();
         var permit = await f.CapacityPermitAsync();
-        var owner = f.StepUp();
+        var owner = f.StepUp(StepUpActions.RunnerCapacityChange);
         switch (change)
         {
             case "central-change": f.CapacityClients.SetRunnerCapacity(f.TrialPlan().Host, 10, null, null); break;
@@ -99,7 +99,7 @@ public sealed partial class OperatorAdmissionTests
         var permit = await f.CapacityPermitAsync();
         var competing = await f.CapacityPermitAsync(f.TrialPlan() with { Field = "target-load", Target = new(88, null),
             ApprovedMin = 80, ApprovedMax = 90 });
-        var trial = await f.Capacity!.ApplyAsync(f.Scope, permit.Id, new(permit.ApprovalDigest), f.StepUp(), default);
+        var trial = await f.Capacity!.ApplyAsync(f.Scope, permit.Id, new(permit.ApprovalDigest), f.StepUp(StepUpActions.RunnerCapacityChange), default);
 
         var busy = await f.PreviewAsync(f.CapacityFamily, f.NewRequest(f.CapacityFamily, capacityArguments: f.TrialPlan() with
         {
@@ -107,14 +107,14 @@ public sealed partial class OperatorAdmissionTests
         }));
         Assert.Equal("capacity-trial-conflict", busy.Decision.Reason);
         var conflict = await Assert.ThrowsAsync<OperatorAdmissionException>(() => f.Capacity.ApplyAsync(
-            f.Scope, competing.Id, new(competing.ApprovalDigest), f.StepUp(), default));
+            f.Scope, competing.Id, new(competing.ApprovalDigest), f.StepUp(StepUpActions.RunnerCapacityChange), default));
         Assert.Equal("target-revision-changed", conflict.Code);
 
         var receipt = JsonSerializer.SerializeToElement(f.Capacity.Receipt(trial), OperatorAdmissionJournal.Json);
         var restore = new CapacityTrialConfirmation(receipt.GetProperty("restoreDigest").GetString()!);
         f.CapacityClients.SetRunnerCapacity(trial.Plan.Host, 14, null, null);
         var refusal = await Assert.ThrowsAsync<OperatorAdmissionException>(() =>
-            f.Capacity.RestoreAsync(f.Scope, trial.Id, restore, f.StepUp(), default));
+            f.Capacity.RestoreAsync(f.Scope, trial.Id, restore, f.StepUp(StepUpActions.RunnerCapacityChange), default));
         Assert.Equal("restore-target-revision-changed", refusal.Code);
         Assert.Equal(14, f.CapacityClients.Find(trial.Plan.Host)!.RunnerDesiredMaxParallelism);
 
@@ -122,7 +122,7 @@ public sealed partial class OperatorAdmissionTests
         var replacement = await f.CapacityPermitAsync(f.TrialPlan() with { Target = new(13, null) });
         Assert.Equal(14, replacement.Frozen!.Capacity!.Configured.MaxParallelism);
         var replacementTrial = await f.Capacity.ApplyAsync(f.Scope, replacement.Id, new(replacement.ApprovalDigest),
-            f.StepUp(), default);
+            f.StepUp(StepUpActions.RunnerCapacityChange), default);
         f.RecordCapacityClaim(replacementTrial, f.Scope.Project);
         Assert.Single(f.Capacity.Find(f.Scope, replacement.Id).Claims);
         Assert.Empty(f.Capacity.Find(f.Scope, trial.Id).Claims);

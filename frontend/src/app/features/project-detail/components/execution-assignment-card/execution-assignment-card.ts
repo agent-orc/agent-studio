@@ -1,3 +1,4 @@
+import { ProjectSettingsReads } from '../../../../services/project-settings-reads.service';
 import { hostStatusIndicatorTone } from '../../../remote-hosts/models/remote-host.model';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
@@ -84,6 +85,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   readonly probeTone = probeCheckTone;
 
   private readonly http = inject(HttpClient);
+  private readonly settings = inject(ProjectSettingsReads);
   private readonly tasks = inject(TaskService);
   private readonly auth = inject(AuthSessionState);
   private readonly placement = signal<SavedPlacement | null>(null);
@@ -204,11 +206,9 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   }
 
   private loadLocalSettings(): void {
-    this.http
-      .get<Record<string, ProjectExecutionSettings>>('/api/projects/settings')
+    this.settings.read<ProjectExecutionSettings>(this.projectName())
       .subscribe({
-        next: (settings) => {
-          const project = settings?.[this.projectName()];
+        next: (project) => {
           this.pickupMode.set(project?.pickupMode || 'manual');
           if (project?.pickupMode) this.tasks.recordProjectPickupMode(this.projectName(), project.pickupMode);
           this.localCodingAdmitted.set(project?.localCodingAdmitted ?? false);

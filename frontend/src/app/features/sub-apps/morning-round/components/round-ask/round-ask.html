@@ -1,6 +1,6 @@
 <section class="ask" aria-labelledby="round-ask-title" data-testid="morning-round-ask">
   <header class="ask__head">
-    <h2 id="round-ask-title">Ask {{ member().name }}</h2>
+    <h2 id="round-ask-title">Ask {{ team() ? 'the team' : member().name }}</h2>
     @if (asks().length) {
       <button type="button" class="btn btn--ghost" data-testid="morning-round-ask-chat" (click)="openChat()">Open in the chat</button>
     }
@@ -9,7 +9,7 @@
   @if (asks().length) {
     <ol class="ask__list">
       @for (ask of asks(); track ask.id) {
-        <li><app-round-ask-item [ask]="ask" [last]="lastOf(ask)" [context]="context()" (goOn)="goOn($event)" /></li>
+        <li><app-round-ask-item [ask]="ask" [open]="lastOf(ask) && mayGoOn()" [team]="team()" [context]="context()" (goOn)="goOn($event)" /></li>
       }
     </ol>
   }
@@ -22,14 +22,14 @@
       <textarea id="round-ask-text" rows="2" maxlength="4000" enterkeyhint="send" aria-describedby="round-ask-hint" data-testid="morning-round-ask-text"
                 [value]="draft()" (input)="write($event)" (keydown.enter)="onEnter($event)"></textarea>
       <div class="ask__send">
-        <p id="round-ask-hint" class="ask__hint">{{ member().name }} answers in the chat of {{ project().name }}.</p>
+        <p id="round-ask-hint" class="ask__hint">{{ hint() }}</p>
         <button type="submit" class="btn" data-testid="morning-round-ask-send" [disabled]="!canAsk()">Ask</button>
       </div>
     </form>
   } @else if (preview.status() === 'error') {
-    <p class="ask__hint" data-testid="morning-round-ask-unknown">Studio could not read whether {{ member().name }} can answer.
+    <p class="ask__hint" data-testid="morning-round-ask-unknown">Studio could not read whether {{ team() ? 'the team' : member().name }} can answer.
       <button type="button" class="btn" (click)="preview.reload()">Try again</button></p>
   } @else {
-    <p class="ask__hint" aria-busy="true">Checking whether {{ member().name }} can answer</p>
+    <p class="ask__hint" aria-busy="true">Checking whether {{ team() ? 'the team' : member().name }} can answer</p>
   }
 </section>

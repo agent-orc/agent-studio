@@ -25,7 +25,7 @@ public sealed partial class OperatorApprovalFlowTests
         var point = key.ExportParameters(false).Q;
         var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
             OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override"]), "127.0.0.1", "test");
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, CurrentCode());
         store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override"], 8), human, "127.0.0.1");
         var principal = store.AuthenticateOperatorSession(store.PollOperatorSignIn(start.PollHandle).Token)!;
         var item = new OperatorBatchItemRequest("alpha-done", TaskStates.Archive, "Duplicate without delivery", "alpha");
@@ -33,7 +33,7 @@ public sealed partial class OperatorApprovalFlowTests
         var service = scope.ServiceProvider.GetRequiredService<OperatorBatchService>();
         var batch = service.Submit(principal, new("cards.archive-override", [item], "owner-chat"));
         Assert.Null(Assert.Single(batch.Items).Refusal);
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorBatchDecide, CurrentCode());
         var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         var auditPath = store.ControlPlaneAudit.FilePath;
         var backupPath = auditPath + ".backup";
@@ -116,13 +116,13 @@ public sealed partial class OperatorApprovalFlowTests
         var point = key.ExportParameters(false).Q;
         var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
             OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override"]), "127.0.0.1", "test");
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, CurrentCode());
         store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override"], 8), human, "127.0.0.1");
         var principal = store.AuthenticateOperatorSession(store.PollOperatorSignIn(start.PollHandle).Token)!;
         var item = new OperatorBatchItemRequest("alpha-done", TaskStates.Archive, "Duplicate without delivery", "alpha");
         var batch = store.SubmitOperatorBatch(principal, new("cards.archive-override", [item], "owner-chat"),
             [new(0, item, "Completed card", "revision", null, null)]);
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorBatchDecide, CurrentCode());
         store.DecideOperatorBatch(batch.Id, new([0]), human);
 
         // A directory at the audit path forces an append failure on every platform.
@@ -164,12 +164,12 @@ public sealed partial class OperatorApprovalFlowTests
         var point = key.ExportParameters(false).Q;
         var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
             OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override", "cards.accept-override"]), "127.0.0.1", "test");
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, CurrentCode());
         store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override", "cards.accept-override"], 8), human, "127.0.0.1");
         var issued = store.PollOperatorSignIn(start.PollHandle);
         // AGT-4747: a batch waits at the level of its class's operation. The Owner raises the
         // archive override to second-factor here, so deciding the batch needs a step-up.
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.ConfirmationLevelChange, CurrentCode());
         store.SetOperatorConfirmationLevel(OperatorOperationIds.CardArchiveOverride,
             new SetOperatorConfirmationLevelRequest(OperatorConfirmationLevels.SecondFactor, null), human);
         using var agent = BearerClient(factory, issued.Token!);
@@ -326,7 +326,7 @@ public sealed partial class OperatorApprovalFlowTests
         var point = key.ExportParameters(false).Q;
         var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
             OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override"]), "127.0.0.1", "test");
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, CurrentCode());
         store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override"], 8), human, "127.0.0.1");
         var issued = store.PollOperatorSignIn(start.PollHandle);
         using var agent = BearerClient(factory, issued.Token!);
@@ -366,7 +366,7 @@ public sealed partial class OperatorApprovalFlowTests
         var point = key.ExportParameters(false).Q;
         var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
             OperatorDevicePublicKey.Base64Url(point.Y!)), "batch console", agentId, ["cards.archive-override"]), "127.0.0.1", "test");
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, CurrentCode());
         store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["cards.archive-override"], 8), human, "127.0.0.1");
         return store.AuthenticateOperatorSession(store.PollOperatorSignIn(start.PollHandle).Token)!;
     }

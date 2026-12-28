@@ -10,7 +10,7 @@ function isDay(value: unknown): boolean {
 describe('SUB_APPS', () => {
   it('gives every sub-app an id of its own', () => {
     const ids = SUB_APPS.map(app => app.id);
-    expect(ids).toContain('morning-round');
+    expect(ids).toEqual(expect.arrayContaining(['morning-round', 'look-and-voice']));
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -23,7 +23,7 @@ describe('SUB_APPS', () => {
       for (const path of app.icon) expect(path).toMatch(/^[Mm]/);
       expect(['experiment', 'adopted']).toContain(app.state);
       expect(isDay(app.since), 'since is a day').toBe(true);
-      for (const route of app.reads) expect(route, 'a GET, or a POST that only reads').toMatch(/^(?:GET \/api\/|POST \/api\/(?:operator\/attention\/detail|tasks\/reference-status|projects\/\{project\}\/morning-round\/runs\/plan|runner\/\{chat\}\/orchestrator-chat\/recipient)$)/);
+      for (const route of app.reads) expect(route, 'a GET, or a POST that only reads').toMatch(/^(?:GET \/api\/|POST \/api\/(?:operator\/attention\/detail|tasks\/reference-status|projects\/\{project\}\/morning-round\/runs\/plan|runner\/\{chat\}\/orchestrator-chat\/recipient|(?:projects\/\{project\}|workspaces\/\{workspaceId\})\/team\/(?:load|presentation\/versions))$)/);
       for (const route of app.actions) expect(route).toMatch(/^(POST|PUT|PATCH|DELETE) \/api\//);
       expect(typeof app.phone).toBe('boolean');
       expect(typeof await app.load()).toBe('function');

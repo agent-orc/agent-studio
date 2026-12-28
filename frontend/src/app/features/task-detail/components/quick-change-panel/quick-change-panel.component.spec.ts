@@ -70,37 +70,63 @@ describe('QuickChangePanelComponent', () => {
     expect(pictures[1].textContent).toContain('390 px');
 
     vi.advanceTimersByTime(5_000);
-    answer(change('refused'));
-    vi.advanceTimersByTime(20_000);
+    answer(change('check-red'));
+    vi.advanceTimersByTime(15_000);
     fixture.detectChanges();
     http.expectNone(URL);
-    expect(text('quick-change-time')).toBe('Started 2m 40s ago');
+    expect(text('quick-change-time')).toBe('Started 2m 35s ago');
   });
 
-  it('follows a passed check to Master, shows what it waits for and names Master without a link', () => {
-    const { element, text, answer } = render({ target: 'master', at: START, by: 'owner' });
+  it('follows a change of Studio itself to Master, shows what it waits for and shows no link', () => {
+    const { fixture, element, text, answer } = render({ target: 'master', at: START, by: 'owner' });
     answer(change('check-green', { target: 'master', reason: 'A deploy is running.' }));
     expect(text('quick-change-reason')).toBe('A deploy is running.');
     vi.advanceTimersByTime(5_000);
     const live = { atUtc: '2026-12-28T10:02:00Z', address: null };
     answer(change('live', { target: 'master', live }));
     expect(text('quick-change-state')).toMatch(/^Live in Master since 12\/2\d \d\d:02 [AP]M, tests are still running$/);
-    expect(element.querySelector('[data-testid="quick-change-beta"]')).toBeNull();
+    expect(element.querySelector('[data-testid="quick-change-link"]')).toBeNull();
     vi.advanceTimersByTime(5_000);
     answer(change('tested', { target: 'master', live }));
     expect(text('quick-change-state')).toBe('Live in Master, all tests passed');
+    // Studio itself has no Beta to wait for.
+    vi.advanceTimersByTime(20_000);
+    fixture.detectChanges();
+    http.expectNone(URL);
+  });
+
+  it('names Master for a change that went there and follows it until Beta has it too', () => {
+    const { fixture, element, text, answer } = render({ target: 'master', at: START, by: 'owner' });
+    answer(change('check-green', { target: 'master' }));
+    vi.advanceTimersByTime(5_000);
+    const live = { atUtc: '2026-12-28T10:02:00Z', address: 'https://www.example/' };
+    answer(change('live', { target: 'master', live }));
+    expect(text('quick-change-state')).toMatch(/^Live in Master since 12\/2\d \d\d:02 [AP]M, tests are still running$/);
+    const link = element.querySelector<HTMLAnchorElement>('[data-testid="quick-change-link"]');
+    expect([link?.href, link?.textContent]).toEqual(['https://www.example/', 'Open Master']);
+    vi.advanceTimersByTime(5_000);
+    answer(change('tested', { target: 'master', live, inBeta: null }));
+    expect(text('quick-change-state')).toBe('Live in Master, all tests passed');
+    expect(text('quick-change-in-beta')).toBeUndefined();
+
+    vi.advanceTimersByTime(5_000);
+    answer(change('tested', { target: 'master', live, inBeta: { atUtc: '2026-12-28T10:03:00Z' } }));
+    expect(text('quick-change-in-beta')).toMatch(/^In Beta since 12\/2\d \d\d:03 [AP]M$/);
+    vi.advanceTimersByTime(20_000);
+    fixture.detectChanges();
+    http.expectNone(URL);
   });
 
   it('follows a passed check to Beta and shows the switch, the finished tests and the link', () => {
     const { fixture, element, text, answer } = render();
     answer(change('check-green', { target: 'beta' }));
-    expect(element.querySelector('[data-testid="quick-change-beta"]')).toBeNull();
+    expect(element.querySelector('[data-testid="quick-change-link"]')).toBeNull();
 
     vi.advanceTimersByTime(5_000);
     const live = { atUtc: '2026-12-28T10:02:00Z', address: 'https://beta.example/' };
     answer(change('live', { target: 'beta', live }));
     expect(text('quick-change-state')).toMatch(/^Live in Beta since 12\/2\d \d\d:02 [AP]M, tests are still running$/);
-    const link = element.querySelector<HTMLAnchorElement>('[data-testid="quick-change-beta"]');
+    const link = element.querySelector<HTMLAnchorElement>('[data-testid="quick-change-link"]');
     expect(link?.href).toBe('https://beta.example/');
     expect(link?.textContent).toBe('Open Beta');
 
@@ -134,7 +160,7 @@ describe('QuickChangePanelComponent', () => {
     }));
     expect(text('quick-change-state')).toBe('Taken back: The build and test gate of this card is red.');
     expect(text('quick-change-reason')).toBeUndefined();
-    expect(element.querySelector('[data-testid="quick-change-beta"]')).not.toBeNull();
+    expect(element.querySelector('[data-testid="quick-change-link"]')).not.toBeNull();
     vi.advanceTimersByTime(20_000);
     http.expectNone(URL);
   });

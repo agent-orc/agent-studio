@@ -10,7 +10,7 @@
     <div class="opd__content">
       @if (run.active()) {
         <app-onboard-project-progress [steps]="run.steps()" (act)="runStepAction($event)" />
-        @if (run.teamNeedsVerification()) { <app-owner-step-up (verified)="run.placeTeam()" /> }
+        @if (run.teamStepUp(); as purpose) { <app-owner-step-up [purpose]="purpose" (verified)="run.placeTeam()" /> }
       } @else {
         @if (standaloneRegistry() && !registryWorkspaces().length) {
           <button type="button" class="btn" (click)="createWorkspace()">Create workspace</button>

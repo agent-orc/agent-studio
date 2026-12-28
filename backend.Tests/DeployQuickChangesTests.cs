@@ -21,6 +21,7 @@ public sealed class DeployQuickChangesTests : IDisposable
 {
     private const string Existing = "demo";
     private const string Note = "This application has no Beta. Declare one in the deploy settings.";
+    private const string Container = "Quick changes work only for applications with static files.";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-quick-changes-" + Guid.NewGuid().ToString("N"));
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 27, 9, 0, 0, TimeSpan.Zero));
@@ -51,29 +52,33 @@ public sealed class DeployQuickChangesTests : IDisposable
         Assert.Equal("K2", kept.GetProperty("deployClass").GetString());
     }
 
+    /// <summary>"Beta" speaks about the declared Beta, "Beta and Master" about the declared Master.</summary>
     [Theory]
-    [InlineData("static", null)]
-    [InlineData("container", "Quick changes work only for applications with static files.")]
-    public async Task The_note_follows_the_declared_Beta(string template, string? note)
+    [InlineData("static", "static", null, null)]
+    [InlineData("static", "container", null, Container)]
+    [InlineData("container", "static", Container, null)]
+    [InlineData("static", null, null, "This application has no Master. Declare one in the deploy settings.")]
+    [InlineData(null, "static", Note, null)]
+    public async Task The_note_follows_the_declared_Beta_and_Master(string? beta, string? master, string? betaNote, string? masterNote)
     {
         var declarations = Path.Combine(_root, "repo", "docs", "deployments", "environments");
         Directory.CreateDirectory(declarations);
-        await File.WriteAllTextAsync(Path.Combine(declarations, "stage.json"), JsonSerializer.Serialize(new
-        {
-            id = "stage", name = "Beta", kind = "stage", targetHostId = "stage-host", address = "https://beta.example",
-            template, destination = template == "static" ? "/srv/www/beta" : "8081",
-            healthUrl = "https://beta.example/health", approval = "person", secretRefs = Array.Empty<string>(),
-        }));
+        foreach (var (id, kind, template) in new[] { ("stage", "stage", beta), ("live", "production", master) })
+            if (template is not null)
+                await File.WriteAllTextAsync(Path.Combine(declarations, id + ".json"), JsonSerializer.Serialize(new
+                {
+                    id, name = id, kind, targetHostId = id + "-host", address = $"https://{id}.example",
+                    template, destination = template == "static" ? "/srv/www/" + id : "8081",
+                    healthUrl = $"https://{id}.example/health", approval = "person", secretRefs = Array.Empty<string>(),
+                }));
         await using var factory = Factory(Path.Combine(_root, "repo"));
         using var client = await OwnerClient(factory);
-        foreach (var value in new[] { "beta", "beta-and-master" })
+        foreach (var (value, note) in new[] { ("beta", betaNote), ("beta-and-master", masterNote), ("off", null) })
         {
             using var saved = await Put(client, new { deployClass = "K2", quickChanges = value });
             AssertQuick(await saved.Content.ReadFromJsonAsync<JsonElement>(), value, note);
             AssertQuick(await Read(client, Existing), value, note);
         }
-        (await Put(client, new { deployClass = "K2", quickChanges = "off" })).EnsureSuccessStatusCode();
-        AssertQuick(await Read(client, Existing), "off", null);
     }
 
     [Fact]

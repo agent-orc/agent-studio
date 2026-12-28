@@ -5,22 +5,22 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.Deploy;
 
 /// <summary>
-/// AGT-5567: puts a checked quick change live in Beta and takes it back. It
-/// uses the releases, runs and host jobs of every other deploy.
+/// AGT-5567, AGT-5571: puts a checked quick change live in Beta or Master and
+/// takes it back. It uses the releases, runs and host jobs of every other deploy.
 /// </summary>
 public sealed partial class DeployService
 {
     internal const string QuickActor = "quick-change";
 
-    /// <summary>The Beta is busy; the same request is right again once it is idle.</summary>
-    internal const string WaitForBeta = "beta-busy";
+    /// <summary>The target is busy; the same request is right again once it is idle.</summary>
+    internal const string WaitForTarget = "target-busy";
 
     /// <summary>How long a rollback that failed on the host waits before the next one.</summary>
     internal static readonly TimeSpan RetryTakeBackAfter = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Stores the built files as an artifact and queues their release for the
-    /// Beta. Repeating it after a stop of Studio returns the same release and
+    /// target of the change. Repeating it after a stop of Studio returns the same release and
     /// queues nothing twice. <paramref name="liveCommit"/> is read under the
     /// deploy lock, so no other deploy comes in between.
     /// </summary>
@@ -29,52 +29,61 @@ public sealed partial class DeployService
     {
         var change = _store.ReadQuickChanges(project).FirstOrDefault(item =>
             string.Equals(item.CardKey, cardKey, StringComparison.OrdinalIgnoreCase));
-        if (SwitchRefusal(project) is { } refusal) return DeployOutcome<Release>.Conflict(refusal);
+        // Without a record there is no artifact either, so its target does not matter then.
+        var target = change?.Target ?? QuickMarkTargets.Beta;
+        if (SwitchRefusal(project, target) is { } refusal) return DeployOutcome<Release>.Conflict(refusal);
         var artifact = _environments.RegisterQuickArtifact(project, change, commit, packagePath);
         if (artifact is null) return DeployOutcome<Release>.Conflict(QuickReleasePolicy.NotChecked);
         var baseCommit = change!.BaseCommit!;
         var repo = _git.ResolveRepoRootForProject(project);
-        var stage = Stage(_environments.DeclarationsAtCommit(project, commit));
-        if (repo is null || stage is null || QuickReleasePolicy.BetaRefusal(stage) is not null)
-            return DeployOutcome<Release>.Conflict("Studio could not read the Beta declaration of the quick commit.");
+        var declared = OfTarget(_environments.DeclarationsAtCommit(project, commit), target);
+        if (repo is null || declared is null || QuickReleasePolicy.EnvironmentRefusal(declared, target) is not null)
+            return DeployOutcome<Release>.Conflict(
+                $"Studio could not read the {QuickReleasePolicy.NameOf(target)} declaration of the quick commit.");
+        var kind = QuickReleasePolicy.EnvironmentKind(target);
         var definition = ReadDefinition(repo, commit)?.Definition?.Deployment;
         // Studio puts the version before back by itself, so nobody is asked after a failure.
-        stage = stage with { GuidedFailure = false };
+        declared = declared with { GuidedFailure = false };
 
         lock (_gate)
         {
             var snapshot = SyncLocked(project);
-            var environment = snapshot?.Environments.FirstOrDefault(item => item.Id == stage.Id);
-            if (snapshot is null || environment is null) return DeployOutcome<Release>.Conflict(QuickReleasePolicy.NoBeta);
+            var environment = snapshot?.Environments.FirstOrDefault(item => item.Id == declared.Id);
+            if (snapshot is null || environment is null) return DeployOutcome<Release>.Conflict(QuickReleasePolicy.Missing(target));
             var id = ReleaseSnapshot.Id(project, commit, [artifact]);
             if (snapshot.Runs.Any(item => item.ReleaseId == id)) return DeployOutcome<Release>.Ok(snapshot.ReleaseById[id]);
-            if (SwitchRefusal(project) is { } changed) return DeployOutcome<Release>.Conflict(changed);
-            if (BetaBusy(snapshot, environment.Id))
-                return DeployOutcome<Release>.Conflict("Wait until the active deployment in Beta has finished.", WaitForBeta);
+            if (SwitchRefusal(project, target) is { } changed) return DeployOutcome<Release>.Conflict(changed);
+            if (TargetBusy(snapshot, environment.Id))
+                return DeployOutcome<Release>.Conflict(Busy(target), WaitForTarget);
             var current = CurrentIn(project, snapshot, environment.Id);
             if (current is null || !string.Equals(current.CommitSha, baseCommit, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(liveCommit(), baseCommit, StringComparison.OrdinalIgnoreCase))
-                return DeployOutcome<Release>.Conflict(QuickReleasePolicy.BetaChanged);
+                return DeployOutcome<Release>.Conflict(QuickReleasePolicy.Changed(target));
             if (_benchRuns?.FindByProject(project) is { } benchmark
-                && !AgentStudio.Benchmarks.BenchPhasePolicy.AllowsDeploy(benchmark, id, stage.Kind, stage.Hosting?.Domains ?? []))
+                && !AgentStudio.Benchmarks.BenchPhasePolicy.AllowsDeploy(benchmark, id, declared.Kind, declared.Hosting?.Domains ?? []))
                 return DeployOutcome<Release>.Conflict("The benchmark phase does not permit this deployment yet.");
 
             var now = _clock.GetUtcNow().UtcDateTime;
             var release = new Release(id, project, ReleaseSnapshot.NextVersion(snapshot.Releases, now), commit, [artifact],
-                ReleaseSnapshot.ProcessVersion(definition, [stage]), ReleaseSnapshot.VariablesVersion(definition, [stage]),
+                ReleaseSnapshot.ProcessVersion(definition, [declared]), ReleaseSnapshot.VariablesVersion(definition, [declared]),
                 [change.CardKey], now, current.Channel)
             {
-                Quick = new(change.CardKey, baseCommit, current.Id, current.Quick?.OrderAtUtc ?? current.CreatedAtUtc),
+                Quick = new(change.CardKey, baseCommit, current.Id, current.Quick?.OrderAtUtc ?? current.CreatedAtUtc, target),
             };
-            // Only the Beta belongs to this release, so a job for another environment cannot be verified either.
-            var (record, created) = _store.AppendRelease(project, new(release, [stage])
+            // Only the target belongs to this release, so a job for another environment cannot be verified either.
+            var (record, _) = _store.AppendRelease(project, new(release, [declared])
             {
-                Lifecycle = [new(EnvironmentKinds.Staging, true, [], null)],
+                Lifecycle = [new(kind, true, [], null)],
                 Tenants = definition?.Tenants ?? [], Variables = definition?.Variables ?? [],
             });
             release = record.Release;
-            var (variables, secrets) = ResolveVariables(record, EnvironmentKinds.Staging, null);
-            var job = _environments.QueueDeployment(project, stage, artifact, QuickActor, rollback: false,
+            // Written before the job: a stop of Studio in between repeats the entry, but never hides who marked the card.
+            Persist(project, snapshot.Runs, [], [new(now, QuickActor, "release-created", release.Id, null, environment.Id,
+                $"Quick release {release.Version} of card {change.CardKey} for {QuickReleasePolicy.NameOf(target)}. "
+                + $"Commit: {commit} on {ShortSha(baseCommit)}. Marked by: {change.MarkedBy ?? "not recorded"}. "
+                + $"Check: short check {change.Check!.RunId}, not the full check.")]);
+            var (variables, secrets) = ResolveVariables(record, kind, null);
+            var job = _environments.QueueDeployment(project, declared, artifact, QuickActor, rollback: false,
                 releaseId: release.Id, variables: variables, secretVariableRefs: secrets);
             if (job is null) return DeployOutcome<Release>.Conflict("The deploy job could not be queued.");
             var responsible = Responsible(project, new DeployActor(QuickActor, false));
@@ -89,18 +98,19 @@ public sealed partial class DeployService
                 new(run.Id, run.DeployStep, now, $"Quick change {change.CardKey} queued for {environment.Name} as release {release.Version}."),
             };
             if (HostChange(record, environment.Id, job) is { } moved) log.Add(new(run.Id, run.DeployStep, now, moved));
-            var audit = new List<DeployAuditEntry>();
-            if (created)
-                audit.Add(new(now, QuickActor, "release-created", release.Id, null, null,
-                    $"Quick release {release.Version} for commit {ShortSha(commit)} on {ShortSha(baseCommit)} of card {change.CardKey}."));
-            audit.Add(new(now, QuickActor, "deployment-queued", release.Id, run.Id, environment.Id,
-                $"Release {release.Version} queued for {environment.Name}."));
-            Persist(project, [.. snapshot.Runs, run], log, audit);
+            var audit = new List<DeployAuditEntry>
+            {
+                new(now, QuickActor, "deployment-queued", release.Id, run.Id, environment.Id,
+                    $"Release {release.Version} queued for {environment.Name}."),
+            };
+            var runs = new List<DeploymentRecord>([.. snapshot.Runs, run]);
+            Supersede(project, snapshot, runs, run, DeployIntent.Deploy, release, new DeployActor(QuickActor, false), log, audit, now);
+            Persist(project, runs, log, audit);
             return DeployOutcome<Release>.Ok(release);
         }
     }
 
-    /// <summary>The release of a quick change and the run that switches the Beta to it; null before the switch.</summary>
+    /// <summary>The release of a quick change and the run that switches its target to it; null before the switch.</summary>
     internal (Release Release, Deployment Run, string Address)? QuickSwitch(string project, string cardKey, string commit)
     {
         lock (_gate)
@@ -115,7 +125,7 @@ public sealed partial class DeployService
 
     /// <summary>
     /// Queues the rollback from one of <paramref name="releases"/> to
-    /// <paramref name="previousReleaseId"/>. Without a value the Beta already
+    /// <paramref name="previousReleaseId"/>. Without a value the target already
     /// runs another release, so nothing is left to take back.
     /// </summary>
     internal DeployOutcome<Deployment?> TakeBackQuickReleases(string project, IReadOnlyCollection<string> releases,
@@ -127,15 +137,15 @@ public sealed partial class DeployService
             var environmentId = snapshot?.Runs.FirstOrDefault(item => releases.Contains(item.ReleaseId))?.EnvironmentId;
             var environment = snapshot?.Environments.FirstOrDefault(item => item.Id == environmentId);
             if (snapshot is null || environment is null) return DeployOutcome<Deployment?>.Ok(null);
-            if (BetaBusy(snapshot, environment.Id))
-                return DeployOutcome<Deployment?>.Conflict("Wait until the active deployment in Beta has finished.", WaitForBeta);
+            if (TargetBusy(snapshot, environment.Id))
+                return DeployOutcome<Deployment?>.Conflict($"Wait until the active deployment in {environment.Name} has finished.", WaitForTarget);
             if (CurrentIn(project, snapshot, environment.Id) is not { } current || !releases.Contains(current.Id))
                 return DeployOutcome<Deployment?>.Ok(null);
             var now = _clock.GetUtcNow().UtcDateTime;
             if (snapshot.Runs.LastOrDefault(item => item.EnvironmentId == environment.Id && item.Tenant is null) is
                 { Trigger: DeploymentTriggers.Rollback, RequestedBy: QuickActor, State: DeploymentStates.Failed or DeploymentStates.Cancelled } failed
                 && now - (failed.FinishedAtUtc ?? failed.CreatedAtUtc) < RetryTakeBackAfter)
-                return DeployOutcome<Deployment?>.Conflict("The last rollback failed. Studio tries again later.", WaitForBeta);
+                return DeployOutcome<Deployment?>.Conflict("The last rollback failed. Studio tries again later.", WaitForTarget);
             if (!snapshot.Records.TryGetValue(previousReleaseId, out var previous))
                 return DeployOutcome<Deployment?>.Conflict($"Release '{previousReleaseId}' no longer exists.");
             var started = Start(project, snapshot, previous, environment, DeployIntent.Rollback, false,
@@ -143,6 +153,21 @@ public sealed partial class DeployService
             if (started.Value is { } run)
                 _store.AppendAudit(project, [new(now, QuickActor, "quick-change-taken-back", current.Id, run.Id, environment.Id, reason)]);
             return new(started.Kind, started.Value, started.Error, started.Reason);
+        }
+    }
+
+    /// <summary>The release the Beta runs after a healthy deploy, and when that deploy finished; null without one (AGT-5571).</summary>
+    internal (Release Release, DateTime AtUtc)? HealthyBeta(string project)
+    {
+        lock (_gate)
+        {
+            if (SyncLocked(project) is not { } snapshot
+                || snapshot.Environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Staging) is not { } beta) return null;
+            // A person can skip a failed health check; such a run counts as deployed, but not as healthy.
+            return EnvironmentStatusProjection.LastSucceeded(snapshot.Deployments(project)
+                    .Where(item => item.EnvironmentId == beta.Id && item.Tenant is null)) is
+                    { InterventionDecision: not "skip", FinishedAtUtc: { } finished } run
+                && snapshot.ReleaseById.TryGetValue(run.ReleaseId, out var release) ? (release, finished) : null;
         }
     }
 
@@ -172,23 +197,27 @@ public sealed partial class DeployService
             : missing.Count == 0 ? null : MissingQuickChanges.Message(target, commit, missing);
     }
 
-    private string? SwitchRefusal(string project) => QuickReleasePolicy.SwitchRefusal(SettingsFor(project), Beta(project));
+    private string? SwitchRefusal(string project, string target)
+        => QuickReleasePolicy.SwitchRefusal(SettingsFor(project), Declared(project, target), target);
 
-    /// <summary>The declared Beta; null without one and while the declarations cannot be read.</summary>
-    private EnvironmentDeclaration? Beta(string project)
+    /// <summary>The declared environment of the target; null without one and while the declarations cannot be read.</summary>
+    private EnvironmentDeclaration? Declared(string project, string target)
     {
-        try { return Stage(_environments.DeclarationsWithoutGit(project)); }
+        try { return OfTarget(_environments.DeclarationsWithoutGit(project), target); }
         catch (JsonException exception)
         {
-            SilentCatch.Note(exception, "Quick change: the environment declarations are unreadable, so no Beta counts as declared");
+            SilentCatch.Note(exception, "Quick change: the environment declarations are unreadable, so no Beta or Master counts as declared");
             return null;
         }
     }
 
-    private static EnvironmentDeclaration? Stage(IReadOnlyList<EnvironmentDeclaration>? declarations)
-        => declarations?.FirstOrDefault(item => item.Kind == "stage");
+    private static EnvironmentDeclaration? OfTarget(IReadOnlyList<EnvironmentDeclaration>? declarations, string target)
+        => declarations?.FirstOrDefault(item => item.Kind == QuickReleasePolicy.DeclarationKind(target));
 
-    private static bool BetaBusy(Snapshot snapshot, string environmentId)
+    private static string Busy(string target)
+        => $"Wait until the active deployment in {QuickReleasePolicy.NameOf(target)} has finished.";
+
+    private static bool TargetBusy(Snapshot snapshot, string environmentId)
         => HostBusy(snapshot, environmentId) || snapshot.Runs.Any(item => item.EnvironmentId == environmentId
             && item.Tenant is null && item.State == DeploymentStates.WaitingForIntervention);
 

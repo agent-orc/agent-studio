@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5570, AGT-5573)
+# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5570, AGT-5571, AGT-5573)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -11,9 +11,13 @@ kind Production.
 Studio prepares the commit, builds it, opens it in a browser and shows the
 pictures on the card. With the target `beta` and a green short check the change
 then [goes live in Beta](#live-in-beta) without another question. A red result of
-the normal way takes it back. A change of Studio itself with the target `master`
-[goes live in Master](#live-in-master-of-agent-studio). In every other application a
-change with the target `master` ends after the short check for now.
+the normal way takes it back.
+
+With the target `master` the change goes [directly live in Master](#live-in-master).
+This is for urgent small corrections, for example a text on the website. The
+normal case stays Beta first. Both ways work only for applications with static files.
+Agent Studio itself has no Beta; a change of its interface goes live
+[another way](#live-in-master-of-agent-studio).
 
 At most [five quick changes are open](#five-open-changes) per project and target.
 A large deploy [contains every quick change that is live](#large-deploys-contain-the-live-changes).
@@ -121,9 +125,7 @@ Remove the mark to cancel a waiting change. It becomes `refused` with the reason
 "The quick mark was removed while the change was waiting." and never starts. A
 waiting card that is coded again or archived is refused as well.
 
-In an application other than Studio itself, a change with the target `master` does
-not go live yet, so it stays in `check-green` and keeps its place. Five of them stop
-further quick changes to its Master. Beta has its own five places.
+Beta and Master have their own five places each.
 
 ## States
 
@@ -136,15 +138,17 @@ A card has one record per project, in
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
-| `check-green` | The short check passed. The built files and pictures of its run are stored. With the target `master`, a `reason` names what the change waits for. |
+| `check-green` | The short check passed. The built files and pictures of its run are stored. In the Master of Agent Studio itself, a `reason` names what the change waits for. |
 | `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
 | `live` | The change is live at its target and its tests are still running. A `reason` on this state means that Studio is taking the change back for that reason. |
 | `tested` | The change is live at its target or part of a later version there, and all tests passed. |
 | `taken-back` | A red result took the change back. `reason` says why. |
 
 Besides the rule and the reasons under [Live in Beta](#live-in-beta) and
-[Live in Master](#live-in-master-of-agent-studio), these cases give `refused`: the
-change conflicts with the live version or is already live, another version went live while Studio prepared the
+[Live in Master](#live-in-master), and those for
+[Agent Studio itself](#live-in-master-of-agent-studio), these cases
+give `refused`: the change conflicts with the live
+version or is already live, another version went live while Studio prepared the
 commit, the setting was turned off, nothing is live any more, the delivery is
 already part of `develop` or contains work of other cards, or the card was coded
 again before Studio could prepare it.
@@ -152,7 +156,8 @@ again before Studio could prepare it.
 `GET /api/projects/{projectName}/deploy/quick-changes` returns the records, newest
 first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
 `deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason` and `states`, a
-list of `{ state, atUtc }`. `quickCommit` is null for a refused and a waiting change. An
+list of `{ state, atUtc }`. `markedBy` names who set the mark; it is null in records
+from before AGT-5571. `quickCommit` is null for a refused and a waiting change. An
 unknown project is 404.
 
 `GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
@@ -177,11 +182,14 @@ AGT-5567, and for a change that never went live, it is null.
 
 | Field of `live` | Value |
 |---|---|
-| `releaseId` | The quick release. Null in Master |
+| `releaseId` | The quick release. Null in the Master of Studio itself |
 | `atUtc` | When the healthy deploy finished, or when `studio-quick` reported the switch |
-| `previousReleaseId` | The release that was live before. Null in Master |
-| `address` | The address of the Beta. Null in Master |
-| `previousSiteSha256` | Master: the version the link pointed to before. Null when there was no link, and in Beta |
+| `previousReleaseId` | The release that was live before. Null in the Master of Studio itself |
+| `address` | The address of the target. Null in the Master of Studio itself |
+| `previousSiteSha256` | Only in the Master of Studio itself: the version the link pointed to before. Null when there was no link |
+
+A record with the target `master` also has `inBeta`, `{ releaseId, atUtc }`. It is
+null until a [healthy Staging release contains the card](#the-change-reaches-beta).
 
 After the first job for `studio-quick` a record also has `job`: `id`, `kind`
 (`switch` or `take-back`), `siteSha256`, `previousSiteSha256`, `expectedLiveCommit`,
@@ -285,7 +293,8 @@ prepare the commit, or Studio could not read the commit or store the files.
 
 ## Live in Beta
 
-This section is about the target `beta`. Every ten seconds Studio takes the records with the target `beta` one step
+This section is about every change except one for the Master of Agent Studio itself,
+which [goes another way](#live-in-master-of-agent-studio). Every ten seconds Studio takes the records one step
 further. Each step reads the stored releases, deployments and evidence again, so a
 restart continues where the last round stopped.
 
@@ -320,8 +329,11 @@ could not read or create, or a cancelled deploy.
 
 ### The quick release
 
-- It goes only to Staging. Every request to deploy it to Production is refused with
-  "A quick release goes only to Beta. Production needs a normal release."
+- It goes only to its target, which its field `quick.target` names. Every request to
+  deploy a release for Beta to Production is refused with "A quick release goes only
+  to Beta. Production needs a normal release.", and one for Master to another
+  environment with "This quick release goes only to Master. Every other environment
+  needs a normal release."
 - It goes live only through the quick change of its card. A person can redeploy it
   while it is live.
 - In the order of releases it counts as its base commit. The next normal release
@@ -336,7 +348,8 @@ change that is live at its target.
 
 - A change counts from the moment its deploy is queued, through `live` and
   `tested`. A change that is taken back, or that Studio is taking back, does not
-  count. In Beta, a change that a person rolled back does not count either.
+  count. A change that a person rolled back does not count either, except in the
+  Master of Studio itself.
 - A commit contains a change when the card is in its history: the commit of the
   delivery itself, or a new commit that names the card in its first line or that
   Studio recorded as the integration of the card.
@@ -389,11 +402,11 @@ Studio takes a `live` change back when one of these happens:
   Review and either the failure judges the delivery itself or the automatic rebase
   rounds are used up.
 - Studio stores the reason first and then queues the rollback to the release in
-  `live.previousReleaseId`. The state becomes `taken-back` when the Beta no longer
+  `live.previousReleaseId`. The state becomes `taken-back` when the target no longer
   runs the change. If the host fails the rollback, Studio tries again after ten
   minutes, and the state stays `live` until then.
 - Changes that were built on top go back in the same rollback, also when they are
-  already `tested`. The Beta ends on the release before the first of them.
+  already `tested`. The target ends on the release before the first of them.
 - When a normal release has replaced the change, nothing is rolled back. The
   record still becomes `taken-back`.
 
@@ -416,8 +429,64 @@ test suite does not count.
 | `tested` | Live in Beta, all tests passed |
 | `taken-back` | Taken back: <reason> |
 
-With the target `master` the text names Master. A change that went live in Beta has
-a link to the Beta.
+All states except `waiting` have a link to the Beta. For the target `master` the
+texts and the link name Master, and "In Beta since <time>" follows once
+`inBeta` is set. A change in the Master of Agent Studio has no link and no `inBeta`.
+
+## Live in Master
+
+The direct way needs the setting "Beta and Master" (`beta-and-master`) and a declared
+Master with static files. It uses the same steps as [Live in Beta](#live-in-beta):
+the quick commit is built on the version that is live in Master, so nothing
+unfinished comes along, and the version stays available for the way back.
+
+1. Mark the card with the target `master` before its coding run delivers. This needs
+   the right to deploy to Production.
+2. After the green short check Studio creates the quick release and queues the deploy
+   job for Master. The gate run, the release and the job have the same digest.
+3. After the healthy deploy the state becomes `live`. Review, integration and all
+   tests of the card go on.
+
+### What replaces the check and the approval
+
+For a quick release in Master the short check takes the place of the full check, and
+the stored setting of the Owner takes the place of the approval. No Stage run and no
+backup is needed. All other releases to Production keep the rules of their
+[deploy class](../concepts/deployment-first-class.md#project-deploy-classes-agt-5141).
+Class K3 is excluded.
+
+| Case | `reason` of `refused` |
+|---|---|
+| The setting is `beta` | Quick changes of this application may only go to Beta. |
+| The setting is `off` | Quick changes are off for this application. |
+| The project has the class K3 | This application needs an approval for every release. |
+| Automatic deployment is on hold | The Owner placed automatic deployment on hold. |
+| No Master is declared | This application has no Master. Declare one in the deploy settings. |
+| The Master is a container | Quick changes work only for applications with static files. |
+| Another version went live in Master | The Master changed during the check. Start the quick change again. |
+| The health check failed; the host restores the version before | The Master did not start with this change. Studio puts the version before back. |
+
+While another deploy to Master runs, Studio waits and then checks again. A person can
+redeploy the live quick release, or roll back to one, under the same conditions.
+
+### Back to the version before
+
+The [three cases of the Beta](#taken-back) take the change back in Master as well.
+The rollback starts at once: it waits for no approval, and neither a hold nor a
+changed setting stops it.
+
+### The change reaches Beta
+
+Nobody deploys the change to Beta separately. Its card is integrated into `develop`,
+so the next Staging release contains it. The record gets `inBeta` as soon as the Beta
+runs a healthy release that contains the card.
+
+### The audit
+
+The deploy audit has one entry `release-created` for the quick release. It names the
+card, the full commit, the person who set the mark, and the gate run of the short
+check with the words "not the full check". If Studio stops before the job is
+queued, the entry can appear twice.
 
 ## Live in Master of Agent Studio
 

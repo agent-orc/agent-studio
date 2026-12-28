@@ -280,7 +280,7 @@ test('Owner sees factor changes and verifies the current factor before replaceme
   await own.getByTestId('session-manager-toggle').click();
   await own.getByRole('button', { name: 'Add authenticator' }).click();
   const challenge = access.getByTestId('enrollment-step-up');
-  await expect(challenge).toBeVisible();
+  await expect(challenge.getByTestId('step-up-action')).toHaveText('You confirm: add an authenticator to your account.');
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await challenge.scrollIntoViewIfNeeded();
@@ -425,7 +425,8 @@ test('owner verifies a second factor before revoking another user session', asyn
     createdAt: created, lastUseAt: created, current: false,
   }]));
   await page.route('**/api/auth/step-up', route => {
-    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    expect(route.request().postDataJSON()).toEqual({ code: '123456', purpose: {
+      action: 'session.revoke', method: 'POST', path: '/api/auth/users/usr_product/sessions/revoke-others', query: '', body: '{}' } });
     stepUpCount++;
     return json(route, { verified: true });
   });
@@ -438,7 +439,7 @@ test('owner verifies a second factor before revoking another user session', asyn
   await panel.getByTestId('session-manager-toggle').click();
   await panel.getByRole('button', { name: 'Revoke all other sessions' }).click();
   const challenge = access.getByTestId('session-step-up');
-  await expect(challenge).toBeVisible();
+  await expect(challenge.getByTestId('step-up-action')).toHaveText('You confirm: revoke all other sessions of this user.');
   expect(revokeCount).toBe(0);
   mkdirSync(resultDir, { recursive: true });
   for (const theme of ['light', 'dark'] as const) {

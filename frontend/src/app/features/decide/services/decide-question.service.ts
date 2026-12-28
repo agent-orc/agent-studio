@@ -3,14 +3,15 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { PrepareWorkbenchDecisionRequest, WorkbenchDecisionResult } from '../../../models/project-docs.model';
 import { AuthSessionState } from '../../../services/auth.service';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
 import { ProjectDocsService } from '../../../services/project-docs.service';
 import { connectionLost } from '../../../services/server-connection.service';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { needsStepUp, refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
 import { approvalIdFromOccurrence, type OperatorApproval } from '../../access';
 import {
-  DecisionActionService, decisionErrorCode, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
+  DecisionActionService, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
 } from '../../operator-attention';
 import { decideEffect, type DecideEffect } from '../models/decide-effect';
 import type { DecideItem } from '../models/decide-item';
@@ -25,7 +26,8 @@ export type DecideOutcome =
   | { readonly kind: 'sent'; readonly result?: WorkbenchDecisionResult }
   /** The question changed since the person read it; nothing was sent or recorded. */
   | { readonly kind: 'changed' }
-  | { readonly kind: 'step-up' }
+  /** The answer needs a second factor given for exactly this request. */
+  | { readonly kind: 'step-up'; readonly target: StepUpTarget }
   | { readonly kind: 'failed'; readonly message: string };
 
 const DETAIL = '/api/operator/attention/detail';
@@ -99,9 +101,12 @@ export class DecideQuestionService {
       this.keys.delete(id);
       return result ? { kind: 'sent', result } : { kind: 'sent' };
     } catch (error: unknown) {
-      // The server answered, so the next attempt is a new request.
-      if (!connectionLost(error)) this.keys.delete(id);
-      if (stepUpErrorCode(error) === 'step-up-required' || decisionErrorCode(error) === 'step-up-required') return { kind: 'step-up' };
+      // The server answered, so the next attempt is a new request. A second factor admits only the unchanged one.
+      if (!connectionLost(error) && !needsStepUp(error)) this.keys.delete(id);
+      const label = question.options.find(option => option.id === reply.optionIds[0])?.label ?? reply.optionIds[0];
+      const target = refusedStepUp(error, question.kind === 'approval' ? STEP_UP_ACTIONS.operatorApprovalDecide : STEP_UP_ACTIONS.teamMemberChange,
+        `You confirm the answer “${label}” to “${question.title}”.`);
+      if (target) return { kind: 'step-up', target };
       return this.changed(question, error) ? { kind: 'changed' } : { kind: 'failed', message: failureText(error) };
     }
   }

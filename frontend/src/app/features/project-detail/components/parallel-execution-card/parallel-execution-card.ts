@@ -1,3 +1,4 @@
+import { ProjectSettingsReads } from '../../../../services/project-settings-reads.service';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
@@ -31,6 +32,7 @@ export class ParallelExecutionCardComponent implements OnInit {
   readonly projectName = input.required<string>();
 
   private readonly http = inject(HttpClient);
+  private readonly settings = inject(ProjectSettingsReads);
 
   readonly maxParallelism = signal<number>(1);
   readonly parallelOptions = [1, 2, 3, 4];
@@ -39,9 +41,8 @@ export class ParallelExecutionCardComponent implements OnInit {
   readonly executesLocally = computed(() => this.executionLocation() === 'local');
 
   ngOnInit(): void {
-    this.http.get<Record<string, ProjectSettingsLite>>('/api/projects/settings').subscribe({
-      next: (all) => {
-        const project = all?.[this.projectName()];
+    this.settings.read<ProjectSettingsLite>(this.projectName()).subscribe({
+      next: (project) => {
         const configured = project?.maxParallelism;
         if (typeof configured === 'number' && configured >= 1) this.maxParallelism.set(configured);
         // Unknown placement counts as local: hiding a setting that is still in

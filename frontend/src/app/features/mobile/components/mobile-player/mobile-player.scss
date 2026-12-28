@@ -1,0 +1,71 @@
+:host {
+  display: block;
+  flex: none;
+}
+
+.m-player {
+  position: relative;
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+  background: var(--studio-bg-surface);
+}
+
+// How far the chapter is, on the upper edge.
+.m-player > .m-meter {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  border-radius: 0;
+}
+
+.m-player__title {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--studio-mobile-body);
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--studio-fg-strong);
+  text-decoration: none;
+
+  // The link is one line high; its touch area is as high as the row.
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0 calc(var(--studio-mobile-tap) + var(--studio-spacing-4)) auto 0;
+    height: calc(var(--studio-mobile-tap) + var(--studio-spacing-3));
+  }
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.m-player__tools {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  justify-items: center;
+  align-items: center;
+}
+
+.m-player__tool {
+  min-width: 64px;
+  height: var(--studio-mobile-tap);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--studio-spacing-1);
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-size: var(--studio-mobile-small);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}

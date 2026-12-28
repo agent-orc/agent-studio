@@ -115,7 +115,8 @@
           </fieldset>
 
           <div class="tsi__factor">
-            <app-owner-step-up [disabled]="signIn.busy()" inputTestId="terminal-sign-in-factor" [acceptedText]="factorAcceptedText()" />
+            <app-owner-step-up [purpose]="purpose()" missingText="Choose an operator agent first. Your confirmation is given for exactly this sign-in."
+              [disabled]="signIn.busy()" inputTestId="terminal-sign-in-factor" [acceptedText]="factorAcceptedText()" />
             <p class="access-hint">Confirming asks for a fresh second factor. Verifying it is one step; the sign-in is only confirmed with Confirm sign-in.</p>
           </div>
 

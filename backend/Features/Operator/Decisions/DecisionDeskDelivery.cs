@@ -35,9 +35,11 @@ internal static class DecisionDeskDelivery
         => results.Value is { } files ? results with { Value = files.OrderBy(file => Path.GetExtension(file.Path).ToLowerInvariant() switch
         {
             ".html" or ".pdf" => 0,
-            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => 1,
-            _ => 2,
+            _ => IsPicture(file.Path) ? 1 : 2,
         }).ToArray() } : results;
+
+    public static bool IsPicture(string path)
+        => Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif";
 
     public static bool HasConcern(ReviewAttempt? attempt)
         => attempt is null || attempt.Aspects.Any(aspect =>

@@ -27,7 +27,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       providers: [
         WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
-        { provide: TaskService, useValue: { getRegistryWorkspaces: () => of(workspaces), getAllProjectSettings: () => of({}) } },
+        { provide: TaskService, useValue: { getRegistryWorkspaces: () => of(workspaces), getProjectSettings: () => of(undefined) } },
         { provide: CliCatalogStore, useValue: { ensure: () => of([]), modelsFor: () => [] } },
         { provide: NotificationService, useValue: { success: vi.fn() } },
         { provide: ProjectLookupService, useValue: { setWorkspaces: vi.fn(), allProjects: () => [project],
@@ -100,7 +100,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     const taskStub = {
       updateRegistryProject: vi.fn(() => of(updated)),
       getRegistryWorkspaces: vi.fn(() => of(workspaces)),
-      getAllProjectSettings: vi.fn(() => of({ Demo: { executionLocation: 'local' } })),
+      getProjectSettings: vi.fn(() => of({ executionLocation: 'local' })),
     };
 
     await TestBed.configureTestingModule({
@@ -154,7 +154,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     }] satisfies RegistryWorkspaceListItem[];
     const taskStub = {
       getRegistryWorkspaces: vi.fn(() => of(workspaces)),
-      getAllProjectSettings: vi.fn(() => of({ Demo: { executionLocation: 'agent-runner-01' } })),
+      getProjectSettings: vi.fn(() => of({ executionLocation: 'agent-runner-01' })),
     };
     await TestBed.configureTestingModule({
       imports: [ProjectBasicsCardComponent],
@@ -206,7 +206,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
           WORKSPACE_DIRECTORY_PROVIDER,
           provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
           { provide: TaskService, useValue: { updateRegistryProject: () => registry,
-            getRegistryWorkspaces: () => of(workspaces), getAllProjectSettings: () => of({}) } },
+            getRegistryWorkspaces: () => of(workspaces), getProjectSettings: () => of(undefined) } },
           { provide: CliCatalogStore, useValue: { ensure: () => of([]), modelsFor: () => [] } },
           { provide: NotificationService, useValue: { success, error } },
           { provide: ProjectLookupService, useValue: { setWorkspaces: vi.fn(), allProjects: () => [project],
@@ -220,7 +220,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       fixture.componentRef.setInput('topic', 'repository');
       fixture.detectChanges();
       const http = TestBed.inject(HttpTestingController);
-      http.expectOne('/api/projects/settings').flush({ Demo: { repositoryVisibility: 'public', integrationBranch: 'main' } });
+      http.expectOne('/api/projects/settings?project=Demo').flush({ Demo: { repositoryVisibility: 'public', integrationBranch: 'main' } });
       const card = fixture.componentInstance;
       const message = (id: string) => {
         fixture.detectChanges();

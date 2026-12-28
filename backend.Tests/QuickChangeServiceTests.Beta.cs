@@ -88,8 +88,9 @@ public sealed partial class QuickChangeServiceTests
             Store.SaveQuickChange(green with { State = state });
             Assert.Equal(QuickReleasePolicy.NotChecked, Create(green.QuickCommit!, site).Error);
         }
+        // The setting "Beta only" lets nothing go to Master, also not a checked change.
         Store.SaveQuickChange(green with { Target = QuickMarkTargets.Master });
-        Assert.Equal(QuickReleasePolicy.NotChecked, Create(green.QuickCommit!, site).Error);
+        Assert.Equal(QuickReleasePolicy.NotToMaster, Create(green.QuickCommit!, site).Error);
         Store.SaveQuickChange(green);
         // The normal way does not know the commit, also not with the built files.
         Assert.Null(Environments.RegisterIntegrationArtifact(Project, green.QuickCommit!, site, "gate"));
@@ -197,7 +198,7 @@ public sealed partial class QuickChangeServiceTests
         Live.Advance();
 
         Assert.Equal(before.Id, InBeta.Id);
-        Assert.Equal((QuickChangeStates.Refused, QuickChangeLiveService.DidNotStart), (Quick("QC-1").State, Quick("QC-1").Reason));
+        Assert.Equal((QuickChangeStates.Refused, QuickChangeLiveService.DidNotStart(QuickMarkTargets.Beta)), (Quick("QC-1").State, Quick("QC-1").Reason));
         Assert.Null(Quick("QC-1").Live);
     }
 

@@ -149,8 +149,12 @@ describe('TeamManageComponent', () => {
     select.value = '90-days';
     select.dispatchEvent(new Event('change'));
     fixture.componentRef.setInput('chosenDuration', '90-days');
-    fixture.componentRef.setInput('verifying', 'duration');
+    fixture.componentRef.setInput('verifying', { row: 'duration', target: { action: 'team-grants.duration', method: 'PUT',
+      url: '/api/workspaces/ws/team-members/grant-duration', body: { duration: '90-days' },
+      sentence: 'You confirm: set how long the team permission of Studio lasts: 90 days.' } });
     fixture.detectChanges();
+    expect(root.querySelector('[data-testid="step-up-action"]')?.textContent)
+      .toBe('You confirm: set how long the team permission of Studio lasts: 90 days.');
     fixture.debugElement.query(node => node.name === 'app-owner-step-up').triggerEventHandler('verified');
     expect(chosen).toEqual(['90-days', '90-days']);
     // A refused or abandoned choice shows the saved duration again.
@@ -194,10 +198,13 @@ describe('TeamManageComponent', () => {
     const { fixture, root, press, run } = render(true);
     expect(root.querySelector('app-owner-step-up')).toBeNull();
     press('manage-permission-row', 'Renew for 7 days');
-    fixture.componentRef.setInput('verifying', 'renew');
+    fixture.componentRef.setInput('verifying', { row: 'renew', target: { action: 'team-grants.renew', method: 'POST',
+      url: '/api/workspaces/ws/team-members/renew-grants', body: {}, sentence: 'You confirm: renew the team permission of Studio.' } });
     fixture.detectChanges();
     expect(root.querySelectorAll('app-owner-step-up')).toHaveLength(1);
     expect(root.querySelector('[data-testid="manage-permission-row"] app-owner-step-up')).not.toBeNull();
+    expect(root.querySelector('[data-testid="manage-permission-row"] [data-testid="step-up-action"]')?.textContent)
+      .toBe('You confirm: renew the team permission of Studio.');
     expect(run).toEqual(['renew']);
   });
 });

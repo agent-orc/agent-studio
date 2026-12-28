@@ -99,6 +99,8 @@ public sealed class WorkspaceRepositoryMaintenanceService
         "/.metadata/morning-rounds/",
         // AGT-5606: spoken sounds are deleted after about a week, and the budget changes with every sound.
         "/.metadata/speech/",
+        // AGT-5594: the episodes of the daily update are deleted after a week.
+        "/.metadata/daily-update/",
         "/.metadata/journal-visits/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,

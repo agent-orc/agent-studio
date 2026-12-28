@@ -24,6 +24,19 @@ the expansion, and unchanged reads can return 304. Restored snapshots use
 the same paging rules as the live board. Unknown or repeated lane names and
 invalid page counts return 400.
 
+## Small board
+
+Send `view=brief` for a page that shows no card faces (AGT-5641). The lanes,
+their windows, order and `laneTotals` are those of the default answer, so
+counts are the same. `laneReferences` is omitted, and a card keeps only its
+identity, lane, order, times, runner and run state. A card in Human review or
+Escalated also keeps `shortVersion`, `plainReason`, `parkedBlocker`,
+`integration`, `model`, `cliType` and `thinkingLevel`, which its row in
+Decisions reads. Project access applies as on the default answer. The view has
+its own ETag. It cannot be combined with `expand`, `card` or `full=true`; such
+a request, or an unknown `view`, returns 400. A standalone Task Server that
+does not know the view answers the default shape, which is a superset.
+
 ## Resolve delivery cards
 
 For any truncated lane, `laneReferences` contains its project-qualified card
@@ -45,7 +58,8 @@ The unversioned `GET /api/tasks/grouped` keeps its full-lane default. A caller
 that explicitly needs the complete versioned projection can pass
 `full=true`, which returns full arrays and omits the paging metadata. Studio
 uses this for filter matching and bulk archive selection when the initial
-window is incomplete. The board limits rendered cards even after loading the
+window is incomplete. A page that opens with a filter, such as the board of one
+project, asks for `full=true` in its first read, so it reads the board once. The board limits rendered cards even after loading the
 data needed to match a filter. `includeLegacyReviewLane=false` continues to
 leave the workspace-backed `review` alias empty. `includeFixtures` and
 `completedSummary` keep their existing workspace-backed meanings.

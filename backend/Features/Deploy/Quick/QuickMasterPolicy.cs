@@ -10,7 +10,6 @@ namespace AgentStudio.Deploy;
 public static class QuickMasterPolicy
 {
     public const string NoProgram = "Quick changes need the program studio-quick on the Studio host.";
-    public const string OnlyBeta = "Quick changes of this application may only go to Beta.";
     public const string DeployRunning = "A deploy is running.";
     public const string VersionUnknown = "Studio does not know which version is live in Master.";
     public const string BaseChanged = "Another version went live in Master during the check. Start the quick change again.";
@@ -54,7 +53,7 @@ public static class QuickMasterPolicy
     /// <param name="liveCommit">The commit of the interface; null when it is unknown.</param>
     public static Refusal? SwitchRefusal(DeploySettingsResponse settings, bool deployRunning, string? liveCommit, string? baseCommit)
         => settings.QuickChanges != QuickChangeModes.BetaAndMaster
-                ? new(settings.QuickChanges == QuickChangeModes.Off ? QuickReleasePolicy.Off : OnlyBeta, false)
+                ? new(settings.QuickChanges == QuickChangeModes.Off ? QuickReleasePolicy.Off : QuickReleasePolicy.NotToMaster, false)
             : settings.HoldAutomatic ? new(QuickReleasePolicy.OnHold, false)
             : deployRunning ? new(DeployRunning, false)
             : liveCommit is null ? new(VersionUnknown, false)

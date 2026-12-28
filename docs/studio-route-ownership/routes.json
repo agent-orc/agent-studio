@@ -9660,6 +9660,7 @@
         {
           "kind": "optional-subset",
           "keys": [
+            "position",
             "watchPath"
           ]
         }

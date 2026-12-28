@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { age } from '../../models/moment';
 import { forecastText, usageLabel, usageRows } from '../../models/usage';
-import { age } from '../../pages/now/models/now-text';
 import { MobileNowService } from '../../pages/now/services/mobile-now.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileSheetComponent } from '../../../../components/mobile-sheet/mobile-sheet';

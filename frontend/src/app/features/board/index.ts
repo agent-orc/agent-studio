@@ -6,6 +6,7 @@
 
 // state
 export { BoardFiltersService, type ActiveFilterPill } from './state/board-filters.service';
+export { BoardFeedService } from './state/board-feed.service';
 export { LaneCollapseService } from './state/lane-collapse.service';
 export { CreateTaskFormService } from './state/create-task-form.service';
 export { BoardMutationsService } from './state/board-mutations.service';

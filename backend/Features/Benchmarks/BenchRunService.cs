@@ -231,7 +231,7 @@ internal sealed class BenchRunService(BenchRunStore store, BenchKitReader kitRea
         }
         if (actor.User.Role == StudioRoles.Owner)
         {
-            security.ConsumeTeamMemberActivationStepUp(actor);
+            security.ConsumeOwnerStepUp(actor, StepUpActions.BenchRunStart, "Verify a second factor before starting a benchmark run.");
             return actor.User;
         }
         // Installation configuration names the Owner who sponsors operator-started

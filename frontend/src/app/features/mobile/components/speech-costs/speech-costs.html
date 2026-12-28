@@ -1,0 +1,10 @@
+<section class="m-provider" data-testid="mobile-speech-costs">
+  <span class="m-section">Daily update</span>
+  @if (budget(); as budget) {
+    <h3><span>Sound this month</span><span data-testid="mobile-speech-costs-amount">{{ budget.usedUsd | currency: 'USD' }} of {{ budget.monthlyLimitUsd | currency: 'USD' }}</span></h3>
+    <span class="m-meter" aria-hidden="true"><i [class.high]="reached()" [style.width.%]="percent()"></i></span>
+    <p>{{ reached() ? 'The limit is reached. New sound is made next month.' : 'Calculated from the list price. The limit also counts for the morning round.' }}</p>
+  } @else {
+    <p role="status">{{ state() === 'loading' ? 'The costs are loading.' : 'The costs could not be loaded.' }}</p>
+  }
+</section>

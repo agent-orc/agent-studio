@@ -12,7 +12,7 @@ public sealed class QuickMasterPolicyTests
     [Theory]
     [InlineData("beta-and-master", false, false, "BASE", null, false)]
     [InlineData("off", false, false, "base", QuickReleasePolicy.Off, false)]
-    [InlineData("beta", false, false, "base", QuickMasterPolicy.OnlyBeta, false)]
+    [InlineData("beta", false, false, "base", QuickReleasePolicy.NotToMaster, false)]
     [InlineData("beta-and-master", true, false, "base", QuickReleasePolicy.OnHold, false)]
     [InlineData("beta-and-master", false, true, "base", QuickMasterPolicy.DeployRunning, false)]
     [InlineData("beta-and-master", false, false, null, QuickMasterPolicy.VersionUnknown, false)]

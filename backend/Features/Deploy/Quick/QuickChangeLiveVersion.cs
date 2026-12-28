@@ -13,6 +13,9 @@ namespace AgentStudio.Deploy;
 public class QuickChangeLiveVersion(ProjectEnvironmentService environments, DeployStore store,
     InstanceDeployService instance)
 {
+    /// <summary>Whether the running Studio is built from the project, so that no deploy job switches its Master.</summary>
+    public bool IsStudio(string project) => instance.IsSource(project);
+
     /// <summary>Null when nothing is live at the target or Studio cannot say what is.</summary>
     public virtual string? Read(string project, string target)
     {
@@ -23,7 +26,7 @@ public class QuickChangeLiveVersion(ProjectEnvironmentService environments, Depl
         try
         {
             var view = environments.Read(project);
-            var kind = target == QuickMarkTargets.Master ? "production" : "stage";
+            var kind = QuickReleasePolicy.DeclarationKind(target);
             var environment = view?.Environments.FirstOrDefault(item => item.Declaration.Kind == kind)?.Declaration;
             if (environment is null) return null;
             // A confirmed stop ends what the last healthy job put live.

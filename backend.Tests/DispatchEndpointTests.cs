@@ -293,7 +293,7 @@ public sealed class DispatchEndpointTests : IDisposable
         var secret = security.BeginTotpEnrollment(owner);
         security.ConfirmTotpEnrollment(owner, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
         clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
+        owner = security.ConfirmStepUp(owner, StepUpActions.TeamMemberChange, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
         var activations = new TeamMemberActivationStore(null, new(), security, _ => workspace, clock);
         var activation = activations.Activate(workspace, "area-warden", new(), owner);
         clock.SetUtcNow(new DateTimeOffset(activation.ShadowUntil, TimeSpan.Zero).AddMinutes(1));
