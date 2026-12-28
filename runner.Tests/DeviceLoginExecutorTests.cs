@@ -751,7 +751,7 @@ public sealed class DeviceLoginExecutorTests
             }
             catch (IOException)
             {
-                Assert.True(process.HasExited); // The fake exited before the write.
+                // The fake closed its input before the write. Its exit can become visible later; the wait below covers it.
             }
             await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
 
