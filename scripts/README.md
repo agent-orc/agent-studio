@@ -330,6 +330,8 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`check-lane-strings.test.mjs`](../frontend/scripts/check-lane-strings.test.mjs)
 - [`check-segmented-controls.mjs`](../frontend/scripts/check-segmented-controls.mjs)
 - [`check-segmented-controls.test.mjs`](../frontend/scripts/check-segmented-controls.test.mjs)
+- [`check-start-tests.mjs`](../frontend/scripts/check-start-tests.mjs)
+- [`check-start-tests.test.mjs`](../frontend/scripts/check-start-tests.test.mjs)
 - [`check-status-chips.mjs`](../frontend/scripts/check-status-chips.mjs)
 - [`check-status-chips.test.mjs`](../frontend/scripts/check-status-chips.test.mjs)
 - [`check-style-tokens.mjs`](../frontend/scripts/check-style-tokens.mjs)

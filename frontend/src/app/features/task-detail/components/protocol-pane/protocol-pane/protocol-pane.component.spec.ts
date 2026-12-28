@@ -5,19 +5,20 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ProtocolPaneComponent } from './protocol-pane.component';
+import { ClaudeSessionPollService } from '../../../../polling/services/claude-session-poll.service';
+import { CliOutputPollService } from '../../../../polling/services/cli-output-poll.service';
+import { SessionEventsPollService } from '../../../../polling/services/session-events-poll.service';
+import { RunTimelinePollService } from '../../../../polling/services/run-timeline-poll.service';
+import { TaskPipelinePollService } from '../../../../polling/services/task-pipeline-poll.service';
+import { ScreenshotsPollService } from '../../../../polling/services/screenshots-poll.service';
+import { PlanPollService } from '../../../../polling/services/plan-poll.service';
+import { LayoutPanesService } from '../../../services/layout-panes.service';
 import { deriveComposeMode, outcomeIssueExplanation } from './protocol-pane-view-model';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('ProtocolPaneComponent (smoke)', () => {
   it('exposes only the simple Activity composer inputs and send output', () => {
@@ -51,10 +52,7 @@ describe('ProtocolPaneComponent (smoke)', () => {
     expect(simpleChatApiPresent).toBe(true);
   });
 
-  // TODO(11c): ProtocolPaneComponent injects ClaudeSessionPollService
-  // which currently has no providedIn:'root' — needs a stub provider
-  // in this spec. Skipped until a hand-tuned spec is added.
-  it.skip('compiles + instantiates without throwing', async () => {
+  it('compiles + instantiates without throwing', async () => {
     await TestBed.configureTestingModule({
       imports: [ProtocolPaneComponent],
       providers: [
@@ -62,18 +60,24 @@ describe('ProtocolPaneComponent (smoke)', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        LayoutPanesService,
+        ClaudeSessionPollService,
+        CliOutputPollService,
+        SessionEventsPollService,
+        RunTimelinePollService,
+        TaskPipelinePollService,
+        ScreenshotsPollService,
+        PlanPollService,
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProtocolPaneComponent);
-    fixture.componentRef.setInput('detail', undefined);
-
-    // Required inputs seeded with undefined — replace with realistic defaults if needed:
-    // detail
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] ProtocolPaneComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.componentRef.setInput('detail', {
+      info: { id: 'task-1', taskKey: 'demo::task-1', title: 'Demo task', state: '2-ready', watchPath: '/workspace', projectName: 'demo' },
+      promptMarkdown: 'Build the demo.', promptHistory: [], titleHistory: [], statusMarkdown: null,
+      contextUsage: null, log: [], summaryState: null, reviewEvidence: [],
+    });
+    fixture.componentRef.setInput('activeInspectorTab', 'activity');
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });
