@@ -396,9 +396,9 @@ public sealed partial class TaskIntegrationStatusService
 
             var status = WithServerCheckoutReplay(job, cached.Result, allowRefRefresh, deferRemoteBaseCheck);
             result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
-                ? memo is null || !ReferenceEquals(status, cached.Result)
+                ? WithFullCheck(job, cached, memo is null || !ReferenceEquals(status, cached.Result)
                     ? WithAcceptanceReason(job, status, verificationEvidence)
-                    : ProjectionStatus(job, cached, verificationEvidence)
+                    : ProjectionStatus(job, cached, verificationEvidence), verificationEvidence)
                 : status;
         }
 
@@ -827,14 +827,7 @@ public sealed partial class TaskIntegrationStatusService
     {
         try
         {
-            if (currentDeliverySha is { Length: >= 7 and < 40 } abbreviated)
-            {
-                var matches = classified.Repositories.SelectMany(repo => repo.Commits)
-                    .Select(commit => commit.Sha).Where(sha => ReviewSubjectStore.IsValidResultSha(sha)
-                        && sha.StartsWith(abbreviated, StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-                if (matches is [var full]) currentDeliverySha = full;
-            }
+            currentDeliverySha = DeliveryContainmentPolicy.FullDeliverySha(classified, currentDeliverySha);
             var ownRecord = IntegrationVerificationStore.Read(job.FolderPath);
             bool Published(string sha) => branchHistory?.Invoke(sha) == true && root is not null
                 && currentIntegrationSha is not null && VerificationGraph(root, currentIntegrationSha).IsPublication(sha);
@@ -862,23 +855,6 @@ public sealed partial class TaskIntegrationStatusService
             // index runs, including runs that later reach their deadline.
             GitAncestryGraph Graph() => VerificationGraph(root, currentIntegrationSha);
             bool ContainsInTree(string ancestor, string tree) => Graph().IsAncestor(ancestor, tree);
-            bool TreeContainsDelivery(string tree)
-            {
-                if (ContainsInTree(currentDeliverySha!, tree)
-                    || classified.PublishedResultShas.Any(sha => ContainsInTree(sha, tree))) return true;
-                // Use the commit memberships that produced the card's integrated
-                // and superseded detail. The review result can be a later fence
-                // snapshot while its effective delivery commits are in a merge.
-                var current = classified.Repositories.SelectMany(repository => repository.Commits)
-                    .Where(commit => commit.IntegrationRule is not
-                        (CommitIntegrationRules.Superseded or CommitIntegrationRules.LifecycleMarker))
-                    .ToArray();
-                return current.Length > 0 && current.All(commit =>
-                    ReviewSubjectStore.IsValidResultSha(commit.Sha)
-                    && (commit.OnIntegrationBranch && ContainsInTree(commit.Sha, tree)
-                        || ReviewSubjectStore.IsValidResultSha(commit.SupersededBySha)
-                            && ContainsInTree(commit.SupersededBySha!, tree)));
-            }
 
             // A managed metadata commit can inherit a receipt from its parent.
             // Walk back only from this delivery, stopping at the first product change.
@@ -894,7 +870,7 @@ public sealed partial class TaskIntegrationStatusService
             bool Covers(string tree)
             {
                 if (!ReviewSubjectStore.IsValidResultSha(tree) || !Published(tree)) return false;
-                if (TreeContainsDelivery(tree)) return true;
+                if (DeliveryContainmentPolicy.TreeContainsDelivery(classified, currentDeliverySha!, ContainsInTree, tree)) return true;
                 if (!Graph().IsPublication(currentDeliverySha!) || !ContainsInTree(tree, currentDeliverySha!))
                     return false;
                 var inherited = IntegrationPublicationGatePolicy.InheritedReceipt(currentDeliverySha!, tree, NeutralParent);

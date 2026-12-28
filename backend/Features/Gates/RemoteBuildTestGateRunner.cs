@@ -17,6 +17,10 @@ public sealed record RemoteGateInvocation(
     int TimeoutSeconds,
     int OverallTimeoutSeconds)
 {
+    /// <summary>A run kind that older workers do not know has its own version, so they refuse it.</summary>
+    internal static int VersionOf(BuildTestGateRequest? request)
+        => request?.IsQuickCheck == true ? QuickCheckRuns.InvocationVersion : 1;
+
     public string? CachePath { get; init; }
     /// <summary>A host-verified cache already contains the exact subject; no bundle was sent.</summary>
     public bool SourceFromCache { get; init; }

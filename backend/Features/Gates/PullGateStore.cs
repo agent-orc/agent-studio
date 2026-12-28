@@ -15,11 +15,14 @@ public sealed record PullGateClaim(string RunId, string Lease, DateTimeOffset Ex
 internal sealed record PullGateJob(string RunId, string BundleSha256, string State,
     string? HostId, string? Lease, DateTimeOffset ExpiresAt, string? Progress,
     DateTimeOffset? EnqueuedAt = null, bool IntegrationPriority = false, DateTimeOffset? ClaimedAtUtc = null,
-    RuntimeReaderIdentity? RuntimeReader = null, bool StackedIntegration = false)
+    RuntimeReaderIdentity? RuntimeReader = null, bool StackedIntegration = false, bool QuickCheck = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool UsesReservedIntegrationSlot => IntegrationPriority && !StackedIntegration;
 }
+
+/// <summary>AGT-5566: how far a run on the pull way came.</summary>
+internal enum PullGateRunState { Unknown, Queued, Running, HostSilent, Completed, Withdrawn }
 
 /// <summary>Durable bundle and result authority. Every mutation is serialized and lease fenced.</summary>
 public sealed class PullGateStore
@@ -35,6 +38,7 @@ public sealed class PullGateStore
     private readonly Dictionary<string, PullGateJob> _jobs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PullGateHost> _hosts = new(StringComparer.Ordinal);
     private readonly HashSet<string> _restartFences = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _quickCheckHosts = new(StringComparer.Ordinal);
 
     public PullGateStore(string root, TimeProvider clock, IConfiguration? configuration = null,
         GateCapacitySettings? capacity = null)
@@ -202,7 +206,8 @@ public sealed class PullGateStore
         }
     }
 
-    public PullGateHost Register(string id, string name, RuntimeReaderIdentity? runtimeReader = null)
+    public PullGateHost Register(string id, string name, RuntimeReaderIdentity? runtimeReader = null,
+        IReadOnlyList<string>? runKinds = null)
     {
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Gate host identity is invalid.");
@@ -223,6 +228,7 @@ public sealed class PullGateStore
                 RuntimeReader = GateReader(id, runtimeReader),
             };
             _hosts[id] = host;
+            if (runKinds?.Contains(QuickCheckRuns.Kind) == true) _quickCheckHosts[id] = Now;
             return host;
         }
     }
@@ -239,7 +245,7 @@ public sealed class PullGateStore
         {
             var job = new PullGateJob(invocation.RunId, invocation.BundleSha256, "queued",
                 null, null, default, null, Now, invocation.Request.IntegrationPriority,
-                StackedIntegration: invocation.Request.StackedIntegration);
+                StackedIntegration: invocation.Request.StackedIntegration, QuickCheck: invocation.Request.IsQuickCheck);
             Save(job);
             return job.RunId;
         }
@@ -262,9 +268,11 @@ public sealed class PullGateStore
     /// claiming process sends, never the latest registration of the
     /// principal: a draining process and its replacement share a principal,
     /// and the claim must stay attributed to the release that runs it.
-    /// Without a sent identity the claim's reader stays unknown.
+    /// Without a sent identity the claim's reader stays unknown. A short check
+    /// (AGT-5566) goes only to a process that names the kind.
     /// </summary>
-    public PullGateClaim? Claim(string hostId, RuntimeReaderIdentity? runtimeReader = null)
+    public PullGateClaim? Claim(string hostId, RuntimeReaderIdentity? runtimeReader = null,
+        IReadOnlyList<string>? runKinds = null)
     {
         lock (_gate)
         {
@@ -279,10 +287,12 @@ public sealed class PullGateStore
             var regular = active.Count(job => !job.UsesReservedIntegrationSlot);
             var integration = active.Length - regular;
             var job = _jobs.Values
-                .Where(item => (item.State == "queued" || item.State == "claimed" && item.ExpiresAt <= Now)
+                .Where(item => (item.State == "queued" || item.State == "claimed" && item.ExpiresAt <= Now
+                        && AgentStudio.Runner.MonolithTransitionAdapter.MayReclaimExpiredGate(item.QuickCheck))
+                    && (!item.QuickCheck || runKinds?.Contains(QuickCheckRuns.Kind) == true)
                     && AgentStudio.Runner.MonolithTransitionAdapter.MayClaimMergeCheck(
                         item.UsesReservedIntegrationSlot, regular, integration, host.Slots))
-                .OrderBy(item => AgentStudio.Runner.MonolithTransitionAdapter.MergeCheckQueuePriority(item.IntegrationPriority))
+                .OrderBy(item => AgentStudio.Runner.MonolithTransitionAdapter.MergeCheckQueuePriority(item.IntegrationPriority, item.QuickCheck))
                 .ThenBy(item => item.EnqueuedAt).ThenBy(item => item.RunId).FirstOrDefault();
             if (job is null) return null;
             var staleArtifacts = Path.Combine(Folder(job.RunId), "artifacts");
@@ -472,6 +482,48 @@ public sealed class PullGateStore
     public string? Progress(string runId)
     {
         lock (_gate) return _jobs.GetValueOrDefault(runId)?.Progress;
+    }
+
+    internal PullGateRunState RunState(string runId)
+    {
+        lock (_gate)
+            return _jobs.GetValueOrDefault(runId) switch
+            {
+                null => PullGateRunState.Unknown,
+                { State: "queued" } => PullGateRunState.Queued,
+                { State: "completed" } => PullGateRunState.Completed,
+                { State: "claimed" } job => job.ExpiresAt > Now ? PullGateRunState.Running : PullGateRunState.HostSilent,
+                _ => PullGateRunState.Withdrawn,
+            };
+    }
+
+    /// <summary>Takes a run back that no host has claimed yet; false when a host was faster.</summary>
+    internal bool TryWithdraw(string runId)
+    {
+        lock (_gate)
+        {
+            if (RunState(runId) != PullGateRunState.Queued) return false;
+            Abandon(runId);
+            return true;
+        }
+    }
+
+    /// <summary>Whether hosts answer, but none of them knows the run kind of the short check.</summary>
+    internal bool OnlyOldHosts()
+    {
+        lock (_gate)
+        {
+            var healthy = _hosts.Values.Where(host => Now - host.LastHeartbeat < HealthyTime).ToArray();
+            return healthy.Length > 0 && healthy.All(host => !_quickCheckHosts.TryGetValue(host.Id, out var named)
+                || Now - named >= HealthyTime);
+        }
+    }
+
+    /// <summary>Hands the folder with the uploaded files of a completed run to <paramref name="read"/>.</summary>
+    internal void ReadArtifacts(string runId, Action<string> read)
+    {
+        if (RunState(runId) != PullGateRunState.Completed) throw new InvalidOperationException("The gate run is not completed.");
+        read(Path.Combine(Folder(runId), "artifacts"));
     }
 
     public void Abandon(string runId)
