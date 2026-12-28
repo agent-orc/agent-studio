@@ -595,6 +595,12 @@ saves at once.
 - `RoundBoardService` reads the round, `/board`, `/settings` and `/runs`. A route that answers
   404 or 403 leaves its part out: without a board the tiles show the live figures, without
   `/runs` there is no "Run again". An unfinished run is read again every five seconds.
+- The board places the players (AGT-5629): `<app-round-player>` in its head and one
+  `<app-member-player>` in each tile, both restyled through `::ng-deep` because the player has one
+  layout. Who speaks stands below the tiles for the round, and in the tile for one member. The
+  tile takes its progress and "Heard" from `RoundPlayerService`; "Heard" lasts while the page is
+  open, and a member passed with "Next" counts as heard. Only the head shows the notice of the
+  player. During a run the players leave the page, and read the spoken round again after it.
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
@@ -665,8 +671,9 @@ saves at once.
 `features/round-player/` speaks the texts of the morning round. A page places
 `<app-round-player [project] [names]>` for the whole round or
 `<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
-project name, `names` maps an instance id to a name. The report page of a
-member in the morning round places the member player (AGT-5619).
+project name, `names` maps an instance id to a name. The board of the
+morning round places both (AGT-5629). The report page of a member in the
+morning round places the member player (AGT-5619).
 
 - `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
   per project, however many players show it, and again every ten seconds while its
