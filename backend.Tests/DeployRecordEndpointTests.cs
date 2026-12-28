@@ -47,6 +47,28 @@ public sealed class DeployRecordEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Server_only_deploy_keeps_its_kind_and_the_unchanged_versions_in_history()
+    {
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        // The shape that studio-deploy --server-only sends.
+        var report = new
+        {
+            id = "server-only", startedAtUtc = Open.StartedAtUtc, endedAtUtc = Open.StartedAtUtc.AddMinutes(10),
+            fromCommit = new string('a', 40), toCommit = Open.ToCommit, outcome = "succeeded", kind = "server-only",
+            unchangedVersions = new Dictionary<string, string> { ["frontend"] = new('a', 40), ["review-host"] = "unknown" },
+        };
+        using var saved = await client.PostAsJsonAsync(Route, report);
+        saved.EnsureSuccessStatusCode();
+        using var unknown = await client.PostAsJsonAsync(Route, Open with { Id = "other", Kind = "engine-only" });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal((DeployKinds.ServerOnly, report.fromCommit, report.toCommit), (row.Kind, row.FromCommit, row.ToCommit));
+        Assert.Equal(report.unchangedVersions, row.UnchangedVersions);
+    }
+
+    [Fact]
     public async Task Only_workspace_operator_token_can_report_and_its_other_installation_writes_stay_forbidden()
     {
         await using var host = Factory(networked: true);
