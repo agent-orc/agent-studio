@@ -1058,6 +1058,11 @@ for 15 minutes at a time while it waits, and opens it at every exit. It closes
 admission again for at most five minutes of waiting before a way back that a
 failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
 
+`GET /api/operations/studio-version` shows the hold, the refused commits, the
+next version of Studio and whether it may be switched now. The installation
+Owner changes them with `PUT .../hold`, `PUT` and `DELETE .../refused/{commit}`
+and `POST .../start`. See [Hold, refuse and start a new version](studio-versions.md).
+
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;
 the Owner approves the exact request in Studio after step-up. Repeating it with

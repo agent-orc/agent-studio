@@ -638,9 +638,12 @@ account role and does not use human sign-in.
 - API tokens (AGT-3186) are service accounts with one `api.` token, created
   under `/api/auth/api-tokens` with Operator agent (`operator`) or Viewer
   bindings for the requested projects. Disabling the creating user disables use
-  of the token. Deployment history has one reporting exception. An operator
+  of the token. The deploy service has two exceptions. An operator
   token with the workspace grant (`*`) may submit attempts and historical
-  imports to the [deploy record routes](../deploy-records.md). All other
+  imports to the [deploy record routes](../deploy-records.md), and may
+  ask about a [new version of Studio](../studio-versions.md#routes) and turn on
+  its hold. Only the
+  installation Owner can turn it off, or refuse or start a version. All other
   installation-wide writes retain the API-token restriction.
 - The `operator-agent` role (Dossier operator-agent-level, OP-1, decision
   OA-D4 B) holds exactly the operator surface: `workspace.read`,
@@ -655,7 +658,7 @@ account role and does not use human sign-in.
   `workspace.administer`, and no `project.settings.write`. Only service
   accounts take it. A principal whose strongest granting role is
   `operator-agent` can use its workspace binding for installation-wide reads
-  and, with the operator API token described above, deploy history reporting. Its card writes resolve the
+  and, with the operator API token described above, deploy history reporting and the hold. Its card writes resolve the
   card's project even through a workspace binding, so they are
   project-addressed and not refused as installation-wide. It does not hold
   operator authority: the operator decider of a decision card stays with Admin

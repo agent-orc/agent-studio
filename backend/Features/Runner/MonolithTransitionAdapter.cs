@@ -298,6 +298,9 @@ public static class MonolithTransitionAdapter
     /// <summary>AGT-5281: a Ready card of a paused Outcome is held; running cards finish.</summary>
     public static GoalPickupDecision GoalPickup(GoalPickupFacts facts) => GoalPausePickupPolicy.Decide(facts);
 
+    /// <summary>AGT-5537: whether a prepared version of Studio may be switched now.</summary>
+    public static StudioVersionStartDecision StudioVersionStart(StudioVersionStartFacts facts) => StudioVersionStartPolicy.Decide(facts);
+
     /// <summary>AGT-5481: a Codex card starts only on a host with a free, valid Codex sign-in.</summary>
     public static CodexSignInDecision CodexSignIn(CodexSignInFacts facts) => CodexSignInAdmissionPolicy.Decide(facts);
 

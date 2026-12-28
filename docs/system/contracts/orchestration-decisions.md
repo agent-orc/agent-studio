@@ -125,7 +125,9 @@ acceptance-rail, brief-check-routing and green-deploy-release rules live here (`
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
 `IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`, see
 [Brief check before Ready](brief-check.md), `GreenDeployReleasePolicy`, see
-[Pending releases](../domains/tasks.md#pending-releases-agt-5389)). `AiOperatorDecisionPolicy`
+[Pending releases](../domains/tasks.md#pending-releases-agt-5389)). `StudioVersionStartPolicy`
+decides whether a prepared version of Studio itself may be switched, see
+[When a version may start](../../operations/studio-versions.md#when-a-version-may-start). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
