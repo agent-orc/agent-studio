@@ -187,6 +187,8 @@ services:
       - ${STUDIO_DATA_DIR}/frontend-config:/config
       # Web bundles of earlier releases for open tabs, staged by the networked deploy.
       - ${STUDIO_DATA_DIR}/web-assets/${STUDIO_WEB_ASSET_PATH:-files}:/srv/retained:ro
+      # Quick interface changes: one folder per version and the link "current".
+      - ${STUDIO_DATA_DIR}/web-live:/srv/live:ro
     depends_on:
       api: {condition: service_healthy}
     networks:

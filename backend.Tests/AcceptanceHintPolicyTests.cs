@@ -13,6 +13,7 @@ namespace AgentStudio.Tests;
 /// <c>studio-op</c>. <c>tools/studio-op/test/accept-policy.test.mjs</c> runs the
 /// same fixture file, so the two cannot drift apart unseen.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class AcceptanceHintPolicyTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)

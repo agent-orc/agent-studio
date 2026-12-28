@@ -84,6 +84,7 @@ public class OrchestratorPromptUserPreferencesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void BootPrompt_RendersUserPreferencesAndToolInventory()
     {
         var (store, scanner, config) = BuildEnv();
@@ -113,6 +114,7 @@ public class OrchestratorPromptUserPreferencesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void BootPrompt_FallsBackToHardcodedDefaultsWhenIdentityHasNone()
     {
         var (_, scanner, config) = BuildEnv();
@@ -134,6 +136,7 @@ public class OrchestratorPromptUserPreferencesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void BootPrompt_AnnotatesSelfModificationProjects()
     {
         var (_, scanner, config) = BuildEnv();
@@ -161,6 +164,7 @@ public class OrchestratorPromptUserPreferencesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void PerTurnUserPreferences_ResolvesPerClientDefaults()
     {
         var (store, _, _) = BuildEnv();
@@ -181,6 +185,7 @@ public class OrchestratorPromptUserPreferencesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void PerTurnUserPreferences_FallsBackToBootDefaultsWhenClientHasNone()
     {
         var (store, _, _) = BuildEnv();
@@ -197,6 +202,7 @@ public class OrchestratorPromptUserPreferencesTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void PerTurnUserPreferences_NullClientId_StillRendersBlock()
     {
         var (store, _, _) = BuildEnv();

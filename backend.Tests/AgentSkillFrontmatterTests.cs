@@ -28,6 +28,7 @@ namespace AgentStudio.Tests;
 /// <c>docs/system/cli/skills/</c> family.
 /// </para>
 /// </summary>
+[Trait("Category", "Guard")]
 public class AgentSkillFrontmatterTests
 {
     private static string FindRepoRoot([CallerFilePath] string sourceFile = "")

@@ -9,16 +9,9 @@ import type { highlightBlock } from '../../beautiful-results/highlight-lazy';
 import type { RunFileChange } from '../../../../../features/run-timeline';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('RunGitViewerComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
@@ -32,11 +25,7 @@ describe('RunGitViewerComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(RunGitViewerComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] RunGitViewerComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });

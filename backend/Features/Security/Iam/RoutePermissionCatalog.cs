@@ -340,7 +340,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/release-pages/{}/changelog", "/api/projects/{}/deploy/changelog",
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
-            "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings");
+            "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
+            "/api/projects/{}/deploy/quick-changes");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release");
         // Release notes are product copy, written like project documentation.
@@ -578,6 +579,8 @@ public static class RoutePermissionCatalog
             "park", "unpark",
             // AGT-5029: the operator mark "run alone in this project".
             "exclusive",
+            // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
+            "quick",
             // AGT-5422: the loss a card should reduce and its target.
             "improvement");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",

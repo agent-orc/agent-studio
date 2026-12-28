@@ -21,6 +21,7 @@ namespace AgentStudio.Tests.Architecture;
 ///   start/stop/watchdog scripts match the process name).</item>
 /// </list>
 /// </summary>
+[Trait("Category", "Guard")]
 public class FeatureFolderBoundaryTests
 {
     /// <summary>Technical-role folder names forbidden below Features/ (any depth).</summary>

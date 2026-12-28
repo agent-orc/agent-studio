@@ -12,6 +12,7 @@ namespace AgentStudio.Tests;
 /// the image set only <c>safe.directory</c>, and on 1 November 2026 every
 /// direct merge failed with "Committer identity unknown".
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed partial class ServerImageGitIdentityTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "image-git-identity-" + Guid.NewGuid().ToString("N"));

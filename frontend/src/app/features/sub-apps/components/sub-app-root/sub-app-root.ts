@@ -7,6 +7,7 @@ import type { MenuItem } from '@studio/ui/components/menu/menu.types';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { SubAppBar } from '../../services/sub-app-bar';
+import { SubAppLeaveGuard } from '../../services/sub-app-leave-guard';
 import { SubAppRouteService } from '../../services/sub-app-route.service';
 import type { SubAppManifest } from '../../sub-app.registry';
 
@@ -18,12 +19,13 @@ function day(value: string): string {
  * The frame every sub-app gets: its name, the Experiment label and the
  * "Studio" control that leads back and holds "Open at start on this device".
  * The page of the sub-app loads lazily below it and may add its subject and
- * its navigation to the bar (`SubAppBar`).
+ * its navigation to the bar (`SubAppBar`), and say what leaving would lose
+ * (`SubAppLeaveGuard`).
  */
 @Component({
   selector: 'app-sub-app-root',
   imports: [NgComponentOutlet, NgTemplateOutlet, EmptyStateComponent, LoadingSurfaceComponent, MenuComponent, StatusIndicatorComponent, StudioIconComponent],
-  providers: [SubAppBar],
+  providers: [SubAppBar, SubAppLeaveGuard],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './sub-app-root.html',
   styleUrl: './sub-app-root.scss',
@@ -31,6 +33,7 @@ function day(value: string): string {
 export class SubAppRootComponent {
   private readonly route = inject(SubAppRouteService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly guard = inject(SubAppLeaveGuard);
 
   private readonly page = viewChild<ElementRef<HTMLElement>>('page');
   private shownPath: string | null = null;
@@ -73,7 +76,7 @@ export class SubAppRootComponent {
   }
 
   protected leave(): void {
-    this.route.leave();
+    this.guard.run(() => this.route.leave());
   }
 
   protected toggleOpenAtStart(): void {

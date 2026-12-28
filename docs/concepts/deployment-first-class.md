@@ -391,6 +391,8 @@ file, or with a file written before this value existed, reads as `off` until the
 Owner changes it. This includes a project that Studio registers from an existing
 task folder at startup. The setting alone puts nothing live: quick changes are not
 available yet, and `quickChangesNote` says so for `beta` and `beta-and-master`.
+How a card is marked and its quick commit is prepared is described in
+[Quick changes](../operations/quick-changes.md).
 
 #### Settings and admission API
 

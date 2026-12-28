@@ -3,6 +3,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class RemoteRunResultContractTests
 {
     [Fact]

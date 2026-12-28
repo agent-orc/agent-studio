@@ -95,6 +95,7 @@ public class CodePatternRuleLoaderTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void LoadEffectiveRules_MergesDocsRulesWithDefaults()
     {
         // The repo includes docs/system/contracts/code-patterns.md; the live merge should

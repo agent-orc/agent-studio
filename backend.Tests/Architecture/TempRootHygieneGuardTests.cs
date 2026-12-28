@@ -109,6 +109,7 @@ public sealed class TempRootHygieneGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_redirected_test_project_installs_the_module_initializer()
     {
         var root = RepoRoot();
@@ -147,6 +148,7 @@ public sealed class TempRootHygieneGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Batch_pilot_fixtures_use_owned_workspaces_for_recursive_cleanup()
     {
         var root = RepoRoot();
@@ -177,6 +179,7 @@ public sealed class TempRootHygieneGuardTests
         => Assert.Equal(violation, BatchPilotCleanup.IsMatch(CSharpSourceScanner.MaskCommentsAndLiterals(source)));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Only_the_suite_owner_sweeps_shared_temp_roots()
     {
         var root = RepoRoot();

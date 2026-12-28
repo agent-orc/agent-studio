@@ -8,6 +8,7 @@ namespace AgentStudio.Tests.Architecture;
 /// Pins npm-shim repair ownership after the CAR migration. CAR owns repair for
 /// card runs; only the bounded non-agent Claude one-shot uses the Studio helper.
 /// </summary>
+[Trait("Category", "Guard")]
 public class NpmShimRepairContractTests
 {
     [Fact]
