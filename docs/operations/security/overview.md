@@ -1945,6 +1945,12 @@ shell policy and run the inline scripts of repository HTML on their opaque
 origin. Serving that HTML from a separate origin would allow a stricter shell
 script policy.
 
+Only the shell may use the microphone (`FrontendShellPermissionsPolicy`,
+`microphone=(self)`) and connect to `wss://generativelanguage.googleapis.com`, for
+the [voice conversation](../setup/voice-conversation.md) (AGT-5520). API
+responses, the control plane and the public demo keep `microphone=()` and no
+foreign connection. An edge that serves shell and API sets the policy per path.
+
 The first-owner bootstrap skips the installer code only for a direct loopback
 connection. The decision uses the connection peer captured before forwarded
 headers apply, so a forwarded `127.0.0.1` (for example a `CF-Connecting-IP`

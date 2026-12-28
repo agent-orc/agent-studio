@@ -622,8 +622,9 @@ session and the routes of Studio. The design is the
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 The morning round (`features/sub-apps/morning-round/`) is the first sub-app. Its
-round pages write no decision before "Send" on the last one. A question typed to a
-member goes to the project chat at once, and "Schedule and skills" saves at once.
+round pages write no decision before "Send" on the last one. Two things start earlier:
+a question typed to a member goes to the project chat at once, and the Owner's voice
+conversation (below) starts lookups. "Schedule and skills" saves at once.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
@@ -707,8 +708,17 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
   `POST .../morning-round/runs/plan` and
   `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`
-  and `morning-round-ask.spec.ts` fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
+  `morning-round-ask.spec.ts` and `morning-round-voice.spec.ts` fail for a request that is not listed.
+- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+  conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
+  lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
+  formats. The page connects to Google only after the click on Talk, with a token that
+  works once. Its start stops the player, and a player that starts ends it, so only one of them
+  plays sound or listens. `VoiceLookups` polls the events, because a sub-app opens no hub. The
+  microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the
+  shell's CSP allows no blob script. Setup, data flow and routes:
+  [voice conversation](../../operations/setup/voice-conversation.md).
 - "Schedule and skills" (AGT-5610, `round-setup/`) has the address
   `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
   `/<project>/setup[/<role>]` chooses the project first and is then shortened.

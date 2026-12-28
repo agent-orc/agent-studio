@@ -563,6 +563,8 @@ internal static class PromptDescriptionCatalog
             "Generates the git commit message for the agent-produced change set.", "Runner"),
         ["card-short-version.md"] = new("Card short version",
             "Explains an open card and the next action in the reader's language.", "Runner"),
+        ["morning-round-voice.md"] = new("Morning round: voice conversation",
+            "Instructions of the fast model that speaks for a team member: answer from the page, look everything else up.", "Orchestrator"),
         ["summary-protocol.md"] = new("Summary protocol",
             "Closing Result assessment: status.md plus the structured outcome and inconsistency block (post-summary-assessment).", "Runner"),
 

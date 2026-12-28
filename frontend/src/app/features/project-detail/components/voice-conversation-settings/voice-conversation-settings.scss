@@ -1,0 +1,13 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+// A finger reaches both controls on the phone.
+@media (width < 768px) {
+  .btn,
+  input { min-height: var(--studio-target-coarse-min); }
+
+  input { min-width: var(--studio-spacing-5); }
+}

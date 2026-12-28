@@ -112,6 +112,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Product installer for Windows and Linux (for published releases; none exists yet) | [operations/setup/install.md](../operations/setup/install.md) |
 | Hosted app database binding, retained volumes, scheduled backups and restore (IP-D5 option A) | [operations/hosted-data/](../operations/hosted-data/README.md) |
 | Managed PostgreSQL databases for hosted apps: project.yml `databases`, run-zone provisioning, generated credentials, retention and owner deletion (IP-D5 option B, AGT-3877); backups, restore runbook, liveness, size and connection metrics (AGT-3878) | [operations/managed-databases/](../operations/managed-databases/README.md) |
+| Voice conversation in the morning round: Google key, project setting, cost and what goes to Google | [operations/setup/voice-conversation.md](../operations/setup/voice-conversation.md) |
 | Studio website on a dedicated VM | [operations/setup/studio-website.md](../operations/setup/studio-website.md) |
 | Studio outage watch from a second host, outage messages, and the host service report after an unclean stop | [operations/setup/studio-outage-watch.md](../operations/setup/studio-outage-watch.md) |
 | Release startup preflight, SSH screenshot shadow and preparation copy cleanup | [operations/studio-host-tools.md](../operations/studio-host-tools.md) |

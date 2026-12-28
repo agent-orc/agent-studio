@@ -126,6 +126,7 @@ The morning round shows where one project stands, through the six people who ans
 | Old report | On the page of a member, a report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figures stay, without a text |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
+| Talk | Only for the Owner, and only when the project setting "Voice conversation in the morning round" is on: speak or type with the member of the page, with transcript, looked-up answers and notes. It decides nothing. See [voice conversation](../../operations/setup/voice-conversation.md) |
 | Schedule and skills | For the Owner, at `#/apps/morning-round/setup` or through project settings, General, Team, "Morning round". Everybody else reads "Only the Owner can open this page" |
 | Schedule | Switches the automatic start on or off, for working days or every day, at 06:00, 07:00 or 08:00. A change is saved at once. The bar shows the tokens used today against the limit |
 | Run of today | Who wrote when, with which skills and tokens, and why a report is missing. "Write again" lets one member write again; when the tokens of the day are not enough, Studio asks first. "Earlier runs" lists every run with its cost |
