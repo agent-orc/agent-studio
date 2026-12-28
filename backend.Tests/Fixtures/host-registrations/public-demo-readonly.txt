@@ -120,6 +120,7 @@ AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDire
 AgentStudio.Deploy.RunbookService | Singleton | AgentStudio.Deploy.RunbookService
 AgentStudio.Deploy.RunbookVerifier | Singleton | AgentStudio.Deploy.RunbookVerifier
 AgentStudio.Deploy.StudioReleasesService | Singleton | AgentStudio.Deploy.StudioReleasesService
+AgentStudio.Deploy.StudioVersionMessages | Singleton | AgentStudio.Deploy.StudioVersionMessages
 AgentStudio.Deploy.StudioVersionService | Singleton | AgentStudio.Deploy.StudioVersionService
 AgentStudio.Deploy.StudioVersionStore | Singleton | AgentStudio.Deploy.StudioVersionStore
 AgentStudio.Design.DesignEvidenceService | Singleton | AgentStudio.Design.DesignEvidenceService
@@ -139,8 +140,11 @@ AgentStudio.Diagnostics.HostRecovery.HostRecoveryStore | Singleton | AgentStudio
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
 AgentStudio.Diagnostics.IApiBudgetedCache | Singleton | factory -> AgentStudio.Diagnostics.IApiBudgetedCache
+AgentStudio.Diagnostics.IPageSpeedBrowser | Singleton | AgentStudio.Diagnostics.CheckoutPageSpeedBrowser
 AgentStudio.Diagnostics.MemoryFootprintCensus | Singleton | AgentStudio.Diagnostics.MemoryFootprintCensus
 AgentStudio.Diagnostics.MemoryFootprintCensusService | Singleton | AgentStudio.Diagnostics.MemoryFootprintCensusService
+AgentStudio.Diagnostics.PageSpeedHistory | Singleton | AgentStudio.Diagnostics.PageSpeedHistory
+AgentStudio.Diagnostics.PageSpeedService | Singleton | factory -> AgentStudio.Diagnostics.PageSpeedService
 AgentStudio.Diagnostics.ProcessCrashHandlers | Singleton | factory -> AgentStudio.Diagnostics.ProcessCrashHandlers
 AgentStudio.Diagnostics.RouteTemplateResolver | Singleton | AgentStudio.Diagnostics.RouteTemplateResolver
 AgentStudio.Diagnostics.RouteUsageReportBuilder | Singleton | AgentStudio.Diagnostics.RouteUsageReportBuilder
@@ -447,6 +451,7 @@ AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentS
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | factory -> AgentStudio.Operator.IOperatorDecisionFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Diagnostics.PageSpeedFactSource
 AgentStudio.Operator.IOperatorFamilyEffect | Singleton | factory -> AgentStudio.Operator.IOperatorFamilyEffect
 AgentStudio.Operator.IQuotaChangeEvidence | Singleton | factory -> AgentStudio.Operator.IQuotaChangeEvidence
 AgentStudio.Operator.IQuotaChangePolicyStore | Singleton | factory -> AgentStudio.Operator.IQuotaChangePolicyStore
@@ -817,6 +822,7 @@ AgentStudio.Speech.SpeechLedger | Singleton | AgentStudio.Speech.SpeechLedger
 AgentStudio.Speech.SpeechService | Singleton | AgentStudio.Speech.SpeechService
 AgentStudio.Speech.SpeechStore | Singleton | AgentStudio.Speech.SpeechStore
 AgentStudio.StudioData.ChatArtifactStore | Singleton | factory -> AgentStudio.StudioData.ChatArtifactStore
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.Diagnostics.PageSpeedDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.RuleDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalsAndRulesMigrationValidator

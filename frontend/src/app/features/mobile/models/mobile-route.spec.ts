@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mobileRoutePath, needsCanonicalMobilePath, parentRoute, parseMobileRoute } from './mobile-route';
+import { mobileRoutePath, needsCanonicalMobilePath, isSubPath, parentRoute, parseMobileRoute } from './mobile-route';
 
 describe('phone view route', () => {
   it('reads the page and the decoded sub-path from the hash', () => {
@@ -48,5 +48,8 @@ describe('phone view route', () => {
     expect(parentRoute({ page: 'journal', subPath: [] })).toEqual({ page: 'today', subPath: [] });
     expect(parentRoute({ page: 'journal', subPath: ['deploy:d-1'] })).toEqual({ page: 'journal', subPath: [] });
     expect(parentRoute({ page: 'team', subPath: [] })).toBeNull();
+    // A tab with its own address is no page below another one.
+    expect(parentRoute({ page: 'team', subPath: ['goals'] })).toBeNull();
+    expect(isSubPath({ page: 'read', subPath: ['goals'] })).toBe(true);
   });
 });

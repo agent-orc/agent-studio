@@ -41,6 +41,7 @@ export const reports = TEAM.map((member, index) => ({
 export interface Question {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: string; title: string; waitingSince: string;
   shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; dueAt?: string;
+  member?: { workspaceId: string; instanceId: string; roleId: string; name: string; role: string }; options?: string[];
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });

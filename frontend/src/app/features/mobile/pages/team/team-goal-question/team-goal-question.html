@@ -1,0 +1,10 @@
+<article class="m-card" data-testid="team-goal-question">
+  <p class="m-meta">This goal waits for {{ owner() ? 'you' : 'the owner' }}</p>
+  <h2>{{ item()?.title ?? goal().waitsFor }}</h2>
+  @if (item(); as item) {
+    @if (item.shortText && item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
+    <button type="button" class="btn btn--primary" data-testid="team-goal-decide" (click)="decide(item)">Decide</button>
+  } @else if (note(); as note) {
+    <p class="m-meta" role="status" data-testid="team-goal-question-note">{{ note }}</p>
+  }
+</article>

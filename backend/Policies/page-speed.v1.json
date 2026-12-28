@@ -1,0 +1,17 @@
+{
+  "limits": {
+    "readableSeconds": 2,
+    "idleMainThreadSeconds": 0.5,
+    "dataMegabytes": 5
+  },
+  "pages": [
+    { "id": "overview", "title": "Overview", "route": "#/overview", "width": 1440 },
+    { "id": "board", "title": "Board", "route": "#/projects/{project}/board", "width": 1440 },
+    { "id": "running-card", "title": "Running card", "route": "#/tasks/{runningCard}", "width": 1440 },
+    { "id": "finished-card", "title": "Finished card", "route": "#/tasks/{finishedCard}", "width": 1440 },
+    { "id": "team", "title": "Team", "route": "#/workspace/team", "width": 1440 },
+    { "id": "decisions", "title": "Decisions", "route": "#/decisions/needs", "width": 1440 },
+    { "id": "project-settings", "title": "Project settings", "route": "#/projects/{project}/settings", "width": 1440 },
+    { "id": "phone-today", "title": "Today on the phone", "route": "#/m/today", "width": 390 }
+  ]
+}

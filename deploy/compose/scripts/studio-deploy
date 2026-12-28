@@ -31,11 +31,13 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
 # Repository with the release commits. main() replaces it for an installed copy.
 SOURCE = ROOT
-sys.path.insert(0, str(ROOT / "deploy/networked"))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "deploy/networked")]
 from remote_host import (CATALOG_ENTRY_POINTS, IMAGE_REVISION, archive_resolves, catalog_key,
                          claim_web_releases, env_set, known_reader, prune_web_releases, release_zip,
                          review_dockerfile, review_release_id, stage_web_assets, studio_identity,
                          studio_release, write_catalog_file)
+from version_message import (LIVE, STUDIO, WAITS, WEBHOOK, WENT_BACK, Outbox, live_message, waiting_message,
+                             went_back_message)
 
 
 STEPS = (
@@ -83,13 +85,18 @@ STORES = ("AttemptAuthorityService", "TaskServerStore")
 SERVICE_PATHS = ("deploy/compose/scripts", "deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py",
                  "deploy/systemd/studio-deploy-prepare@.service", "deploy/systemd/studio-deploy-switch@.service",
                  "deploy/systemd/studio-deploy-resume.service", "deploy/systemd/studio-deploy-load.service",
-                 "deploy/systemd/studio-deploy-load.timer", "deploy/systemd/studio-deploy-hosts.service",
+                 "deploy/systemd/studio-deploy-load.timer", "deploy/systemd/studio-deploy-messages.service",
+                 "deploy/systemd/studio-deploy-messages.timer", "deploy/systemd/studio-deploy-hosts.service",
                  "deploy/systemd/studio-deploy-hosts.timer", "deploy/systemd/studio-deploy-prepare.sudoers",
                  ":(exclude)deploy/compose/scripts/tests")
 RETRY_SECONDS = 600
 SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
 STUDIO_VERSION = "/api/operations/studio-version"
 ANSWER_SECONDS = 120
+# The texts of a message are worth a short wait. Without them the message is shorter.
+CONTENT_SECONDS = 30
+# The outage watch looks once a minute. It must see that admission is closed before Studio goes away.
+NOTICE_SECONDS = 90
 TWO_WAYS_BACK = "two-ways-back"
 # Studio looks at the last 24 hours and the local day, which can have 25.
 RECENT_SECONDS = 48 * 3600
@@ -930,6 +937,11 @@ class Installation:
     kind = None
     # Whether the target is an earlier version of the live one. Known after step 1.
     goes_back = False
+    # Owner facts and card texts for the message, read before Studio goes away.
+    message_facts = None
+    switched_at = went_back_at = None
+    # When this attempt closed admission for the first time.
+    closed_at = None
     # What the hosts install when this version is live. Null for a server-only switch.
     host_release = None
     health_seconds = 180
@@ -990,6 +1002,7 @@ class Installation:
             raise Refusal("set STUDIO_DEPLOY_TOKEN to the installation API token")
         self.origin = config["studioUrl"].rstrip("/")
         self.http = build_opener(NoRedirect)
+        self.outbox = Outbox(self.journal_root / "messages", write_catalog_file, sync)
 
     @property
     def all_parts(self):
@@ -1084,6 +1097,7 @@ class Installation:
         if decision["result"] == "may-start":
             return
         if decision["result"] == "needs-owner":
+            self.report_wait(decision["facts"])
             raise Refusal(f"{self.commit} waits for the Owner. {owner_report(decision['facts'])}")
         if decision["reason"] == TWO_WAYS_BACK:
             self.set_hold()
@@ -1146,6 +1160,7 @@ class Installation:
             "commit": self.commit, "fromCommit": self.previous, "serverOnly": self.actions[-1] == "switch",
             "kind": self.kind,
             "images": self.ids, "oldImages": self.base_images,
+            "switchedAtUtc": self.switched_at, "outageSeconds": self.outage, "wentBackAtUtc": self.went_back_at,
             "webLive": {"root": str(self.live_root), "target": self.live_noted} if self.live_noted else None,
             "failedCheck": self.failed_check, "baseline": self.baseline, "hostRelease": self.host_release,
         })
@@ -1153,6 +1168,7 @@ class Installation:
 
     def open_transaction(self):
         """From here on only this attempt or --resume may continue."""
+        write_catalog_file(self.journal / "message.json", self.message_facts)
         self.enter("prepared")
         staged = self.pending.with_name(".switch-pending")
         staged.write_text(str(self.journal) + "\n")
@@ -1161,8 +1177,110 @@ class Installation:
         sync(self.pending.parent)
 
     def close_transaction(self):
+        # Before the marker goes, so that --resume repeats it after a stop in between.
+        self.report_result()
         self.pending.unlink(missing_ok=True)
         sync(self.pending.parent)
+        self.send_messages()
+
+    # The messages about a version. None of them may stop a switch or a way back.
+
+    def read_content(self, live):
+        """The plain-language texts of the cards. Without an answer the message has none."""
+        try:
+            return self.api(STUDIO_VERSION + "/message-content", post=True, again=True, seconds=CONTENT_SECONDS,
+                            body={"commit": self.commit, "liveCommit": live})
+        except (*ERRORS, HTTPException) as error:
+            if isinstance(error, Abort) and not isinstance(error, Unreachable):
+                raise
+            print(f"The message has no texts of the cards: {error}", file=sys.stderr, flush=True)
+            return None
+
+    def private_words(self):
+        """The names and values of this installation that no message may contain."""
+        review = self.config.get("review") or {}
+        words = {self.studio["hostname"], self.gate.get("studioSshHost"), urlsplit(self.origin).hostname,
+                 *(host.split("@")[-1] for host in (self.gate.get("ssh"), review.get("ssh")) if host)}
+        for path in (self.env, self.engine_env):
+            with suppress(OSError, ValueError):
+                for line in path.read_text().splitlines():
+                    value = line.partition("=")[2].strip().strip("\"'")
+                    # Words such as "true" are no secret, and texts need them.
+                    if len(value) >= 4 and not value.isalpha():
+                        words.add(value)
+        return {word for word in words if word and word.lower() not in ("agent", "studio")}
+
+    def webhook(self):
+        """The address of the chat, None without one, or an empty text if it cannot be used now."""
+        path = (self.config.get("messages") or {}).get("webhookFile")
+        if not path:
+            return None
+        try:
+            address = Path(path).read_text().strip()
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return ""
+        if not address:
+            return None
+        try:
+            url = urlsplit(address)
+            return address if url.scheme in ("http", "https") and url.hostname else ""
+        except ValueError:
+            return ""
+
+    def queue_message(self, name, event, text, at):
+        self.outbox.add(f"{name}-{event}", event, text, at,
+                        [STUDIO] if self.webhook() is None else [STUDIO, WEBHOOK])
+
+    def report_wait(self, facts):
+        """One message for each version, also when the switch is started again."""
+        try:
+            if not self.outbox.knows(f"{self.commit}-{WAITS}"):
+                content = self.read_content(self.prepared["liveCommit"])
+                self.queue_message(self.commit, WAITS, waiting_message(
+                    {"ownerFacts": facts, "content": content}, self.private_words()), timestamp())
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            print(f"The message about the wait was not queued: {error}", file=sys.stderr, flush=True)
+        self.send_messages()
+
+    def report_result(self):
+        """One message for each attempt that switched the server or took it back."""
+        if self.phase not in ("live", "went-back"):
+            return
+        try:
+            path = self.journal / "message.json"
+            # Attempts of an earlier script version have no such file.
+            facts = {**((json.loads(path.read_text()) if path.exists() else None) or {}),
+                     "outageSeconds": self.outage, "switchedAtUtc": self.switched_at or timestamp(),
+                     "wentBackAtUtc": self.went_back_at or timestamp(), "cause": (self.failed_check or {}).get("cause")}
+            event, text = ((LIVE, live_message(facts, self.private_words())) if self.phase == "live"
+                           else (WENT_BACK, went_back_message(facts)))
+            self.queue_message(self.journal.name, event, text, timestamp())
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            print(f"The message about this version was not queued: {error}", file=sys.stderr, flush=True)
+
+    def send_messages(self):
+        """One try for each queued message. studio-deploy-messages.timer repeats it every minute."""
+        address = self.webhook()
+        senders = {}
+        if self.token:
+            senders[STUDIO] = lambda message: self.api(STUDIO_VERSION + "/messages", post=True, once=True, body={
+                key: message[key] for key in ("id", "event", "text", "atUtc")})
+        if address:
+            senders[WEBHOOK] = lambda message: self.post_webhook(address, message)
+        try:
+            self.outbox.deliver(senders, {STUDIO} if address is None else {STUDIO, WEBHOOK}, http_lost)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print(f"Messages stay queued: {error}", file=sys.stderr, flush=True)
+
+    def post_webhook(self, address, message):
+        # The same fields as a message of the outage watch, and the ID against duplicates.
+        body = {"id": message["id"], "event": "studio-version-" + message["event"], "text": message["text"],
+                "at": message["atUtc"]}
+        request = Request(address, json.dumps(body).encode(), {"Content-Type": "application/json"}, method="POST")
+        with self.http.open(request, timeout=15):
+            pass
 
     def settle(self):
         """Finish what an attempt left in its phase. Safe to repeat."""
@@ -1198,6 +1316,7 @@ class Installation:
             self.need_operator(error)
             raise
         self.open_admission()
+        self.went_back_at = timestamp()
         self.enter("went-back")
         return recovered
 
@@ -1812,6 +1931,8 @@ class Installation:
         held = self.api(SWITCH_WINDOW, post=True, again=True, seconds=QUIET_SILENCE_SECONDS, body={"untilUtc": until})
         if not isinstance(held.get("gateBusy"), bool):
             raise Refusal("switch window: invalid admission response")
+        if self.closed_at is None:
+            self.closed_at = time.monotonic()
         project = quote(self.config["project"], safe="")
         state = self.api(f"/api/projects/{project}/batch-gate/state?history=0", seconds=QUIET_SILENCE_SECONDS)
         return quiet_gate(state) and not held["gateBusy"]
@@ -1834,6 +1955,8 @@ class Installation:
         if self.prepared:
             # The checks can take minutes, and the Owner may have set the hold meanwhile.
             self.require_start()
+        self.message_facts = {"ownerFacts": (self.prepared or {}).get("ownerFacts") or [],
+                              "content": self.read_content(self.previous)}
         # No host can open between the last look and the marker.
         with self.host_lock():
             self.require_hosts_follow(close=True)
@@ -2075,6 +2198,8 @@ class Installation:
             self.assert_original()
             self.assert_env_unchanged()
             self.check_candidate_images()
+            if self.closed_at is not None:
+                time.sleep(max(0, self.closed_at + NOTICE_SECONDS - time.monotonic()))
             self.baseline = self.measure_before()
             if not self.gate_is_quiet():
                 raise Refusal("no switch window at the server switch")
@@ -2089,6 +2214,7 @@ class Installation:
             if self.web_root is not None:
                 claim_web_releases(self.web_root, self.web_releases)
             switched = True
+            self.switched_at = timestamp()
             self.outcome = "partial"
             # Observe the API while Compose is recreating it, including the
             # interval when there is no container to inspect.
@@ -3377,6 +3503,14 @@ class LoadSampler(Installation):
         staged.replace(path)
 
 
+class Messenger(Installation):
+    """Delivers the queued messages. Changes nothing else and needs no deploy lock."""
+    needs_token = False
+
+    def __init__(self, config):
+        self.read_config(config)
+
+
 class Recovery(Installation):
     """An interrupted attempt, read from its own journal."""
     needs_token = False
@@ -3394,6 +3528,9 @@ class Recovery(Installation):
         if live := state.get("webLive"):
             self.live_root, self.live_noted = Path(live["root"]), live["target"]
         self.kind, self.host_release = state.get("kind"), state.get("hostRelease")
+        self.switched_at, self.went_back_at = state.get("switchedAtUtc"), state.get("wentBackAtUtc")
+        # After a stop in the middle of a switch or a way back nobody measured the whole time.
+        self.outage = state.get("outageSeconds") if self.phase in ("watching", "live") else None
         if state["serverOnly"]:
             self.actions, self.OUTCOMES = PreparedSwitch.actions, {**self.OUTCOMES, "live": "succeeded"}
 
@@ -4034,6 +4171,8 @@ def main():
                         help="remove retained web files past their limit without deploying")
     parser.add_argument("--sample-load", action="store_true",
                         help="record the CPU time of the live containers for the comparison after a switch")
+    parser.add_argument("--send-messages", action="store_true",
+                        help="deliver the queued messages about new versions to Studio and to the webhook")
     parser.add_argument("--check-stack", action="store_true", help="compare installed stack without deploying")
     parser.add_argument("--live-commit", help="full live Git commit for --check-stack")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without effects")
@@ -4060,11 +4199,12 @@ def main():
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
     follow = args.hosts and not args.commit
-    if sum(map(bool, (args.commit, args.prune_web_assets, args.sample_load, args.switch, args.resume, follow))) != 1 or (
-            not args.commit and (
+    if sum(map(bool, (args.commit, args.prune_web_assets, args.sample_load, args.send_messages, args.switch,
+                      args.resume, follow))) != 1 or (not args.commit and (
             args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.skip_kori
             or args.server_only or args.short_check or args.accept_red_verification)):
-        parser.error("use one of --commit, --prune-web-assets, --sample-load, --switch, --resume and --hosts; "
+        parser.error("use one of --commit, --prune-web-assets, --sample-load, --send-messages, --switch, --resume "
+                     "and --hosts; "
                      "the other options need --commit")
     if args.short_check and not args.server_only:
         parser.error("--short-check requires --server-only")
@@ -4087,6 +4227,9 @@ def main():
         config = json.loads(args.config.read_text())
         if args.sample_load:
             LoadSampler(config).sample()
+            return 0
+        if args.send_messages:
+            Messenger(config).send_messages()
             return 0
         if args.resume:
             handle_signals()

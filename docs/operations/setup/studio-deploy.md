@@ -341,12 +341,14 @@ The unit runs an installed copy of the scripts, never the scripts of the target 
   sudo install -m 0440 deploy/systemd/studio-deploy-prepare.sudoers /etc/sudoers.d/studio-deploy-prepare
   sudo install -m 0644 deploy/systemd/studio-deploy-prepare@.service deploy/systemd/studio-deploy-switch@.service \
     deploy/systemd/studio-deploy-resume.service deploy/systemd/studio-deploy-load.service \
-    deploy/systemd/studio-deploy-load.timer deploy/systemd/studio-deploy-hosts.service \
+    deploy/systemd/studio-deploy-load.timer deploy/systemd/studio-deploy-messages.service \
+    deploy/systemd/studio-deploy-messages.timer deploy/systemd/studio-deploy-hosts.service \
     deploy/systemd/studio-deploy-hosts.timer /etc/systemd/system/
   sudo systemctl daemon-reload
   systemd-analyze verify "/etc/systemd/system/studio-deploy-prepare@$sha.service" \
     /etc/systemd/system/studio-deploy-switch@prepare.service /etc/systemd/system/studio-deploy-resume.service \
-    /etc/systemd/system/studio-deploy-load.timer /etc/systemd/system/studio-deploy-hosts.timer
+    /etc/systemd/system/studio-deploy-load.timer /etc/systemd/system/studio-deploy-messages.timer \
+    /etc/systemd/system/studio-deploy-hosts.timer
   sudo systemctl enable studio-deploy-resume.service
 )
 ```
@@ -394,13 +396,19 @@ After the configuration and the journal directory exist, start the load samples 
 sudo systemctl enable --now studio-deploy-load.timer
 ```
 
+Start the timer that repeats [messages](#messages-about-a-version) until they are accepted:
+
+```sh
+sudo systemctl enable --now studio-deploy-messages.timer
+```
+
 After `agent-runner-deploy` with the option `--closed-host` is installed on this host, let the [runner hosts](#runner-hosts) follow each switch:
 
 ```sh
 sudo systemctl enable --now studio-deploy-hosts.timer
 ```
 
-If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all five services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service`, `studio-deploy-load.service` and `studio-deploy-hosts.service`).
+If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all six services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service`, `studio-deploy-load.service`, `studio-deploy-messages.service` and `studio-deploy-hosts.service`).
 
 #### Install the scripts that ask Studio
 
@@ -611,7 +619,7 @@ sudo rm "$journal/excluded/$commit"
 
 **Records.** The deploy record gets one step per check and stage, for example `Watch: Board and one card`, with first start, last end, last result, the number of runs and failures, and the last failure. `checks.jsonl` in the attempt directory holds every run with its times.
 
-**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts, catalog, the question before a switch and the hold, `project.read` for the board, the cards, the claim decisions and the live quick changes of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
+**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts, catalog, the question before a switch, the hold and the messages, `project.read` for the board, the cards, the claim decisions and the live quick changes of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
 
 **Owner step: test project.** Without a test project the check reports `not configured` and never leads to a way back. The script never creates a project. To turn the check on:
 
@@ -622,6 +630,42 @@ sudo rm "$journal/excluded/$commit"
 5. Set `"watch": {"testProject": "Deploy test"}` in `/etc/agent-studio/studio-deploy.json`.
 
 Each switch then runs about four to six small cards in this project.
+
+## Messages about a version
+
+The deploy service writes one short message in plain words for each of these events:
+
+| Event | When | `id` |
+| --- | --- | --- |
+| `live` | The new version has passed its watch. | `<attempt>-live` |
+| `waits-for-owner` | Studio answers `needs-owner` to the question before a switch. | `<sha40>-waits-for-owner` |
+| `went-back` | The old version runs again. After a failed check this is known when the check has run on the old version. | `<attempt>-went-back` |
+
+`<attempt>` is the name of the attempt directory, so each switch has its own message and `--resume` does not repeat it. A version waits only once, also when the switch unit is started again. An attempt that stops before the server changes sends nothing.
+
+**Content.** Before a message or a switch the script reads the texts from Studio once, for at most about 30 seconds plus one request. Without an answer the message has no part "New for you", and the switch goes on. The part uses the [summary of the Release manager](../studio-versions.md#summary-of-the-release-manager). Without one it takes the first sentence of the plain-language text of each feature card, or its title, for at most five cards. Bugs and chores are only counted as repairs. The part about what is to do comes from the [Owner facts](#owner-facts) and the result of the attempt, never from a text. A deploy with `--commit` but without `--prepared` has no Owner facts.
+
+A text that looks like a host name, address, path, file name or setting, or that contains a host name or a value from the installed environment files, is left out. The title takes its place, or the card is only counted.
+
+**Delivery.** A message is a file in `<journalDirectory>/messages/queue`. `waitingFor` in it names the receivers that have not accepted it yet. When the list is empty, the file moves to `messages/sent`, which prevents a second message with the same `id`. The script tries once at the end of an attempt, and `studio-deploy-messages.timer` tries every minute. There is no time limit. Receivers are independent of each other, so the webhook gets the message while Studio is down.
+
+- **Studio** [stores the message](../studio-versions.md#store-a-message) and shows it under Activity, in the project that is the source of Studio. It keeps each `id` once.
+- **The webhook** gets a `POST` with the JSON fields `id`, `event` (`studio-version-live`, `studio-version-waits-for-owner`, `studio-version-went-back`), `text` and `at`. Any 2xx answer counts as accepted, and redirects are not followed. If the connection breaks after the chat took the message, the chat can get it a second time with the same `id`.
+
+Without a webhook a message is complete when Studio has accepted it. A webhook that is configured later gets only messages that are written after that. If the address is removed, waiting messages no longer wait for it.
+
+The address is in the file that `messages.webhookFile` of `/etc/agent-studio/studio-deploy.json` names. It is not in the configuration itself, because everyone on the host can read that. A missing or empty file means that there is no webhook. If the file cannot be read or holds no http or https address, messages wait. The Owner chooses the chat in the [setup step of the outage watch](studio-outage-watch.md#owner-step-choose-the-chat).
+
+To see what still waits, and to try again now:
+
+```sh
+journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+sudo find "$journal/messages/queue" -name '*.json' -exec cat {} +
+sudo systemctl start studio-deploy-messages.service
+sudo journalctl -u studio-deploy-messages.service -n 20
+```
+
+**Outage watch.** While integration admission is closed, `GET /healthz` has the header `X-Agent-Studio-Planned-Switch: true`. The [outage watch](studio-outage-watch.md#planned-switch) reads it once a minute and then pauses its alarm for at most 10 minutes. The script therefore replaces the server at the earliest 90 seconds after it has closed admission.
 
 ## Runner hosts
 
@@ -750,7 +794,7 @@ The script writes the phase to the disk before the action that it names. From st
 | `hosts` | Steps 10 to 13 of a second attempt: the [hosts](#runner-hosts) follow. `switch-pending` does not name it. | Nothing. `studio-deploy-hosts.timer` goes on with it. |
 | `needs-operator` | The way back stopped. `cause` says why. | `way-back-failed`: tries the way back again. `replaced`: nothing until the operator acts. |
 
-`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. For `server-only`, the API is the only container and `engine.env` is not saved. `failedCheck` names the check that started the way back, and `baseline` holds the load of the hour before the switch. `hostRelease` holds the agent-host release and the review image that the hosts install after this switch, or null for `server-only`.
+`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. `switchedAtUtc`, `outageSeconds` and `wentBackAtUtc` are for the [message](#messages-about-a-version), and are null until they are known. `message.json` beside it holds the Owner facts and the card texts of the message. For `server-only`, the API is the only container and `engine.env` is not saved. `failedCheck` names the check that started the way back, and `baseline` holds the load of the hour before the switch. `hostRelease` holds the agent-host release and the review image that the hosts install after this switch, or null for `server-only`.
 
 ### After an interrupted switch
 

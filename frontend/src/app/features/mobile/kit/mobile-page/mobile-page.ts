@@ -3,7 +3,8 @@ import { MobileHeaderActionsComponent } from '../mobile-header-actions/mobile-he
 
 /**
  * Frame of one phone page: title, one line below it (the `lead` text, or the
- * `[mobileLead]` slot for a line with a status), the content slot, an optional
+ * `[mobileLead]` slot for a line with a status), the `[mobileTop]` slot above
+ * the title for a face or the state of one thing, the content slot, an optional
  * back button and a sticky action area (`[mobileActions]`). A page of the
  * navigation bar also shows the usage of the AI subscriptions.
  */

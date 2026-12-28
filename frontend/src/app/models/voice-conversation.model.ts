@@ -7,9 +7,6 @@ export interface VoiceConversationState {
   readonly canEdit: boolean;
 }
 
-/** Name of the Google key in the workspace secrets. */
-export const VOICE_KEY_NAME = 'gemini-api-key';
-
 export function voiceConversationUrl(projectName: string): string {
   return `/api/projects/${encodeURIComponent(projectName)}/voice-conversation`;
 }
