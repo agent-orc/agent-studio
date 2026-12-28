@@ -103,6 +103,8 @@ export interface GoalView {
   /** Team-lead mode (AGT-5291); a missing mode means shadow. */
   mode?: GoalMode | null;
   pausedUntil?: string | null;
+  /** Time of the move to achieved, closed or dropped (AGT-5558); null for a goal outside the archive. */
+  archivedAt?: string | null;
   computedState?: GoalComputedState | null;
   /** Number of the goal's problems (AGT-5283); only the goal list carries it. */
   problemCount?: number;

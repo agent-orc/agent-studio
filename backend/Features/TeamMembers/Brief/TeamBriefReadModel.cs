@@ -48,6 +48,17 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             results.Take(ActivityLimit).Select(result => result.Resolve()).ToArray());
     }
 
+    /// <summary>The achieved, closed and dropped goals of the readable projects, newest first (AGT-5558).</summary>
+    internal TeamBriefArchiveResponse ReadArchive(HttpContext context, string workspaceId)
+    {
+        var view = View(context, workspaceId);
+        return new(view.Projects.SelectMany(project => view.GoalList(project)
+                .Where(goal => GoalContracts.IsArchived(goal.Type, goal.State))
+                .Select(goal => new TeamBriefArchivedGoal(project.Id, goal.Key, view.Text.Title(goal.Title), goal.State,
+                    Responsible(view, goal), GoalStanding.Date(goal.ArchivedAt))))
+            .OrderByDescending(goal => goal.At ?? DateTime.MinValue).ThenBy(goal => goal.Key, StringComparer.Ordinal).ToArray());
+    }
+
     /// <summary>One goal with its steps, journal and documents; null for an unknown, hidden or drafted goal.</summary>
     internal TeamBriefGoalResponse? ReadGoal(HttpContext context, string workspaceId, string projectId, string key)
     {
@@ -169,6 +180,12 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
     private static string? Who(TeamView view, GoalView goal, GoalStanding standing)
     {
         if (standing.State is GoalSteeringStates.WaitingForOwner or GoalSteeringStates.Paused or "proposed") return "The owner";
+        return Responsible(view, goal);
+    }
+
+    /// <summary>The lead of the goal, else the member that owns it.</summary>
+    private static string? Responsible(TeamView view, GoalView goal)
+    {
         var lead = goal.TeamLeadInstance is null ? null : view.Members.FirstOrDefault(member => TeamView.Answers(member, goal.TeamLeadInstance));
         return lead is not null ? TeamView.Name(lead) : string.IsNullOrWhiteSpace(goal.OwnerName) ? null : goal.OwnerName;
     }

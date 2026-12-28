@@ -72,10 +72,27 @@ export function goalTeamLeadLabel(goal: GoalView): string {
   return lead ? teamMemberLabel(lead) : answeringMember(goal);
 }
 
-/** Pause and Resume apply to an active or paused Outcome only. */
-export function pauseAction(goal: GoalView): 'pause' | 'resume' | null {
+/** What the Owner can do with an Outcome: pause it, resume it, or bring it back from the archive (AGT-5558). */
+export type OwnerMove = 'pause' | 'resume' | 'bring-back';
+
+/** A dropped Outcome is final, a proposed one starts through the move route. */
+export function ownerMove(goal: GoalView): OwnerMove | null {
   if (goal.type !== 'outcome') return null;
-  return goal.state === 'active' ? 'pause' : goal.state === 'paused' ? 'resume' : null;
+  switch (goal.state) {
+    case 'active': return 'pause';
+    case 'paused': return 'resume';
+    case 'achieved':
+    case 'closed': return 'bring-back';
+    default: return null;
+  }
+}
+
+/** Why the goal is in the archive, as one sentence: Studio's own move or the reason somebody gave. */
+export function archiveReason(goal: GoalView): string {
+  const change = goal.lastStateChange;
+  if (!change) return '';
+  if (change.actor === 'Studio' && change.reason === 'All milestones reached') return 'All milestones are reached.';
+  return /[.!?]$/.test(change.reason) ? change.reason : `${change.reason}.`;
 }
 
 /** The earliest resume date the move route accepts: tomorrow (UTC), as yyyy-MM-dd. */

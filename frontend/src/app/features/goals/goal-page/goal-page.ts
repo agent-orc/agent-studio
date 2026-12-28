@@ -19,8 +19,9 @@ import { GoalMilestonesComponent } from '../goal-milestones/goal-milestones';
 import { GoalPauseComponent } from '../goal-pause/goal-pause';
 import { GoalProblemsComponent } from '../goal-problems/goal-problems';
 import { GoalTeamComponent } from '../goal-team/goal-team';
+import { isArchivedGoal } from '../../../domain/goals/goal-labels';
 import {
-  computedStatePresentation, criteriaDone, goalOwnerLabel, goalTeamLeadLabel, lifecycleLabel, nextMilestone,
+  archiveReason, computedStatePresentation, criteriaDone, goalOwnerLabel, goalTeamLeadLabel, lifecycleLabel, nextMilestone,
 } from '../goal-page.model';
 
 /**
@@ -64,13 +65,15 @@ export class GoalPageComponent {
   readonly decisionsFailed = signal(false);
   private request = 0;
 
-  /** Pause and Resume are Owner decisions; the move route refuses every other role. */
+  /** Pause, Resume and Bring back are Owner decisions; the move route refuses every other role. */
   readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly lifecycle = computed(() => { const goal = this.goal(); return goal ? lifecycleLabel(goal.state) : ''; });
   readonly computedState = computed(() => { const state = this.status()?.state; return state ? computedStatePresentation(state) : null; });
   readonly owner = computed(() => { const goal = this.goal(); return goal ? goalOwnerLabel(goal) : ''; });
   readonly teamLead = computed(() => { const goal = this.goal(); return goal ? goalTeamLeadLabel(goal) : ''; });
   readonly next = computed(() => nextMilestone(this.goal()?.milestones));
+  /** AGT-5558: why the goal is in the archive; null for an open goal. */
+  readonly archived = computed(() => { const goal = this.goal(); return goal && isArchivedGoal(goal) ? archiveReason(goal) : null; });
   readonly criteriaDone = criteriaDone;
   /** A status from a server before AGT-5283 carries no problem list; it reads as none. */
   readonly problems = computed(() => { const status = this.status(); return status ? status.problems ?? [] : null; });

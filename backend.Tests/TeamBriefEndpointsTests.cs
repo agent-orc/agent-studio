@@ -167,6 +167,14 @@ public sealed class TeamBriefEndpointsTests : TeamMemberEndpointsTests
         Assert.Contains("Started. Start.", journal);
         Assert.Contains("The checks run at night: Reached.", journal);
 
+        // AGT-5558: an achieved goal leaves the list for the archive.
+        Assert.Empty((await ReadOk(owner.GetAsync(team + "/brief/archive"))).GetProperty("goals").EnumerateArray());
+        var achieved = Done(goals.ReachMilestone(project.Id, goal.Key, "M2", new(null), null));
+        var archived = Assert.Single((await ReadOk(owner.GetAsync(team + "/brief/archive"))).GetProperty("goals").EnumerateArray());
+        Assert.Equal((project.Id, goal.Key, "A new version every day", "achieved", "Quinn", achieved.ArchivedAt), (Text(archived, "project"),
+            Text(archived, "key"), Text(archived, "title"), Text(archived, "state"), Text(archived, "by"), Text(archived, "at")));
+        Assert.Equal([limit.Key], (await ReadOk(owner.GetAsync(team + "/brief"))).GetProperty("goals").EnumerateArray().Select(row => Text(row, "key")));
+
         var person = await ReadOk(owner.GetAsync($"{team}/brief/members/{member.InstanceId}"));
         Assert.Equal(5, person.GetProperty("results").GetArrayLength());
         Assert.EndsWith(".", Text(person, "purpose"));

@@ -156,6 +156,67 @@ describe('GoalsViewComponent', () => {
     http.verify();
   });
 
+  describe('Open and Archive (AGT-5558)', () => {
+    const ended = [
+      goal('AGT-G5', { type: 'outcome', title: 'Reached by its milestones', state: 'achieved', owner: 'product-manager', archivedAt: '2026-12-10T09:00:00Z' }),
+      goal('AGT-G6', { type: 'outcome', title: 'Ended with its project', state: 'closed', owner: '@quality-agt', ownerName: 'Quality · AGT', archivedAt: '2026-12-20T09:00:00Z' }),
+      goal('AGT-G7', { type: 'outcome', title: 'Not needed any more', state: 'dropped', owner: 'design-lead', archivedAt: '2026-12-15T09:00:00Z' }),
+    ];
+    const rows = (host: HTMLElement) => [...host.querySelectorAll('#goals-panel tbody tr')]
+      .map(row => [...row.querySelectorAll('.goals__key, td')].map(cell => cell.textContent!.trim()));
+
+    it('keeps ended Outcomes out of Open and the board, and lists them newest first in Archive', async () => {
+      const { fixture, http, host } = setup('PROJ-002');
+      http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: [...list.items, ...ended] });
+      await fixture.whenStable();
+      flushLinks(http);
+      expect(rows(host).map(row => row[0])).toEqual(['AGT-G1', 'AGT-G2', 'AGT-G3', 'AGT-G4']);
+      const tab = host.querySelector<HTMLButtonElement>('#goals-panel-tab-archive')!;
+      expect(tab.textContent).toMatch(/Archive\s*3/);
+      tab.click();
+      await fixture.whenStable();
+      flushLinks(http);
+      expect([...host.querySelectorAll('[data-testid="goals-archive"] thead th')].map(cell => cell.textContent)).toEqual(['Goal', 'Result', 'Responsible', 'Date']);
+      expect(rows(host)).toEqual([
+        ['AGT-G6', 'Closed', 'Quality · AGT', '20 Dec 2026'],
+        ['AGT-G7', 'Dropped', 'Design lead', '15 Dec 2026'],
+        ['AGT-G5', 'Achieved', 'Product manager', '10 Dec 2026'],
+      ]);
+      expect(host.querySelector('#goal-detail')?.textContent).toContain('Ended with its project');
+      showBoard(host);
+      await fixture.whenStable();
+      flushLinks(http);
+      expect(testIds(host, 'goals-lane-outcomes', 'article')).toEqual(['goal-AGT-G4']);
+      http.verify();
+    });
+
+    it('opens Archive for an address that names an ended Outcome', async () => {
+      const { fixture, http, host } = setup('PROJ-002');
+      fixture.componentRef.setInput('goalKey', 'AGT-G7');
+      http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: [...list.items, ...ended] });
+      await fixture.whenStable();
+      flushLinks(http);
+      expect(host.querySelector('#goals-panel-tab-archive')?.getAttribute('aria-selected')).toBe('true');
+      expect(host.querySelector('#goal-detail')?.textContent).toContain('Not needed any more');
+    });
+
+    it('names the empty list of each tab', async () => {
+      const { fixture, http, host } = setup('PROJ-002');
+      http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: ended });
+      await fixture.whenStable();
+      flushLinks(http);
+      expect(host.querySelector('#goals-panel')?.textContent).toContain('No goal is open. Finished goals are in the Archive.');
+      fixture.componentRef.setInput('projectId', 'Other Project');
+      await fixture.whenStable();
+      http.expectOne('/api/projects/Other%20Project/goals').flush({ ...list, invalid: [] });
+      await fixture.whenStable();
+      flushLinks(http);
+      host.querySelector<HTMLButtonElement>('#goals-panel-tab-archive')!.click();
+      await fixture.whenStable();
+      expect(host.querySelector('[data-testid="goals-archive-empty"]')?.textContent).toContain('No goal is in the archive yet.');
+    });
+  });
+
   it('lets the Owner reject a Draft with a reason and the displayed revision', async () => {
     const { fixture, http, host } = setup('PROJ-002', 'owner');
     const draft = goal('AGT-G5', { state: 'draft', owner: '@quality-agt', ownerName: 'Quality · AGT' });

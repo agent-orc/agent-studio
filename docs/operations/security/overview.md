@@ -1293,7 +1293,8 @@ before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
 team member records; an account that already has an id keeps it.
 
 `GET .../team-members/brief` and its details
-`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`/brief/goals/{projectId}/{key}`, `/brief/archive` and
+`/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,
 card titles and documents of projects the person may read, no grant ids, and
 whether the person is the Owner who may renew.

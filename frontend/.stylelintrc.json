@@ -92,6 +92,7 @@
                 "src/app/features/team-member-team/team-editor*/*.scss",
                 "src/app/features/team-member-team/team-manage/*.scss",
                 "src/app/features/project-detail/components/dossier-goal-links/*.scss",
+                "src/app/features/mobile/pages/team/team-archive/*.scss",
                 "src/app/features/work-area/**/*.scss",
                 "src/app/features/run-area/**/*.scss",
                 "src/app/features/progress-story/**/*.scss",

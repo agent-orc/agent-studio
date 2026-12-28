@@ -11,7 +11,7 @@ public sealed partial class GoalService
 
     /// <summary>
     /// AGT-4984 (owner decision X9): the goals a retiring member owns move to its successor or to
-    /// the Owner. A goal still under the Owner's draft decision, and a goal in a final state, keep
+    /// the Owner. A goal still under the Owner's draft decision, and a closed or dropped goal, keep
     /// their owner. A goal already owned by the new holder is unchanged, so a repeated handover writes nothing.
     /// </summary>
     internal IReadOnlyList<GoalView> HandOver(ProjectRecord project, TeamMemberActivationV1 retiring,
@@ -19,7 +19,7 @@ public sealed partial class GoalService
     {
         var id = retiring.InstanceId ?? retiring.TeamMemberId;
         var owned = List(project.Id, includeReports: false)?.Items.Where(goal => goal.OwnerInstanceId == id
-            && !IsProposalOnly(goal) && GoalContracts.NextStates(goal.Type, goal.State).Count > 0).ToArray() ?? [];
+            && !IsProposalOnly(goal) && goal.State is not ("closed" or "dropped")).ToArray() ?? [];
         if (owned.Length == 0) return [];
         var to = successor?.Handle is { } handle && ResolveTeamMember(handle, GoalTeamMembers(project), project) is not null
             ? handle : OwnerReference;

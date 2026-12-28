@@ -4,12 +4,22 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import type { GoalView } from '../../../models/project-goals.model';
 import { ProjectGoalsService, type GoalMove } from '../../../services/project-goals.service';
-import { earliestResumeDate, pauseAction } from '../goal-page.model';
+import { earliestResumeDate, ownerMove, type OwnerMove } from '../goal-page.model';
+
+const TEXTS: Record<OwnerMove, { readonly button: string; readonly hint: string; readonly pending: string; readonly failed: string }> = {
+  pause: { button: 'Pause goal', hint: 'A paused goal holds its Ready cards from pickup until it is resumed.',
+    pending: 'Pausing…', failed: 'The goal could not be paused.' },
+  resume: { button: 'Resume goal', hint: "Resuming lets the goal's Ready cards be picked up again.",
+    pending: 'Resuming…', failed: 'The goal could not be resumed.' },
+  'bring-back': { button: 'Bring back', hint: 'The goal becomes active again and its page leaves the archive.',
+    pending: 'Bringing back…', failed: 'The goal could not be brought back.' },
+};
 
 /**
- * Pause or Resume of an Outcome (AGT-5288, owner decision E8). The page shows
- * it to the Owner only; the move route refuses everyone else. Pausing takes a
- * reason and an optional resume date, resuming a reason.
+ * Pause or Resume of an Outcome (AGT-5288, owner decision E8), and its return
+ * from the archive (AGT-5558). The page shows it to the Owner only; the move
+ * route refuses everyone else. Every move takes a reason, pausing also an
+ * optional resume date.
  */
 @Component({
   selector: 'app-goal-pause',
@@ -26,7 +36,8 @@ export class GoalPauseComponent {
 
   private readonly goals = inject(ProjectGoalsService);
   private readonly destroyRef = inject(DestroyRef);
-  readonly action = computed(() => pauseAction(this.goal()));
+  readonly action = computed(() => ownerMove(this.goal()));
+  readonly texts = computed(() => { const action = this.action(); return action && TEXTS[action]; });
   readonly open = signal(false);
   readonly saving = signal(false);
   readonly error = signal('');
@@ -59,7 +70,7 @@ export class GoalPauseComponent {
       },
       error: response => {
         this.saving.set(false);
-        this.error.set(response?.error?.error ?? (action === 'pause' ? 'The goal could not be paused.' : 'The goal could not be resumed.'));
+        this.error.set(response?.error?.error ?? TEXTS[action].failed);
       },
     });
   }

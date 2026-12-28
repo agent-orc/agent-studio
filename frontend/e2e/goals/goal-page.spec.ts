@@ -32,10 +32,10 @@ const journalFirst = exampleJournal(50);
 const journalOlder = exampleJournal(4, undefined, 50);
 const journalCursor = `${journalFirst[49].at}|${journalFirst[49].id}`;
 
-interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; journalBefore?: (string | null)[] }
+interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; achieved?: boolean; journalBefore?: (string | null)[] }
 
 async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockOptions = {}) {
-  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false } = options;
+  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false, achieved = false } = options;
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goal-mock', connectionToken: 'goal-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
@@ -45,6 +45,10 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     });
   });
   let current = pageDocument ? { ...goal, page: examplePage } : goal;
+  if (achieved) current = { ...current, state: 'achieved', archivedAt: '2027-01-19T09:00:00Z',
+    milestones: current.milestones?.map(milestone => ({ ...milestone, state: 'reached', displayState: 'reached', reachedAt: '2027-01-19T09:00:00Z',
+      criteria: milestone.criteria.map(criterion => ({ ...criterion, done: true })) })),
+    lastStateChange: { at: '2027-01-19T09:00:00Z', actor: 'Studio', reason: 'All milestones reached', from: 'active', to: 'achieved' } };
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
@@ -64,7 +68,8 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === '/api/v1/projects') return json([project]);
     if (path === `/api/projects/${project.id}/goals`) return json({ projectName: project.id, folder: 'goals', count: 1, items: [current], invalid: [] });
     if (path === goalUrl) return json(current);
-    if (path === `${goalUrl}/status`) return json(current.state === 'paused'
+    if (path === `${goalUrl}/status`) return json(current.state === 'achieved' ? exampleStatus({ state: null, rule: null, forecast: null, continuesWhen: null })
+      : current.state === 'paused'
       ? exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.', problems }) : exampleStatus({ problems }));
     if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(examplePageDocument());
     if (path === `${goalUrl}/decisions`) return json(exampleDecisions());
@@ -78,7 +83,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === `${goalUrl}/move`) {
       const body = route.request().postDataJSON();
       moves.push(body);
-      current = { ...current, state: body.to, pausedUntil: body.pausedUntil ?? null, revision: 'r8' };
+      current = { ...current, state: body.to, archivedAt: null, pausedUntil: body.pausedUntil ?? null, revision: 'r8' };
       return json({ success: true, errorCode: null, error: null, goal: current });
     }
     if (path === `/api/projects/${project.id}/focus-graph`) return json({ project: project.displayName, focus: `goal:${goal.key}`,
@@ -246,6 +251,41 @@ for (const [device, viewport] of [
     await document.getByTestId('goal-document-open').click();
     // The shell writes the project's slug into the address once the document is open.
     await expect(page).toHaveURL(new RegExp(`#/projects/[^/]+/workbenches/${examplePage.id}$`));
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`an achieved goal says so and the Owner brings it back at ${device} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const pageErrors: string[] = [];
+    const moves: unknown[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.clock.setFixedTime(new Date(stamp));
+    await mockStudio(page, 'owner', { achieved: true, moves });
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const view = page.getByTestId('goal-page');
+    await expect(view.getByTestId('goal-page-archived')).toHaveText('Achieved on 19 Jan 2027. All milestones are reached.');
+    const shoot = async (name: string) => {
+      expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+      mkdirSync(resultDir, { recursive: true });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ animations: 'disabled', path: join(resultDir, `${name}-${device}-${theme}.png`) });
+      }
+    };
+    await shoot('goal-achieved');
+    await view.getByRole('button', { name: 'Bring back' }).click();
+    await shoot('goal-bring-back');
+    await view.getByTestId('goal-page-move-reason').fill('One site still runs on the old server.');
+    await view.getByTestId('goal-page-move-submit').click();
+    await expect(view.getByTestId('goal-page-lifecycle')).toContainText('Active');
+    await expect(view.getByTestId('goal-page-archived')).toHaveCount(0);
+    await expect(view.getByTestId('goal-page-pause-toggle')).toBeVisible();
+    expect(moves).toEqual([{ to: 'active', reason: 'One site still runs on the old server.', expectedRevision: goal.revision }]);
     expect(pageErrors).toEqual([]);
   });
 }
