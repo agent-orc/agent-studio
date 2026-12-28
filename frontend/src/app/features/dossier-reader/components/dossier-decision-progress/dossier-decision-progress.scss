@@ -1,0 +1,45 @@
+@use '../../../../../styles/mixins' as m;
+
+// The host sets the text size, so the panel and the goal page keep their own.
+:host { display: grid; gap: var(--studio-spacing-1); min-width: 0; }
+
+.progress__steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--studio-spacing-1);
+  max-width: 480px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.progress__step {
+  min-width: 0;
+  padding-block-start: var(--studio-spacing-1);
+  border-block-start: 3px solid var(--studio-border);
+  color: var(--studio-fg-muted);
+  overflow-wrap: anywhere;
+}
+.progress__step--reached { border-block-start-color: var(--studio-status-success); }
+.progress__step--current { color: var(--studio-fg-strong); font-weight: 600; }
+
+.progress__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-0) var(--studio-spacing-3); }
+.progress__reached { color: var(--studio-fg); }
+.progress__none { color: var(--studio-fg-muted); overflow-wrap: anywhere; }
+.progress__toggle { @include m.disclosure-control; width: auto; color: var(--studio-fg-muted); font: inherit; }
+
+// The inset and the line keep the cards with the answer they belong to.
+.progress__cards {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  margin: 0;
+  padding: var(--studio-spacing-1) 0 var(--studio-spacing-1) var(--studio-spacing-3);
+  border-inline-start: 1px solid var(--studio-border);
+  list-style: none;
+}
+.progress__card { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-0) var(--studio-spacing-2); min-width: 0; }
+.progress__link { min-width: 0; color: var(--studio-fg); text-decoration: none; overflow-wrap: anywhere; }
+.progress__link:hover { text-decoration: underline; }
+.progress__link:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+.progress__key { color: var(--studio-fg-strong); font-weight: 600; white-space: nowrap; }
+.progress__lane { color: var(--studio-fg-muted); }

@@ -475,6 +475,90 @@ public sealed class CarWorkerExecutionTests : IDisposable
         Assert.Equal(0, run.Result.ExitCode);
     }
 
+    [Theory]
+    [InlineData("coding", false, RunWebAccess.NoWeb)]
+    [InlineData("research", false, RunWebAccess.NoWeb)]
+    [InlineData("coding", true, RunWebAccess.MayChangeFiles)]
+    [InlineData("research", true, RunWebAccess.ReadOnly)]
+    public async Task Claude_launch_arguments_follow_the_web_access_of_the_card(string mode, bool allowWebAccess, string level)
+    {
+        if (NodeMissing()) return;
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.claude.fixture"),
+            webAccess: RunWebAccess.Decide("claude", mode, allowWebAccess));
+
+        var argv = run.SpawnedArgv!.ToList();
+        Assert.Contains(("system", $"[runner] web access: {level}"), run.Shipped);
+        Assert.Equal(level == RunWebAccess.NoWeb, argv.Contains("--disallowedTools"));
+        Assert.Equal(level != RunWebAccess.ReadOnly, argv.Contains("--dangerously-skip-permissions"));
+        if (level == RunWebAccess.NoWeb)
+            Assert.Equal("WebSearch,WebFetch", argv[argv.IndexOf("--disallowedTools") + 1]);
+        if (level == RunWebAccess.ReadOnly)
+        {
+            Assert.Equal("Read,Grep,Glob,Write,Edit,WebSearch,WebFetch", argv[argv.IndexOf("--tools") + 1]);
+            Assert.Equal($"WebSearch,WebFetch,Edit(/{run.ResultsDirectory}/**)", argv[argv.IndexOf("--allowedTools") + 1]);
+            Assert.Equal("dontAsk", argv[argv.IndexOf("--permission-mode") + 1]);
+            Assert.Equal("", argv[argv.IndexOf("--setting-sources") + 1]);
+            Assert.Contains("--strict-mcp-config", argv);
+            Assert.DoesNotContain("plan", argv);
+        }
+        else
+        {
+            Assert.DoesNotContain("--tools", argv);
+            Assert.DoesNotContain("--allowedTools", argv);
+        }
+        Assert.EndsWith("worktree", run.SpawnedWorkingDirectory);
+        Assert.Equal(0, run.Result.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("coding", false, RunWebAccess.NoWeb)]
+    [InlineData("research", false, RunWebAccess.NoWeb)]
+    [InlineData("coding", true, RunWebAccess.MayChangeFiles)]
+    [InlineData("research", true, RunWebAccess.ReadOnly)]
+    public async Task Codex_launch_arguments_follow_the_web_access_of_the_card(string mode, bool allowWebAccess, string level)
+    {
+        if (NodeMissing()) return;
+        var decided = RunWebAccess.Decide("codex", mode, allowWebAccess);
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.codex.fixture"),
+            codexWebEnabled: decided != RunWebAccess.NoWeb, webAccess: decided);
+
+        var argv = run.SpawnedArgv!.ToList();
+        Assert.Contains(("system", $"[runner] web access: {level}"), run.Shipped);
+        Assert.Equal(level == RunWebAccess.NoWeb ? 1 : 0, argv.Count(argument => argument == "web_search=\"disabled\""));
+        var readOnly = level == RunWebAccess.ReadOnly;
+        Assert.Equal(readOnly ? "workspace-write" : "danger-full-access", argv[argv.IndexOf("--sandbox") + 1]);
+        Assert.Equal(readOnly, argv.Contains("sandbox_workspace_write.network_access=false"));
+        Assert.Equal(readOnly, argv.Contains("sandbox_workspace_write.exclude_slash_tmp=true"));
+        Assert.Equal(readOnly, argv.Contains("--ignore-user-config"));
+        // Codex may write its working directory, so only the results folder may be one.
+        if (readOnly) Assert.Equal(run.ResultsDirectory, run.SpawnedWorkingDirectory);
+        else Assert.EndsWith("worktree", run.SpawnedWorkingDirectory);
+        Assert.Equal(0, run.Result.ExitCode);
+    }
+
+    [Fact]
+    public async Task Claude_worker_refuses_to_start_when_the_launch_carries_unexpected_tool_flags()
+    {
+        if (NodeMissing()) return;
+        var started = false;
+        var spawner = new CarWorkerExecution.CodingWorkerSpawner("claude", beforeSpawn: _ => started = true,
+            unattendedCoding: true, webAccess: RunWebAccess.NoWeb, resultsDirectory: _root);
+        var start = new ProcessStartInfo("node");
+        foreach (var argument in new[] { "-p", "--dangerously-skip-permissions", "--allowedTools", "WebFetch" })
+            start.ArgumentList.Add(argument);
+
+        var error = Assert.Throws<InvalidOperationException>(() => spawner.Spawn(start));
+
+        Assert.Contains("--allowedTools", error.Message);
+        Assert.False(started);
+
+        // The level itself is checked too: an unknown one ends as a failed launch with the reason.
+        var run = await RunFixtureAsync(Fixture.Load("p1-happy-done.claude.fixture"), webAccess: "web, unknown");
+        Assert.Null(run.SpawnedArgv);
+        Assert.True(run.LaunchFailed);
+        Assert.Contains("cannot be enforced for claude", run.Result.StdErr);
+    }
+
     private static void AssertUnattendedCodexArguments(
         IReadOnlyList<string> argv, bool image = false, bool web = false)
     {
@@ -870,6 +954,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         string ResultsDirectory,
         IReadOnlyList<(string Stream, string Text)> ShippedRaw,
         IReadOnlyList<string>? SpawnedArgv,
+        string? SpawnedWorkingDirectory,
         IReadOnlyDictionary<string, string>? SpawnedEnvironment,
         Process? SpawnedProcess,
         JsonDocument? Capture,
@@ -891,7 +976,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         string? resumeSessionId = null, string? workingDirectory = null,
         bool unattendedCoding = true,
         DetachedMechanicalResume? mechanicalResume = null, long? tokenCeiling = null,
-        bool codexImageEnabled = false, bool codexWebEnabled = false)
+        bool codexImageEnabled = false, bool codexWebEnabled = false, string? webAccess = null)
     {
         var workerDirectory = Path.Combine(_root, Guid.NewGuid().ToString("N"));
         workingDirectory ??= Path.Combine(workerDirectory, "worktree");
@@ -917,7 +1002,8 @@ public sealed class CarWorkerExecutionTests : IDisposable
             TokenCeiling: tokenCeiling,
             MechanicalResume: mechanicalResume,
             CodexImageEnabled: codexImageEnabled,
-            CodexWebEnabled: codexWebEnabled);
+            CodexWebEnabled: codexWebEnabled,
+            WebAccess: webAccess);
 
         var spawner = new FixtureSpawner(fixture.Path);
         var shipped = new List<(string, string)>();
@@ -957,6 +1043,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
             resultsDirectory,
             shipped,
             spawner.Argv,
+            spawner.WorkingDirectory,
             spawner.Environment,
             spawner.Spawned,
             capture,
@@ -971,12 +1058,14 @@ public sealed class CarWorkerExecutionTests : IDisposable
     private sealed class FixtureSpawner(string fixturePath) : ICliProcessSpawner
     {
         public IReadOnlyList<string>? Argv { get; private set; }
+        public string? WorkingDirectory { get; private set; }
         public IReadOnlyDictionary<string, string>? Environment { get; private set; }
         public Process? Spawned { get; private set; }
 
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
             Argv = startInfo.ArgumentList.ToList();
+            WorkingDirectory = startInfo.WorkingDirectory;
             Environment = startInfo.Environment
                 .Where(kv => kv.Value is not null)
                 .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.OrdinalIgnoreCase);

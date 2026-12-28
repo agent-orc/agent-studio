@@ -3,6 +3,7 @@ import type { PeopleStyle } from '../../../member-pictures/lazy';
 import { firstPicture, isStored, readRecipe, type People, type Picture, type PictureOwner } from './member-picture-choice';
 import { SUGGESTED_LENGTH, voiceSuggestion } from './role-suggestions';
 import { oneLine, presentationStyleText } from './style-text';
+import { roleVoice } from './voices';
 
 /** The team file with everything else in it, which a save leaves as it is. */
 export interface LookDefinition extends TeamLook {
@@ -21,6 +22,8 @@ export interface MemberDraft {
   readonly tone: MemberTone;
   readonly habit: string;
   readonly answerLength: MemberAnswerLength;
+  /** Voice and speed of the spoken round. */
+  readonly speech: { readonly voice: string; readonly rate: number };
   /** The picture per set, so that a member gets its own back when the set changes again. */
   readonly pictures: Readonly<Record<string, Picture>>;
 }
@@ -47,8 +50,15 @@ export function setOf(team: TeamLook, sets: readonly { readonly id: string }[]):
 
 function memberDraft(stored: MemberPresentation, member: LookMember): Omit<MemberDraft, 'pictures'> {
   const start = hasVoice(stored) ? { line: stored.line ?? '', tone: { ...EVEN, ...stored.tone }, habit: stored.habit ?? '' } : voiceSuggestion(member.roleId);
-  return { base: stored, ...start, answerLength: stored.answerLength ?? SUGGESTED_LENGTH };
+  const { voice, rate } = stored.speech ?? {};
+  return {
+    base: stored, ...start, answerLength: stored.answerLength ? { ...stored.answerLength, report: stored.answerLength.report ?? SUGGESTED_LENGTH.report } : SUGGESTED_LENGTH,
+    speech: { voice: voice ?? roleVoice(member.roleId), rate: rate ?? 1 },
+  };
 }
+
+/** Whether the stored pictures belong to the set; a team without a style may have any. */
+const drawnIn = (team: TeamLook, set: string) => !team.presentationStyle || team.presentationStyle.set === set;
 
 /** The stored picture of a set: from its recipe, else the file itself; null without one. */
 function storedPicture(stored: MemberPresentation, set: string, people: People | null): Picture | null {
@@ -70,10 +80,9 @@ function peopleStyleOf(style: TeamPresentationStyle | null | undefined, people: 
 
 /** The draft the page starts with: the stored values, and suggestions where the team file has none. */
 export function startDraft(team: TeamLook, members: readonly LookMember[], set: string, people: People | null): LookDraft {
-  const sameSet = team.presentationStyle?.set === set;
   const drafts = Object.fromEntries(members.map(member => {
     const stored = presentationOf(team, member.id);
-    const picture = sameSet || !team.presentationStyle ? storedPicture(stored, set, people) : null;
+    const picture = drawnIn(team, set) ? storedPicture(stored, set, people) : null;
     return [member.id, { ...memberDraft(stored, member), pictures: picture ? { [set]: picture } : {} }];
   }));
   return withSet({ baseStyle: team.presentationStyle ?? null, set, people: null, members: drafts }, members, set, people);
@@ -93,21 +102,21 @@ export function withSet(draft: LookDraft, members: readonly LookMember[], set: s
 }
 
 /**
- * An earlier version as a draft over the present team. A member that the version does not know keeps
- * what the draft has, and the pictures of the other sets stay too.
+ * An earlier version over the stored team and nothing else: what the version does not know is as in the team file.
+ * Only the pictures that were tried out in the other sets stay.
  */
 export function withVersion(draft: LookDraft, version: { readonly style: TeamPresentationStyle | null; readonly members: Readonly<Record<string, MemberPresentation>> },
-  members: readonly LookMember[], set: string, people: People | null): LookDraft {
+  team: TeamLook, members: readonly LookMember[], set: string, people: People | null): LookDraft {
   const next = { ...draft.members };
   for (const member of members) {
-    const stored = version.members[member.id];
-    if (!stored) continue;
+    const known = version.members[member.id];
+    const stored = known ?? presentationOf(team, member.id);
     const { [set]: _, ...pictures } = next[member.id].pictures;
-    const picture = storedPicture(stored, set, people);
+    const picture = known || drawnIn(team, set) ? storedPicture(stored, set, people) : null;
     next[member.id] = { ...memberDraft(stored, member), pictures: picture ? { ...pictures, [set]: picture } : pictures };
   }
-  const baseStyle = version.style ?? draft.baseStyle;
-  const style = set === 'people' && people && version.style ? peopleStyleOf(version.style, people) : draft.people;
+  const baseStyle = version.style ?? team.presentationStyle ?? null;
+  const style = set === 'people' && people ? peopleStyleOf(baseStyle, people) : draft.people;
   return withSet({ ...draft, baseStyle, people: style, members: next }, members, set, people);
 }
 
@@ -124,10 +133,11 @@ function presentation(member: MemberDraft, set: string, portrait: string): Membe
   const picture = member.pictures[set];
   const [line, habit, voice] = [oneLine(member.line), oneLine(member.habit), voiceOf(member)];
   const { round: _round, ...lengths } = answerLength ?? SUGGESTED_LENGTH;
-  const { chat, alert, round } = member.answerLength;
+  const { chat, alert, round, report } = member.answerLength;
   const recipe = isStored(picture) ? storedRecipe : picture;
   return {
-    ...kept, tone: { ...member.base.tone, ...member.tone }, answerLength: { ...lengths, chat, alert, ...(round ? { round } : {}) }, portrait,
+    ...kept, tone: { ...member.base.tone, ...member.tone }, answerLength: { ...lengths, chat, alert, report, ...(round ? { round } : {}) }, portrait,
+    speech: { ...member.base.speech, ...member.speech },
     ...(line ? { line } : {}), ...(habit ? { habit } : {}), ...(voice ? { voice } : {}), ...(recipe === undefined ? {} : { recipe }),
   };
 }
@@ -156,6 +166,6 @@ export function draftKey(draft: LookDraft): string {
 export function hasSuggestions(team: TeamLook, members: readonly LookMember[]): boolean {
   return !team.presentationStyle || members.some(({ id }) => {
     const stored = presentationOf(team, id);
-    return !stored.portrait || !stored.answerLength || !hasVoice(stored);
+    return !stored.portrait || !stored.answerLength || !stored.speech?.voice || !hasVoice(stored);
   });
 }

@@ -88,6 +88,9 @@ public sealed class ProductStateService(DeployService deploy, StudioReleasesServ
             cardEntries, documentEntries, pathEntries);
     }
 
+    /// <summary>The published environments of every deployed card; null while the project's facts are not there yet.</summary>
+    internal IReadOnlyDictionary<string, CardDeploymentView>? CardViews(string project) => Volatile.Read(ref Want(project).Facts)?.CardViews;
+
     /// <summary>Projects asked about recently; the worker refreshes these.</summary>
     internal IReadOnlyList<string> Wanted()
     {

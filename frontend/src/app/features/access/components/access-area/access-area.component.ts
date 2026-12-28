@@ -8,6 +8,7 @@ import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-sta
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
 import { PageOutlineComponent, type OutlineItem } from '../../../../components/page-outline/page-outline.component';
 import { PageSectionComponent } from '../../../../components/page-section/page-section.component';
+import { StepUpDialogComponent } from '../../../../components/step-up-dialog/step-up-dialog';
 import { LocalOwnerSessionService } from '../../../../services/local-owner-session.service';
 import { formatAccessTime } from '../../models/access.model';
 import { isApiToken } from '../../models/access-view.model';
@@ -78,7 +79,7 @@ const WIDE_PX = 1180;
 @Component({
   selector: 'app-access-area',
   standalone: true,
-  imports: [OperatorBatchSheetComponent,
+  imports: [StepUpDialogComponent, OperatorBatchSheetComponent,
     AccessElevatedSessionsComponent, AccessSessionLimitsComponent, AccessAccountDetailComponent, AccessAccountFormComponent, AccessApiTokenFormComponent,
     AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessDeployReporterTokenFormComponent, AccessDeployReporterTokensComponent, AccessUsageReaderTokensComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
     AccessInviteFormComponent, AccessOperatorActivityComponent, AccessOperatorAgentsComponent, AccessOperatorApprovalsComponent,

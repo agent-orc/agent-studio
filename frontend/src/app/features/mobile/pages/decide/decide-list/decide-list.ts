@@ -1,6 +1,9 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DECISION_STEPS, decisionStepIndex } from '../../../../../models/decision-progress.model';
 import {
-  DecideListService, SHOWN_FIRST, cardKeyOf, decideLead, decideOrder, effortText, kindName, orderedItems, type DecideItem, type DecideOrderGroup,
+  DecideListService, SHOWN_FIRST, cardKeyOf, decideLead, decideOrder, effortText, kindName, orderedItems,
+  type DecideAnswered, type DecideItem, type DecideOrderGroup,
 } from '../../../../decide';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
@@ -17,7 +20,10 @@ import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
 /** Everything that waits for the person in one list, the most urgent first (AGT-5592). */
 @Component({
   selector: 'app-mobile-decide-list',
-  imports: [DecideCardLinkComponent, DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent],
+  imports: [
+    DecideCardLinkComponent, DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent,
+    StatusIndicatorComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-list.html',
   styleUrl: './decide-list.scss',
@@ -56,6 +62,10 @@ export class DecideListComponent {
 
   protected icon(item: DecideItem): string {
     return KIND_ICONS[kindName(item)];
+  }
+
+  protected step(answer: DecideAnswered): (typeof DECISION_STEPS)[number] {
+    return DECISION_STEPS[decisionStepIndex(answer.step)];
   }
 
   protected text(item: DecideItem): string {

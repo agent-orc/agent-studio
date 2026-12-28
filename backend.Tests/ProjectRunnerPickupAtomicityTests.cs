@@ -999,7 +999,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? permissionMode = null,
             string? contextMode = null,
             IReadOnlyDictionary<string, string>? environment = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            string? webAccess = null)
         {
             StartCalled = true;
             EnvironmentAtStart = environment;
@@ -1113,7 +1114,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? permissionMode = null,
             string? contextMode = null,
             IReadOnlyDictionary<string, string>? environment = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            string? webAccess = null)
         {
             var started = new CliExecution
             {
@@ -1203,7 +1205,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? permissionMode = null,
             string? contextMode = null,
             IReadOnlyDictionary<string, string>? environment = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            string? webAccess = null)
         {
             StartCount++;
             var started = new CliExecution

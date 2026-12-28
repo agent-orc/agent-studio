@@ -147,6 +147,17 @@ test('the card detail follows a quick change through its short check, Beta and b
     await expect(page.getByTestId('quick-change-in-beta')).toHaveText(/^In Beta since .+$/);
     await capture(page, 'master-in-beta');
 
+    // AGT-5570: in Agent Studio itself the change waits for the program on its host, and Master has no link.
+    record = { state: 'check-green', target: 'master', states, check: { pictures: shown }, reason: 'A deploy is running.' };
+    await page.reload();
+    await expect(state).toHaveText(PASSED, { timeout: 30_000 });
+    await expect(page.getByTestId('quick-change-reason')).toHaveText('A deploy is running.');
+    await capture(page, 'studio-master-waits');
+    record = { state: 'live', target: 'master', states, check: { pictures: shown }, live: { atUtc: live.atUtc, address: null } };
+    await expect(state).toHaveText(/^Live in Master since .+, tests are still running$/, { timeout: 15_000 });
+    await expect(page.getByTestId('quick-change-link')).toHaveCount(0);
+    await capture(page, 'studio-master-live');
+
     record = {
       state: 'check-red', states, reason: 'The step "pages" of the short check failed.',
       check: { failedStep: 'pages', pictures: shown.slice(1) },

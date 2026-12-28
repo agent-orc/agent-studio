@@ -5,7 +5,6 @@ using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Integration;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -78,24 +77,30 @@ public sealed partial class QuickChangeServiceTests
     }
 
     [Fact]
-    public void A_full_check_closes_a_change_to_the_Master_of_Studio_that_cannot_go_live_yet()
+    public async Task A_full_check_closes_a_change_that_waits_to_go_live_in_the_Master_of_Studio()
     {
-        Start();
-        Store.InitializeChoices(Project, new(QuickChangeModes.BetaAndMaster, BetaReleaseModes.Owner));
-        Store.SaveQuickChange(Next("QC-1", QuickMarkTargets.Master) with { State = QuickChangeStates.CheckGreen });
+        StudioMaster();
+        await GreenAsync("QC-1", target: QuickMarkTargets.Master);
         Store.SaveQuickChange(Next("QC-2", QuickMarkTargets.Master) with { State = QuickChangeStates.CheckGreen });
-        // Only the Master of the running Studio is not switched by a quick change.
-        _factory!.Services.GetRequiredService<IConfiguration>()["InstanceDeploy:SourceProject"] = Project;
-        Live.Advance();
+        Settings("K2", hold: true);
+        Master.Advance();
+        Assert.Equal((QuickChangeStates.CheckGreen, QuickReleasePolicy.OnHold), (Quick("QC-1").State, Quick("QC-1").Reason));
         Assert.Equal(2, QuickChangePlaces.Open(Changes.Records(Project)!, QuickMarkTargets.Master));
 
         TestRun("full", Integrate("QC-1"), "green");
         Blame("QC-2");
-        Live.Advance();
+        Master.Advance();
 
-        Assert.Equal((QuickChangeStates.CheckGreen, true), (Quick("QC-1").State, Quick("QC-1").TestedAtUtc is not null));
+        Assert.Equal((QuickChangeStates.CheckGreen, QuickReleasePolicy.OnHold, true),
+            (Quick("QC-1").State, Quick("QC-1").Reason, Quick("QC-1").TestedAtUtc is not null));
         Assert.Equal((QuickChangeStates.Refused, QuickChangeWatchPolicy.NamedAsCause), (Quick("QC-2").State, Quick("QC-2").Reason));
         Assert.Equal(0, QuickChangePlaces.Open(Changes.Records(Project)!, QuickMarkTargets.Master));
+
+        // The change can still go live, and its tests are known then.
+        Settings("K2");
+        Assert.Equal("QC-1", Work().CardKey);
+        Master.Advance();
+        Assert.Equal((QuickChangeStates.Tested, null), (Quick("QC-1").State, Quick("QC-1").Reason));
     }
 
     /// <summary>Open changes that take part in nothing else.</summary>

@@ -64,8 +64,15 @@ With free coding capacity the server can grant execution custody. When coding
 capacity is unavailable and a connected post-merge gate is available, Studio
 can issue `placementOnly: true` so the owner can observe and queue work.
 A runner can explicitly request `placementOnly: true` when coding admission
-is unavailable or it is already handling a suite, even when no gate is connected. Receipts and closures from
-that grant receive `409`. When placement returns `run`, a placement-only holder
+is unavailable or it is already handling a suite, even when no gate is connected.
+While a run is active, a claim whose `recoveryOwner` is the custody owner of that
+run on the same host can receive this grant too, without waiting for the takeover
+bound (AGT-5652). Closures and run writes from a placement-only grant receive
+`409`, with one exception: Studio accepts a `green`, `red` or `inconclusive`
+receipt of the project's active run when the grant's host is its execution host
+and `X-Post-Merge-Owner` and `X-Post-Merge-Fence` match its custody. A replay
+after that receipt was recorded receives `409`; the project state then lists the
+run. When placement returns `run`, a placement-only holder
 releases the grant and defers execution to a later claim with execution
 permission. Older stored grants without `placementOnly` load with their
 original execution permissions.
@@ -145,7 +152,7 @@ the coding role's claim protocol for scheduled execution.
 | `POST /{project}/placement?kind=window` | `runner.completion` | Same observation body. `kind` is `window` by default or `nightly`. `200` returns `{executor, reason, subjectId}`. The executor is `gate` for a queued or existing gate subject, `run` for coding fallback, or `closed` for a closed obligation. The subject ID is set for gate placement. Invalid tip or kind returns `400`. |
 | `POST /{project}/close-window` | `runner.completion` | `{tipSha, closedAtUtc, reason}`. `204` closes the matching pending tip. A stale tip or invalid reason returns `409`. |
 | `POST /{project}/escalation-check` | `runner.completion` | No body. `204` acknowledges the overdue-window check. |
-| `POST /{project}/runs` | `runner.completion` | A `PostMergeRunRecord`. Existing `X-Post-Merge-Owner`, `X-Post-Merge-Fence`, and renew/recover headers still apply to exact-tip receipt custody. `200` returns project state after recording, or custody for renewal or recovery. `400` marks invalid evidence or headers and `409` marks stale or competing custody. For coding grants Studio records the registered host ID as `executionHost`. Studio also sets the optional `hostEnvelopeUnavailable` field on a terminal receipt when the registered host reports an unavailable envelope. The accepted receipt retains this observation across retries. |
+| `POST /{project}/runs` | `runner.completion` | A `PostMergeRunRecord`. Existing `X-Post-Merge-Owner`, `X-Post-Merge-Fence`, and renew/recover headers still apply to exact-tip receipt custody. `200` returns project state after recording, or custody for renewal or recovery. `400` marks invalid evidence or headers and `409` marks stale or competing custody. A placement-only grant can only deliver the terminal receipt described under [Discovery and custody](#discovery-and-custody). For coding grants Studio records the registered host ID as `executionHost`. Studio also sets the optional `hostEnvelopeUnavailable` field on a terminal receipt when the registered host reports an unavailable envelope. The accepted receipt retains this observation across retries. |
 
 Studio's project read `GET /api/projects/{project}/post-merge-runs` requires
 project read access. It returns `200` with newest-first summaries

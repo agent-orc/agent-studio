@@ -6,11 +6,8 @@ import type { MenuItem } from '@studio/ui/components/menu/index';
 import { OverflowMenuComponent } from '../../../../components/overflow-menu/overflow-menu.component';
 import { PageSectionComponent } from '../../../../components/page-section/page-section.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { REPOSITORY_ACCESS_LABELS, formatAccessTime, repositoryAccess, type EnrolledRunner, type RunnerEnrollment } from '../../models/access.model';
-import {
-  accessColumns, enrollmentIdentity, enrollmentOpen, enrollmentStatus, enrollmentTone, identityLabel, projectNames, runnerExpiry, runnerIdentity, runnerRepositoryAccess,
-  type EnrollmentStatus, type RunnerExpiry,
-} from '../../models/access-view.model';
+import { REPOSITORY_ACCESS_LABELS, formatAccessTime, repositoryAccess, type EnrolledRunner, type RunnerEnrollment, projectNames } from '../../models/access.model';
+import { accessColumns, enrollmentIdentity, enrollmentOpen, enrollmentStatus, enrollmentTone, identityLabel, runnerExpiry, runnerIdentity, runnerRepositoryAccess, type EnrollmentStatus, type RunnerExpiry } from '../../models/access-view.model';
 import { AccessRunnerRequestsComponent } from '../access-runner-requests/access-runner-requests';
 import { ACCESS_CLOCK } from '../../services/access-clock';
 import { AccessSelectionService } from '../../services/access-selection.service';

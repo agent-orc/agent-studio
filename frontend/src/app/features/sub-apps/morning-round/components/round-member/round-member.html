@@ -89,7 +89,7 @@
         @if (spoken()) {
           <section #listenCard class="listen" tabindex="-1" aria-labelledby="round-listen-title" data-testid="morning-round-listen-card">
             <h2 id="round-listen-title">Listen to {{ member()!.name }}</h2>
-            <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" />
+            <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" [portrait]="portrait()" />
           </section>
         }
         @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" (opened)="noteOpened($event)" /> }

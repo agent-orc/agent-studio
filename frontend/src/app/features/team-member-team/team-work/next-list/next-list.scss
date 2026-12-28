@@ -8,6 +8,6 @@ li + li { border-top: 1px solid var(--studio-card-border); }
 time { @include work.muted; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .now { color: var(--studio-accent-strong); font-weight: 600; }
 .avatar { @include work.avatar; }
-.link { @include work.link; color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 600; }
+.name { color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 600; }
 p { @include work.muted; line-height: 1.45; overflow-wrap: anywhere; }
 .empty { @include work.card(var(--studio-spacing-4)); }

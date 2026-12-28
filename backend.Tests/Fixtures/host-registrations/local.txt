@@ -111,6 +111,7 @@ AgentStudio.Deploy.QuickChangeLiveService | Singleton | AgentStudio.Deploy.Quick
 AgentStudio.Deploy.QuickChangeLiveVersion | Singleton | AgentStudio.Deploy.QuickChangeLiveVersion
 AgentStudio.Deploy.QuickChangeService | Singleton | AgentStudio.Deploy.QuickChangeService
 AgentStudio.Deploy.QuickCheckService | Singleton | AgentStudio.Deploy.QuickCheckService
+AgentStudio.Deploy.QuickMasterService | Singleton | AgentStudio.Deploy.QuickMasterService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
@@ -166,6 +167,7 @@ AgentStudio.Dispatch.ProviderFitRegistry | Singleton | AgentStudio.Dispatch.Prov
 AgentStudio.Docs.AgentDocsReadAnalyticsService | Singleton | AgentStudio.Docs.AgentDocsReadAnalyticsService
 AgentStudio.Docs.ConceptDocsService | Singleton | AgentStudio.Docs.ConceptDocsService
 AgentStudio.Docs.DecisionCardStartService | Singleton | AgentStudio.Docs.DecisionCardStartService
+AgentStudio.Docs.DecisionProgressService | Singleton | AgentStudio.Docs.DecisionProgressService
 AgentStudio.Docs.DecisionRecordService | Singleton | AgentStudio.Docs.DecisionRecordService
 AgentStudio.Docs.DocumentDecisionAcceptance | Singleton | AgentStudio.Docs.DocumentDecisionAcceptance
 AgentStudio.Docs.DocumentStateService | Singleton | AgentStudio.Docs.DocumentStateService
@@ -1307,6 +1309,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.AcceptanceCandidateObserver
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.GateEnvironmentRetryHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OperatorSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.MorningRound.MorningRoundService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Watcher.WatcherHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.InstallationAssignmentRunner
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.CapacityTrialMonitor
@@ -1318,6 +1321,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.P
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.ServerHistoryWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRoleUpdateWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRunNowWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.PeoplePartnerWorker

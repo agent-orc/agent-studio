@@ -111,6 +111,16 @@ describe('DeployClassSettingsComponent', () => {
     http.verify();
   });
 
+  it.each(['off', 'beta', 'beta-and-master'])('warns that the program of Agent Studio is missing with quick changes %s', quickChanges => {
+    const offline = 'Quick changes need the program studio-quick on the Studio host.';
+    const { http, host, quick } = render({
+      deployClass: 'K2', holdAutomatic: false, quickChanges, quickChangesNote: offline, betaReleaseBy: 'owner', canEdit: true,
+    });
+    expect(quick.value).toBe(quickChanges);
+    expect(host.querySelector('[data-testid="quick-changes-note"]')?.textContent).toBe(offline);
+    http.verify();
+  });
+
   it('shows the quick changes value read-only to a person who is not the Owner', () => {
     const { http, host, quick } = render({
       deployClass: 'K2', holdAutomatic: false, quickChanges: 'beta', quickChangesNote: note, quickChangeGoal: 95, quickChangeHoldLine: 90, canEdit: false,

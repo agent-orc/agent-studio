@@ -34,6 +34,8 @@ export interface RunRecord {
   model?: string | null;
   /** Effective thinking / reasoning level resolved for this run. */
   thinkingLevel?: string | null;
+  /** Web access level enforced for this run: `no web`, `web, read only` or `web, may change files`. Older records have none. */
+  webAccess?: string | null;
   executionLocation?: TaskExecutionLocation | null;
   exitCode: number | null;
   durationSeconds: number | null;

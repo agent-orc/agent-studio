@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.Clients;
 using AgentStudio.Deploy;
 using AgentStudio.Registry;
+using AgentStudio.Security;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -78,6 +79,118 @@ public sealed class DeployQuickChangesTests : IDisposable
             AssertQuick(await saved.Content.ReadFromJsonAsync<JsonElement>(), value, note);
             AssertQuick(await Read(client, Existing), value, note);
         }
+    }
+
+    [Fact]
+    public async Task The_note_of_Studio_itself_asks_for_the_program_until_it_has_asked_for_work()
+    {
+        await using var factory = Factory(studio: true);
+        using var client = await OwnerClient(factory);
+        const string missing = "Quick changes need the program studio-quick on the Studio host.";
+        AssertQuick(await Read(client, Existing), "off", missing);
+        (await Put(client, new { deployClass = "K2", quickChanges = "beta-and-master" })).EnsureSuccessStatusCode();
+        AssertQuick(await Read(client, Existing), "beta-and-master", missing);
+
+        // A refused question says nothing about the program.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Quick(client, "/claim", null)).StatusCode);
+        AssertQuick(await Read(client, Existing), "beta-and-master", missing);
+        var quick = await Token(client, "quick");
+        Assert.Equal(HttpStatusCode.NoContent, (await Quick(client, "/claim", quick)).StatusCode);
+        AssertQuick(await Read(client, Existing), "beta-and-master", null);
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        AssertQuick(await Read(client, Existing), "beta-and-master", null);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        AssertQuick(await Read(client, Existing), "beta-and-master", missing);
+
+        // The program does not depend on the setting, so its note does not either.
+        using var off = await Put(client, new { deployClass = "K2", quickChanges = "off" });
+        AssertQuick(await off.Content.ReadFromJsonAsync<JsonElement>(), "off", missing);
+        AssertQuick(await Read(client, Existing), "off", missing);
+        Assert.Equal(HttpStatusCode.NoContent, (await Quick(client, "/claim", quick)).StatusCode);
+        AssertQuick(await Read(client, Existing), "off", null);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_quick_routes_accept_only_a_token_with_the_scope_quick(bool networked)
+    {
+        await using var factory = Factory(studio: true, networked: networked);
+        var tokens = factory.Services.GetRequiredService<AccessSecurityStore>();
+        string Issue(params string[] scopes) => tokens.CreateDeployReporterToken("scripts", null, "owner", scopes).Secret;
+        var (quick, report, old) = (Issue("quick"), Issue("deploy.report"), Issue());
+        await using var restarted = Factory(studio: true, networked: networked);
+        WithoutScopes();
+        using var client = Client(restarted);
+
+        foreach (var (path, get) in new[] { ("/claim", false), ("/x/report", false), ("/x/site", true) })
+            foreach (var token in new[] { null, report, old, "dpr.x.y" })
+                Assert.Equal(HttpStatusCode.Unauthorized, (await Quick(client, path, token, get)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Quick(client, "/claim", quick)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Quick(client, "/x/report", quick)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Quick(client, "/x/site", quick, get: true)).StatusCode);
+        // The other way round: the quick token reports no normal deploy, and the old tokens still do.
+        async Task<HttpStatusCode> Start(string token) => (await Send(client, HttpMethod.Post, "/api/instance/deploy/runs", token,
+            new { runId = "run-1", targetCommit = new string('a', 40), version = "1.0" })).StatusCode;
+        Assert.Equal(HttpStatusCode.Unauthorized, await Start(quick));
+        Assert.Equal(HttpStatusCode.OK, await Start(report));
+        Assert.Equal(HttpStatusCode.OK, await Start(old));
+
+        // A file from before the scopes. Only the token for quick changes gets its scope back, as nothing else can have one.
+        void WithoutScopes()
+        {
+            var file = Directory.EnumerateFiles(_root, "access-state.json", SearchOption.AllDirectories).Single();
+            var state = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            var stored = state.AsObject().Single(item => item.Key.Equals("deployReporterTokens", StringComparison.OrdinalIgnoreCase)).Value!.AsArray();
+            foreach (var token in stored.Select(item => item!.AsObject()))
+                if (token.Single(item => item.Key.Equals("scope", StringComparison.OrdinalIgnoreCase)) is { Value: { } scope, Key: var key }
+                    && scope.GetValue<string>() != "quick") token.Remove(key);
+            File.WriteAllText(file, state.ToJsonString());
+        }
+    }
+
+    [Fact]
+    public async Task A_token_has_one_known_scope()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        foreach (var scopes in new[] { new[] { "deploy" }, new[] { "deploy.report", "quick" } })
+        {
+            using var refused = await client.PostAsJsonAsync("/api/instance/deploy/reporter-tokens", new { name = "x", scopes });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("invalid-scope", await refused.Content.ReadAsStringAsync());
+        }
+        await Token(client, "quick");
+        await Token(client, null);
+        var listed = await client.GetFromJsonAsync<JsonElement>("/api/instance/deploy/reporter-tokens");
+        Assert.Equal(["quick", "deploy.report"], listed.EnumerateArray().Select(token => Assert.Single(token.GetProperty("scopes").EnumerateArray()).GetString()));
+
+        Assert.True(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/claim"));
+        Assert.True(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/x/report"));
+        Assert.True(QuickMasterEndpoints.IsQuickRoute("GET", "/api/instance/quick/x/site"));
+        Assert.False(QuickMasterEndpoints.IsQuickRoute("GET", "/api/instance/quick/claim"));
+        Assert.False(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/x/site"));
+        Assert.False(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick"));
+        Assert.False(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quickly/claim"));
+    }
+
+    private static async Task<string> Token(HttpClient client, string? scope)
+    {
+        using var created = await client.PostAsJsonAsync("/api/instance/deploy/reporter-tokens",
+            new { name = scope ?? "old", scopes = scope is null ? null : new[] { scope } });
+        created.EnsureSuccessStatusCode();
+        return (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("secret").GetString()!;
+    }
+
+    private static Task<HttpResponseMessage> Quick(HttpClient client, string path, string? token, bool get = false)
+        => Send(client, get ? HttpMethod.Get : HttpMethod.Post, "/api/instance/quick" + path, token, get ? null : new { state = "switching" });
+
+    private static Task<HttpResponseMessage> Send(HttpClient client, HttpMethod method, string path, string? token, object? body)
+    {
+        var request = new HttpRequestMessage(method, path) { Content = body is null ? null : JsonContent.Create(body) };
+        if (token is not null) request.Headers.Authorization = new("Bearer", token);
+        return client.SendAsync(request);
     }
 
     [Fact]
@@ -288,7 +401,11 @@ public sealed class DeployQuickChangesTests : IDisposable
 
     private static HttpClient Client(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            // The networked security profile accepts only https.
+            HandleCookies = true, BaseAddress = new Uri("https://localhost"),
+        });
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         return client;
     }
@@ -307,7 +424,7 @@ public sealed class DeployQuickChangesTests : IDisposable
     }
 
     /// <summary>One project exists before Studio starts: a watch path the first start registers.</summary>
-    private WebApplicationFactory<Program> Factory(string? repository = null)
+    private WebApplicationFactory<Program> Factory(string? repository = null, bool studio = false, bool networked = false)
     {
         var tasks = Path.Combine(_root, "demo-tasks");
         Directory.CreateDirectory(tasks);
@@ -318,6 +435,12 @@ public sealed class DeployQuickChangesTests : IDisposable
             builder.UseSetting("TaskRepository", Path.Combine(_root, "workspace"));
             builder.UseSetting("WatchPaths:0:Name", Existing);
             builder.UseSetting("WatchPaths:0:Path", tasks);
+            if (studio) builder.UseSetting("InstanceDeploy:SourceProject", Existing);
+            if (networked)
+            {
+                builder.UseSetting("Security:Profile", SecurityProfiles.Networked);
+                builder.UseSetting("AllowedHosts", "*");
+            }
             if (repository is not null)
             {
                 builder.UseSetting("WatchPaths:0:RootPath", repository);

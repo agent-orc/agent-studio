@@ -195,6 +195,54 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stop_waits_for_the_values_of_a_round_that_just_ended()
+    {
+        using var factory = Factory(stopsRounds: true);
+        var (project, rounds, source) = EndRoundWithAnOpenSource(factory);
+
+        var stop = rounds.StopAsync(default);
+        Assert.False(stop.IsCompleted);
+        Assert.False(Directory.Exists(Figures(project)));
+        source.SetException(new RoundNotMeasuredException("No goals."));
+        await stop;
+
+        Assert.Equal("2026-12-28.json", Path.GetFileName(Assert.Single(Directory.GetFiles(Figures(project)))));
+    }
+
+    [Fact]
+    public async Task A_stopped_host_writes_no_values_when_a_source_answers_too_late()
+    {
+        var factory = Factory(stopsRounds: true);
+        var (project, rounds, source) = EndRoundWithAnOpenSource(factory);
+
+        var disposal = factory.DisposeAsync().AsTask();
+        while (!disposal.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(10);
+        }
+        await disposal;
+        source.SetException(new RoundNotMeasuredException("No goals."));
+        await rounds.RoundEnd;
+
+        Assert.False(Directory.Exists(Figures(project)));
+    }
+
+    /// <summary>Ends a round of today while the read of the goals is still open.</summary>
+    private static (ProjectRecord Project, MorningRoundService Rounds, TaskCompletionSource<GoalFacts> Source) EndRoundWithAnOpenSource(
+        WebApplicationFactory<Program> factory)
+    {
+        var project = Project(factory);
+        var source = new TaskCompletionSource<GoalFacts>(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Services.GetRequiredService<RoundReadingCache>().Start("goals|" + project.Id, "The goals", Now, fresh: true, () => source.Task);
+        var rounds = factory.Services.GetRequiredService<MorningRoundService>();
+        foreach (var role in RoundWidgetCatalog.Roles)
+            Assert.True(rounds.WriteState(project, new DateOnly(2026, 12, 28), role.RoleId, null, RoundMemberStates.NotStaffed));
+        Assert.False(rounds.RoundEnd.IsCompleted);
+        return (project, rounds, source);
+    }
+
+    [Fact]
     public async Task The_choice_is_stored_per_role_and_the_defaults_stand_before_it()
     {
         using var factory = Factory();
@@ -426,7 +474,7 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
         return folder;
     }
 
-    private WebApplicationFactory<Program> Factory(string profile = SecurityProfiles.Local)
+    private WebApplicationFactory<Program> Factory(string profile = SecurityProfiles.Local, bool stopsRounds = false)
     {
         foreach (var lane in TaskStates.All) Directory.CreateDirectory(Path.Combine(Board, lane));
         // A work tree, so that Studio finds the root of the repository in its files and starts no Git.
@@ -453,6 +501,7 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
             host.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
+                if (stopsRounds) services.AddHostedService(provider => provider.GetRequiredService<MorningRoundService>());
                 services.RemoveAll<AccessSecurityStore>();
                 services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
                 services.RemoveAll<PostMergeRunStore>();

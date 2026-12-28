@@ -35,6 +35,26 @@ public static class StepUpActions
     public const string DevelopStopLift = "develop-stop.lift";
     public const string GreenDeployReleaseSet = "project.green-deploy-release.set";
     public const string BenchRunStart = "bench-run.start";
+    public const string ApiTokenCreate = "api-token.create";
+    /// <summary>Create a service account that starts with a role; one without a role holds nothing.</summary>
+    public const string ServiceAccountCreate = "service-account.create";
+    public const string ServiceAccountTokenCreate = "service-account.token.create";
+    public const string RoleBindingAdd = "role-binding.add";
+    /// <summary>Add members to a group that carries a role.</summary>
+    public const string GroupMembersAdd = "group.members.add";
+    /// <summary>Create an operator agent that starts with a role; one without a role holds nothing.</summary>
+    public const string OperatorAgentCreate = "operator-agent.create";
+    public const string OperatorSessionStart = "operator-session.start";
+    public const string OperatorSessionRenew = "operator-session.renew";
+    public const string UserCreate = "user.create";
+    public const string UserInvite = "user.invite";
+    /// <summary>Give a user a permission they do not hold, or enable a disabled user.</summary>
+    public const string UserAccessWiden = "user.access.widen";
+    public const string UserPasswordReset = "user.password.reset";
+    public const string RunnerEnrollmentCreate = "runner-enrollment.create";
+    public const string RunnerCredentialIssue = "runner.credential.issue";
+    public const string RunnerProjectsAdd = "runner.projects.add";
+    public const string RunnerRenewalEnable = "runner.renewal.enable";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -42,7 +62,9 @@ public static class StepUpActions
         TeamGrantsRenew, TeamGrantDurationChange, OperatorSignInConfirm, OperatorBatchDecide, OperatorApprovalDecide, SessionLimitsChange,
         AgentLifetimeLimitChange, OperatorClassRearm, ConfirmationLevelChange, BreakGlassCredentialIssue,
         BreakGlassWindowOpen, TeamMemberChange, OperatorFamilyEnable, RouteChangeConfirm, RunnerCapacityChange,
-        DevelopStopLift, GreenDeployReleaseSet, BenchRunStart,
+        DevelopStopLift, GreenDeployReleaseSet, BenchRunStart, ApiTokenCreate, ServiceAccountCreate, ServiceAccountTokenCreate, RoleBindingAdd,
+        GroupMembersAdd, OperatorAgentCreate, OperatorSessionStart, OperatorSessionRenew, UserCreate, UserInvite, UserAccessWiden,
+        UserPasswordReset, RunnerEnrollmentCreate, RunnerCredentialIssue, RunnerProjectsAdd, RunnerRenewalEnable,
     };
 }
 

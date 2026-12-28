@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
 import { OWNER_CHECK_TEXT, type DecideQuestion } from '../../../../decide';
+import { MemberButtonComponent } from '../../../../member-menu';
 import { MobileFaceComponent } from '../../../kit/mobile-face/mobile-face';
 import { MobileTalkButtonComponent } from '../../../kit/mobile-talk-button/mobile-talk-button';
 import { questionTopic, talkPerson } from '../../../models/talk-topic';
@@ -11,7 +12,7 @@ import { adviceOf, adviserOf, dueText, waitsOf, whyYou } from '../models/decide-
 /** Why the person is asked, what waits for the answer and until when, and who recommends what. A row nobody knows is left out. */
 @Component({
   selector: 'app-mobile-decide-context',
-  imports: [MobileFaceComponent, MobileSheetComponent, MobileTalkButtonComponent],
+  imports: [MemberButtonComponent, MobileFaceComponent, MobileSheetComponent, MobileTalkButtonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-context.html',
   styleUrl: './decide-context.scss',
@@ -30,7 +31,9 @@ export class DecideContextComponent {
   protected readonly due = computed(() => dueText(this.question().item, new Date()));
   protected readonly advice = computed(() => {
     const advice = adviceOf(this.question(), this.team.brief()?.members ?? []);
-    return advice && { ...advice, face: advice.member && { name: advice.member.name, role: roleId(advice.member.role) } };
+    const { project, projectName } = this.question().item;
+    return advice && { ...advice, face: advice.member && {
+      id: advice.member.id, name: advice.member.name, role: roleId(advice.member.role), workspaceId: advice.member.workspaceId, project: project ?? projectName } };
   });
   /** The member who recommends an answer can explain it. */
   protected readonly topic = computed(() => {

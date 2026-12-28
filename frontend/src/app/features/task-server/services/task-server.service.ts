@@ -8,6 +8,8 @@ import type {
 } from '../models/task-server.model';
 import { isLocalUrl } from '../models/task-server.model';
 import { AuthSessionState } from '../../../services/auth.service';
+import { STEP_UP_ACTIONS } from '../../../models/step-up.model';
+import { StepUpRequestsService } from '../../../services/step-up-requests.service';
 
 export interface TaskServerUnavailable {
   reason: string;
@@ -45,6 +47,7 @@ interface ApiCommandResult {
 export class TaskServerService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthSessionState);
+  private readonly stepUp = inject(StepUpRequestsService);
   readonly status = signal<TaskServerStatus | null>(null);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
@@ -92,10 +95,18 @@ export class TaskServerService {
         runnerId: runnerId ?? null,
         runnerName: runnerName ?? null,
       };
-      const result = await firstValueFrom(this.http.post<ApiCommandResult>(
+      const request = this.http.post<ApiCommandResult>(
         '/api/v1/management/commands', body,
         { headers: new HttpHeaders({ 'Idempotency-Key': idempotencyKey }) },
-      ));
+      );
+      // Two commands hand out runner access; the server asks for a second factor before they run.
+      const sent = kind === 'runner-credential-rotate'
+        ? await this.stepUp.send(request, STEP_UP_ACTIONS.runnerCredentialIssue, `You confirm: issue a new credential for the runner ${this.runnerName(runnerId)}.`)
+        : kind === 'runner-enrollment-create'
+          ? await this.stepUp.send(request, STEP_UP_ACTIONS.runnerEnrollmentCreate, `You confirm: create an enrollment code for the runner ${runnerName ?? 'without a name'}.`)
+          : { value: await firstValueFrom(request) };
+      if (!sent) return;
+      const result = sent.value;
       const snapshot = this.status();
       if (snapshot) {
         const mapped: ManagementActionResult = {
@@ -123,6 +134,10 @@ export class TaskServerService {
     } finally {
       this.busyAction.set(null);
     }
+  }
+
+  private runnerName(id: string | undefined): string {
+    return this.status()?.clients.find(client => client.id === id)?.displayName ?? id ?? 'without a name';
   }
 
   private mapStatus(api: ApiStatus, recentResults: readonly ManagementActionResult[]): TaskServerStatus {

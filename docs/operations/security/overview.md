@@ -232,6 +232,40 @@ that is already allowed to edit that project's checkout.
   list. `StepUpPurposeGuardTests` lists every caller that spends a
   confirmation and fails for one without a catalogued action. The standalone
   Task Server keeps its own step-up, which is not bound to an action.
+- **Creating or widening access needs a fresh second factor (AGT-5465).** The
+  store method that saves the change spends the step-up, after it has checked
+  the request, so a refused request creates nothing and an invalid one costs no
+  confirmation. Without a step-up the answer is 403 `step-up-required`, with one
+  for another request 403 `step-up-other-action`. Taking access away needs none,
+  so an emergency never waits for a code.
+
+  | Change | Route | Step-up action |
+  |---|---|---|
+  | API token | `POST /api/auth/api-tokens` | `api-token.create` |
+  | Service account with a role | `POST /api/auth/iam/service-accounts` | `service-account.create` |
+  | Service account token | `POST /api/auth/iam/service-accounts/{id}/tokens` | `service-account.token.create` |
+  | Role binding | `POST /api/auth/iam/bindings` | `role-binding.add` |
+  | New members of a group that carries a role | `PUT /api/auth/iam/groups/{id}` | `group.members.add` |
+  | Operator agent with a role | `POST /api/auth/iam/operator-agents` | `operator-agent.create` |
+  | Operator agent session, and its renewal | `POST /api/auth/iam/operator-agents/{id}/sessions`, `POST .../sessions/{sessionId}/renew` | `operator-session.start`, `operator-session.renew` |
+  | New user, invitation | `POST /api/auth/users`, `POST /api/auth/invitations` | `user.create`, `user.invite` |
+  | More access for a user, or enabling one | `PUT /api/auth/users/{id}` | `user.access.widen` |
+  | Password reset by the Owner | `POST /api/auth/users/{id}/reset-password` | `user.password.reset` |
+  | Runner enrollment code | `POST /api/auth/runner-enrollments`, management command `runner-enrollment-create` | `runner-enrollment.create` |
+  | New runner credential | `POST /api/auth/runners/{id}/credentials`, management command `runner-credential-rotate` | `runner.credential.issue` |
+  | More projects for a runner | `PUT /api/auth/runners/{id}/projects` | `runner.projects.add` |
+  | Automatic credential renewal turned on | `PUT /api/auth/runners/{id}/renewal` | `runner.renewal.enable` |
+  | None: revoking a token, session, credential, code or standing grant; removing a binding, member, group, agent or account; disabling a user; less access or fewer projects; renewal off; the kill switch | the matching `DELETE`, `PUT`, `revoke` and `end-all` routes | |
+
+  Ending the sessions of another user keeps the `session.revoke` step-up of the
+  person's row; in an emergency, disabling that user ends them without one. The
+  first Owner of a new installation is created without a step-up, because no
+  factor exists yet. In Settings > Access and Settings > Task Server the
+  dialog opens over the form; closing it changes nothing and keeps every entry.
+  A script confirms with `POST /api/auth/step-up` first, for exactly the body
+  it sends next; `deploy/networked/rehearse-runbooks.sh rotate` shows it.
+  `AccessRouteStepUpGuardTests` holds the inventory of all access routes and
+  fails for a new route without a mark.
 - The project setting **Release finished cards after a green deploy**
   (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
   person's release decision, so only an active Owner's Studio session changes
@@ -2034,7 +2068,8 @@ stream that API tokens may read. SignalR stays closed to tokens.
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
   decisions, open Dossier questions, team decisions and decision requests of team
-  members as short plain text. It declares `project.read` and applies the same
+  members as short plain text, and the document answers of the last seven days
+  with the step of their cards. It declares `project.read` and applies the same
   project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same

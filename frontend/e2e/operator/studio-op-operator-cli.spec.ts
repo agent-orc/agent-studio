@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext } from '@playwright/test';
-import { purposeOf } from '../helpers/step-up';
+import { ownerWithSecondFactor, purposeOf } from '../helpers/step-up';
 
 /**
  * OP-8 (Dossier operator-agent-level): every operation of the operator's
@@ -20,24 +20,6 @@ const project = 'Agent Studio Worktree';
 
 interface Run { args: string[]; code: number | null; stdout: string; stderr: string; json: any }
 const runs: Run[] = [];
-
-function base32(secret: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let index = 0; index + 8 <= bits.length; index += 8) bytes.push(parseInt(bits.slice(index, index + 8), 2));
-  return Buffer.from(bytes);
-}
-
-/** RFC 6238 code, the same algorithm the authenticator app uses. */
-function totp(secret: string, at = Date.now()): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const digest = createHmac('sha1', base32(secret)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 function makeHome(token: string, url: string): string {
   const home = mkdtempSync(join(tmpdir(), 'studio-op-e2e-home-'));
@@ -111,13 +93,9 @@ test('studio-op runs the operator working set against the prebuilt stack', async
   const owner: APIRequestContext = await playwrightRequest.newContext({ baseURL, timeout: 60_000, extraHTTPHeaders: {
     Cookie: `__Host-agentstudio-session=${session}`, 'X-CSRF-Token': csrf, 'Sec-Fetch-Site': 'same-origin',
     'X-Client-Id': 'local-default' } });
-  const factor = await owner.post('/api/auth/totp/start');
-  expect(factor.ok(), await factor.text()).toBeTruthy();
-  const confirm = await owner.post('/api/auth/totp/confirm', { data: { code: totp((await factor.json()).secret) } });
-  expect(confirm.ok(), await confirm.text()).toBeTruthy();
-  const recoveryCodes = (await confirm.json()).recoveryCodes as string[];
-  const created = await owner.post('/api/auth/api-tokens', { data: { name: 'studio-op e2e', role: 'operator',
-    projects: ['*'], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() } });
+  const { recoveryCodes, confirmed } = await ownerWithSecondFactor(owner);
+  const created = await confirmed('api-token.create', '/api/auth/api-tokens', { name: 'studio-op e2e', role: 'operator',
+    projects: ['*'], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() });
   expect(created.ok(), await created.text()).toBeTruthy();
   const token = (await created.json()).secret as string;
   expect(token).toMatch(/^api\./);
