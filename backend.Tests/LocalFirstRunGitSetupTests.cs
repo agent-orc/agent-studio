@@ -47,6 +47,38 @@ public sealed class LocalFirstRunGitSetupTests : IDisposable
     }
 
     [Fact]
+    public async Task A_subfolder_the_copy_does_not_have_is_named_and_leaves_no_copy_behind()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var workspaces = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance);
+        var project = projects.EnsureProjectForStorage(Path.Combine(_root, "project"), "Monorepo", "ws-default");
+        projects.Update(project.Id, new UpdateProjectRequest
+        {
+            RepositoryUrl = "https://github.com/example/demo.git", RepositorySubfolder = "apps/web",
+        }, workspaces);
+        var git = new GitProbe();
+        var setup = new LocalFirstRunGitSetup(projects, new LocalFirstRunRepositoryProbe(new FakeTimeProvider(), git),
+            Path.Combine(_root, "secrets"), Path.Combine(_root, "gitconfig"), git: git);
+        var started = await setup.StartAsync(new(project.Id, "token", "test-" + new string('x', 36)), default);
+
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() => setup.VerifyAsync(started.Id, default));
+
+        Assert.Contains("'apps/web' does not exist in the repository", refused.Message);
+        Assert.Null(projects.FindById(project.Id)!.RepositoryPath);
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_root, "secrets", "checkouts")));
+
+        // Corrected in the settings, the same setup finishes.
+        projects.Update(project.Id, new UpdateProjectRequest { ClearRepositorySubfolder = true }, workspaces);
+        Assert.Equal("verified", (await setup.VerifyAsync(started.Id, default))?.State);
+        Assert.Equal(projects.FindById(project.Id)!.RepositoryPath, projects.FindById(project.Id)!.RootPath);
+    }
+
+    [Fact]
     public async Task Token_stays_in_protected_host_file_and_verify_uses_real_probe_result()
     {
         Directory.CreateDirectory(_root);

@@ -5,7 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:f
 import { basename, join, resolve } from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
-import { openWorkspaceManagement } from '../helpers/studio-nav';
+import { openSidebarItem, openWorkspaceManagement } from '../helpers/studio-nav';
 
 const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'networked-project-checkout');
 const originUrl = 'https://github.com/agent-studio/first-run-e2e.git';
@@ -114,20 +114,29 @@ test('URL project creates a server checkout and its first coding card integrates
     await dialog.getByTestId('onboard-project-display-name').fill('Networked checkout proof');
     await dialog.getByTestId('onboard-project-short-code').fill('NCP');
     await dialog.getByTestId('onboard-project-repository-url').fill(originUrl);
-    await expect(dialog).toContainText('Studio clones this URL on the server');
+    await expect(dialog).toContainText('Studio copies the code and chooses the folder');
+    await expect(dialog.getByTestId('onboard-project-repository-choice-folder')).toHaveCount(0);
+    await dialog.getByTestId('onboard-project-more').click();
     const runner = dialog.getByTestId('onboard-project-runner');
     await expect(runner.locator('option', { hasText: 'networked-coding' })).toBeAttached({ timeout: 60_000 });
     await runner.selectOption({ label: 'networked-coding' });
+    // The runner of this fixture runs Codex.
+    await dialog.getByTestId('onboard-project-agent').click();
+    await page.getByTestId('onboard-project-agent-picker-cli-codex').click();
+    await page.getByTestId('onboard-project-agent-picker-done').click();
     await expect(dialog.getByTestId('onboard-project-submit')).toBeEnabled();
     await dialog.getByTestId('onboard-project-submit').click();
-    await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+    await expect(dialog.getByTestId('onboard-project-first-card')).toBeVisible({ timeout: 60_000 });
+    await dialog.screenshot({ path: join(results, 'project-progress-done.png') });
+    await dialog.getByTestId('onboard-project-open-settings').click();
+    await expect(dialog).toHaveCount(0);
     await page.reload();
 
     await page.goto('/#/projects/networked-checkout-proof/settings/repository');
     const basics = page.getByTestId('project-basics-card');
-    await expect(basics.getByTestId('project-basics-repository-path'))
-      .toHaveValue(/repository-checkouts\/PROJ-\d+/, { timeout: 30_000 });
-    const checkout = await basics.getByTestId('project-basics-repository-path').inputValue();
+    await expect(basics.getByTestId('project-basics-checkout-path'))
+      .toHaveText(/repository-checkouts\/PROJ-\d+/, { timeout: 30_000 });
+    const checkout = await basics.getByTestId('project-basics-checkout-path').innerText();
     expect(existsSync(join(checkout, '.git'))).toBe(true);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -137,16 +146,12 @@ test('URL project creates a server checkout and its first coding card integrates
     await basics.screenshot({ path: join(results, 'project-checkout-390.png') });
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await openSidebarItem(page, 'taskboard');
     await expect(page.getByTestId('studio-board-add-task')).toBeVisible();
     await page.getByTestId('studio-board-add-task').click();
     await page.getByTestId('create-title').fill('Networked checkout proof card');
     await page.getByTestId('create-project-select').selectOption({ label: 'Networked checkout proof' });
     await page.getByTestId('create-lane-2-ready').click();
-    await page.getByTestId('create-agent').click();
-    await page.getByTestId('create-agent-picker-cli-claude').click();
-    await page.getByTestId('create-agent-picker-model-claude-opus-5').click();
-    await expect(page.getByTestId('create-agent')).toContainText('opus 5');
     await page.getByTestId('create-prompt').fill('Create docs/project-overview.md with one sentence describing this demo repository.');
     await page.getByTestId('create-submit').click();
     await expect(page.getByTestId('create-submit')).toHaveCount(0);

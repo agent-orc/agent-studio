@@ -23,7 +23,8 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         if (SecurityProfiles.IsNetworked(configuration) && creatingActor?.Role != StudioRoles.Owner
             && (!string.IsNullOrWhiteSpace(body.RepositoryUrl) || body.CreateRepository is not null
                 || !string.IsNullOrWhiteSpace(body.RepositoryPath)
-                || !string.IsNullOrWhiteSpace(body.RootPath)))
+                || !string.IsNullOrWhiteSpace(body.RootPath)
+                || !string.IsNullOrWhiteSpace(body.RepositorySubfolder)))
             return Results.Json(new { error = "owner-required" }, statusCode: StatusCodes.Status403Forbidden);
         if (string.IsNullOrWhiteSpace(body.WorkspaceId))
             return Results.BadRequest(new { error = "workspaceId is required" });
@@ -58,8 +59,9 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             if (hosted && !hostedRepositories.Configured)
                 return Results.Problem(HostedGitRepository.ConfigurationError, statusCode: 503);
             if (!string.IsNullOrWhiteSpace(body.RepositoryPath) || !string.IsNullOrWhiteSpace(body.RepositoryUrl)
-                || !string.IsNullOrWhiteSpace(body.RootPath))
-                return Results.BadRequest(new { error = "Do not supply an existing repository path or URL when creating a repository." });
+                || !string.IsNullOrWhiteSpace(body.RootPath) || !string.IsNullOrWhiteSpace(body.RepositorySubfolder)
+                || !string.IsNullOrWhiteSpace(body.IntegrationBranch))
+                return Results.BadRequest(new { error = "Do not supply an existing repository path, URL, subfolder, or integration branch when creating a repository." });
         }
 
         string? executionRunner;
@@ -78,11 +80,20 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
 
         string? repositoryPath;
         string? rootPath;
+        string? subfolder;
+        var chosenBranch = string.IsNullOrWhiteSpace(body.IntegrationBranch) ? null : body.IntegrationBranch.Trim();
+        if (chosenBranch is not null && !IntegrationBranchName.IsValid(chosenBranch))
+            return Results.BadRequest(new { code = "integration-branch-invalid", error = IntegrationBranchName.Invalid });
         try
         {
+            subfolder = RepositorySubfolder.Normalize(body.RepositorySubfolder);
+            if (subfolder is not null && !string.IsNullOrWhiteSpace(body.RootPath))
+                return Results.BadRequest(new { error = "Send either rootPath or repositorySubfolder, not both." });
             repositoryPath = ProjectRegistry.ValidateRepositoryPath(body.RepositoryPath);
             rootPath = ProjectRegistry.ValidateRootPath(
-                string.IsNullOrWhiteSpace(body.RootPath) ? repositoryPath : body.RootPath);
+                string.IsNullOrWhiteSpace(body.RootPath)
+                    ? repositoryPath is null ? null : RepositorySubfolder.Resolve(repositoryPath, subfolder)
+                    : body.RootPath);
         }
         catch (ArgumentException ex)
         {
@@ -145,18 +156,31 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             {
                 workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
                 return Results.BadRequest(new { error =
-                    "Leave working directory empty when Studio clones the repository URL. Set a repository subdirectory after registration." });
+                    "Leave working directory empty when Studio clones the repository URL. Send repositorySubfolder for a folder inside the repository." });
             }
             try
             {
                 repositoryPath = await repositoryAccess.CloneAsync(repositoryUrl,
-                    NetworkedRepositoryCheckout.ManagedPath(storage.Entry!.Path, id), null, cancellationToken);
-                rootPath ??= repositoryPath;
+                    NetworkedRepositoryCheckout.FreePath(NetworkedRepositoryCheckout.ManagedPath(storage.Entry!.Path, id)),
+                    null, cancellationToken);
                 clonedCheckout = true;
+                // The clone is on the default branch already.
+                if (chosenBranch is not null
+                    && (await IntegrationBranchCheckout.CheckOutAsync(repositoryPath, chosenBranch, null, cancellationToken)).Error is { } refused)
+                {
+                    DiscardClone();
+                    return Results.BadRequest(new { code = "integration-branch-invalid", error = refused });
+                }
+                rootPath = RepositorySubfolder.Resolve(repositoryPath, subfolder);
+            }
+            catch (ArgumentException ex) when (clonedCheckout)
+            {
+                DiscardClone();
+                return Results.BadRequest(new { code = "repository-subfolder-missing", error = ex.Message });
             }
             catch (OperationCanceledException)
             {
-                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
+                DiscardClone();
                 throw;
             }
             catch (RepositoryCloneException ex) when (ex.Cause is not null)
@@ -169,11 +193,17 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             }
             catch (Exception ex)
             {
-                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
+                DiscardClone();
                 loggerFactory.CreateLogger("ProjectCreate").LogWarning(ex,
                     "Server checkout could not be created for {ProjectId}", id);
                 return Results.BadRequest(new { code = "server-checkout-required",
-                    error = "The Studio server could not clone this repository. Give the server Git access to the URL, or supply an existing server checkout path, then register the project again." });
+                    error = "The Studio server could not clone this repository. Give the server Git access to the URL, then create the project again." });
+            }
+
+            void DiscardClone()
+            {
+                if (clonedCheckout) NetworkedRepositoryCheckout.Discard(repositoryPath!);
+                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
             }
         }
 
@@ -193,6 +223,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             StorageLocation = storage.Entry?.Path ?? "",
             RepositoryPath = repositoryPath,
             RootPath = rootPath,
+            PendingRepositorySubfolder = repositoryPath is null ? subfolder : null,
             Urls = repositoryUrl == null
                 ? []
                 : [new ProjectUrlRecord { Id = "repo", Label = "Repository", Url = repositoryUrl, SortOrder = 0 }],
@@ -201,6 +232,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         };
 
         ProjectRecord created;
+        var branchBefore = projectSettings.Get(record.DisplayName).IntegrationBranch;
         var appended = false;
         try
         {
@@ -210,6 +242,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                 if (benchmark)
                     projectSettings.SetExecutionSettings(record.DisplayName, PickupModes.Paused,
                         executionRunner ?? ExecutionLocations.Local, executionRunner is not null);
+                if (chosenBranch is not null) projectSettings.SetIntegrationBranch(record.DisplayName, chosenBranch);
                 if (hosted) projectSettings.ConfigureHostedRepository(record.DisplayName, integrationBranch);
             });
             appended = true;
@@ -306,6 +339,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         async Task RollbackAsync()
         {
             if (!CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory)) return;
+            if (chosenBranch is not null) projectSettings.SetIntegrationBranch(record.DisplayName, branchBefore);
             if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
             if (provisioned is null) return;
             if (hosted)

@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/components/more-options/more-options.component.html",
     "src/app/features/access/components/approval-explanation/approval-explanation.html",
     "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
@@ -69,6 +70,10 @@
     "src/app/features/shell/components/status-bar/status-bar.html": {
       "kind": "popup-trigger",
       "reason": "The phone summary and desktop stale count open a details popover above the footer."
+    },
+    "src/app/features/shell/components/onboard-repository-input/onboard-repository-input.component.html": {
+      "kind": "popup-trigger",
+      "reason": "Repository field of the project dialog: a combobox whose aria-expanded announces the listbox of matching repositories while the field has the focus."
     },
     "src/app/features/structure/live/live-structure-jump/live-structure-jump.component.html": {
       "kind": "popup-trigger",

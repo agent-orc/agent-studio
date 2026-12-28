@@ -1385,6 +1385,8 @@ export class TaskService {
     clearRepositoryPath?: boolean;
     rootPath?: string;
     clearRootPath?: boolean;
+    repositorySubfolder?: string;
+    clearRepositorySubfolder?: boolean;
     repositoryUrl?: string;
     clearRepositoryUrl?: boolean;
     cliDefault?: CliType;

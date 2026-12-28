@@ -1,5 +1,5 @@
 import { totp } from '../helpers/totp';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
@@ -46,14 +46,18 @@ test('a later repository URL offers checkout progress, failure, retry and succes
     if (response.status() >= 400) failedResponses.push({ status: response.status(), path: new URL(response.url()).pathname });
   });
   const laterBasics = page.getByTestId('project-basics-card');
-  const laterNotice = laterBasics.getByTestId('server-checkout-notice');
+  const laterNotice = page.getByTestId('project-settings-setup').getByTestId('server-checkout-notice');
   await expect(laterBasics.getByTestId('project-basics-repository-url')).toHaveValue('');
-  await laterBasics.getByTestId('project-basics-repository-url').fill(originUrl);
-  await laterBasics.getByTestId('project-basics-save').click();
-  await expect(laterNotice).toHaveAttribute('data-state', 'missing');
+  // Something else already uses the folder of this project.
   const target = join(workspace, 'repository-checkouts', later.id);
   mkdirSync(target, { recursive: true });
   writeFileSync(join(target, 'keep.txt'), 'keep');
+  // Saving the URL starts the copy (AGT-5513). The origin is away for this first try,
+  // so it fails for a reason a person can solve.
+  const origin = join(workspace, 'first-run-origin.git');
+  renameSync(origin, origin + '.away');
+  await laterBasics.getByTestId('project-basics-repository-url').fill(originUrl);
+  await laterBasics.getByTestId('project-basics-save').click();
 
   const measurements: { state: string; width: number; theme: string; noticeWidth: number; buttonHeight: number | null; documentOverflow: number }[] = [];
   async function captureState(name: string) {
@@ -78,13 +82,9 @@ test('a later repository URL offers checkout progress, failure, retry and succes
     await page.setViewportSize({ width: 1440, height: 900 });
   }
 
-  await captureState('missing');
-  await laterNotice.getByRole('button', { name: 'Create server checkout' }).click();
-  await expect(laterNotice).toHaveAttribute('data-state', 'failed');
-  await expect(laterNotice).toContainText('already exists');
-  expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('keep');
+  await expect(laterNotice).toHaveAttribute('data-state', 'failed', { timeout: 60_000 });
   await captureState('failed');
-  rmSync(target, { recursive: true });
+  renameSync(origin + '.away', origin);
 
   // Hold polling responses while taking screenshots of the live progress state.
   let releasePoll!: () => void;
@@ -99,10 +99,13 @@ test('a later repository URL offers checkout progress, failure, retry and succes
     await expect(laterNotice.getByTestId('server-checkout-create')).toBeDisabled();
     await captureState('running');
   } finally { releasePoll(); }
-  await expect(laterNotice).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
-  await expect(laterBasics.getByTestId('project-basics-repository-path')).toHaveValue(target);
-  expect(existsSync(join(target, '.git'))).toBe(true);
-  await captureState('ready');
+  await expect(laterBasics.getByTestId('project-basics-checkout-state')).toContainText('On the server', { timeout: 120_000 });
+  // The taken folder stays as it was; Studio used the free one next to it.
+  await expect(laterBasics.getByTestId('project-basics-checkout-path')).toHaveText(target + '-2');
+  expect(existsSync(join(target + '-2', '.git'))).toBe(true);
+  expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('keep');
+  await expect(laterNotice).toHaveCount(0);
+  await page.screenshot({ path: join(results, 'later-ready-1440.png') });
   writeFileSync(join(results, 'capture-checks.json'), JSON.stringify({ measurements, consoleErrors, pageErrors, failedResponses }, null, 2));
   expect(pageErrors).toEqual([]);
 });

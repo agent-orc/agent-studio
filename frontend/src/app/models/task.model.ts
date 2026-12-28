@@ -2231,6 +2231,8 @@ export interface RegistryProjectSummary {
   storageLocation: string;
   repositoryPath: string | null;
   rootPath: string | null;
+  /** Folder inside the repository where the CLI starts; null for the repository itself. */
+  repositorySubfolder?: string | null;
   /** Local cards retaining their starting configuration after a settings update. */
   configurationAppliesAfterJobIds?: string[];
   /** Well-known repository URL (`urls[id=repo]`) projected for project basics editing. */
@@ -2264,7 +2266,11 @@ export interface CreateRegistryProjectRequest {
    */
   rootPath?: string;
   repositoryPath?: string;
+  /** Folder inside the repository, instead of an absolute {@link rootPath}. */
+  repositorySubfolder?: string;
   repositoryUrl?: string;
+  /** Empty follows the default branch of the repository. */
+  integrationBranch?: string;
   executionRunner?: string;
 }
 
