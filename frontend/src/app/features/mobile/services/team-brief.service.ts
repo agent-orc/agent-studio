@@ -9,6 +9,7 @@ import { readStoredWorkspaceScope } from '../../../services/workspace-scope.serv
 import type { MobilePageState } from '../models/state-line';
 import { readTeamBrief, type TeamBrief, type TeamGoalDetail, type TeamMemberDetail } from '../models/team-brief';
 import { DeviceCopyStore } from './device-copy.store';
+import { ProjectBriefService } from './project-brief.service';
 import { MobileScrollService } from './mobile-scroll.service';
 import { onPersonGone } from './person';
 
@@ -28,6 +29,10 @@ interface CopiedTeam extends WorkspaceTeam {
 
 export type RenewOutcome = { readonly kind: 'renewed' } | { readonly kind: 'step-up' } | { readonly kind: 'failed'; readonly message: string };
 
+function teamUrl(workspace: string): string {
+  return `/api/workspaces/${encodeURIComponent(workspace)}/team-members`;
+}
+
 /** What a failed read shows. */
 export function readFailure(error: unknown): 'gone' | 'offline' | 'error' {
   if (!(error instanceof HttpErrorResponse)) return 'error';
@@ -44,6 +49,7 @@ export class TeamBriefService {
   private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);
   private readonly copy = inject(DeviceCopyStore);
+  private readonly projects = inject(ProjectBriefService);
   private readonly scroll = inject(MobileScrollService);
   private readonly answer = signal<WorkspaceTeam | null>(null);
   private readonly failure = signal<'error' | 'offline' | null>(null);
@@ -84,8 +90,15 @@ export class TeamBriefService {
   }
 
   async goal(project: string, key: string): Promise<TeamGoalDetail> {
-    return firstValueFrom(this.http.get<TeamGoalDetail>(
-      `${await this.url()}/brief/goals/${encodeURIComponent(project)}/${encodeURIComponent(key)}`));
+    const goal = `/brief/goals/${encodeURIComponent(project)}/${encodeURIComponent(key)}`;
+    try {
+      return await firstValueFrom(this.http.get<TeamGoalDetail>(await this.url() + goal));
+    } catch (error: unknown) {
+      // A project page also leads to goals of projects outside the workspace of the team.
+      const workspace = readFailure(error) === 'gone' ? await this.projects.workspaceOf(project) : null;
+      if (workspace === null || workspace === this.answer()?.workspace) throw error;
+      return firstValueFrom(this.http.get<TeamGoalDetail>(teamUrl(workspace) + goal));
+    }
   }
 
   async member(id: string): Promise<TeamMemberDetail> {
@@ -113,7 +126,7 @@ export class TeamBriefService {
     if (!this.answer()) await this.load();
     const workspace = this.answer()?.workspace;
     if (!workspace) throw new HttpErrorResponse({ status: this.failure() === 'offline' ? 0 : -1 });
-    return `/api/workspaces/${encodeURIComponent(workspace)}/team-members`;
+    return teamUrl(workspace);
   }
 
   private forget(): void {
@@ -184,7 +197,7 @@ export class TeamBriefService {
 
   private async readTeam(workspace: string): Promise<WorkspaceTeam> {
     const brief = readTeamBrief(await firstValueFrom(
-      this.http.get<unknown>(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/brief`)));
+      this.http.get<unknown>(`${teamUrl(workspace)}/brief`)));
     if (!brief) throw new Error('The answer is not a team.');
     return { workspace, brief };
   }
