@@ -3111,8 +3111,25 @@ records the Owner's decisions for PT-14.
   compact JSON with keys sorted ordinally. Formatting never changes it.
 - **Activation store.** `TeamMemberActivationStore` keeps activations and forks
   per workspace in `.metadata/team-members/<workspace>.json`, written only through
-  the routes below. An activation stores a snapshot of the descriptor it runs,
-  so a new catalogue revision changes nothing until the Owner adopts it.
+  the routes below and by the takeover below. An activation stores a snapshot of
+  the descriptor it runs. A newer catalogue revision reaches it in one of two ways,
+  decided by `TeamMemberRoleChanges` on both descriptors with the Owner's settings applied:
+  - **`knowledge`.** Only `title`, `charter`, `instructions` or the version of an
+    already declared skill changed. Studio moves every live activation (`shadow`,
+    `active` or `paused`) to the revision when it starts
+    (`TeamMemberRoleUpdateWorker`). The catalogue is part of the assembly, so it
+    changes only with a deploy, and each deploy is a start. State, shadow period,
+    probation, settings, budget, grants and schedule stay. The history gets one event
+    with actor `studio`, action `adopted`, `previousRevision`, `descriptorRevision`
+    and `changedFields`. A second start writes nothing. A team that could not be
+    read or saved is tried again each minute.
+  - **`needs-owner`.** Any other field changed, also one that a later version adds.
+    Nothing of the revision is taken over until the Owner adopts it, and the member
+    list names the fields. Settings that no longer fit the revision count as the field
+    `settings`.
+
+  A budget that the Owner replaced hides a budget change of the role. Custom roles
+  and Steering never take over a revision by themselves.
 - **Transition.** Use `/api/team-members/…` for installation routes and
   `/api/workspaces/{id}/team-members/…` for workspace routes. The previous
   `/api/personas/…` and `/api/workspaces/{id}/personas/…` routes serve the same
@@ -3133,6 +3150,10 @@ records the Owner's decisions for PT-14.
 - **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
   and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
+  An entry, and each row of `instances`, has `needsOwner` when that revision waits
+  for the Owner: a list of `{ field, from, to }` with the path of each field that
+  caused it, for example `budget.tokensPerWeek` from `40000` to `60000`. Without such
+  a field the property is absent.
   `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
   Owner and a fresh, single-use step-up (`403 step-up-required` without one, `403 step-up-other-action` for another request),
@@ -3336,7 +3357,8 @@ records the Owner's decisions for PT-14.
   activations, grants, and schedules untouched.
 - **Audit.** Every change appends `team-member.activate`, `team-member.pause`,
   `team-member.resume`, `team-member.deactivate`, `team-member.fork` or `team-member.adopt` to
-  the IAM audit with target `team member:<workspace>/<teamMemberId>`.
+  the IAM audit with target `team member:<workspace>/<teamMemberId>`. A takeover by
+  Studio also appends `team-member.adopt`, with actor `studio` and `changedFields`.
 - **Character sheet (PT-7).** `PUT .../team-members/{teamMemberId}/attributes` requires
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the

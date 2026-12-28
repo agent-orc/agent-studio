@@ -54,6 +54,7 @@ export default defineConfig({
       '**/workspace/structure-view.spec.ts',
       '**/workspace/structure-live.spec.ts',
       '**/team-member-team/team-page.spec.ts',
+      '**/team-member-team/role-update.spec.ts',
       '**/team-member-team/goals-page.spec.ts',
       '**/goals/goal-page.spec.ts',
       '**/goals/goal-responsible.spec.ts',

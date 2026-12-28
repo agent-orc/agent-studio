@@ -1,7 +1,11 @@
+import type { TeamMemberRoleField } from '../team-member-role-update/team-member-role-update.model';
+
 export interface TeamMemberEntry {
   id: string; title: string; aspect: string; kind: string; revision: string;
   source?: 'catalogue' | 'fork';
   adoptableRevision: string | null;
+  /** The fields of the adoptable revision that wait for the Owner; absent when none do. */
+  needsOwner?: TeamMemberRoleField[] | null;
   descriptor: TeamMemberRoleDescriptor;
   activation: TeamMemberInstance | null;
 }
@@ -19,10 +23,16 @@ export interface TeamMemberInstance {
   activationRevision: number; attributes: TeamMemberAttributes; allowance: { tokensPerWeek: number };
   /** The Owner's overrides; a model category set here replaces the Agent role's. */
   settings?: { attributes?: { modelCategory?: string | null } | null } | null;
-  history: { at: string; action: string; state: string; descriptorRevision: string }[];
+  history: TeamMemberHistoryEvent[]; needsOwner?: TeamMemberRoleField[] | null;
   activatedAt?: string; pausedAt?: string | null; deactivatedAt?: string | null;
   /** Line and picture from the team file; absent without values. */
   presentation?: { line?: string; portraitUrl?: string };
+}
+
+export interface TeamMemberHistoryEvent {
+  at: string; actor?: string; action: string; state: string; descriptorRevision: string;
+  /** Only on `adopted`: a revision the member took over by itself. */
+  previousRevision?: string; changedFields?: string[];
 }
 
 /** The state the member's page names below the name; a serving member needs no line. */
@@ -195,6 +205,7 @@ export function instanceEntries(roles: TeamMemberEntry[], instances?: TeamMember
       descriptor: instance.descriptor ?? role.descriptor,
       adoptableRevision: primary ? role.adoptableRevision
         : instance.descriptorRevision !== role.revision ? role.revision : null,
+      needsOwner: primary ? role.needsOwner : instance.needsOwner,
       activation: instance,
     }];
   })];
