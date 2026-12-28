@@ -31,6 +31,20 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     load: () => import('./pages/decide/decide').then(m => m.MobileDecidePageComponent),
   },
   {
+    id: 'projects',
+    label: 'Projects',
+    icon: ['M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z'],
+    tab: true,
+    load: () => import('./pages/projects/projects').then(m => m.MobileProjectsPageComponent),
+  },
+  {
+    id: 'project',
+    label: 'Project',
+    icon: ['M4 5h16v14H4z'],
+    tab: false,
+    load: () => import('./pages/project/project').then(m => m.MobileProjectPageComponent),
+  },
+  {
     id: 'read',
     label: 'Read',
     icon: ['M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5Zm0 0v13'],

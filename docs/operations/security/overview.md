@@ -152,7 +152,8 @@ that is already allowed to edit that project's checkout.
 - Browser storage never holds a password, a session cookie, or a CSRF value.
   The phone view keeps a copy of what the person last saw in IndexedDB
   (`atp.studio.mobile.copy`): the open questions, the document list, the Now
-  page, the team of the chosen workspace, the last ten opened documents, and
+  page, the team of the chosen workspace, the numbers of the projects, the
+  titles of the goals of opened projects, the last ten opened documents, and
   answers that were not sent. It exists so the phone app opens at once and can
   be read without a connection.
   The copy belongs to one person:
@@ -638,9 +639,12 @@ account role and does not use human sign-in.
 - API tokens (AGT-3186) are service accounts with one `api.` token, created
   under `/api/auth/api-tokens` with Operator agent (`operator`) or Viewer
   bindings for the requested projects. Disabling the creating user disables use
-  of the token. Deployment history has one reporting exception. An operator
+  of the token. The deploy service has two exceptions. An operator
   token with the workspace grant (`*`) may submit attempts and historical
-  imports to the [deploy record routes](../deploy-records.md). All other
+  imports to the [deploy record routes](../deploy-records.md), and may
+  ask about a [new version of Studio](../studio-versions.md#routes) and turn on
+  its hold. Only the
+  installation Owner can turn it off, or refuse or start a version. All other
   installation-wide writes retain the API-token restriction.
 - The `operator-agent` role (Dossier operator-agent-level, OP-1, decision
   OA-D4 B) holds exactly the operator surface: `workspace.read`,
@@ -655,7 +659,7 @@ account role and does not use human sign-in.
   `workspace.administer`, and no `project.settings.write`. Only service
   accounts take it. A principal whose strongest granting role is
   `operator-agent` can use its workspace binding for installation-wide reads
-  and, with the operator API token described above, deploy history reporting. Its card writes resolve the
+  and, with the operator API token described above, deploy history reporting and the hold. Its card writes resolve the
   card's project even through a workspace binding, so they are
   project-addressed and not refused as installation-wide. It does not hold
   operator authority: the operator decider of a decision card stays with Admin
@@ -1312,7 +1316,8 @@ readers and people with `workspace.read` in a project of the workspace see the
 item. See [Team stands still](../../system/domains/tasks.md#team-stands-still-agt-5391).
 
 `GET .../team-members/brief` and its details
-`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`/brief/goals/{projectId}/{key}`, `/brief/archive` and
+`/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,
 card titles and documents of projects the person may read, no grant ids, and
 whether the person is the Owner who may renew.

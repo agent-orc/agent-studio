@@ -11,7 +11,7 @@ const MAX_OPENED = 10;
 const MAX_OWNER_AGE_MS = 7 * 86_400_000;
 
 /** The lists the phone keeps, one entry each, the last visit of Today, and the answers that were not sent. */
-export type DeviceCopyKey = 'attention' | 'workbenches' | 'now' | 'team' | 'today' | 'unsent';
+export type DeviceCopyKey = 'attention' | 'workbenches' | 'now' | 'team' | 'projects' | 'project-goals' | 'today' | 'unsent';
 
 /** Pages about one thing; the phone keeps those opened last. */
 export type OpenedKind = 'document' | 'card';

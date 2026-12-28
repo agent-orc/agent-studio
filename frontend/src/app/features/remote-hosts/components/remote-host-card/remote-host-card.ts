@@ -43,7 +43,7 @@ import {
 } from '../../models/remote-host.model';
 import { freshHostTelemetry, latestHostTelemetry } from '../../models/running-truth';
 import { HostCodingPauseComponent } from '../host-coding-pause/host-coding-pause';
-import { claimLoadGateLabel } from '../../models/claim-load-gate';
+import { claimLoadGateDetail, claimLoadGateLabel } from '../../models/claim-load-gate';
 import { reviewImageComparison, shortImageDigest, type ReviewImageComparison, type StableReleaseIdentity } from '../../models/host-release-drift';
 import { reviewUpdateTarget } from '../../models/review-host-update';
 import {
@@ -381,13 +381,12 @@ export class RemoteHostCardComponent {
   readonly capacitySummary = computed(() => {
     const total = this.roleSlotCapacity();
     const active = this.telemetrySlots()?.active ?? 'Unknown';
-    const slots = total === null
-      ? `${active} active · capacity not reported`
-      : `${active} / ${total} role slots active`;
+    const slots = total === null ? `${active} active · capacity not reported` : `${active} / ${total} role slots active`;
     const gate = this.host().claimLoadGate;
     return gate ? `${slots} · ${claimLoadGateLabel(gate)}` : slots;
   });
   readonly claimLoadGateLabel = claimLoadGateLabel;
+  readonly claimLoadGateDetail = claimLoadGateDetail;
   readonly projectAccessSummary = computed(() => {
     const failed = this.failedProjectPreflights().length;
     if (failed) return `${failed} ${failed === 1 ? 'project block' : 'project blocks'}`;

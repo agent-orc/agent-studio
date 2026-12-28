@@ -89,6 +89,11 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
+      // Whether a member can answer here, and the project chat its answer comes from.
+      'POST /api/runner/{chat}/orchestrator-chat/recipient',
+      'GET /api/runner/{chat}/orchestrator-chat',
+      'GET /api/runner/{chat}/orchestrator-chat/follow-ups',
+      'GET /api/runner/{chat}/orchestrator-chat/turns/{turn}/events',
       // Schedule and skills, for the Owner; it reads the schedule, the runs and the board as well.
       'GET /api/projects/{project}/morning-round/skills',
     ],
@@ -106,6 +111,12 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/auth/passkeys/step-up-options',
       'POST /api/v1/studio/auth/step-up',
       'POST /api/v1/studio/auth/passkeys/step-up-options',
+      // A question to a member goes to the project chat, or into its queue while an answer runs.
+      'POST /api/runner/{chat}/orchestrator-chat/turns',
+      'POST /api/runner/{chat}/orchestrator-chat/turns/{turn}/stop',
+      'POST /api/runner/{chat}/orchestrator-chat/follow-ups',
+      'DELETE /api/runner/{chat}/orchestrator-chat/follow-ups/{question}',
+      'POST /api/runner/{chat}/orchestrator-chat/follow-ups/{question}/send-now',
       'PUT /api/projects/{project}/morning-round/settings',
       'PUT /api/projects/{project}/morning-round/board/{role}/choice',
       // A suggestion becomes a card.

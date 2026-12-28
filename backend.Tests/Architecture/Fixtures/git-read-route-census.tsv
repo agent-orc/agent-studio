@@ -179,6 +179,7 @@
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
+/api/operations/studio-version	free	-	-	-
 /api/operator/access	free	-	-	-
 /api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
@@ -684,6 +685,7 @@
 /api/workspaces	free	-	-	-
 /api/workspaces/{id}/team-members/	free	-	-	-
 /api/workspaces/{id}/team-members/brief	reachable	measured-zero	-	-
+/api/workspaces/{id}/team-members/brief/archive	reachable	measured-zero	-	-
 /api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}	reachable	measured-zero	-	-
 /api/workspaces/{id}/team-members/brief/members/{instanceId}	reachable	measured-zero	-	-
 /api/workspaces/{id}/team-members/budget	free	-	-	-

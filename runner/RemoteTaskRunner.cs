@@ -2333,6 +2333,9 @@ public sealed partial class RemoteTaskRunner
         using var waitStop = CancellationTokenSource.CreateLinkedTokenSource(
             stopRun,
             daemonShutdown);
+        await using var memoryThrottle = WorkerMemoryThrottleWatch.Start(
+            () => WorkerMemorySubject.From(slot.WorkerDirectory, slot.ProcessId, slot.ProcessStartedAtUtc),
+            slot.AttemptId, _options, _log, line => shipper.Add("system", line));
         try
         {
             while (true)
@@ -2353,6 +2356,10 @@ public sealed partial class RemoteTaskRunner
                     if (outbox is not null || flushed)
                         slot = _state.Save(slot with { LastOutputSequence = sequence });
                 }
+
+                // The worker is done: its cgroup is released below, and a resumed
+                // worker gets a watch of its own.
+                if (observation.Result is not null) await memoryThrottle.DisposeAsync();
 
                 if (observation.Result is { RunnerFailureReason: RunCapacityWaitReasons.Expired } expired)
                 {

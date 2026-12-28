@@ -75,6 +75,7 @@ tbody tr:last-child > * { border-block-end: 0; }
 tbody th, tbody td { vertical-align: baseline; }
 .goals__row--selected { background: var(--studio-bg-selected); }
 .goals__number { text-align: end; font-variant-numeric: tabular-nums; }
+.goals__date { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .goals__meta { color: var(--studio-text-muted); }
 .goals__responsible { min-width: 11rem; }
 .goals__key { font-family: var(--font-mono); }

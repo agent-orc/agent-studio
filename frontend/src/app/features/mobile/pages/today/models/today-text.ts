@@ -4,6 +4,7 @@ import type { MobilePageId } from '../../../models/mobile-route';
 import { duration } from '../../../models/moment';
 import type { MobilePageState } from '../../../models/state-line';
 import { goalProgress, goalState, momentText, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
+import { numberWord } from '../../../models/words';
 import type { NowDay, NowResponse } from '../../now/models/now.model';
 import { versionName } from '../../now/models/now-text';
 import type { ReadingItem } from '../../read/models/reading-item';
@@ -11,7 +12,6 @@ import type { ReadingItem } from '../../read/models/reading-item';
 const DAY_MS = 86_400_000;
 const MAX_NEEDS = 2;
 const MAX_CHANGES = 3;
-const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
 interface PhoneLink {
   readonly page: MobilePageId;
@@ -43,11 +43,6 @@ export interface TodayNeed {
 
 export function goalId(goal: Pick<TeamGoal, 'project' | 'key'>): string {
   return `${goal.project}/${goal.key}`;
-}
-
-/** "Two", and digits above ten. */
-function numberWord(value: number): string {
-  return NUMBERS[value] ?? String(value);
 }
 
 function cards(value: number): string {

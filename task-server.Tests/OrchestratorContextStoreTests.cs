@@ -312,6 +312,7 @@ public sealed class OrchestratorContextStoreTests
             Decisions = [new("DEC-AGT-1", "upward-only", "@lead", null)],
             Noted = new(workspace.WorkspaceId, "member-1", ["N-17", "N-20"]),
             Verdict = new("Ship it.", "yes", "release"),
+            Mark = new("proven", [new("card", "AGT-31"), new("figure", "bugs")]),
             Opinion = new("second-opinion", user.TurnId, "DEC-AGT-1", 2),
             SendContext = """{"navigationContext":{"currentPage":"board"}}""",
         };
@@ -336,12 +337,18 @@ public sealed class OrchestratorContextStoreTests
             new AppendOrchestratorContextTurnRequest(memberReply with { Verdict = new("Wait.", "no") }));
         Assert.Equal(System.Net.HttpStatusCode.Conflict, verdictConflict.StatusCode);
 
+        using var markConflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Mark = new("proven", [new("card", "AGT-32")]) }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, markConflict.StatusCode);
+
         var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(turnsPath);
         Assert.Equal(2, transcript!.Turns.Count);
         Assert.Null(transcript.Turns[0].MemberInstanceId);
         var saved = Assert.Single(transcript.Turns, turn => turn.Receipt is not null);
-        Assert.Equal(memberReply with { Receipt = null, Decisions = null, Noted = null },
-            saved with { Receipt = null, Decisions = null, Noted = null });
+        Assert.Equal(memberReply with { Receipt = null, Decisions = null, Noted = null, Mark = null },
+            saved with { Receipt = null, Decisions = null, Noted = null, Mark = null });
+        Assert.Equal("proven", saved.Mark!.Mark);
+        Assert.Equal(memberReply.Mark!.Sources.ToArray(), saved.Mark.Sources.ToArray());
         Assert.Equal(memberReply.Noted!.WorkspaceId, saved.Noted!.WorkspaceId);
         Assert.Equal(memberReply.Noted.InstanceId, saved.Noted.InstanceId);
         Assert.Equal(memberReply.Noted.NoteIds, saved.Noted.NoteIds);

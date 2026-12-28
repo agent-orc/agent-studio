@@ -1,10 +1,12 @@
 import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
+import { isBriefStage } from './brief-stage';
 
 /**
- * The pages of the phone view. `now` (Operations) stands below Today and has
- * no tab, nor has `card`, which always names one card: `#/m/card/<key>` (AGT-5587).
+ * The pages of the phone view. `project` (one project) stands below Projects and
+ * `now` (Operations) below Today; both have no tab, nor has `card`, which always
+ * names one card: `#/m/card/<key>` (AGT-5587).
  */
-const MOBILE_PAGE_IDS = ['today', 'decide', 'read', 'team', 'now', 'card'] as const;
+const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'read', 'team', 'now', 'card'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
@@ -35,7 +37,15 @@ export function parseMobileRoute(hash: string): MobileRoute | null {
   if (segments[0] !== 'm') return null;
   const page = segments[1];
   if (!isMobilePage(page) || page === 'card' && !segments[2]) return { page: MOBILE_DEFAULT_PAGE, subPath: [] };
-  return { page, subPath: segments.slice(2).map(decodeRoutePart) };
+  return withKnownStage({ page, subPath: segments.slice(2).map(decodeRoutePart) });
+}
+
+/** The addresses of projects end with a stage or before it: an unknown one opens the page above it, and "project" without a project all projects. */
+function withKnownStage({ page, subPath }: MobileRoute): MobileRoute {
+  if (page === 'project' && !subPath[0]) return { page: 'projects', subPath: [] };
+  if (page !== 'projects' && page !== 'project') return { page, subPath };
+  const before = page === 'project' ? 1 : 0;
+  return { page, subPath: subPath.slice(0, isBriefStage(subPath[before]) ? before + 1 : before) };
 }
 
 /** The canonical route path of a phone route, `/m/<page>[/<segment>...]`. */
@@ -50,6 +60,7 @@ export function mobileRoutePath(route: MobileRoute): string {
  */
 export function parentRoute(route: MobileRoute, target?: readonly string[]): MobileRoute | null {
   if (route.page === 'card') return { page: MOBILE_DEFAULT_PAGE, subPath: [] };
+  if (route.page === 'project' && route.subPath.length === 1) return { page: 'projects', subPath: [] };
   if (route.subPath.length > 0) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
   return route.page === 'now' ? { page: 'today', subPath: [] } : null;
 }

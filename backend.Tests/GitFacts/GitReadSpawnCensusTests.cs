@@ -308,13 +308,15 @@ public static class GitReadSpawnScenarios
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
         Scenario("Team view: cold and published catalogue", "R13",
-            ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
+            ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/archive",
+             "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
              "/api/workspaces/{id}/team-members/brief/members/{instanceId}"],
             async host =>
             {
                 // TeamBriefEndpointsTests reads an existing goal and member under the same strict guard.
                 var url = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/brief";
                 await host.GetCold(url);
+                await host.GetCold($"{url}/archive");
                 await host.GetCold($"{url}/goals/{host.ProjectId}/ALPHA-G1");
                 await host.GetCold($"{url}/members/prs_unknown");
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()

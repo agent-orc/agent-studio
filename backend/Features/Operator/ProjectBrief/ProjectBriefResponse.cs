@@ -12,10 +12,13 @@ internal sealed record BriefSuccess(string Stage, string Id, string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Value,
     string Unit, string Better, double Target, string Verdict);
 
-/// <summary><see cref="Unread"/> names the stages whose data could not be read; absent when all could.</summary>
+/// <summary>
+/// <see cref="Unread"/> names the stages whose data could not be read; absent when all could.
+/// <see cref="CanSetMeasure"/> is true when the person may choose the measure of success, else absent.
+/// </summary>
 internal sealed record ProjectBrief(string Id, string Name, string Workspace,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] BriefSuccess? Success,
-    IReadOnlyList<BriefStage> Stages, IReadOnlyList<string>? Unread);
+    IReadOnlyList<BriefStage> Stages, IReadOnlyList<string>? Unread, bool? CanSetMeasure = null);
 
 internal sealed record BriefTotal(string Stage, string? Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Value, string? Unit);
