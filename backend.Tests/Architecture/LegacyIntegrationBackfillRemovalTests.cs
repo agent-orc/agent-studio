@@ -9,6 +9,7 @@ namespace AgentStudio.Tests.Architecture;
 /// archive-inclusive; incident-specific task keys must not become runtime
 /// configuration by accident.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class LegacyIntegrationBackfillRemovalTests
 {
     [Fact]

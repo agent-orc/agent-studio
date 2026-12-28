@@ -17,6 +17,7 @@ namespace AgentStudio.Tests;
 /// the Dossier descriptor, their order, the tree and folder projections, and
 /// the sidecar writers that must keep the fields.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class WikiPageStewardshipTests : IDisposable
 {
     private const string ProjectName = "StewardProj";

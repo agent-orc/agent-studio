@@ -93,6 +93,7 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("drive-to-conclusion")]
     [InlineData("security-overview")]
     [InlineData("operator-agent")]
@@ -111,6 +112,7 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_registration_names_an_existing_path_and_has_exactly_one_form()
     {
         var root = CSharpSourceScanner.RepoRoot();

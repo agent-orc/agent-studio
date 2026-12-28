@@ -25,6 +25,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     private static string Example() => File.ReadAllText(ExamplePath);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void English_example_and_template_are_accepted_without_findings()
     {
         foreach (var path in new[] { TemplatePath, ExamplePath })
@@ -64,6 +65,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_accepted_data_block_matches_the_published_schema()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(
@@ -77,6 +79,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Missing_required_field_is_rejected_with_its_name()
     {
         var html = Regex.Replace(Example(), "\\s*\"question\": \"How does a chat turn[^\"]*\",", "");
@@ -90,6 +93,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Duplicate_reference_id_in_the_data_block_is_rejected()
     {
         var html = Example().Replace("\"id\": \"E2\"", "\"id\": \"E1\"");
@@ -102,6 +106,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Duplicate_reference_id_in_the_html_is_rejected()
     {
         var html = Example().Replace("data-ref=\"A1\"", "data-ref=\"A1\"></article><article data-ref=\"A1\"");
@@ -113,6 +118,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("<script src=\"https://cdn.example.com/app.js\"></script>", "<script src=")]
     [InlineData("<link rel=\"stylesheet\" href=\"https://fonts.example.com/css\">", "<link href=")]
     [InlineData("<img src=\"https://example.com/chart.png\" alt=\"\">", "<img src=")]
@@ -131,6 +137,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Inline_data_urls_and_links_to_other_pages_are_not_loads()
     {
         var html = Example().Replace("</body>",
@@ -140,6 +147,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Broken_structure_is_rejected()
     {
         var example = Example();
@@ -157,6 +165,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Data_block_shape_errors_are_rejected()
     {
         var example = Example();
@@ -170,6 +179,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Unknown_top_level_field_is_a_warning_and_stays_in_the_state()
     {
         var result = WorkAppValidator.Validate(Example().Replace("\"id\": \"coding-chat\",", "\"id\": \"coding-chat\", \"owner\": \"pm\","));
@@ -182,6 +192,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("<base href=\"https://example.com/\">", "<base>")]
     [InlineData("<meta http-equiv=\"refresh\" content=\"0; url=https://example.com/\">", "<meta>")]
     [InlineData("<svg><image href=\"https://example.com/a.png\"/></svg>", "<image href=")]
@@ -207,6 +218,7 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Example_carries_the_current_engine_of_the_template()
     {
         static string[] Engine(string html) => Regex.Matches(html, "<style>.*?</style>|<script>.*?</script>", RegexOptions.Singleline)
@@ -216,12 +228,14 @@ public sealed class WorkAppValidatorTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Template_resource_is_the_repository_template()
     {
         Assert.Equal(File.ReadAllText(TemplatePath), WorkAppCommand.Template());
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Cli_validates_files_and_writes_the_template_only_to_a_new_file()
     {
         var broken = Path.Combine(_workspace.Path, "broken.html");

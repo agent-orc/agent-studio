@@ -411,6 +411,7 @@ public sealed class InstructionCatalogTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Shipped_owners_name_catalogue_teamMembers_and_map_entries_name_shipped_instructions()
     {
         var teamMembers = new TeamMemberCatalogue();

@@ -93,6 +93,7 @@ public sealed class PostMergeRunTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Studio_merge_window_checks_prioritize_only_the_matching_suites()
     {
         var root = RepositoryRoot.Find();
@@ -132,6 +133,7 @@ public sealed class PostMergeRunTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("task-server/TaskServerEndpoints.cs", true)]
     [InlineData("task-server.Tests/Fixtures/naming-baseline/task-server-routes.json", true)]
     [InlineData("frontend/src/app/app.spec.ts", false)]
