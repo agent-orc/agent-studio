@@ -2646,6 +2646,14 @@ this kind goes only to a worker that names it. Over SSH Studio asks the worker
 first. The invocation carries version 2, which an older worker refuses. When the
 lease of such a run ends, the run is lost and is not offered again.
 
+**Warm copy (AGT-5573).** With `QUICK_WARM=1` on the gate host, the worker keeps
+one [warm copy of the interface](../../operations/remote-hosts.md#warm-copy-of-the-interface-for-quick-checks-agt-5573)
+for this kind. The copy outlives the run in a keeper process of the same binary
+(`--quick-warm-keeper <folder>`), which holds a 5 GiB reservation in the memory
+admission. A stage that could start with this memory asks the keeper to stop. The
+answer to `/api/pull-gates/register` has `drained: true` while the host has a
+restart fence, and the pull worker then stops the copy.
+
 Installation gate capacity can be changed in Workspace Settings, Environment,
 without restarting the API. The stored override supplies slots and processors
 per gate to new pull claims and SSH dispatches. Existing claims retain their

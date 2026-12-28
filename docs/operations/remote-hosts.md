@@ -357,6 +357,77 @@ replay of the exact candidate. Replay stages take an exclusive memory lease,
 waiting for existing stage leases to clear. A repeated OOM remains an
 environment failure and leaves the gate host eligible for other deliveries.
 
+### Warm copy of the interface for quick checks (AGT-5573)
+
+A gate host can keep one prepared copy of the Agent Studio interface with a
+running build. The [short check](quick-changes.md#the-warm-copy) of a quick
+change then builds in seconds instead of about a minute. Without the copy, or
+when it cannot be used, the check runs the normal build.
+
+**Switch it on.** Set `QUICK_WARM=1` for the user that runs the gate worker. Any
+other value, and no value, means off.
+
+| Way to the host | Where |
+|---|---|
+| Pull worker | The environment of the service that runs `--pull-build-test-gate-worker`. Restart the service |
+| SSH | An environment that a command over SSH receives, for example a line `QUICK_WARM=1` in `/etc/environment` |
+
+The first quick check after that still uses the normal build and starts the copy
+in the background. Preparing takes some minutes. To switch it off, remove the
+setting: the next gate run on the host stops the copy. The stop command below
+does it at once.
+
+**Memory.** The copy reserves 5 GiB in the
+[memory admission](#gate-stage-memory-agt-4698) for as long as it runs. The
+short check reserves 16 GiB for a possible normal build at the same time, so the
+memory limit of the host should be at least 24 GiB. On a smaller host the check
+itself pushes the copy out. While a copy is prepared it can use up to
+5.6 GiB for a short time; a ready copy stays below 5 GiB. It also needs about
+1 GB of disk space.
+
+**When it stops.** There is at most one copy per host. It stops, and the next
+quick check starts it again, when
+
+- the host is drained, or the pull worker ends;
+- a gate stage could start with the memory of the copy, or the host uses more
+  memory than the admission allows. A gate always goes before the copy;
+- its build program fails.
+
+A host that is reached only over SSH does not learn of a drain. Use the stop
+command there. When the live commit has another `package-lock.json` or other
+build settings, the copy stops and a new one starts by itself.
+
+**Commands.** The copy is below `~/.local/share/agentstudio/quick-warm`, or
+below `AGENT_STUDIO_LOCAL_STATE_ROOT` when that is set. Run these as the user of
+the gate worker:
+
+```bash
+export QUICK_WARM_DIR=~/.local/share/agentstudio/quick-warm/copy
+bash "$QUICK_WARM_DIR/bin/quick-warm.sh" status
+bash "$QUICK_WARM_DIR/bin/quick-warm.sh" stop
+tail "$QUICK_WARM_DIR/log" "$QUICK_WARM_DIR/../keeper.log"
+```
+
+`status` prints `stopped`, `preparing`, `ready <commit>` or `busy`. `log` is the
+output of the running build with the time of each request, and `keeper.log` names
+the reason of each stop.
+
+In a checkout the same script works without a gate worker. Then it reserves no
+memory, and `stop` is up to you:
+
+```bash
+export QUICK_WARM_DIR=/tmp/my-warm-copy
+bash scripts/quick-warm.sh start
+bash scripts/quick-warm.sh build HEAD
+bash scripts/quick-warm.sh stop
+```
+
+`start` takes a commit and uses `HEAD` without one. `build <commit> [<folder>]`
+writes the site to a new folder, by default `$QUICK_WARM_DIR/site`. It ends with
+0 when the build passed, 1 for an error in the code, 3 when the copy cannot be
+used now, and 4 when the commit needs another copy. It waits 30 seconds, or the
+number of seconds in `QUICK_WARM_TIMEOUT`.
+
 ### Gate host disk: cache pruning and disk pressure (AGT-3866)
 
 The gate worker prunes the gate host's own caches before a run, at most once an

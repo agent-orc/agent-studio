@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566)
+# Quick changes (AGT-5565, AGT-5566, AGT-5573)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -171,14 +171,14 @@ its own script with the same contract.
 | | |
 |---|---|
 | Runs | From the root of the checkout, with `bash` |
-| Input | `QUICK_OUTPUT_DIR`, the absolute path of an empty folder |
+| Input | `QUICK_OUTPUT_DIR`, the absolute path of an empty folder. `QUICK_WARM_DIR`, the folder of a ready [warm copy](#the-warm-copy), when the host has one for this project. A script may ignore it |
 | Limit | 10 minutes. Then the script and everything it started is stopped |
 
 | Output in `QUICK_OUTPUT_DIR` | Content |
 |---|---|
 | `site/` | The built files, as a web server would serve them |
 | `pages/<name>-<width>.png` | One picture per page and width. The name consists of letters, digits, `.`, `_` and `-` |
-| `result.json` | `{ "steps": [ { "name": "build", "result": "passed", "durationMs": 61000 } ] }`. `result` is `passed` or `failed` |
+| `result.json` | `{ "steps": [ { "name": "build", "result": "passed", "durationMs": 61000 } ] }`. `result` is `passed` or `failed`. The script of this repository also writes `buildMode` with `warm` or `normal`; Studio does not read it |
 
 | Exit code | Meaning |
 |---|---|
@@ -194,6 +194,27 @@ The worker packs the content of `site/` as `site.tar.gz` and returns it with the
 pictures and `result.json`. Links are left out. Studio stores the files of a run
 in one folder below `quick-checks` in its local instance storage, no matter which
 way they came. Nothing removes them automatically yet.
+
+### The warm copy
+
+A gate host can keep a copy of the interface with a running build
+([setting, memory and commands](remote-hosts.md#warm-copy-of-the-interface-for-quick-checks-agt-5573)).
+It is off by default. The step `build` uses the copy when it is ready and
+otherwise runs the normal build. The normal build also runs when the copy
+
+- is busy with another commit;
+- was started with other package or build files than the commit has;
+- reports that its build program failed;
+- has no result after 30 seconds.
+
+An error in the changed code makes the check red at once. It is not built a
+second time. Local changes in `frontend/` that are not committed always get the
+normal build.
+
+After each check the copy moves back to the live commit, the parent of the quick
+commit. The site is the same as that of the normal build, with these differences:
+the time in `ngsw.json`, and short names inside the one script that contains the
+commit, which also changes the hashes in file names.
 
 ### When it is red
 
