@@ -434,9 +434,10 @@ lives in `features/mobile/`:
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
 - The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
-  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  list, `#/m/team/archive` (the ended goals, AGT-5558),
+  `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
-  two details for the workspace selected on this device, else the first one with
+  three details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
   for every state are in `models/team-brief.ts`, and those of the renewal follow
   `team.permissionDuration`. "Write to" hands `@handle` to
