@@ -408,6 +408,7 @@ the declared Beta, for `beta-and-master` about the declared Master:
 In the project the running Studio is built from, the note is about its own Master
 instead. It is null while the program `studio-quick` has asked for work in the last two
 minutes, and otherwise "Quick changes need the program studio-quick on the Studio host."
+It does not depend on the setting, so it also appears for `off`.
 
 A quick change creates a release with `kind` `quick`, except in the Master of Studio
 itself, where no release exists; its field `quick` holds `cardKey`,
@@ -495,8 +496,8 @@ decided.
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off`, when the
-  declared Beta, or for `beta-and-master` the declared Master, has static files, and in the project of Studio itself while `studio-quick` asks for work. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
+  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off` and when the
+  declared Beta, or for `beta-and-master` the declared Master, has static files. In the project of Studio itself it is null only while `studio-quick` asks for work, also for `off`. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?,
   betaReleaseBy?}` and returns `{deployClass, holdAutomatic, quickChanges,
   quickChangesNote, betaReleaseBy}`. Only K1, K2 and K3, only `off`, `beta` and
