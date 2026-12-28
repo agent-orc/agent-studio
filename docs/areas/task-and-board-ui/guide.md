@@ -73,7 +73,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Decide, list | Everything that waits for the person, longest wait first, in the segments Questions, Accept and Stuck. The count on the tab is questions plus stuck cards. "Start" goes through the open segment one by one |
 | Decide, one question | The question, its short text, how long it waits and what it holds, and the choices with the recommended one first and selected. "More details" and "Proof" open as panels. "Later" goes to the next item |
 | Answering | The answer waits five seconds behind "Undo", is then sent, and the next question follows. Leaving the page sends it at once; if the server refuses it, the list says so. A changed question loads again and is not answered. An answer that needs the second factor asks for it in a panel |
-| Accepting on the phone | Finished work shows review, tests and result pictures. "Accept" is active only when the server permits it; otherwise one sentence says what is missing. "Send back" and a stuck card ask for one instruction |
+| Accepting on the phone | Cards that only the Owner may accept come first, under their own heading and with their reason; "Start" goes through them one after the other. Finished work shows review, tests and result pictures. "Accept" is active only when the server permits it; otherwise one sentence says what is missing. "Send back" and a stuck card ask for one instruction |
 | Read, list | Search over titles and first sentences, "Continue reading" with the progress, documents with questions for you, new documents of the last seven days with release pages and reports of team members, then the rest by kind. Older documents appear only in the search |
 | Read, document | "Short" shows the summary and the open questions, "Full" the whole document in one column, "Contents" the headings. Text size in three steps, a progress line and the minutes left. Wide tables and pictures scroll inside themselves |
 | Read, questions | Choose an option and tap "Send 1 answer"; the answer is recorded in the document like on the desktop. A recommendation is only sent when you choose it. A question without options is answered in the full Studio |
@@ -100,7 +100,10 @@ The morning round shows where one project stands, through the six people who ans
 | Element | Behaviour |
 |---|---|
 | Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
-| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
+| All | The round of the day as six tiles, each with one sentence, one number and a small chart. "Full report" opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
+| Overview of a project | The same six tiles stand at the top, for the Owner only, when the project has a round or its round is switched on |
+| State of a tile | "<Name> is writing" or "Waits" during a run, "No report today" with the reason, "Not staffed", or "Report of <weekday>" for an older text. A date to answer by stands at the bottom. The figure stays in all states except while the member writes |
+| Run again | "Only new figures" names the members whose figures changed; "All six" writes every report again. Both show the tokens and what is left of today's limit. Above the limit, your click allows it once. The button is missing while the server cannot start a run |
 | One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
 | Listen | "Listen" in the head, with the length of the report, or "Play" in the card "Listen to" below the text reads the report of today aloud and marks the spoken word. "Shorter" ends after the current part, "Tell me more" adds one. The sound stops when you open another member or leave the page. When nothing can be played, the card says why. A member without a text today has neither |
 | Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
@@ -112,7 +115,7 @@ The morning round shows where one project stands, through the six people who ans
 | Second factor | Answers that need it wait until the others are sent. Each one has its own confirmation |
 | Read aloud | Off by default. The Owner switches on "Read the morning round aloud" in the project settings under General. The texts then go to Google, which turns them into sound; in the free tier Google may use them. The same place shows the monthly limit of the workspace, 5 US dollars by default, and the amount used, calculated from the list price |
 | Leaving | Chosen answers live in the open page only. Studio asks before you leave while some are not sent |
-| Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
+| Old report | On the page of a member, a report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figures stay, without a text |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
 | Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |

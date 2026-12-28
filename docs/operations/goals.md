@@ -396,7 +396,7 @@ newest first; each has `id`, `at` (UTC), `author`, `authorKind`, `kind`,
 | `state` | A goal `history` entry without `field`. | No, derived at read time. |
 | `milestone` | A goal `history` entry with `field: "milestone"` (`refs` holds the milestone id), or a [chronicle milestone](../system/contracts/milestones.md) with `sourceKind` `goal` and the goal key as `sourceRef`: one entry when proposed, one when confirmed or rejected. | No, derived at read time. |
 | `governance` | A goal `history` entry with any other `field` (`rank`, `hardLimit`, `threshold`, `owner`, `heldAs`, `fields`). | No, derived at read time. |
-| `decision` | A decision record that names the goal in `places.goalKeys` and that the caller may read, at its effective decision time. `refs` holds the record id. | No, derived at read time. |
+| `decision` | A decision record that names the goal in `places.goalKeys` and that the caller may read, at its effective decision time. `refs` holds the record id. Saved document answers write one entry per answer with the [cards they started](decision-cards.md#cards-that-a-document-option-starts); `refs` adds the card keys. | Derived at read time; the entries of saved answers are stored like the authored entries and replace the derived entry of their record. |
 | `team-lead-report`, `operator` | Authored entries. | Yes, in `<TaskRepository>/.metadata/goals/journal.sqlite`, table `entries(id, project, goal_key, at, author, author_kind, kind, text, refs)`, next to the milestones file. |
 
 `authorKind` of a history entry is `owner` for a `human:` actor,

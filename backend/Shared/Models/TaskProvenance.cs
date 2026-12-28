@@ -357,7 +357,18 @@ public record TaskIntegrationStatus
     /// merged cards without matching evidence project as unverified.
     /// </summary>
     public TaskIntegrationVerification? Verification { get; init; }
+
+    /// <summary>
+    /// AGT-5490: the newest green full check after the merge whose commit
+    /// contains this delivery. Only a Human Review card in the published Git
+    /// facts carries it; null means no such record, not a red check.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TaskFullCheck? FullCheck { get; init; }
 }
+
+/// <summary>One green full check of an integration-branch commit.</summary>
+public sealed record TaskFullCheck(string RunId, string TipSha, DateTimeOffset FinishedAtUtc);
 
 /// <summary>
 /// AGT-3002 - the gate evidence behind a merged card. The state is one of

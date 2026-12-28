@@ -4,6 +4,9 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import {
   allConfirmed, canConfirm, choiceLabels, decisionCounts, type DecisionState,
 } from '../../models/decision-state.model';
+import { cardName, cardStartText, cardStartTone } from '../../../../models/decision-card-starts.model';
+import { laneName } from '../../../../models/lane-presentation';
+import type { DecisionCardStart, DecisionCardStarts } from '../../../../models/project-docs.model';
 import { containScrollKeys } from '../../../../utils/contain-scroll-keys';
 
 /**
@@ -31,6 +34,8 @@ export class DossierDecisionRailComponent {
   readonly busy = input<string | null>(null);
   /** The question last touched in the report or the rail. */
   readonly active = input<string | null>(null);
+  /** What the last confirmation did to the cards of its options. */
+  readonly cardStarts = input<DecisionCardStarts | null>(null);
 
   readonly mark = output<{ questionId: string; optionIds: string[] }>();
   readonly note = output<{ questionId: string; note: string }>();
@@ -45,6 +50,12 @@ export class DossierDecisionRailComponent {
   readonly canConfirm = canConfirm;
   readonly choiceLabels = choiceLabels;
   readonly containScrollKeys = containScrollKeys;
+  readonly cardName = cardName;
+  readonly cardStartText = cardStartText;
+  readonly cardStartTone = cardStartTone;
+  readonly laneName = laneName;
+  private readonly startedCards = computed(() =>
+    new Map((this.cardStarts()?.answers ?? []).map(answer => [answer.decisionId, answer.cards])));
   /** How many shown choices still wait: marked own picks and open recommendations; together with the confirmed count they make the total. */
   readonly waiting = computed(() => [
     ...(this.counts().marked ? [`${this.counts().marked} marked`] : []),
@@ -65,6 +76,10 @@ export class DossierDecisionRailComponent {
         list.scrollTop = Math.max(0, top - 8);
     });
   });
+
+  cardsOf(item: DecisionState): readonly DecisionCardStart[] {
+    return this.startedCards().get(item.questionId) ?? [];
+  }
 
   tone(item: DecisionState): StatusTone {
     return item.status === 'confirmed' ? 'success' : item.status === 'marked' ? 'warning' : 'neutral';

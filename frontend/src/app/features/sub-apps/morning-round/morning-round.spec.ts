@@ -47,6 +47,7 @@ describe('MorningRoundComponent', () => {
       ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
       ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
       ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
+      ['/morning-round', { date: null, members: [] }], ['/board', { members: [] }], ['/settings', { enabled: false }], ['/runs', []],
       ['/cockpit', { clis: [{ cliId: 'claude', windows: [{ label: 'Week', usedPct: 10 }] }] }],
     ];
     const reads = pending();
@@ -116,6 +117,12 @@ describe('MorningRoundComponent', () => {
     expect(pending()).toEqual([]);
   });
 
+  it('opens a page without a project in the project shown last', async () => {
+    localStorage.setItem(ROUND_PROJECT_KEY, 'P-2');
+    await open('#/apps/morning-round/quality-lead');
+    expect(window.location.hash).toBe('#/apps/morning-round/second/quality-lead');
+  });
+
   it('says when there is no project', async () => {
     await open('#/apps/morning-round', []);
     expect(find('morning-round-empty')).not.toBeNull();
@@ -143,11 +150,12 @@ describe('MorningRoundComponent', () => {
 
   it('repeats only the reads that failed', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer('/bugs')).toBe(9);
+    expect(answer('/bugs')).toBe(13);
     await settle();
-    expect(find('morning-round-figure-bugs')?.textContent).toContain('Not available');
-    expect(find('morning-round-figure-deploys')?.textContent).toContain('no deploy finished');
-    expect(find('morning-round-person-quality-lead')?.textContent).toContain('Not staffed');
+    expect(find('round-tile-quality-lead')?.textContent).toContain('Not available');
+    expect(find('round-tile-release-manager')?.textContent).toContain('no deploy finished');
+    expect(find('round-tile-quality-lead')?.textContent).toContain('Not staffed');
+    expect(find('round-board-times')?.textContent).toBe('No round yet · schedule off');
     find('morning-round-retry')!.click();
     await settle();
     expect(pending().map(read => read.request.url)).toEqual(['/api/projects/First/bugs']);
@@ -214,7 +222,7 @@ describe('MorningRoundComponent', () => {
 
   it('reads again when the person returns after a while', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer()).toBe(9);
+    expect(answer()).toBe(13);
     await settle();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));
@@ -224,6 +232,6 @@ describe('MorningRoundComponent', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
     document.dispatchEvent(new Event('visibilitychange'));
     await settle();
-    expect(pending().length).toBe(9);
+    expect(pending().length).toBe(13);
   });
 });

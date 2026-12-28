@@ -2138,7 +2138,7 @@ public sealed partial class MergeIntoDevelopRunner
             var tree = _git.GetCommitTree(repoRoot, gatedSha);
             var handoff = handoffDelivery is not null && refLease is not null && tree is not null
                 && originSha is not null && originSha == preMergeTip
-                ? new IntegrationGateHandoffBinding((invocation, digest, options, deadline, bytes, transferMs) =>
+                ? new DetachedGateBinding((invocation, digest, options, deadline, bytes, transferMs) =>
                 {
                     var flight = new IntegrationGateHandoff(invocation.RunId, invocation.InstallationId,
                         options.Host, options.Root, invocation.BundleSha256, digest,
@@ -2156,7 +2156,7 @@ public sealed partial class MergeIntoDevelopRunner
                     TestExecution = TestExecutionFor(project),
                     DiffBaseSha = preMergeTip,
                     CoveredRequirements = reuse.Reused ? reuse.CoveredRequirements : [],
-                    IntegrationHandoff = handoff,
+                    DetachedRun = handoff,
                     BackendGuardTree = guardTree,
                     UseBackendGuardBuild = !packageVerification
                         && (train is not null || replayCovered || perTask.Reused || reuse.Reused),
