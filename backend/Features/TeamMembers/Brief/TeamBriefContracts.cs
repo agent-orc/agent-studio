@@ -157,6 +157,12 @@ internal sealed record TeamBriefMemberResponse(TeamBriefMember Member, string Pu
     public TeamBriefChat? Chat { get; init; }
 }
 
+/// <summary>One achieved, closed or dropped goal (AGT-5558). <see cref="By"/> is the member that answers for it.</summary>
+internal sealed record TeamBriefArchivedGoal(string Project, string Key, string Title, string State, string? By, DateTime? At);
+
+/// <summary>The archive of the goals, newest first.</summary>
+internal sealed record TeamBriefArchiveResponse(IReadOnlyList<TeamBriefArchivedGoal> Goals);
+
 internal sealed record TeamBriefErrorResponse(string Error, string Message);
 
 internal static class TeamBriefWire

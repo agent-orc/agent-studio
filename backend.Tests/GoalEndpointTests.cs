@@ -314,6 +314,18 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal((destination, null, "End pause."), (final.State, final.PausedUntil, final.LastStateChange!.Reason));
         Assert.Equal(destination == "active" ? "on-track" : null, final.Health);
 
+        // AGT-5558: only the Owner brings an archived Outcome back; a dropped one stays.
+        var back = new MoveGoalRequest { To = "active", Reason = "More to do." };
+        if (destination == "active")
+        {
+            using var achieved = await operatorClient.PostAsJsonAsync(move, new { to = "achieved", reason = "Done." });
+            Assert.True(achieved.IsSuccessStatusCode, await achieved.Content.ReadAsStringAsync());
+            await Refused(operatorClient, back);
+            await Refused(tokenClient, back);
+        }
+        using var returned = await ownerClient.PostAsJsonAsync(move, back);
+        Assert.Equal(destination == "active" ? HttpStatusCode.OK : HttpStatusCode.Conflict, returned.StatusCode);
+
         HttpClient NewClient() => factory.CreateClient(new WebApplicationFactoryClientOptions
             { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
 

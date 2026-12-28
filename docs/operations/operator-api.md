@@ -773,11 +773,15 @@ of 20 steps each.
 with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
 unreadable or drafted goal is 404 `goal-not-found`.
+`GET .../team-members/brief/archive` returns `goals`, the achieved, closed and
+dropped goals of the workspace, newest first ([archive](goals.md#archive-and-return)).
+Each has `project`, `key`, `title`, `state`, `by` (who answers for it) and `at`
+(the time it ended); `by` and `at` are absent when they are not known.
 `GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,
 the last five `results`, `budget` (`used` and `allowance` in tokens for this
 week) and `chat` (`handle` and `projectName`), which is absent while the member
 cannot answer; an unknown or former member is 404 `team-member-not-found`.
-Both need `workspace.read`.
+All three need `workspace.read`.
 
 ### Read one decision
 

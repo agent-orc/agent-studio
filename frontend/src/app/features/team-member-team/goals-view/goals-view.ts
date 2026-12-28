@@ -7,7 +7,7 @@ import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.com
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { catchError, from, map, mergeMap, of } from 'rxjs';
 import { goalRelations, type GoalRelations } from './goal-relations';
-import { NgTemplateOutlet } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
@@ -18,7 +18,7 @@ import { StudioTabStateService } from '../../studio-shell/services/studio-tab-st
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
-import { GoalDocument, GoalList, GoalView, goalStateLabel, goalStateTone, groupGoalStates, healthLabel, healthTone, teamMemberLabel, sortGuardrails, sortOutcomes } from './goals.model';
+import { GoalDocument, GoalList, GoalView, archivedGoals, goalStateLabel, goalStateTone, groupGoalStates, healthLabel, healthTone, openGoals, teamMemberLabel } from './goals.model';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 
@@ -27,7 +27,7 @@ import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-im
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [FocusGraphComponent, GoalCardComponent, GoalEscalationsComponent, LoadingSurfaceComponent, NgTemplateOutlet,
+@Component({ selector: 'app-goals-view', standalone: true, imports: [DatePipe, FocusGraphComponent, GoalCardComponent, GoalEscalationsComponent, LoadingSurfaceComponent, NgTemplateOutlet,
     OfflineBannerComponent, PaneTabsComponent, StatusIndicatorComponent, VersionHistoryComponent, ChangePreviewComponent],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
@@ -58,9 +58,10 @@ export class GoalsViewComponent {
     const name = this.list()?.projectName;
     return this.project()?.displayName ?? (name && !/^PROJ-\d+$/i.test(name) ? name : null);
   });
-  readonly activeTab = signal('lineage');
+  readonly activeTab = signal('open');
   readonly viewTabs = computed(() => [
-    { id: 'lineage', label: 'Goals, decisions and cards', badge: this.list()?.items.length },
+    { id: 'open', label: 'Open', badge: this.list() ? this.goals().length : undefined },
+    { id: 'archive', label: 'Archive', badge: this.list() ? this.archive().length : undefined },
     { id: 'canvas', label: 'System Canvas' },
     { id: 'board', label: 'Goal board' },
   ]);
@@ -72,15 +73,23 @@ export class GoalsViewComponent {
   readonly healthLabel = healthLabel;
   readonly healthTone = healthTone;
   readonly teamMemberLabel = teamMemberLabel;
-  readonly guardrails = computed(() => sortGuardrails(this.list()?.items ?? []));
-  readonly outcomes = computed(() => sortOutcomes(this.list()?.items ?? []));
-  readonly goals = computed(() => [...this.guardrails(), ...this.outcomes()]);
+  /** The goals of the tab "Open" and of the board. */
+  readonly goals = computed(() => openGoals(this.list()?.items ?? []));
+  /** AGT-5558: the ended Outcomes, newest first. */
+  readonly archive = computed(() => archivedGoals(this.list()?.items ?? []));
+  private readonly guardrails = computed(() => this.goals().filter(goal => goal.type === 'guardrail'));
+  private readonly outcomes = computed(() => this.goals().filter(goal => goal.type === 'outcome'));
+  /** The address names a goal in the archive. */
+  private readonly archiveNamed = computed(() => this.archive().some(goal => goal.key === this.goalKey()));
   readonly lanes = computed(() => [
     { id: 'guardrails', label: 'Guardrails', order: 'Ordered by rank within each state.', goals: this.guardrails() },
     { id: 'outcomes', label: 'Outcomes', order: 'Ordered by key within each state.', goals: this.outcomes() },
   ].map(lane => ({ ...lane, states: groupGoalStates(lane.goals) })));
   readonly selectedKey = signal<string | null>(null);
-  readonly selectedGoal = computed(() => this.goals().find(goal => goal.key === this.selectedKey()) ?? this.goals()[0]);
+  readonly selectedGoal = computed<GoalView | undefined>(() => {
+    const goals = this.activeTab() === 'archive' ? this.archive() : this.goals();
+    return goals.find(goal => goal.key === this.selectedKey()) ?? goals[0];
+  });
   private readonly shownKey = computed(() => this.selectedGoal()?.key ?? null);
   /** AGT-5289: the selected goal's decisions, read for its open hard-limit escalations; null while loading or failed. */
   readonly selectedDecisions = signal<GoalDecision[] | null>(null);
@@ -102,7 +111,7 @@ export class GoalsViewComponent {
       this.projectId();
       const key = this.goalKey();
       this.selectedKey.set(key);
-      this.activeTab.set('lineage');
+      this.activeTab.set(this.archiveNamed() ? 'archive' : 'open');
       this.canvasOptions.set({});
     });
     effect(onCleanup => {

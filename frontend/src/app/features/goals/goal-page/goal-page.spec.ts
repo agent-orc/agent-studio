@@ -69,6 +69,7 @@ describe('GoalPageComponent', () => {
     expect(text(host, 'goal-page-owner')).toBe('Deployment and hosting');
     expect(text(host, 'goal-page-team-lead')).toContain('Deployment and hosting');
     expect(host.querySelector('[data-testid="goal-page-pause"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-page-archived"]')).toBeNull();
   });
 
   it('shows the document of the goal below the header with its title and a link to it (AGT-5554)', async () => {
@@ -202,6 +203,52 @@ describe('GoalPageComponent', () => {
     await fixture.whenStable();
     expect(text(host, 'goal-page-move-error')).toBe('MEMO-G10 changed meanwhile.');
     expect(text(host, 'goal-page-lifecycle')).toBe('Paused');
+  });
+
+  describe('a goal in the archive (AGT-5558)', () => {
+    const automatic = { at: '2026-12-20T09:00:00Z', actor: 'Studio', reason: 'All milestones reached', from: 'active', to: 'achieved' };
+    const achieved = exampleGoal({ state: 'achieved', archivedAt: automatic.at, lastStateChange: automatic });
+
+    it('says when and why it was achieved and brings it back with a reason', async () => {
+      const { fixture, http, host } = await loaded('owner', achieved, exampleStatus({ state: null, continuesWhen: null }));
+      expect(text(host, 'goal-page-archived')).toBe('Achieved on 20 Dec 2026. All milestones are reached.');
+      const toggle = host.querySelector<HTMLButtonElement>('[data-testid="goal-page-bring-back-toggle"]')!;
+      expect(toggle.textContent?.trim()).toBe('Bring back');
+      toggle.click();
+      await fixture.whenStable();
+      host.querySelector<HTMLInputElement>('[data-testid="goal-page-move-reason"]')!.value = 'One site still runs on the old server.';
+      host.querySelector('#goal-pause-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      const move = http.expectOne(`${GOAL_URL}/move`);
+      expect(move.request.body).toEqual({ to: 'active', reason: 'One site still runs on the old server.', expectedRevision: achieved.revision });
+      move.flush({ success: true, errorCode: null, error: null, goal: exampleGoal({ state: 'active', archivedAt: null, revision: 'r8' }) });
+      http.expectOne(`${GOAL_URL}/status`).flush(exampleStatus());
+      await fixture.whenStable();
+      http.expectOne(request => request.url === `${GOAL_URL}/journal`).flush({ entries: [], nextBefore: null });
+      await fixture.whenStable();
+      expect(text(host, 'goal-page-lifecycle')).toBe('Active');
+      expect(host.querySelector('[data-testid="goal-page-archived"]')).toBeNull();
+      expect(host.querySelector('[data-testid="goal-page-pause-toggle"]')).not.toBeNull();
+    });
+
+    it('shows the sentence without the button to anybody but the Owner', async () => {
+      const { host } = await loaded('operator', achieved);
+      expect(host.querySelector('[data-testid="goal-page-archived"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="goal-page-bring-back"]')).toBeNull();
+    });
+
+    it('names the reason of a closed goal and offers its return', async () => {
+      const { host } = await loaded('owner', exampleGoal({ state: 'closed', archivedAt: automatic.at,
+        lastStateChange: { ...automatic, actor: 'Owner', reason: 'The project ended', to: 'closed' } }));
+      expect(text(host, 'goal-page-archived')).toBe('Closed on 20 Dec 2026. The project ended.');
+      expect(host.querySelector('[data-testid="goal-page-bring-back"]')).not.toBeNull();
+    });
+
+    it('offers no return for a dropped goal', async () => {
+      const { host } = await loaded('owner', exampleGoal({ state: 'dropped', archivedAt: automatic.at,
+        lastStateChange: { ...automatic, actor: 'Owner', reason: 'Not needed.', to: 'dropped' } }));
+      expect(text(host, 'goal-page-archived')).toBe('Dropped on 20 Dec 2026. Not needed.');
+      expect(host.querySelector('[data-testid="goal-page-bring-back"]')).toBeNull();
+    });
   });
 
   it('names a missing goal and opens the goals list from the page', async () => {

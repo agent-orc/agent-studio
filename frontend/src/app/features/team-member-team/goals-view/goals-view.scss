@@ -73,6 +73,7 @@ thead th {
 tbody tr:last-child > * { border-block-end: 0; }
 .goals__row--selected { background: var(--studio-bg-selected); }
 .goals__number { text-align: end; font-variant-numeric: tabular-nums; }
+.goals__date { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .goals__meta { color: var(--studio-text-muted); }
 .goals__key { font-family: var(--font-mono); }
 
@@ -132,4 +133,13 @@ tbody tr:last-child > * { border-block-end: 0; }
 
 @media (max-width: 1120px) {
   .goals__lineage { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* On a phone the title needs its own width: an archive row stands on two lines, the wider table of open goals scrolls in its own area. */
+@media (max-width: 600px) {
+  tbody th { min-width: 12rem; }
+  .goals__archive thead tr, .goals__archive tbody tr { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; }
+  .goals__archive th:first-child { grid-column: 1 / -1; }
+  .goals__archive tbody th { border-block-end: 0; padding-block-end: 0; }
+  .goals__archive thead th:first-child { border-block-end: 0; padding-block-end: 0; }
 }

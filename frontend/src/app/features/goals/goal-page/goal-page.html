@@ -29,6 +29,11 @@
           <app-goal-pause class="goal-page__actions" [projectId]="projectId()" [goal]="goal" (moved)="onMoved($event)" />
         }
 
+        @if (archived() !== null) {
+          <p class="goal-page__archived" data-testid="goal-page-archived">
+            {{ lifecycle() }}@if (goal.archivedAt) { on {{ goal.archivedAt | date: 'd MMM y' }}}. {{ archived() }}
+          </p>
+        }
         @if (status()?.continuesWhen; as continuesWhen) {
           <div class="goal-page__continues">
             <span class="studio-label">Continues when</span>
