@@ -370,7 +370,8 @@ public sealed partial class RemoteRunnerEndToEndTests
         ReviewRepositoryCompatibilityFixture.AssertRead(projection.CurrentReviewSubject.Plan!, "futureCompletionField");
         var duplicate = await client.CompleteRunAsync(completionRequest, ct);
         Assert.Equal(completion.ReviewAttemptId, duplicate!.ReviewAttemptId);
-        Assert.Equal("duplicate delivery", duplicate.Message);
+        // AGT-4545: a repeated completion is answered with the stored receipt.
+        Assert.Equal(JsonSerializer.Serialize(completion, ApiJson), JsonSerializer.Serialize(duplicate, ApiJson));
         var cardReceipt = JsonNode.Parse(File.ReadAllText(
             Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "task.json")))!;
         var commandReceipts = cardReceipt["tokenSummary"]!["StatusCommandsByRun"]!.AsObject();
