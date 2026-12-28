@@ -111,6 +111,33 @@
   font-size: var(--studio-compat-type-10);
 }
 
+// Sits under the option's text: checkbox width plus the option's gap.
+.rail__starts {
+  display: flex;
+  align-items: baseline;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding-inline-start: var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-10);
+}
+.rail__cards {
+  display: grid;
+  min-width: 0;
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.rail__result {
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-hover);
+  color: var(--studio-fg);
+}
+.rail__message { margin: var(--studio-spacing-0); color: var(--studio-fg); overflow-wrap: anywhere; }
+
 .rail__why { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); overflow-wrap: anywhere; }
 .rail__reason { color: var(--studio-fg-muted); }
 

@@ -15,6 +15,9 @@
     <p class="rail__legend">
       A recommendation is not a confirmation. A pick here or in the report shows on both sides and stays marked until you confirm it.
     </p>
+    @if (cardStarts()?.message; as text) {
+      <p class="rail__message" role="status" data-testid="dossier-rail-card-message">{{ text }}</p>
+    }
     @if (remaining().length > 1) {
       <button type="button" class="btn rail__all" data-testid="dossier-rail-confirm-all"
               [appPendingButton]="busy() === 'all'" pendingLabel="Confirming…"
@@ -43,12 +46,24 @@
           @for (option of item.options; track option.id) {
             <label class="rail__option" data-testid="dossier-rail-option" [attr.data-option-id]="option.id">
               <input [type]="item.kind === 'multi' ? 'checkbox' : 'radio'" [name]="'dossier-rail-' + item.questionId"
+                     [attr.aria-describedby]="option.starts.length ? 'dossier-rail-starts-' + item.questionId + '-' + option.id : null"
                      [checked]="item.choice.includes(option.id)" (change)="pick(item, option.id, $any($event.target).checked)" />
               <span class="rail__option-label">{{ option.label }}</span>
               @if (option.recommended) {
                 <span class="rail__tag" data-testid="dossier-rail-recommended">Recommended</span>
               }
             </label>
+            @if (option.starts.length) {
+              <div class="rail__starts" data-testid="dossier-rail-starts" [attr.data-option-id]="option.id"
+                   [id]="'dossier-rail-starts-' + item.questionId + '-' + option.id">
+                <span>Starts: </span>
+                <ul class="rail__cards">
+                  @for (card of option.starts; track card.key) {
+                    <li>{{ cardName(card) }} <span class="rail__tag">{{ card.lane ? laneName(card.lane) : 'No such card' }}</span></li>
+                  }
+                </ul>
+              </div>
+            }
           }
         </fieldset>
         @if (item.recommendation || item.reason) {
@@ -56,6 +71,16 @@
             @if (item.recommendation) { <span>{{ item.recommendation }}</span> }
             @if (item.reason) { <span class="rail__reason"> {{ item.reason }}</span> }
           </p>
+        }
+        @if (cardsOf(item); as cards) {
+          @if (cards.length) {
+            <ul class="rail__cards rail__result" role="status" data-testid="dossier-rail-card-result"
+                [attr.aria-label]="'Cards of ' + item.title">
+              @for (card of cards; track card.key) {
+                <li [attr.data-status]="card.status">{{ cardName(card) }}: {{ cardStartText(card) }}</li>
+              }
+            </ul>
+          }
         }
         <label class="rail__note">
           <span>Note</span>

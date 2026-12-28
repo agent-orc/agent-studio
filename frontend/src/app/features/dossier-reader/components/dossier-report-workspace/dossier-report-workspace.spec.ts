@@ -8,7 +8,7 @@ import { aroundEach, describe, expect, it, vi } from 'vitest';
 import { withStorageValues } from '../../../../../testing/browser-storage';
 import { of } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import type { WorkbenchDocument } from '../../../../models/project-docs.model';
+import type { WorkbenchDecisionResult, WorkbenchDocument } from '../../../../models/project-docs.model';
 import { WORKBENCH_DECISION_CHANGE_MESSAGE, WORKBENCH_DECISION_HYDRATE_MESSAGE } from '../../../../services/sandboxed-html.util';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { DossierReportFrameComponent } from '../dossier-report-frame/dossier-report-frame';
@@ -30,14 +30,15 @@ const DOCUMENT = {
   branch: 'main', revision: 'a'.repeat(40), workingTreeModified: false, fingerprint: 'f'.repeat(64),
 } as unknown as WorkbenchDocument;
 
-async function mount() {
-  const recordChoices = vi.fn(() => of({ success: true }));
+async function mount(result: Partial<WorkbenchDecisionResult> = {}) {
+  const recordChoices = vi.fn(() => of({ success: true, ...result }));
+  const success = vi.fn();
   await TestBed.configureTestingModule({
     imports: [DossierReportWorkspaceComponent],
     providers: [
       provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
       { provide: WorkbenchDecisionStore, useValue: { recordChoices } },
-      { provide: NotificationService, useValue: { success: vi.fn() } },
+      { provide: NotificationService, useValue: { success } },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(DossierReportWorkspaceComponent);
@@ -48,7 +49,7 @@ async function mount() {
   const frame = host.querySelector('[data-testid="dossier-report-frame"]') as HTMLIFrameElement;
   const saved: unknown[] = [];
   fixture.componentInstance.saved.subscribe(() => saved.push(true));
-  return { fixture, host, frame, recordChoices, saved, post: vi.spyOn(frame.contentWindow!, 'postMessage') };
+  return { fixture, host, frame, recordChoices, saved, success, post: vi.spyOn(frame.contentWindow!, 'postMessage') };
 }
 
 const row = (host: HTMLElement) => host.querySelector('[data-testid="dossier-rail-item"]')!;
@@ -109,6 +110,41 @@ describe('DossierReportWorkspaceComponent', () => {
       responses: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-30'], comment: null }],
     }));
     expect(saved).toHaveLength(1);
+  });
+
+  it('shows what the confirmed answer did to each card, also after the host reloads the Dossier', async () => {
+    const { fixture, host, success } = await mount({ cardStarts: { movesAllowed: true, message: null, answers: [{
+      decisionId: 'window', title: 'Retention window', optionIds: ['window-30'], cards: [
+        { key: 'AGT-12', title: 'Keep 30 days', lane: '2-ready', status: 'started' },
+        { key: 'AGT-13', title: 'Purge job', lane: '3-progress', status: 'already-running' },
+        { key: 'AGT-14', title: 'Receipt', lane: '1-preparation', status: 'refused', reason: 'The card is a decision.' },
+      ] }] } });
+
+    (row(host).querySelector('[data-testid="dossier-rail-confirm"]') as HTMLButtonElement).click();
+    fixture.componentRef.setInput('document', { ...DOCUMENT, workbench: { ...DOCUMENT.workbench } });
+    fixture.detectChanges();
+
+    expect([...row(host).querySelectorAll('[data-testid="dossier-rail-card-result"] li')].map(item => item.textContent?.trim())).toEqual([
+      'AGT-12 Keep 30 days: Started, now in Ready',
+      'AGT-13 Purge job: Already running (In Progress)',
+      'AGT-14 Receipt: Not moved. The card is a decision.',
+    ]);
+    expect(success).toHaveBeenCalledWith('Retention window: confirmed in the Dossier. Started: AGT-12. '
+      + 'Already running: AGT-13. Not moved: AGT-14 (The card is a decision.).');
+  });
+
+  it('says that no card moved when the person may not move cards', async () => {
+    const message = 'Your answer is saved. No card moved. You do not have the right to move cards in this project.';
+    const { fixture, host, success } = await mount({ cardStarts: { movesAllowed: false, message, answers: [{
+      decisionId: 'window', title: 'Retention window', optionIds: ['window-30'],
+      cards: [{ key: 'AGT-12', title: 'Keep 30 days', lane: '0-backlog', status: 'refused', reason: 'You do not have the right to move cards in this project.' }],
+    }] } });
+
+    (row(host).querySelector('[data-testid="dossier-rail-confirm"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="dossier-rail-card-message"]')?.textContent?.trim()).toBe(message);
+    expect(success).toHaveBeenCalledWith(`Retention window: confirmed in the Dossier. ${message} Not moved: AGT-12.`);
   });
 
   it('hides the rail in reading mode so the report takes the full width', async () => {

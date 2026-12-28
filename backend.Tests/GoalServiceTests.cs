@@ -1045,6 +1045,17 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(before, DataFile(key));
         Assert.Empty(journalStore.List(project.Id, other));
         Assert.Empty(decisions.ListGoal(project.Id, key));
+
+        // AGT-5556: saved answers of a document are a decided record that names
+        // its goals, so the team lead gets a goal event also without a card.
+        clock.Advance(TimeSpan.FromHours(1));
+        var answeredAt = clock.GetUtcNow().UtcDateTime;
+        decisions.Create(StudioDecisionWriter.Source("dossier-gate", project.Id, "docs/a.html", "operation-one"), "Project",
+            "Dossier gate for A", [], new StudioDecisionPlaces { GoalKeys = [key] },
+            StudioDecisionWriter.Step("dossier-gate", answeredAt, "record-only", null, "Ada Owner", "owner"));
+        var decided = runtime.GoalTriggers(lead, [project], answeredAt, TimeZoneInfo.Utc)
+            .Single(trigger => trigger.Type == GoalOccurrence.Event);
+        Assert.Equal((answeredAt, GoalOccurrence.Reference(project.Id, key)), (decided.At, decided.Ref));
     }
 
     private IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

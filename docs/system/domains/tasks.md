@@ -607,7 +607,9 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   same on the card and in Documents (`0 of 8` until the Dossier records the
   answers). Confirming writes the whole answer set as a `record-only` decision
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
-  `/decisions/confirm` with the actor `Owner`. Section comments in the rail's
+  `/decisions/confirm` with the actor `Owner`. The rail names the cards an
+  option starts and shows each card's result after confirming
+  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Section comments in the rail's
   Comments tab go out with **Send comments as follow-up round** as one
   `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
   names the section heading of each comment. The other HTML files of the
