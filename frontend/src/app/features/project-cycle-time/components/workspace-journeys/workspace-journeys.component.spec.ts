@@ -66,6 +66,7 @@ describe('WorkspaceJourneysComponent (AGT-5116)', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/diagnostics/page-speed').flush({ setUp: true, deploy: null, measuredAtUtc: null, notice: null, pages: [] });
     const root = fixture.nativeElement as HTMLElement;
     const settle = async () => { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); };
     return { fixture, http, root, settle };

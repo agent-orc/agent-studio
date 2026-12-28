@@ -1,0 +1,72 @@
+:host { display: block; min-width: 0; container-type: inline-size; }
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-muted);
+  border-radius: var(--studio-compat-radius-3);
+  background: var(--studio-bg-elevated);
+}
+
+.steps__item--current { border-color: var(--studio-state-info-border); background: var(--studio-state-info-bg); }
+.steps__item--failed { border-color: var(--studio-state-danger-border); background: var(--studio-state-danger-bg); }
+
+.steps__name { color: var(--studio-fg-strong); font-size: var(--studio-font-size-sm); font-weight: 600; }
+
+.steps__time {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.steps__track {
+  height: 4px;
+  margin-top: auto;
+  overflow: hidden;
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-muted);
+}
+
+.steps__bar { display: block; height: 100%; background: var(--studio-state-info); }
+
+@container (width < 64rem) {
+  .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@container (width < 36rem) {
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 0; }
+
+  .steps__item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: var(--studio-spacing-2) 0;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: none;
+  }
+
+  .steps__item:last-child { border-bottom: 0; }
+
+  .steps__item--current {
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border-width: 1px;
+    border-radius: var(--studio-compat-radius-3);
+    background: var(--studio-state-info-bg);
+  }
+
+  .steps__item--failed { background: var(--studio-state-danger-bg); }
+  .steps__time { text-align: right; }
+  .steps__track { grid-column: 1 / -1; }
+}

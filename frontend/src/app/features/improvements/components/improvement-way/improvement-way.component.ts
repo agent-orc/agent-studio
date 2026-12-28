@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { ImprovementCard } from '../../models/improvements.model';
 import { dayLabel, targetText } from '../improvements-page/improvements-format';
+import { ResultBarsComponent } from '../result-bars/result-bars';
 import { causeAndProposal, decisionBadge, resultBars } from './improvement-way-steps';
 
 /**
@@ -10,7 +11,7 @@ import { causeAndProposal, decisionBadge, resultBars } from './improvement-way-s
  */
 @Component({
   selector: 'app-improvement-way',
-  imports: [StatusIndicatorComponent],
+  imports: [ResultBarsComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './improvement-way.component.html',
   styleUrl: './improvement-way.component.scss',
@@ -24,7 +25,7 @@ export class ImprovementWayComponent {
     const since = this.card().liveSince;
     return since ? `Live since ${dayLabel(since)}` : null;
   });
-  protected readonly bars = computed(() => resultBars(this.card()));
+  protected readonly bars = computed(() => resultBars(this.card().beforeMinutesPerCard, this.card().afterMinutesPerCard));
   protected readonly decision = computed(() => decisionBadge(this.card().lesson));
 
   /** The folders of a path, each with its slash, so that a long path breaks between them. */

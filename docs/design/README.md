@@ -44,11 +44,12 @@ For example, run `npx http-server docs/design -p 4044`.
 
 AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (212 px, or a 56 px icon rail stored as a UI preference), the header and the weekly-quota footer. One view shows at a time. Until its area card (AGT-5020 to AGT-5023) replaces it, each sidebar item opens an existing view. An area with more than one view shows the others as view tabs in the view bar, so every view of the retired activity bar, Explorer tree, tab strip and header More menu stays reachable. The mapping lives in `frontend/src/app/features/studio-shell/studio-nav.model.ts`.
 
-"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project. Progress & Story, Wiki, Goals and Insights instead open their workspace-wide form with All projects: they read every active project of the header workspace and carry a Project filter (AGT-5116).
+"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project. Journal, Progress & Story, Wiki, Goals and Insights instead open their workspace-wide form with All projects: they read every active project of the header workspace and carry a Project filter (AGT-5116).
 
 | Group | Item | Opens (first view tab) | Other view tabs | Hash route |
 | --- | --- | --- | --- | --- |
 | Work | Overview | Increment 3 Overview across all projects (AGT-5020); before any view is open the Studio shows the welcome page | Activity (orchestrator feed), Chat sessions, Magazine (installation) | `#/overview`, `#/feed`, `#/chats`, `#/magazine/installation` |
+| Work | Journal | What changed, what the team learned and what waits, with the opened entry beside the list and a Project filter (AGT-5599); see [the journal](../operations/journal.md) | none | `#/journal` (the header workspace), `#/journal/<project>` |
 | Work | Taskboard | Board of the scoped project, else all projects, in the groups Plan, Run and Decide with group sums, then Done; Board and List switch | none | `#/board`, `#/projects/<id>/board` |
 | Work | Projects | Workspace-grouped portfolio with completed and open work, pending decision cards, seven-day token usage, environment health and human-attention counts. Project names open the hub, which reaches the project's board, documents, wiki, deploy, operations, URL previews and settings. Workspaces and projects are managed in Workspace settings > Workspaces (AGT-5388 removed the lane counts and the workspace directory) | none | `#/projects`, `#/projects/<id>` |
 | Work | Workspaces (AGT-5561; listed only below 768 px, where the header has no workspace name) | Every registry workspace as a tile with running, review, decision, escalated and recently completed cards, open goals and projects, independent of the header's workspace. From 768 px the workspace name in the header opens it | none | `#/workspaces` |
@@ -61,7 +62,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Context | Team | Team page, tab Work (AGT-5418) | People, Manage | `#/workspace/team`, `#/workspace/team?tab=people`, `#/workspace/team?tab=manage` |
 | Context | Instructions | Instructions page of the project the header picker chooses, or the whole workspace with All projects (AGT-5022) | none | `#/instructions`, `#/instructions?project=<slug>`; the old `#/workspace/settings/prompts` forwards |
 | Run | Development | Increment 3 Development Overview across the installation (AGT-5023) | Completed, Hosts & slots, Usage; then Integration, Git, Project URLs of the scoped project | `#/development`, `#/development/completed`, `#/development/hosts`, `#/development/usage`; `#/projects/<id>/integration` |
-| Run | Delivery | Increment 3 Delivery Environments (AGT-5023) | Deploy flow, Deploy history; then Releases, Deployment matrix, Project deploy | `#/delivery`, `#/delivery/flow`, `#/delivery/history`; `#/workspace/deployments` |
+| Run | Delivery | Increment 3 Delivery Environments (AGT-5023) | Studio version (first tab, AGT-5538), Deploy flow, Deploy history; then Releases, Deployment matrix, Project deploy | `#/delivery`, `#/delivery/studio-version`, `#/delivery/flow`, `#/delivery/history`; `#/workspace/deployments` |
 | Run | Operations | Increment 3 Operations Overview (AGT-5023) | Topology (the Structure view), Monitoring, Backups; then Remote hosts (settings), Project operations, Environment (dialog) | `#/operations`, `#/operations/monitoring`, `#/operations/backups`; `#/workspace/operations/structure` |
 | Run | Insights | Project hub, Throughput and cycle time section; with All projects the task journeys of the header workspace's projects in one cohort and a project table that opens each project's section (AGT-5116). The journeys filter by Project, Model, Metric, Path and Change date | Improvements (first tab, AGT-5423), Token usage, Graph | `#/projects/<id>/cycle-time`, `#/insights`; `#/projects/<id>/improvements` |
 | Administration | Users | Users page (AGT-5022) | none | `#/users`; the old `#/workspace/settings/access` forwards |
@@ -71,7 +72,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
-Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
+Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Journal and Progress & Story are owner and operator items like Decisions.
 
 AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and the Style system page links to it. The sidebar footer links to the Handbook. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
@@ -147,7 +148,7 @@ AGT-5028 built the token, cost and decision hover inspector of the Increment 2 u
 
 ## Run area
 
-AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pages (`frontend/src/app/features/run-area/`). Each tab has its own hash route; the area route names its first tab. The views the items opened before follow as further view tabs and keep their routes, so `#/workspace/deployments`, `#/workspace/operations/structure`, `#/projects/<id>/deploy` and `#/projects/<id>/operations` open as before. No API changed. The deployments, usage and remote-hosts features sit in the shell's import cycle, so the Run area reads their routes inline with its own wire shapes (`models/run-sources.ts`) and takes the usage snapshot the shell's footer already reads.
+AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pages (`frontend/src/app/features/run-area/`). Each tab has its own hash route; the area route names its first tab, except `#/delivery`, which opens Environments. The views the items opened before follow as further view tabs and keep their routes, so `#/workspace/deployments`, `#/workspace/operations/structure`, `#/projects/<id>/deploy` and `#/projects/<id>/operations` open as before. No API changed. The deployments, usage and remote-hosts features sit in the shell's import cycle, so the Run area reads their routes inline with its own wire shapes (`models/run-sources.ts`) and takes the usage snapshot the shell's footer already reads.
 
 | Page and tab | Shows | Source |
 | --- | --- | --- |
@@ -156,6 +157,7 @@ AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pa
 | Development, Hosts & slots | Slot pools, hosts, executors, leases and host CPU | `/api/usage/cockpit`, `/api/v1/operations/structure/execution` |
 | Development, Usage | Subscription windows, runs of the usage week with provisional cost, capacity queue | `/api/usage/cockpit`, `/api/operator/capacity` |
 | Development and Operations, Security | Installation security posture and ranked findings | `GET /api/security/posture`, subject to `security.posture.read` |
+| Delivery, Studio version | The next version of Studio with its cards, eight steps, hold, refusal and start, and the earlier versions | `/api/operations/studio-version`, `/api/operations/deploy-records`, `/api/projects/{projectName}/deploy/instance`; see [the page](../operations/studio-versions.md#the-page-studio-version) |
 | Delivery, Environments | Production, gate workers, review hosts and the integration branch when reported. Project environments and installed parts remain available below. | `/api/deploy/matrix` |
 | Delivery, Deploy flow and Deploy history | The newest 25 records, including observed steps, outcomes, cards, outage and duration | `/api/operations/deploy-records` |
 | Delivery, Runbooks | Definitions for the selected project, with a link to its existing Deploy Runbooks view | `GET /api/projects/{projectName}/deploy/runbooks` returns the declared names, steps and environment kinds. A watched project with a checkout and no runbook definitions returns an empty list. A missing project or checkout returns 404. |

@@ -261,6 +261,14 @@ machine is signed in again. Only a person can sign in; an operator hands the
 item to the Owner. See
 [Sign-in requests](../system/domains/runner.md).
 
+The page speed measurement publishes `page-speed.over-limit` (AGT-5639), one per
+main page and deploy that moved a value of the page over its limit. The event is
+installation-wide, suggests no operation, and names the page, the deploy, both
+values and the limit in `reason`. The `evidence` link opens Insights. The event
+stays the same while the value stays over its limit and clears when a later
+deploy measures it within. See
+[Page speed](page-speed.md#attention).
+
 The quota distribution round service publishes `quota.reset-headroom` and
 `quota.near-limit` (AGT-5246). Both are installation-wide and suggest
 `capacity.read` and `routing.change`. `quota.reset-headroom` names a weekly
@@ -727,6 +735,12 @@ and `target`. It refuses with 400 `unknown-number` for an id that is not in
 the table, 400 `invalid-target` for a missing or negative target or more than
 100 percent, and 404 `project-not-found`. A number the project does not have
 yet is accepted; its verdict is `not-measured` until there is a value.
+
+### Read what changed
+
+`GET /api/journal` answers with the deploys, milestones, closed improvement
+checks and open decisions of the projects a person can read, newest first. See
+[the journal](journal.md#read-model).
 
 ### Push messages to a phone
 
