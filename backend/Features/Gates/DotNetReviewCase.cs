@@ -10,7 +10,7 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
 {
     internal string Name { get; } = Class + "." + Method;
 
-    internal sealed record ClassCases(string Name, string? PartialType, string?[] Categories,
+    internal sealed record ClassCases(string Owner, string Name, string? PartialType, string?[] Categories,
         List<DotNetReviewCase> Cases, string[] Bases, bool Abstract, bool StartsHost);
 
     internal static IReadOnlyList<DotNetReviewCase> ReadProject(IEnumerable<ClassCases> declarations)
@@ -67,10 +67,12 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
                 SimpleNameSyntax simple => simple.Identifier.ValueText,
                 _ => item.Type.GetLastToken().ValueText,
             }).ToArray() ?? [];
-            var startsHost = type.DescendantTokens().Any(token => token.ValueText is
-                "WebApplicationFactory" or "TestHostFactory" or "TestServer" or "WithWebHostBuilder"
-                or "UseTestServer" or "CreateDefaultBuilder" or "UseKestrel");
-            declarations.Add(new(type.Identifier.ValueText, partial ? PartialTypeKey(owners) : null, categories, cases,
+            var startsHost = type.DescendantTokens(node => node == type || node is not TypeDeclarationSyntax)
+                .Any(token => token.ValueText is
+                    "WebApplicationFactory" or "TestHostFactory" or "TestServer" or "WithWebHostBuilder"
+                    or "UseTestServer" or "CreateDefaultBuilder" or "UseKestrel");
+            var types = owners.OfType<TypeDeclarationSyntax>().Select(owner => owner.Identifier.ValueText).ToArray();
+            declarations.Add(new(types[0], string.Join('.', types), partial ? PartialTypeKey(owners) : null, categories, cases,
                 bases, type.Modifiers.Any(SyntaxKind.AbstractKeyword), startsHost));
         }
         return declarations;
