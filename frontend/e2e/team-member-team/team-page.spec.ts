@@ -756,6 +756,12 @@ const openTeamMember = async (page: Page, id = 'mira') => {
   await openMemberDetails(page);
   await expect(page.getByTestId('team-member-page')).toBeVisible();
 };
+/** The name opens the menu of the member and selects it; Escape leaves its details. */
+const selectInList = async (page: Page, name: string | RegExp) => {
+  await page.getByTestId('team-members-list').getByRole('button', { name }).click();
+  await expect(page.getByTestId('member-menu-panel')).toBeVisible();
+  await page.keyboard.press('Escape');
+};
 const openTab = (page: Page, name: string) => page.getByTestId('team-member-tabs').getByRole('button', { name }).click();
 
 // The literal pre-token shorthand was invalid and left the browser button font intact.
@@ -1252,7 +1258,7 @@ test('shows project member names, renames by the owner and finds the old name', 
       await group.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(resultDir, `naming-team-${size}-${theme}.png`) });
 
-      await group.getByRole('button', { name: 'Quinn (Quality)' }).click();
+      await selectInList(page, 'Quinn (Quality)');
       await openMemberDetails(page);
       const heading = page.getByRole('heading', { name: 'Quinn · Quality lead · AGT', exact: true });
       await expect(heading).toBeVisible();
@@ -1266,7 +1272,7 @@ test('shows project member names, renames by the owner and finds the old name', 
     }
   }
 
-  await group.getByRole('button', { name: 'River (Quality)' }).click();
+  await selectInList(page, 'River (Quality)');
   await openMemberDetails(page);
   await expect(page.getByText('Website review gap')).toBeVisible();
   await expect(page.getByText('AGT review gap')).toHaveCount(0);
@@ -1459,7 +1465,7 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   await openMembersList(page);
   const list = view.getByTestId('team-members-list');
   await expect(list.getByRole('row')).toHaveCount(11);
-  await list.getByRole('button', { name: 'Mara (Architecture lead)', exact: true }).click();
+  await selectInList(page, 'Mara (Architecture lead)');
   await expect(details.getByRole('heading', { name: 'Mara', exact: true })).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
@@ -1849,9 +1855,9 @@ for (const shape of ['flat', 'levels', 'mixed'] as const) {
     // Keyboard focus is visible on a card.
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(chart.getByTestId('team-chart-line')).not.toHaveCount(0);
-    await chart.getByTestId('team-node-mara').focus();
+    await chart.getByTestId('team-node-mara').getByTestId('member-button').focus();
     await page.keyboard.press('Tab');
-    await expect(chart.locator('[data-member-id]:focus-visible')).toHaveCSS('outline-width', '2px');
+    await expect(chart.locator('[data-member-id]:has(:focus-visible)')).toHaveCSS('outline-width', '2px');
     await page.screenshot({ path: join(resultDir, `team-chart-${shape}-focus.png`) });
     expect(errors).toEqual([]);
   });
@@ -2338,7 +2344,7 @@ test('shared decision record links from team member memory and the log pages in 
     return route.fulfill({ json: { entries: [entry], nextBefore: before ? null : 2 } });
   });
 
-  await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await page.getByTestId('team-node-prs_proj-003').click();
   await openMemberDetails(page);
   await expect(page.getByText('Website review gap')).toBeVisible();
   for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
@@ -2561,7 +2567,7 @@ test('Release manager page shows the deploy knowledge file or the create hint, a
     run('run-3', 'stage', 'failed', '2026-12-16T09:00:00Z', null),
   ] }));
   await openMembersList(page);
-  await page.getByTestId('team-members-list').getByRole('button', { name: /^Rhea/ }).click();
+  await selectInList(page, /^Rhea/);
   await openMemberDetails(page);
   const section = page.getByTestId('release-manager-knowledge');
   await expect(section.getByTestId('release-knowledge-hint')).toHaveText('No deploy knowledge yet');
@@ -2631,7 +2637,7 @@ test('Platform shows its workspace duties and proposed environment repository ch
     await setTheme(page, 'light');
   };
   await openMembersList(page);
-  await page.getByTestId('team-members-list').getByRole('button', { name: /^Platform/ }).click();
+  await selectInList(page, /^Platform/);
   await openMemberDetails(page);
   const tabs = page.getByTestId('team-member-tabs');
   await tabs.getByRole('button', { name: 'Feed', exact: true }).click();
