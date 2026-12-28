@@ -592,6 +592,9 @@ writes nothing before "Send" on its last page.
   without a text today keeps the last one of the seven days before; without any, the
   page shows the sentence of the team report. While the board cannot be read, the page
   shows the one figure of the first page with the entries behind it.
+- Below the text stands the card "Listen to <name>" with `<app-member-player>` (AGT-5619),
+  only for a text of today. "Listen" in the head starts the same player and brings the card
+  into view; it is shown only while the player has something to play.
 - `models/round-page.ts` holds the rules of that page as pure functions: the state of
   the run, filled placeholders, marks, source links and a stored value that differs
   from the live one. The prepared questions open in place, without a request.
@@ -624,8 +627,8 @@ writes nothing before "Send" on its last page.
 `features/round-player/` speaks the texts of the morning round. A page places
 `<app-round-player [project] [names]>` for the whole round or
 `<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
-project name, `names` maps an instance id to a name. No Studio page places
-them yet.
+project name, `names` maps an instance id to a name. The report page of a
+member in the morning round places the member player (AGT-5619).
 
 - `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
   per project, however many players show it, and again every ten seconds while its
