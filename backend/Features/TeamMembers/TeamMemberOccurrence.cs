@@ -1,5 +1,6 @@
 using AgentStudio.DecisionRecords;
 using AgentStudio.Goals;
+using AgentStudio.Improvements;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -343,6 +344,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
     private readonly WorkspaceSkillStore? _workspaceSkills;
+    private readonly ImprovementMissedFaultService? _missedFaults;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -360,8 +362,10 @@ public sealed partial class TeamMemberOccurrenceService
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null)
+        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null,
+        ImprovementMissedFaultService? missedFaults = null)
     {
+        _missedFaults = missedFaults;
         _workspaceSkills = workspaceSkills;
         _versions = versions;
         _managers = managers;
@@ -1719,6 +1723,12 @@ public sealed partial class TeamMemberOccurrenceService
                     Truncate(card.Title + " (" + card.State + ")", 320), false) { Area = area });
             }
         }
+        if ((activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && _missedFaults is not null
+            && TeamMemberGroundsPolicy.AllowsArea(activation, "improvement.review-quality"))
+            foreach (var project in allowed)
+                if (_missedFaults.Read(project.Id) is { Total: > 0 } faults)
+                    sources.Add(new("missed-faults:" + project.Id, "missed-fault-reasons", project.DisplayName, 100,
+                        ImprovementMissedFaultService.Summary(faults), true) { Area = "improvement.review-quality" });
         if (_steward is not null) sources.AddRange(_steward.Sources(activation));
         if ((activation.RoleId ?? activation.Descriptor.Id) == "cost-controller")
         {

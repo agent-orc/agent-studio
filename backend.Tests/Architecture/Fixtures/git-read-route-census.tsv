@@ -369,6 +369,7 @@
 /api/projects/{projectName}/green-deploy-release	free	-	-	-
 /api/projects/{projectName}/improvements	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/improvements/losses	free	-	-	-
+/api/projects/{projectName}/improvements/missed-faults	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
 /api/projects/{projectName}/milestones	free	-	-	-

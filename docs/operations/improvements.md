@@ -67,7 +67,7 @@ text and `excludedHours` is `{ "human": null, "dependency": null }`.
 
 ## Page
 
-Insights shows both routes of a project on the view **Improvements**,
+Insights shows the routes of a project on the view **Improvements**,
 `#/projects/<project>/improvements` (AGT-5423). It reads each route once when
 it opens and changes nothing.
 
@@ -76,6 +76,7 @@ it opens and changes nothing.
 | Where the time goes | The eight rows with the most hours, "Show all" for the rest. A row opens its example cards. |
 | In work | The cards in state `planned` or `measuring`, with start and target. The result date is day L + 8. |
 | What helped | The ten newest closed checks with the values before and after, the outcome and the reason. |
+| Faults that the tests of a card did not find | The number of faults per reason in the last 30 days. A row opens its faults with links to the card and to the run in the Operations view. |
 
 ## Table of losses
 
@@ -236,3 +237,52 @@ included: first `measuring`, then `planned`, then `closed` with the newest first
 | `liveSince` | When the card went live, or `null`. |
 | `state` | `planned`, `measuring` or `closed`. |
 | `outcome`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `beforeMinutesPerCard` is the value of day L that the outcome compares with and can differ from `startMinutesPerCard`; it stays `null` when that week has no value. `afterMinutesPerCard` stays `null` when no card finished in the week after. |
+
+## Faults that the tests of a card did not find
+
+`GET /api/projects/{projectName}/improvements/missed-faults` (AGT-5584) counts
+the regressions that the full check on `develop` confirmed in the last 30 days,
+by the reason why the last review of the causing card did not find them. The
+[gates and review guide](../areas/gates-and-review/guide.md#why-a-cards-tests-did-not-find-a-fault)
+explains the four reasons. The route reads only the stored incidents and
+computes no reason. `projectName` and the `404` are those of the
+[losses route](#route).
+
+```json
+{
+  "days": 30,
+  "total": 1,
+  "reasons": [
+    {
+      "reason": "not-selected-rule-test",
+      "count": 1,
+      "faults": [
+        {
+          "test": "Demo.Tests.Architecture.FolderTests.Folders_hold",
+          "cardKey": "AGT-12",
+          "reviewId": "review-7",
+          "runId": "run-3",
+          "redAtUtc": "2026-12-24T09:30:00+00:00",
+          "hoursToRed": 3.5
+        }
+      ]
+    },
+    { "reason": "not-selected", "count": 0, "faults": [] },
+    { "reason": "selected-and-green", "count": 0, "faults": [] },
+    { "reason": "unknown", "count": 0, "faults": [] }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `reasons` | Always the four reasons in this order. |
+| `faults[]` | The faults of the reason, newest first. |
+| `cardKey` | The causing card, or `null` when no card is attributed. |
+| `reviewId` | The review whose selection audit was compared, or `null`. |
+| `runId`, `redAtUtc` | The run that first showed the red test, and when it ended. |
+| `hoursToRed` | Hours between the integration and that time, one decimal, or `null` when the merge time is not known. |
+
+A fault that an owner lifted as an environment fault is left out. The
+improvement scout reads the same four numbers as the source
+`missed-fault-reasons` when the project has at least one such fault.
