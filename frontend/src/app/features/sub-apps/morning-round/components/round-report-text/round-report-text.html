@@ -1,0 +1,19 @@
+<section class="text" aria-label="Report" data-testid="morning-round-text">
+  @for (part of text().parts; track $index) {
+    <div>
+      @if (part.title) { <h2>{{ part.title }}</h2> }
+      <p>{{ part.text }}</p>
+    </div>
+  }
+  <app-round-text-marks [mark]="text().mark" [sources]="text().sources" [context]="context()" />
+  @if (old().length) {
+    <div class="old" data-testid="morning-round-old-figure">
+      <h2>The text is older than the figure</h2>
+      <ul>
+        @for (figure of old(); track figure.id) {
+          <li>{{ figure.words }}: <b>{{ figure.then }}</b> in the text, {{ written() }}. <b>{{ figure.now }}</b> now, {{ read() }}.</li>
+        }
+      </ul>
+    </div>
+  }
+</section>

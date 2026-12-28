@@ -13,6 +13,8 @@
   @include m.deck-panel;
 
   min-width: 0;
+  // Two cards in one row end at the same line.
+  height: 100%;
   background: var(--chart-surface);
 }
 
@@ -68,6 +70,6 @@ td {
 
 tr:last-child > * { border-block-end: 0; }
 
-@media (width < 768px) {
+@media (width < 768px), (pointer: coarse) {
   .btn { min-height: var(--studio-target-coarse-min); }
 }
