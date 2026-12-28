@@ -64,7 +64,16 @@ public static class WorkbenchDecisionContracts
                 return "responses contain a malformed or duplicate decisionId.";
             if (!AllowedDecisionKinds.Contains(response.Kind, StringComparer.Ordinal))
                 return $"response kind '{response.Kind}' is invalid.";
-            if ((!allowPartial && response.SelectedOptionIds.Count == 0)
+            if (response.OwnAnswer)
+            {
+                if (response.Kind == "confirm")
+                    return $"response '{response.DecisionId}' confirms the document and takes no own answer.";
+                if (response.SelectedOptionIds.Count > 0)
+                    return $"response '{response.DecisionId}' needs an option or an own answer, not both.";
+                if (string.IsNullOrWhiteSpace(response.Comment))
+                    return $"response '{response.DecisionId}' needs the text of the own answer in its comment.";
+            }
+            if ((!allowPartial && !response.OwnAnswer && response.SelectedOptionIds.Count == 0)
                 || response.SelectedOptionIds.Count > 100
                 || response.SelectedOptionIds.Any(optionId => !SafeMarkupId(optionId))
                 || response.SelectedOptionIds.Distinct(StringComparer.Ordinal).Count()
@@ -72,7 +81,7 @@ public static class WorkbenchDecisionContracts
                 return $"response '{response.DecisionId}' needs unique, safe selected option ids.";
             if (response.Kind is "single" or "confirm"
                 && response.SelectedOptionIds.Count != 1
-                && !(allowPartial && response.SelectedOptionIds.Count == 0))
+                && !((allowPartial || response.OwnAnswer) && response.SelectedOptionIds.Count == 0))
                 return $"response '{response.DecisionId}' requires exactly one selected option.";
             if (response.Comment is { Length: > 20_000 })
                 return $"response '{response.DecisionId}' comment is too long.";
@@ -129,6 +138,11 @@ public sealed record WorkbenchDecisionResponse
     public string Kind { get; init; } = "";
     public List<string> SelectedOptionIds { get; init; } = [];
     public string? Comment { get; init; }
+    /// <summary>AGT-5592: <see cref="Comment"/> is the answer in the Owner's own words, and no option counts as chosen.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OwnAnswer { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool IsAnswered => OwnAnswer || SelectedOptionIds.Count > 0;
 }
 
 /// <summary>

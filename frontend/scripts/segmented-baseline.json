@@ -12,7 +12,7 @@
         "testid:mobile-now-day:pressed"
       ]
     },
-    "src/app/features/mobile/pages/decide/decide-question/decide-question.html": {
+    "src/app/features/mobile/pages/decide/decide-options/decide-options.html": {
       "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
       "controls": [
         "testid:'decide-option-' + option.id:checked"

@@ -315,6 +315,8 @@ export interface DecisionContent {
   dependants?: string[];
   status: DecisionStatus;
   chosenOptionId?: string | null;
+  /** AGT-5592: the rationale is the answer in the decider's own words; no option was chosen. */
+  ownAnswer?: boolean;
   rationale?: string | null;
   decidedBy?: string | null;
   decidedAt?: string | null;

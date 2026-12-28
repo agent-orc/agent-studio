@@ -315,6 +315,8 @@ export interface WorkbenchDecisionResponse {
   kind: WorkbenchDecisionKind;
   selectedOptionIds: string[];
   comment: string | null;
+  /** AGT-5592: `comment` is the answer in the person's own words; no option counts as chosen. */
+  ownAnswer?: boolean;
 }
 
 /** The durable decision receipt stored inside `workbench.json` (schema v2). */
@@ -502,6 +504,8 @@ export interface DocumentDecisionEntry {
     cards?: string[];
     changes?: Record<string, unknown>;
   }[] | null;
+  /** AGT-5557: what became of a confirmed decision; a server without it leaves the field out. */
+  progress?: unknown;
 }
 
 export interface DocumentDecisionChange {

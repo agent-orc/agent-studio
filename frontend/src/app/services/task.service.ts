@@ -1665,24 +1665,25 @@ export class TaskService {
    * AGT-2795: record the decider's choice on a decision card. The backend
    * checks the named decider, writes the wiki record, and moves the card to
    * the completed lane, which unblocks its dependants. Rationale is optional.
+   * AGT-5592: without an option the rationale is the answer in the decider's own words.
    */
-  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string,
+  decideCard(jobId: string, optionId: string | null, rationale: string, watchPath?: string,
     fence?: { project: string; revision: string },
   ) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision`,
-      { optionId, rationale },
+      optionId === null ? { ownAnswer: true, rationale } : { optionId, rationale },
       fence ? { params: { project: fence.project }, headers: { 'If-Match': fence.revision } }
         : this.withWatchPath(watchPath),
     );
   }
 
   /** AGT-2795: reopen a decided card with a required note; re-blocks its dependants. */
-  reopenDecision(jobId: string, note: string, watchPath?: string) {
+  reopenDecision(jobId: string, note: string, watchPath?: string, project?: string) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision/reopen`,
       { note },
-      this.withWatchPath(watchPath),
+      project ? { params: { project } } : this.withWatchPath(watchPath),
     );
   }
 

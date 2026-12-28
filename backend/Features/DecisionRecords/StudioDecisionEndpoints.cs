@@ -45,13 +45,13 @@ internal static class StudioDecisionEndpoints
             return Results.NoContent();
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
-        records.MapPost("/{id}/approve-team-hire", (string id, HttpContext context, StudioDecisionStore store,
+        records.MapPost("/{id}/approve-team-hire", (string id, ApproveTeamHireRequest? request, HttpContext context, StudioDecisionStore store,
             ProjectRegistry projects, AccessSecurityStore security, TeamHiring hiring) => AccessSecurityEndpoints.Execute(() =>
         {
             if (StudioDecisionContext.Owner(context, security) is not { } owner) return Results.StatusCode(403);
             if (store.Read(id) is not { } record || !CanRead(context, record, projects) || record.Timeline[0].TeamHireApproval is null)
                 return Results.NotFound();
-            return Results.Ok(hiring.Approve(record, owner));
+            return Results.Ok(hiring.Approve(record, owner, request?.Reason));
         })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         records.MapGet("/citations", (string kind, string key, string? project, HttpContext context,

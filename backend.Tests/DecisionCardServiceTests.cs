@@ -383,6 +383,59 @@ public class DecisionCardServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Decide_InOwnWords_StoresTheTextAsTheAnswer_AndChoosesNoOption()
+    {
+        var h = Build();
+        var jobId = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = "own-words", Title = "Stable release contract", WatchPath = _watchPath,
+            Kind = TaskKinds.Decision, Decision = SampleContent(),
+        })!;
+        var request = new DecideCardRequest { OwnAnswer = true, Rationale = " Ask the vendor first. " };
+
+        var outcome = await h.Decisions.DecideAsync(jobId, _watchPath, request, "alice");
+
+        Assert.Equal(DecisionCardStatus.Success, outcome.Status);
+        var info = h.Scanner.FindJob(jobId, _watchPath)!;
+        Assert.Equal(TaskStates.Completed, info.State);
+        Assert.Equal((true, null, "Ask the vendor first."),
+            (info.Decision!.OwnAnswer, info.Decision.ChosenOptionId, info.Decision.Rationale));
+        var entry = Assert.Single(info.Decision.History);
+        Assert.Equal((true, null, "Ask the vendor first."), (entry.OwnAnswer, entry.OptionId, entry.Rationale));
+        // The decision ledger is where a team member reads the answer.
+        var record = Assert.Single(h.Records.List("card", info.Key!));
+        Assert.Equal((StudioDecisionStatuses.Decided, null, "Ask the vendor first."), (record.Status, record.Choice, record.Reasons));
+
+        // Another text is refused, and a reopened card has no answer.
+        Assert.Equal(DecisionCardStatus.Conflict, (await h.Decisions.DecideAsync(jobId, _watchPath,
+            request with { Rationale = "Something else." }, "alice")).Status);
+        Assert.Equal(DecisionCardStatus.Success, (await h.Decisions.ReopenAsync(jobId, _watchPath,
+            new ReopenDecisionRequest { Note = "Changed" }, "alice")).Status);
+        var reopened = h.Scanner.FindJob(jobId, _watchPath)!.Decision!;
+        Assert.Equal((false, null), (reopened.OwnAnswer, reopened.Rationale));
+    }
+
+    [Theory]
+    [InlineData("a", "Ask the vendor first.")]
+    [InlineData(null, "  ")]
+    [InlineData(null, null)]
+    public async Task Decide_InOwnWords_NeedsATextAndNoOption(string? option, string? text)
+    {
+        var h = Build();
+        var jobId = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = "own-invalid", Title = "T", WatchPath = _watchPath, Kind = TaskKinds.Decision, Decision = SampleContent(),
+        })!;
+
+        var outcome = await h.Decisions.DecideAsync(jobId, _watchPath,
+            new DecideCardRequest { OwnAnswer = true, OptionId = option, Rationale = text }, "alice");
+
+        Assert.Equal(DecisionCardStatus.InvalidRequest, outcome.Status);
+        Assert.Equal(DecisionCardErrorCode.OwnAnswerShape, Assert.Single(outcome.Errors!).Code);
+        Assert.Equal(DecisionStatuses.Pending, h.Scanner.FindJob(jobId, _watchPath)!.Decision!.Status);
+    }
+
+    [Fact]
     public async Task Decide_RefusesAnotherNamedClient()
     {
         var h = Build();

@@ -1,5 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { DecideItem } from '../../../../decide';
+import { numberWord, type DecideItem } from '../../../../decide';
 import type { MobilePageId } from '../../../models/mobile-route';
 import type { MobilePageState } from '../../../models/state-line';
 import { goalProgress, goalState, momentText, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
@@ -10,7 +10,6 @@ import type { ReadingItem } from '../../read/models/reading-item';
 const DAY_MS = 86_400_000;
 const MAX_NEEDS = 2;
 const MAX_CHANGES = 3;
-const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
 interface PhoneLink {
   readonly page: MobilePageId;
@@ -42,11 +41,6 @@ export interface TodayNeed {
 
 export function goalId(goal: Pick<TeamGoal, 'project' | 'key'>): string {
   return `${goal.project}/${goal.key}`;
-}
-
-/** "Two", and digits above ten. */
-function numberWord(value: number): string {
-  return NUMBERS[value] ?? String(value);
 }
 
 function cards(value: number): string {

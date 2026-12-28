@@ -1,0 +1,27 @@
+@if (options().length > 0) {
+  <div class="m-options" [attr.role]="question().multiple ? 'group' : 'radiogroup'" aria-label="Choices" appRovingFocus>
+    @for (option of options(); track option.id) {
+      <button type="button" class="m-option" data-roving-item [attr.role]="question().multiple ? 'checkbox' : 'radio'"
+              [attr.aria-checked]="draft().selected.includes(option.id)" [disabled]="option.disabled || locked()"
+              [attr.data-testid]="'decide-option-' + option.id" (click)="choose(option)">
+        <span class="ring" aria-hidden="true"></span><b>{{ option.label }}</b>
+        @if (option.recommended || option.text) {
+          <p>@if (option.recommended) { <em>Recommended.</em> } {{ option.text }}</p>
+        }
+      </button>
+    }
+  </div>
+}
+@if (asksWords()) {
+  <label class="m-remark">{{ wordsLabel() }}
+    <textarea rows="3" maxlength="4000" data-testid="decide-instruction" [value]="draft().words" [disabled]="locked()"
+              (input)="change({ words: $any($event.target).value })"></textarea>
+  </label>
+} @else if (draft().comment === null) {
+  <button type="button" class="m-link m-link--in m-link--left" data-testid="decide-add-comment" [disabled]="locked()" (click)="change({ comment: '' })">Add a comment</button>
+} @else {
+  <label class="m-remark"><span>Your comment <i>(optional)</i></span>
+    <textarea rows="2" [attr.maxlength]="commentLimit()" data-testid="decide-comment" [value]="draft().comment" [disabled]="locked()"
+              (input)="change({ comment: $any($event.target).value })"></textarea>
+  </label>
+}

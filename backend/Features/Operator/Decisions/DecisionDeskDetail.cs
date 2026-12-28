@@ -34,9 +34,20 @@ internal sealed record DeskChoice(IReadOnlyList<string> OptionIds, DeskEvidence<
     public string? Effect { get; init; }
     public string? EffectReason { get; init; }
     public IReadOnlyList<DeskWait>? AffectedCards { get; init; }
+    /// <summary>AGT-5592: <see cref="Reason"/> is the answer in the person's own words; no option was chosen.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OwnAnswer { get; init; }
 }
 internal sealed record DeskAction(string Id, OperatorEvidenceLink Owner, bool RequiresReason = false);
-internal sealed record DeskWait(string Key, OperatorEvidenceLink? Link);
+internal sealed record DeskWait(string Key, OperatorEvidenceLink? Link)
+{
+    /// <summary>AGT-5592: the title of the card, for a page that shows no keys.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; init; }
+    /// <summary>The card is finished or archived, so it waits for nothing.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Finished { get; init; }
+}
 internal sealed record DeskFollowUp(string FindingId, string Title, string Key, OperatorEvidenceLink? Link);
 internal sealed record DeskResult(string Path, long SizeBytes, OperatorEvidenceLink Link);
 /// <summary>The commit carries at most the answer's shared share of file names; <c>FileCount</c> counts them all.</summary>
@@ -83,6 +94,9 @@ internal sealed record DecisionDeskDetail(
     public string? DecisionId { get; init; }
     public string? DecisionKind { get; init; }
     public string? RequiredDecider { get; init; }
+    /// <summary>AGT-5592: the answer route takes a text in the person's own words instead of an option.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptsOwnAnswer { get; init; }
     public string? CardRevision { get; init; }
     public string? DossierRevision { get; init; }
     public string? DossierFingerprint { get; init; }

@@ -2,43 +2,55 @@
   @if (list.openedAnswered()) { <p class="m-card" role="status" data-testid="decide-already-answered">This question is already answered.</p> }
   @for (entry of outbox.unsent(); track entry.question.item.occurrenceId) {
     <app-mobile-not-sent data-testid="decide-failure" [message]="entry.message" [repeatable]="entry.repeatable" (retry)="outbox.retry(entry)">
-      <h2 class="m-open"><a [href]="href(entry.question.item)" (click)="open($event, entry.question.item)">{{ entry.question.item.title }}</a></h2>
+      <h2 class="m-open"><a appMobileLink="decide" [subPath]="[entry.question.item.occurrenceId]">{{ entry.question.item.title }}</a></h2>
     </app-mobile-not-sent>
   }
-  @switch (list.state()) {
-    @case ('ready') {
-      <div class="m-segments">
-        <app-segmented-control ariaLabel="What waits" [options]="segments()" [value]="list.group()" (valueChange)="list.group.set($event)" />
-      </div>
-      @for (section of sections(); track section.title; let first = $first) {
-        @if (section.title) { <h2 class="decide-section" data-testid="decide-section">{{ section.title }} · {{ section.items.length }}</h2> }
-        <article class="m-card" [class.m-card--accent]="first">
-          <h2>Go through them one by one</h2>
-          <p class="m-meta" data-testid="decide-effort">{{ effort(section) }}</p>
-          <button type="button" class="btn" [class.btn--primary]="first" data-testid="decide-start" (click)="start(section)">Start</button>
-        </article>
-        @for (item of section.items; track item.occurrenceId) {
-          <article class="m-card m-open" data-testid="decide-item">
-            <p class="m-meta">{{ meta(item) }}</p>
-            <h2><a [href]="href(item)" (click)="open($event, item)">{{ item.title }}</a></h2>
-            @if (item.shortText !== item.title) { <p class="m-clamp">{{ item.shortText }}</p> }
-            @if (item.ownerReason; as reason) {
-              <p data-testid="decide-owner-reason">{{ reason.sentence }}@if (reason.checkHref) { {{ checkText }} }</p>
-            }
-            @if (item.recommended; as recommended) {
-              <p class="m-hint">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>Recommended: {{ recommended }}
-              </p>
-            }
-          </article>
-        }
-      } @empty {
-        <app-mobile-state kind="empty" [message]="labels().empty" />
-      }
-      @if (list.unread() > 0) {
-        <p class="m-meta" data-testid="decide-unread">Some documents could not be read yet, so questions may be missing here.</p>
-      }
+  @if (list.state() === 'ready') {
+    @if (round(); as round) {
+      <article class="m-card m-card--accent" data-testid="decide-round">
+        <h2>The {{ round.size }} most important ones</h2>
+        <p class="m-meta" data-testid="decide-effort">{{ round.text }}</p>
+        <button type="button" class="btn btn--primary" data-testid="decide-start" (click)="start()">{{ round.action }}</button>
+      </article>
     }
-    @default { <app-mobile-state [kind]="$any(list.state())" (retry)="list.load()" /> }
+    @for (group of groups(); track group.id) {
+      <section class="decide-group" [attr.aria-labelledby]="'decide-group-' + group.id" [attr.data-group]="group.id" data-testid="decide-group">
+        <h2 class="m-section" [id]="'decide-group-' + group.id">{{ group.title }}</h2>
+        @if (group.id === 'due') {
+          @for (item of group.items; track item.occurrenceId) {
+            <article class="m-card m-open" data-testid="decide-item">
+              <p class="m-meta"><svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="icon(item)" /></svg>{{ text(item) }}</p>
+              <h2><a appMobileLink="decide" [subPath]="[item.occurrenceId]" (opened)="list.startWalk(item)">{{ item.title }}</a></h2>
+              <p data-testid="decide-due">{{ due(item) }}</p>
+            </article>
+          }
+          @if (group.more > 0) {
+            <button type="button" class="btn" data-testid="decide-more" (click)="showMore(group)">Show {{ group.more }} more</button>
+          }
+        } @else {
+          <div class="m-list">
+            @for (item of group.items; track item.occurrenceId) { <app-mobile-decide-row [item]="item" /> }
+            @if (group.more > 0) {
+              <button type="button" class="m-row m-row--slim" data-testid="decide-more" (click)="showMore(group)"><span class="m-accent">Show {{ group.more }} more</span></button>
+            }
+          </div>
+        }
+      </section>
+    }
+    @if (results() > 0) {
+      <div class="m-list">
+        <div class="m-row m-open" data-testid="decide-results">
+          <span class="m-face m-face--chat" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg></span>
+          <div><h3><a appMobileLink="decide" [subPath]="resultsPath">{{ results() }} finished results</a></h3><p>They wait for you to accept them.</p></div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      </div>
+    }
+    @if (groups().length === 0 && results() === 0) { <app-mobile-state kind="empty" message="You are done. New questions appear here." /> }
+    @if (list.unread() > 0) {
+      <p class="m-meta" data-testid="decide-unread">Some documents could not be read yet, so questions may be missing here.</p>
+    }
+  } @else {
+    <app-mobile-state [kind]="$any(list.state())" (retry)="list.load()" />
   }
 </app-mobile-page>

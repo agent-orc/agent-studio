@@ -359,7 +359,7 @@ test.describe('desktop at 1440 px', () => {
       await phone.getByTestId('decide-answer').click();
       // Five seconds of undo pass before the page sends.
       await expect.poll(() => decide.writes.length, { timeout: 10_000 }).toBeGreaterThan(before);
-      if (item !== PROMOTE) await expect(phone.getByTestId('decide-title')).not.toHaveText(item.title);
+      if (item !== PROMOTE) await expect(phone.getByTestId('decide-done-question')).toHaveText(item.title);
     }
     // Only the key of the operation is new for every answer.
     const plain = (writes: Sent[]) => writes.map(write => ({ ...write, body: write.body && { ...write.body, operationId: typeof write.body['operationId'] } }));

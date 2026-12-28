@@ -31,6 +31,17 @@
         @if (view.who; as who) { <p class="m-meta">By {{ who }}</p> }
       </article>
     }
+    @if (questions().length > 0) {
+      <p class="m-section">Waits for your answer</p>
+      <div class="m-list">
+        @for (question of questions(); track question.occurrenceId) {
+          <div class="m-row m-open" data-testid="team-goal-question">
+            <div><h3><a appMobileLink="decide" [subPath]="[question.occurrenceId]">{{ question.title }}</a></h3></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
+      </div>
+    }
     @if (view.stepRows.length > 0) {
       <p class="m-section">Steps</p>
       <div class="m-list">

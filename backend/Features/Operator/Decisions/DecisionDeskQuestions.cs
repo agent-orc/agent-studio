@@ -38,10 +38,12 @@ internal sealed partial class DecisionDeskReadModel
             ? [new("decide", new("Decision card", TaskUrl(project, card, "decision")))] : [];
         var waits = VisibleWaits(context, project, (decision.Dependants ?? []).Concat(decision.AppliesTo ?? []));
         var historical = (decision.History ?? []).LastOrDefault(entry => entry.Status == DecisionStatuses.Decided);
-        var choice = decision.ChosenOptionId is { Length: > 0 } chosen
-            ? new DeskChoice([chosen], Text(decision.Rationale), decision.DecidedBy, decision.DecidedAt)
-            : historical?.OptionId is { } prior
-                ? new DeskChoice([prior], Text(historical.Rationale), historical.Actor, historical.At)
+        var choice = decision.OwnAnswer || decision.ChosenOptionId is { Length: > 0 }
+            ? new DeskChoice(decision.OwnAnswer ? [] : [decision.ChosenOptionId!], Text(decision.Rationale),
+                decision.DecidedBy, decision.DecidedAt) { OwnAnswer = decision.OwnAnswer }
+            : historical is { OwnAnswer: true } or { OptionId: not null }
+                ? new DeskChoice(historical.OwnAnswer ? [] : [historical.OptionId!], Text(historical.Rationale),
+                    historical.Actor, historical.At) { OwnAnswer = historical.OwnAnswer }
                 : null;
         if (!pending && choice is not null && historical is { } recorded)
         {
@@ -60,7 +62,7 @@ internal sealed partial class DecisionDeskReadModel
         var due = decision.DueDate is { } dueDate
             ? new DateTimeOffset(DateTime.SpecifyKind(dueDate, DateTimeKind.Utc)) : (DateTimeOffset?)null;
         var overdue = due < clock.GetUtcNow();
-        return new(item.Id, "card", item.CardKey!, project.Id, Revision(item.Id, revision, waits, overdue),
+        return new(item.Id, "card", item.CardKey!, project.Id, Revision(item.Id, revision, waits.Select(wait => new { wait.Key, wait.Link }), overdue),
             card.Title, owner, decision.Question, Text(card.CreatedBy),
             pending ? overdue ? "The decision is overdue." : "The decision is open." : "A choice was recorded.",
             item.ObservedAt, DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits),
@@ -73,6 +75,7 @@ internal sealed partial class DecisionDeskReadModel
             DueState = !pending ? "decided" : due is null ? "unscheduled" : overdue ? "overdue" : "scheduled",
             DecisionKind = "single",
             RequiredDecider = decision.Decider,
+            AcceptsOwnAnswer = actions.Count > 0,
             CardRevision = revision,
         };
     }
@@ -116,6 +119,7 @@ internal sealed partial class DecisionDeskReadModel
             {
                 Effect = receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
                 EffectReason = receipt?.Failure,
+                OwnAnswer = response.OwnAnswer,
             } : null;
         var pending = workbench.OpenDecisionCount > 0 && point?.Decided != true && choice is null;
         IReadOnlyList<DeskAction> actions = pending && receipt?.State is not ("pending" or "failed") && Allows(viewer, project.Id, IamPermissions.ProjectDocsWrite)
@@ -133,6 +137,7 @@ internal sealed partial class DecisionDeskReadModel
             DecisionKind = point?.Kind ?? response?.Kind,
             DossierRevision = document.Revision,
             DossierFingerprint = document.Fingerprint,
+            AcceptsOwnAnswer = actions.Count > 0 && point is not null && point.Kind != "confirm",
             DossierResponses = actions.Count > 0 ? workbench.RecordedResponses : null,
             DueState = !pending ? "decided" : workbench.ReviewDue ? "review-due" : "pending",
             DecisionPoints = point is null && open.Length > 0

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DecideListService } from '../../../../decide';
 import { GoalResponsibleComponent } from '../../../../goals';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
@@ -23,6 +24,7 @@ export class TeamGoalComponent {
   readonly goalKey = input.required<string>();
 
   private readonly team = inject(TeamBriefService);
+  private readonly waiting = inject(DecideListService);
   private readonly route = inject(MobileRouteService);
   protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
   private readonly detail = signal<TeamGoalDetail | null>(null);
@@ -44,6 +46,11 @@ export class TeamGoalComponent {
       stepRows: detail.steps.map((step, index) => ({ index, step, state: stepState(step), date: stepDate(step, now) })),
       journal: detail.journal.map((entry, index) => ({ index, text: entry.text, meta: `${entry.by} · ${momentText(entry.at, now)}` })),
     };
+  });
+  /** The questions that wait in the documents of this goal. */
+  protected readonly questions = computed(() => {
+    const keys = new Set(this.detail()?.documents.map(document => document.key));
+    return this.waiting.items().filter(item => item.subjectKind === 'dossier' && (keys.has(item.subjectKey) || !!item.cardKey && keys.has(item.cardKey)));
   });
   protected readonly title = computed(() => this.view()?.goal.title
     ?? this.team.brief()?.goals.find(goal => goal.project === this.project() && goal.key === this.goalKey())?.title ?? 'Goal');

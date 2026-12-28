@@ -50,6 +50,9 @@ describe('Decide questions', () => {
   it('puts the recommended choice first', () => {
     const question = detailQuestion(item, detail());
     expect(question.kind).toBe('card');
+    expect(question.ownAnswer).toBe(false);
+    expect(detailQuestion(item, detail({ acceptsOwnAnswer: true }))).toMatchObject({ kind: 'card', ownAnswer: true });
+    expect(detailQuestion(item, detail({ acceptsOwnAnswer: true })).options, 'the morning round shows only the options').toHaveLength(2);
     expect(question.options.map(option => [option.id, option.recommended, option.text])).toEqual([['b', true, 'Costs more.'], ['a', false, null]]);
     expect(question.facts).toContainEqual({ label: 'Cards that wait', value: 'ALPHA-2' });
   });
