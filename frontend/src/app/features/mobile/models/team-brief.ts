@@ -25,6 +25,17 @@ export interface TeamGoalDetail {
   readonly page?: { readonly project: string; readonly key: string; readonly title: string };
 }
 
+/** One achieved, closed or dropped goal (AGT-5558). */
+export interface TeamArchivedGoal {
+  readonly project: string;
+  readonly key: string;
+  readonly title: string;
+  readonly state: string;
+  /** Who answers for the goal; absent when nobody is known. */
+  readonly by?: string;
+  readonly at?: string;
+}
+
 export interface TeamMemberDetail {
   readonly member: TeamMember;
   readonly purpose: string;
@@ -138,7 +149,17 @@ const GOAL_STATES: Readonly<Record<string, StateText>> = {
   defined: { tone: 'neutral', label: 'Not checked yet' },
 };
 
-export function goalState(goal: TeamGoal, owner: boolean): StateText {
+/** The ended goals; the archive holds them. */
+export function isEnded(goal: Pick<TeamGoal, 'state'>): boolean {
+  return ['achieved', 'closed', 'dropped'].includes(goal.state);
+}
+
+/** "Quinn · 23 December" */
+export function archivedText(goal: TeamArchivedGoal, now: Date): string {
+  return [goal.by, goal.at ? dateText(goal.at, now) : null].filter(Boolean).join(' · ');
+}
+
+export function goalState(goal: Pick<TeamGoal, 'state'>, owner: boolean): StateText {
   if (goal.state === 'waiting-for-owner' && owner) return { tone: 'warning', label: 'Waits for you' };
   return GOAL_STATES[goal.state] ?? { tone: 'neutral', label: 'Unknown' };
 }
