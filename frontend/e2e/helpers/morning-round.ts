@@ -6,7 +6,7 @@ import { PHONES, boardTraffic, json, mockBackend, phoneCapture } from './mobile-
 export const DESKTOP = { viewport: { width: 1440, height: 900 } };
 export const PHONE = { viewport: PHONES[0], hasTouch: true, isMobile: true };
 const NOW = '2026-12-28T08:10:00Z';
-export const START = '/#/apps/morning-round/fixture-project/all';
+const START = '/#/apps/morning-round/fixture-project/all';
 export const MANIFEST = SUB_APPS.find(app => app.id === 'morning-round')!;
 
 export const TEAM = [
