@@ -403,6 +403,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.SecretsRead,
             "/api/secrets", "/api/secrets/audit", "/api/secrets/workspace/**", "/api/projects/{}/secrets/**");
         Add("W", IamPermissions.SecretsWrite, "/api/secrets/workspace/**", "/api/projects/{}/secrets/**");
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/workspace/gemini/test");
         Environment("R", IamPermissions.SecretsRead, "/api/projects/{}/environments/{}/secrets/**", null, "environment");
         Environment("W", IamPermissions.SecretsWrite, "/api/projects/{}/environments/{}/secrets/**", null, "environment");
 

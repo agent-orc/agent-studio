@@ -1,6 +1,7 @@
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import type { RegistryWorkspaceListItem } from '../../../../models/task.model';
+import { SETUP } from './round-address';
 
 /** One project the round can show. */
 export interface RoundProject {
@@ -9,7 +10,7 @@ export interface RoundProject {
   readonly shortCode: string;
   readonly workspaceId: string;
   readonly workspaceName: string;
-  /** Its segment in the address: the name, or the id when the name has no unique segment. */
+  /** Its segment in the address: the name, or the id when the name has no segment of its own. */
   readonly segment: string;
 }
 
@@ -22,7 +23,7 @@ export function roundProjects(workspaces: readonly RegistryWorkspaceListItem[], 
   return rows.map(({ project, workspace, slug }) => ({
     id: project.id, name: project.displayName, shortCode: project.shortCode,
     workspaceId: workspace.id, workspaceName: workspace.displayName,
-    segment: slug && rows.filter(row => row.slug === slug).length === 1 ? slug : project.id,
+    segment: slug && slug !== SETUP && rows.filter(row => row.slug === slug).length === 1 ? slug : project.id,
   }));
 }
 

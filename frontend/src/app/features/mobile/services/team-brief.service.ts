@@ -7,7 +7,7 @@ import { stepUpErrorCode } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { readStoredWorkspaceScope } from '../../../services/workspace-scope.service';
 import type { MobilePageState } from '../models/state-line';
-import { readTeamBrief, type TeamBrief, type TeamGoalDetail, type TeamMemberDetail } from '../models/team-brief';
+import { readTeamBrief, type TeamArchivedGoal, type TeamBrief, type TeamGoalDetail, type TeamMemberDetail } from '../models/team-brief';
 import { DeviceCopyStore } from './device-copy.store';
 import { MobileScrollService } from './mobile-scroll.service';
 import { onPersonGone } from './person';
@@ -86,6 +86,11 @@ export class TeamBriefService {
   async goal(project: string, key: string): Promise<TeamGoalDetail> {
     return firstValueFrom(this.http.get<TeamGoalDetail>(
       `${await this.url()}/brief/goals/${encodeURIComponent(project)}/${encodeURIComponent(key)}`));
+  }
+
+  /** The achieved, closed and dropped goals, newest first (AGT-5558). */
+  async archive(): Promise<readonly TeamArchivedGoal[]> {
+    return (await firstValueFrom(this.http.get<{ goals: TeamArchivedGoal[] }>(`${await this.url()}/brief/archive`))).goals;
   }
 
   async member(id: string): Promise<TeamMemberDetail> {

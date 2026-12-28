@@ -1,0 +1,37 @@
+<button type="button" class="m-usage" aria-haspopup="dialog" data-testid="mobile-usage" [attr.aria-label]="label()" (click)="open.set(true)">
+  <span aria-hidden="true">
+    @for (row of rows(); track row.provider) {
+      <span class="m-ring-cell" data-testid="mobile-usage-ring">
+        <svg class="m-ring" viewBox="0 0 14 14" [class.high]="row.high">
+          <circle cx="7" cy="7" r="5.5" />
+          <circle cx="7" cy="7" r="5.5" pathLength="100" transform="rotate(-90 7 7)" [attr.stroke-dasharray]="row.width + ' 100'" />
+        </svg>
+        @if (row.high) { <b data-testid="mobile-usage-high">!</b> }
+      </span>
+    } @empty {
+      <svg class="m-ring" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" /></svg>
+    }
+  </span>
+</button>
+<app-mobile-sheet label="Tokens this week" [(open)]="open">
+  <div class="usage-sheet" data-testid="mobile-usage-sheet">
+    <h2 class="usage-sheet__title">Tokens this week</h2>
+    @if (response() && oldAge(); as old) { <p class="m-meta">This is from {{ old }}.</p> }
+    @for (row of rows(); track row.provider) {
+      <section class="m-provider" data-testid="mobile-usage-provider">
+        <h3><span>{{ row.name }}</span><span>{{ row.used }} percent used</span></h3>
+        <span class="m-meter" aria-hidden="true">
+          <i [class.high]="row.high" [style.width.%]="row.width"></i>
+          @if (row.over !== null) { <u [style.left.%]="row.over"></u> }
+        </span>
+        <p>{{ row.forecast }}</p>
+        @if (row.high) {
+          <p><app-status-indicator tone="warning" label="More than the week allows at this pace" [compact]="true" [wrap]="true" /></p>
+        }
+        @if (row.reset) { <p>{{ row.reset }}</p> }
+      </section>
+    } @empty {
+      <p data-testid="mobile-usage-empty">{{ response() ? 'Not measured. No AI provider has a current reading.' : failed() ? 'The usage could not be loaded.' : 'The usage is loading.' }}</p>
+    }
+  </div>
+</app-mobile-sheet>

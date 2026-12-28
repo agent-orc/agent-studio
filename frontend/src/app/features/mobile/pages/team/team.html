@@ -2,6 +2,8 @@
   <app-mobile-team-goal [project]="goal.project" [goalKey]="goal.key" />
 } @else if (member(); as id) {
   <app-mobile-team-member [memberId]="id" />
+} @else if (archive()) {
+  <app-mobile-team-archive />
 } @else {
   <app-mobile-team-list />
 }

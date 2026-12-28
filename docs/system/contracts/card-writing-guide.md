@@ -113,8 +113,8 @@ instead of keeping their own copy of the rules.
 Creators with a fixed `CreationSource` build their text through `CardBrief`:
 `environment-health` (incident and certificate cards), `deployment`,
 `tag-maintenance`, `break-glass`, `managed-database`, `decision-desk-gap`,
-`post-merge-attribution` (red develop, red test and line-guardian draft
-repairs), `review-plan-skew-repair`, `review-concern-follow-up` and
+`post-merge-attribution` (red develop, red test, red review comparison and
+line-guardian draft repairs), `review-plan-skew-repair`, `review-concern-follow-up` and
 `review-budget-follow-up` (both through `ReviewFollowUpCards`). The builder
 keeps each creator's content and changes only the form: the summary is
 limited to the 1,000-character field limit, and a blank data-driven section

@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal } from '@angular/core';
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { DecideListService } from '../../../../decide';
+import { RoundPlayerComponent, RoundPlayerService } from '../../../../round-player';
 import { finishedMembers, writtenAt } from '../../models/round-day';
 import { roundHref } from '../../models/round-project';
 import { isRoundQuestion, roleOfQuestion } from '../../models/round-question';
+import { ready } from '../../models/round-seat';
 import { deadlineText, shortMoment } from '../../models/round-text';
 import { roundTile } from '../../models/round-tile';
 import { MorningRoundService } from '../../services/morning-round.service';
@@ -14,11 +16,11 @@ import { RoundTileComponent } from '../round-tile/round-tile';
 /**
  * The round of the day as six tiles, on the overview of a project and on the
  * start page of the sub-app. The page around it provides the services of the
- * round and names the project.
+ * round and names the project. The head plays the whole round, a tile its member.
  */
 @Component({
   selector: 'app-round-board',
-  imports: [RoundRunComponent, RoundTileComponent],
+  imports: [RoundPlayerComponent, RoundRunComponent, RoundTileComponent],
   providers: [RoundBoardService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-board.html',
@@ -29,6 +31,7 @@ export class RoundBoardComponent {
   protected readonly board = inject(RoundBoardService);
   private readonly questions = inject(DecideListService);
   private readonly now = inject(NowTickService).now;
+  private readonly player = inject(RoundPlayerService);
 
   protected readonly tiles = computed(() => {
     const project = this.round.project();
@@ -55,6 +58,32 @@ export class RoundBoardComponent {
       next ? `next ${next}` : settings && !settings.enabled ? 'schedule off' : null,
     ].filter(Boolean).join(' · ');
   });
+
+  /**
+   * The project whose round can be played. A run replaces the texts, so the players leave
+   * for as long as it writes and read the spoken round again when they return.
+   */
+  protected readonly spokenProject = computed(() => this.board.run() ? null : this.round.project()?.name ?? null);
+  protected readonly names = computed(() => Object.fromEntries(this.round.seats().flatMap(seat => {
+    const member = ready(seat.member);
+    return member ? [[member.id, member.name]] : [];
+  })));
+  /** Members that were heard since the page opened, or since their texts were written again. */
+  protected readonly heard = linkedSignal<{ project: string | null; progress: ReadonlyMap<string, number> }, ReadonlySet<string>>({
+    source: () => ({ project: this.spokenProject(), progress: this.player.progress() }),
+    computation: ({ project, progress }, previous) => {
+      // The progress may still be the one of the project before; a member can stand in both.
+      if (!previous || previous.source.project !== project) return new Set();
+      const added = [...progress].filter(([id, spoken]) => spoken === 1 && !previous.value.has(id));
+      return added.length ? new Set([...previous.value, ...added.map(([id]) => id)]) : previous.value;
+    },
+  });
+
+  /** How much of the text is spoken while this member speaks, else null. */
+  protected spoken(instanceId: string | null): number | null {
+    const speaker = this.player.speaker();
+    return speaker && !speaker.ended && speaker.member.instanceId === instanceId ? this.player.progress().get(instanceId) ?? 0 : null;
+  }
 
   protected retry(): void {
     this.round.retry();

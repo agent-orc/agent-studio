@@ -77,7 +77,7 @@ For example, the workspace board filtered to plans and research is
 Percent-encode `goals:<project-id>` as one path segment after
 `/#/workspace/team/`. Use `focus=<goal-key>` to open the project's Goals
 page and focus the heading of a matching Outcome or Guardrail after it
-loads. The `focus` value is the public key, such as `AGT-G1`. For graph
+loads. A goal in the archive opens on the tab Archive. The `focus` value is the public key, such as `AGT-G1`. For graph
 links, use a graph object ID such as `goal:AGT-G1`.
 
 Omitting `focus`, passing a blank value, or naming a key absent from the

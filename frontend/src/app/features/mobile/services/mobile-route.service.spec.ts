@@ -48,12 +48,12 @@ describe('MobileRouteService', () => {
     setAddress(original);
   });
 
-  it('is active for #/m and rewrites it to #/m/decide', () => {
+  it('is active for #/m and rewrites it to #/m/today', () => {
     setHash('#/m');
     const route = create();
     expect(route.active()).toBe(true);
-    expect(route.page()).toBe('decide');
-    expect(window.location.hash).toBe('#/m/decide');
+    expect(route.page()).toBe('today');
+    expect(window.location.hash).toBe('#/m/today');
   });
 
   it('stays inactive for a desktop route', () => {
@@ -120,6 +120,27 @@ describe('MobileRouteService', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  it('goes back to the page of the phone view that opened the sub-page, also another one', () => {
+    setHash('#/m/today');
+    const route = create();
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    route.open('team', ['goal', 'project', 'key']);
+    route.up([]);
+    expect(back).toHaveBeenCalledTimes(1);
+    route.open('now');
+    route.up();
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it('leads from Operations to Today when the browser opened it, and nowhere from a tab', () => {
+    setHash('#/m/now');
+    const route = create();
+    route.up();
+    expect(window.location.hash).toBe('#/m/today');
+    route.up();
+    expect(window.location.hash).toBe('#/m/today');
+  });
+
   it('remembers "Open the full Studio" in this tab and keeps independent hash segments', () => {
     setHash('#/m/decide&filters=abc');
     const route = create();
@@ -130,7 +151,7 @@ describe('MobileRouteService', () => {
     expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
 
     route.enter();
-    expect(route.page()).toBe('decide');
+    expect(route.page()).toBe('today');
     expect(sessionStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
   });
 
@@ -167,7 +188,7 @@ describe('MobileRouteService', () => {
       device(screen, true);
       for (const hash of ['', '#/board', '#filters=abc']) {
         setHash(hash);
-        expect(create().page(), hash).toBe('decide');
+        expect(create().page(), hash).toBe('today');
         TestBed.resetTestingModule();
       }
     });
@@ -194,7 +215,7 @@ describe('MobileRouteService', () => {
       device('phone', true);
       localStorage.setItem(MOBILE_FULL_STUDIO_KEY, '1');
       setHash('');
-      expect(create().page()).toBe('decide');
+      expect(create().page()).toBe('today');
       expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
     });
 
@@ -204,7 +225,7 @@ describe('MobileRouteService', () => {
       const route = create();
       setHash('#/board');
       window.dispatchEvent(new PopStateEvent('popstate'));
-      expect(route.page()).toBe('decide');
+      expect(route.page()).toBe('today');
       setHash('#/tasks/AGT-1');
       window.dispatchEvent(new PopStateEvent('popstate'));
       expect(route.active()).toBe(false);
@@ -244,8 +265,8 @@ describe('MobileRouteService', () => {
     afterEach(() => base.remove());
 
     it.each([
-      ['/m', '/#/m/decide'], ['/m/', '/#/m/decide'], ['/m/read', '/#/m/read'], ['/m/unknown', '/#/m/decide'],
-      ['/m?lang=en', '/?lang=en#/m/decide'], ['/m/team/goal/PROJ-1/G1', '/#/m/team/goal/PROJ-1/G1'], ['/m#/m/now', '/#/m/now'],
+      ['/m', '/#/m/today'], ['/m/', '/#/m/today'], ['/m/read', '/#/m/read'], ['/m/unknown', '/#/m/today'],
+      ['/m?lang=en', '/?lang=en#/m/today'], ['/m/team/goal/PROJ-1/G1', '/#/m/team/goal/PROJ-1/G1'], ['/m#/m/now', '/#/m/now'],
     ])('%s becomes %s on a computer without a history entry', (address, expected) => {
       device('desktop', false);
       setAddress(address);

@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - namespaces.yaml
   - ingress.yaml
+  - public-entrance.yaml

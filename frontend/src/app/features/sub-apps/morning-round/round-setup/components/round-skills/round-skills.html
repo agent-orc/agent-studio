@@ -1,0 +1,35 @@
+<section class="card" aria-labelledby="round-setup-skills" data-testid="round-setup-skills">
+  <header class="head">
+    <h2 id="round-setup-skills">Skills that shape the round</h2>
+    <p class="quiet">One for everybody, one per role</p>
+  </header>
+  <div class="layout">
+    <nav class="list" aria-label="Skills">
+      @for (entry of entries(); track entry.roleId) {
+        <a class="entry" [href]="entry.href" [attr.aria-current]="entry.open ? 'true' : null" [attr.data-testid]="'round-setup-skill-' + (entry.roleId ?? 'shared')" (click)="open($event, entry.roleId)">
+          @if (entry.picture; as picture) { <img [src]="picture" alt="" width="32" height="32" /> }
+          @else { <span class="entry__all" aria-hidden="true">{{ entry.count }}</span> }
+          <span class="entry__text"><b>{{ entry.name }}</b><small>{{ entry.who }}</small></span>
+        </a>
+      }
+    </nav>
+    <div class="open-skill" data-testid="round-setup-skill">
+      @if (skill(); as shown) {
+        <header class="head">
+          <h3 #heading tabindex="-1" data-testid="round-setup-skill-name">{{ shown.name }}</h3>
+          <span class="version">{{ shown.version }}</span>
+          <span class="quiet">{{ changed() }}</span>
+          <button type="button" class="btn suggest" data-testid="round-setup-suggest" (click)="suggest()">Suggest a change</button>
+        </header>
+        <p>{{ shown.sentence }}</p>
+        <ol>@for (rule of shown.rules; track $index) { <li>{{ rule }}</li> }</ol>
+        <p class="quiet"><code>{{ shown.path }}</code></p>
+      } @else if (setup.skills().state === 'ready') {
+        <p class="quiet">There is no skill for this role yet.</p>
+      } @else {
+        <app-setup-part-note [state]="setup.skills().state" (retry)="setup.retry('skills')" />
+      }
+      @if (person(); as member) { <app-round-widget-choice [person]="member" [project]="project()" (wish)="wish.emit($event)" /> }
+    </div>
+  </div>
+</section>
